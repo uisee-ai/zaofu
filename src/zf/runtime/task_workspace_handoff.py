@@ -75,16 +75,38 @@ def ensure_stage_workspace_idle(runtime, registry, role, task, run_id, map_id, p
         if not settled or active_task_attempt_identities_for_role(runtime,
                 role_name=old_role.name, instance_id=old_role.instance_id):
             continue
+        from zf.core.config.provider_registry import get_provider_descriptor
+
+        desc = get_provider_descriptor(old_role.backend)
+        expects_turn_close = bool(desc is not None and desc.supports_hooks)
         ids = {op['operation_id'] for op in settled}
         requested = [i for i, event in enumerate(events) if event.type == 'workflow.operation.requested'
                      and event.payload.get('operation_id') in ids]
-        closed = [i for i, event in enumerate(events) if event.type == 'provider.turn.closed'
-                  and event.actor == old_role.instance_id]
-        if not requested or not closed or max(closed) <= max(requested):
+        if not requested:
             continue
+        if expects_turn_close:
+            closed = [i for i, event in enumerate(events) if event.type == 'provider.turn.closed'
+                      and event.actor == old_role.instance_id]
+            if not closed or max(closed) <= max(requested):
+                continue
+            fence_index = max(closed)
+        else:
+            # Providers without hooks/turn-close signals (e.g. antigravity)
+            # never emit provider.turn.closed; retire once the operation is
+            # settled and the worker returned to idle.
+            if getattr(runtime, '_last_worker_state', {}).get(old_role.instance_id, 'idle') != 'idle':
+                continue
+            settled_indices = [
+                i for i, event in enumerate(events)
+                if event.type == 'workflow.operation.settled'
+                and event.payload.get('operation_id') in ids
+            ]
+            if not settled_indices or max(settled_indices) <= max(requested):
+                continue
+            fence_index = max(settled_indices)
         if any(event.actor == old_role.instance_id and event.type in {
                 'provider.turn.started', 'agent.tool.use', 'codex.hook.pre_tool_use', 'agent.text',
-        } for event in events[max(closed) + 1:]):
+        } for event in events[fence_index + 1:]):
             continue
         # Use the existing lifecycle owner to preserve session and workdir records.
         # The subsequent process-holder probe still rejects surviving children.

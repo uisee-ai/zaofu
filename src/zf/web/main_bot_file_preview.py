@@ -37,9 +37,12 @@ def output_path(path: str) -> bool:
 
 
 def _check(root: Path, state: Path | None, path: str) -> None:
+    resolved_root = root.resolve()
+    resolved_state = state.resolve() if state else None
     if (not path or len(path) > 1024 or re.search(r"[\\:\x00-\x1f]", path)
             or any(not part or part.startswith(".") or part == "node_modules" for part in path.split("/"))
-            or (state and state.is_relative_to(root) and (root / path).is_relative_to(state))):
+            or (resolved_state and resolved_state.is_relative_to(resolved_root)
+                and (resolved_root / path).is_relative_to(resolved_state))):
         raise ValueError("unsafe path")
 
 

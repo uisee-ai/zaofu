@@ -461,6 +461,7 @@ def run_standard_tick_services(
                 state_dir=state_dir,
                 state=state,
                 intervals=intervals,
+                config=config,
             )
         except Exception:
             pass
@@ -1632,6 +1633,65 @@ def _emit_blocked_role_burn_if_needed(
     return emitted
 
 
+def _workflow_usage_reader_supported(
+    events: list,
+    last_dispatch,
+    config,
+) -> bool:
+    """Return False when the active dispatch/project only uses providers without workflow usage readers."""
+    from zf.core.config.provider_registry import get_provider_descriptor
+
+    payload = last_dispatch.payload if isinstance(last_dispatch.payload, dict) else {}
+    explicit_backend = str(payload.get("backend") or payload.get("provider") or "").strip()
+    if explicit_backend:
+        desc = get_provider_descriptor(explicit_backend)
+        if desc is not None:
+            return desc.supports_usage_reader_workflow
+
+    target_roles = {
+        str(v).strip()
+        for v in (
+            payload.get("role_instance"),
+            payload.get("role"),
+            payload.get("target_role"),
+            payload.get("child_id"),
+            getattr(last_dispatch, "actor", None),
+        )
+        if isinstance(v, str) and v.strip()
+    }
+    role_backends: dict[str, str] = {}
+    if config is not None:
+        for role in getattr(config, "roles", ()) or ():
+            backend = str(getattr(role, "backend", "") or "").strip()
+            if not backend:
+                continue
+            for key in (getattr(role, "instance_id", ""), getattr(role, "name", "")):
+                if key:
+                    role_backends[str(key)] = backend
+    for ev in events:
+        if getattr(ev, "type", "") != "provider.session.config.resolved":
+            continue
+        p = ev.payload if isinstance(ev.payload, dict) else {}
+        backend = str(p.get("backend") or p.get("provider") or "").strip()
+        role_id = str(p.get("role_instance") or p.get("role") or "").strip()
+        if role_id and backend:
+            role_backends[role_id] = backend
+
+    matched = [role_backends[r] for r in target_roles if r in role_backends]
+    if matched:
+        descs = [get_provider_descriptor(b) for b in matched]
+        known = [d for d in descs if d is not None]
+        if known:
+            return any(d.supports_usage_reader_workflow for d in known)
+
+    if role_backends:
+        descs = [get_provider_descriptor(b) for b in set(role_backends.values())]
+        known = [d for d in descs if d is not None]
+        if known:
+            return any(d.supports_usage_reader_workflow for d in known)
+    return True
+
+
 def _emit_cost_blackout_if_needed(
     *,
     event_log,
@@ -1639,6 +1699,7 @@ def _emit_cost_blackout_if_needed(
     state_dir,
     state: TickServiceState,
     intervals: TickServiceIntervals,
+    config=None,
 ) -> bool:
     """P0-8: dispatch 活跃但 usage 停更超过阈值 → cost.usage.blackout。
 
@@ -1658,6 +1719,8 @@ def _emit_cost_blackout_if_needed(
 
     last_dispatch = last_open_cost_dispatch(events)
     if last_dispatch is None:
+        return False
+    if not _workflow_usage_reader_supported(events, last_dispatch, config):
         return False
     # A terminal from the same run closes the accounting surface.  Do not let
     # a completed run's historical dispatch/usage window poison a later run.

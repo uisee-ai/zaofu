@@ -111,7 +111,25 @@ class EventLog:
         # project explicitly opted in to legacy tolerance. Without this,
         # appending one unsigned line bypasses signing entirely (I1).
         self.allow_unsigned = allow_unsigned
+        self._index_synced_stat: tuple[int, int, int, int] | None = None
         self.index = self._build_index()
+
+    def _log_stat_signature(self) -> tuple[int, int, int, int] | None:
+        try:
+            st = self.path.stat()
+        except FileNotFoundError:
+            return (0, 0, 0, 0)
+        except OSError:
+            return None
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+    def index_is_fresh(self) -> bool:
+        """Return True only when the in-process EventIndex matches on-disk events.jsonl."""
+        if self.index is None or self.signer is not None:
+            return False
+        if self._index_synced_stat is None:
+            return False
+        return self._log_stat_signature() == self._index_synced_stat
 
     def _build_index(self):
         # Lazy import to avoid a hard dependency cycle during minimal
@@ -136,6 +154,7 @@ class EventLog:
     def append(self, event: ZfEvent, *, expected_offset: EventOffset | None = None,
                allow_intervening: frozenset[str] = frozenset()) -> None:
         with locked_path(self.path):
+            pre_stat = self._log_stat_signature()
             if expected_offset is not None:
                 actual = self.current_offset()
                 if actual != expected_offset or actual.identity != expected_offset.identity:
@@ -176,9 +195,18 @@ class EventLog:
                 # Required configured observation is not a best-effort diagnostic projector.
                 # A failed queue append leaves the occurrence replayable and propagates failure.
                 self.durable_observer(event)
+            post_stat = self._log_stat_signature()
         if self.index is not None:
             try:
+                was_synced = (
+                    self._index_synced_stat is not None
+                    and pre_stat == self._index_synced_stat
+                ) or (self._index_synced_stat is None and pre_stat == (0, 0, 0, 0))
                 self.index.observe(event)
+                if was_synced and post_stat is not None:
+                    self._index_synced_stat = post_stat
+                else:
+                    self._index_synced_stat = None
                 # Flush at coarse cadence — every 5 observes — to keep
                 # append latency low while still surfacing the index
                 # file early enough that short-lived runs (e.g. tests,
@@ -502,7 +530,7 @@ class EventLog:
         whole event log; fallback preserves correctness whenever the cache is
         missing, stale, or incomplete.
         """
-        if self.index is not None:
+        if self.index_is_fresh():
             try:
                 cached = self.index.events_for_task(task_id, limit=limit)
             except Exception:

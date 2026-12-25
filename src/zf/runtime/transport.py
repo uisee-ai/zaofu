@@ -296,7 +296,8 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
             from zf.core.config.provider_registry import target_workflow_backends
             from zf.runtime.provider_adapters_extra import prepare_provider_launch_argv
 
-            provider_argv = prepare_provider_launch_argv(role.backend, argv, cwd)
+            launch_cwd = cwd if cwd is not None else (self._project_root or Path.cwd())
+            provider_argv = prepare_provider_launch_argv(role.backend, argv, launch_cwd)
             if cwd is not None and role.backend in set(target_workflow_backends()):
                 from zf.runtime.environment_usage import guarded_provider_argv
 

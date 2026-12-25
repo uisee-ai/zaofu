@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from zf.core.events.log import EventLog
+from zf.core.events.factory import event_log_for_state_dir
 from zf.core.task.store import TaskStore
 from zf.core.cost.tracker import CostTracker
 from zf.integrations.feishu.gateway import FeishuCommandEnvelope
@@ -16,7 +16,7 @@ class QueryExecutor:
     def __init__(self, state_dir: Path) -> None:
         self.state_dir = state_dir
         self.task_store = TaskStore(state_dir / "kanban.json")
-        self.event_log = EventLog(state_dir / "events.jsonl")
+        self.event_log = event_log_for_state_dir(state_dir)
         self.cost_tracker = CostTracker(state_dir / "cost.jsonl")
 
     def execute(self, envelope: FeishuCommandEnvelope) -> str:

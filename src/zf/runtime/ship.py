@@ -464,6 +464,8 @@ class ShipService:
                 payload=payload,
             )
 
+        from zf.runtime.ship_worktree import snapshot_untracked_paths
+        pre_untracked = snapshot_untracked_paths(self.project_root)
         try:
             self._checkout_target_branch(target_branch)
             if target_ref.startswith(f"{self.config.runtime.git.candidate_branch_prefix}/"):
@@ -475,7 +477,7 @@ class ShipService:
                 self._cherry_pick_task(source_commit)
             gate_result = self._run_final_gate()
             if gate_result:
-                self._reset_main(target_branch, original_head)
+                self._reset_main(target_branch, original_head, pre_untracked)
                 return self._blocked(
                     {**payload_base, "target_branch": target_branch},
                     [gate_result],
@@ -485,7 +487,7 @@ class ShipService:
                 )
             dirty = self._dirty_files()
             if dirty:
-                self._reset_main(target_branch, original_head)
+                self._reset_main(target_branch, original_head, pre_untracked)
                 return self._blocked(
                     {**payload_base, "target_branch": target_branch},
                     ["final gate left dirty files: " + ", ".join(dirty)],
@@ -524,7 +526,7 @@ class ShipService:
         except RuntimeError as exc:
             conflict_files = self._conflict_files()
             self._abort_in_progress()
-            self._reset_main(target_branch, original_head)
+            self._reset_main(target_branch, original_head, pre_untracked)
             payload = {
                 **payload_base,
                 "target_branch": target_branch,
@@ -754,35 +756,27 @@ class ShipService:
     def _checkout_target_branch(self, target_branch: str) -> None:
         self._git(self.project_root, "checkout", target_branch)
 
-    def _reset_main(self, target_branch: str, original_head: str) -> None:
+    def _reset_main(self, target_branch: str, original_head: str, pre_untracked: set[str] | None = None) -> None:
+        from zf.runtime.ship_worktree import cleanup_new_untracked_paths
         try:
             self._git(self.project_root, "checkout", target_branch)
             self._git(self.project_root, "reset", "--hard", original_head)
-            clean_args = ["clean", "-fd"]
-            try:
-                state_rel = self.state_dir.resolve().relative_to(
-                    self.project_root.resolve(),
-                )
-            except (OSError, ValueError):
-                state_rel = None
-            if state_rel is not None and state_rel.parts:
-                clean_args.extend(["-e", f"{state_rel.as_posix()}/"])
-            self._git(self.project_root, *clean_args)
+            cleanup_new_untracked_paths(self.project_root, self.state_dir, pre_untracked)
         except RuntimeError:
             pass
 
     def _run_final_gate(self) -> str:
+        from zf.runtime.ship_worktree import SHIP_FINAL_GATE_TIMEOUT_S
         command = self.config.runtime.git.ship_final_command.strip()
         if not command:
             return ""
-        result = subprocess.run(
-            command,
-            cwd=self.project_root,
-            shell=True,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                command, cwd=self.project_root, shell=True,
+                capture_output=True, text=True, check=False, timeout=SHIP_FINAL_GATE_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired:
+            return f"final gate timed out after {SHIP_FINAL_GATE_TIMEOUT_S}s"
         if result.returncode == 0:
             return ""
         output = (result.stderr.strip() or result.stdout.strip())[:2000]

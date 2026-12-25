@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-from zf.core.events.log import EventLog
+from zf.core.events.factory import event_log_for_state_dir
 from zf.core.state.atomic_io import atomic_write_text
 from zf.integrations.feishu.transport import FeishuMessage
 
@@ -111,7 +111,7 @@ def sync_channel_result_cards(
     )
     sent: list[str] = []
     try:
-        events = EventLog(Path(state_dir) / "events.jsonl").read_all()
+        events = event_log_for_state_dir(Path(state_dir)).read_all()
     except Exception:
         events = []
     for receipt in _receipt_rows(events):

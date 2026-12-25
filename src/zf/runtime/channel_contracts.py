@@ -23,13 +23,14 @@ LEGACY_MEMBER_TYPE_ALIASES = {
     "runtime-role": "runtime_role_binding",
     "codex": "provider_agent",
     "claude-code": "provider_agent",
+    "antigravity": "provider_agent",
     "hermes": "provider_agent",
     "openclaw": "provider_agent",
 }
 CHANNEL_MEMBER_TYPE_INPUTS = CHANNEL_MEMBER_TYPES | set(LEGACY_MEMBER_TYPE_ALIASES)
-LEGACY_PROVIDER_MEMBER_TYPES = {"codex", "claude-code", "hermes", "openclaw"}
+LEGACY_PROVIDER_MEMBER_TYPES = {"codex", "claude-code", "antigravity", "hermes", "openclaw"}
 
-CHANNEL_PROVIDERS = {"codex", "claude-code", "hermes", "openclaw", "fake", "runtime-role"}
+CHANNEL_PROVIDERS = {"codex", "claude-code", "antigravity", "hermes", "openclaw", "fake", "runtime-role"}
 CHANNEL_ROLES = {
     "arch",
     "facilitator",
@@ -184,8 +185,12 @@ def normalize_member_type(value: object, *, backend: object = "") -> str:
 
 def normalize_provider(value: object) -> str:
     raw = str(value or "").strip().lower().replace("_", "-")
-    if raw == "claude":
+    if raw in {"claude", "claude-headless", "claude-code-headless"}:
         return "claude-code"
+    if raw in {"codex-headless", "codex-app-server", "codex-cli"}:
+        return "codex"
+    if raw in {"antigravity", "antigravity-headless", "antigravity-acp", "agy", "agy-headless", "agy-acp"}:
+        return "antigravity"
     if raw in CHANNEL_PROVIDERS:
         return raw
     return ""
