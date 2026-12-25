@@ -175,16 +175,27 @@ PY
   fi
   step 'Syncing locked Python dependencies'
   extras=(--extra web --extra stream-json --extra controller)
+  # A cold checkout can use a compatible interpreter already on PATH.
+  # Respect an explicit uv selection and leave existing environments alone.
+  python_args=()
+  if [[ ! -x .venv/bin/python && -z "${UV_PYTHON:-}" ]]; then
+    for candidate in python3.11 python3; do
+      if local_python="$("$candidate" -c 'import sys; sys.exit(1) if sys.version_info < (3, 11) else print(sys.executable)' 2>/dev/null)"; then
+        python_args=(--python "$local_python")
+        break
+      fi
+    done
+  fi
   if [[ -n "$mirror" ]]; then
     # Export the repository hashes. Never rewrite the lockfile to change indexes.
     fetch Python uv export --locked "${extras[@]}" --no-dev --no-emit-project --quiet -o "$scratch/requirements.txt"
     if [[ ! -x .venv/bin/python ]]; then
-      fetch Python uv venv --python "$(cat .python-version)" .venv
+      fetch Python uv venv "${python_args[@]}" .venv
     fi
     fetch 'Python mirror' uv pip install --require-hashes --only-binary :all: --no-deps \
       --python "$root/.venv/bin/python" --index-url "$mirror" -r "$scratch/requirements.txt"
   fi
-  fetch Python uv sync --locked "${extras[@]}"
+  fetch Python uv sync --locked "${extras[@]}" "${python_args[@]}"
 else
   [[ -x "$root/.venv/bin/zf" && -f "$root/web/dist/index.html" ]] || fail '--skip-deps requires an existing .venv and web/dist'
 fi

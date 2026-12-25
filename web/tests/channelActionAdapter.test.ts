@@ -300,3 +300,9 @@ let publicationRejected = false;
 try { await publicationAdapter.requestSynthesis("feature/api", undefined, fileSelection); }
 catch (error) { publicationRejected = String(error).includes("Source changed"); }
 assert(publicationRejected && Number(synthesisRefreshes) === 2, "rejected publication refreshes durable errors and stays actionable instead of opening an empty PRD");
+
+workflowDetail.provider_runs = [{ run_id: "pending-now", run_generation: 2, request_id: "r2", status: "pending" }];
+await adapter.cancelProviderRun("pending-now");
+const pending = submitted.at(-1);
+assert(pending?.action === "channel-drain-replies" && pending.payload.cancel_request_id === "r2"
+  && pending.payload.run_generation === 2 && pending.payload.run_id === "pending-now", "cancel the exact queued turn");

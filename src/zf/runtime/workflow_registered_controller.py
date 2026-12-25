@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping
@@ -44,9 +45,48 @@ def _digest(documents: list[dict[str, Any]]) -> str:
     return hashlib.sha256(json.dumps(documents, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def controller_catalog() -> dict[str, dict[str, Any]]:
+_VERSION = re.compile(r"(?<![a-z0-9])(?:PRD|Issue)(?:[ \-]+(?:Light|Standard))?[ \-]+v?\d+\.\d+(?:\.\d+)?(?![a-z0-9]|\.\d)", re.I)
+
+
+def workflow_version_quotes(text: str) -> list[str]:
+    """Capture explicit workflow literals only. Other version numbers are project data."""
+    return list(dict.fromkeys(_VERSION.findall(text)))
+
+
+def check_workflow_version(requirement: Mapping[str, Any], family: str, version: str, topology: str) -> None:
+    for item in requirement.get("constraints") or []:
+        if not isinstance(item, str) or not item.startswith("Workflow version: "):
+            continue
+        quote = item.removeprefix("Workflow version: ")
+        if not _VERSION.fullmatch(quote):
+            continue
+        wanted = re.search(r"\d+\.\d+(?:\.\d+)?$", quote).group()
+        expected_family = "PrdFlow" if quote.lower().startswith("prd") else "IssueFlow"
+        if ("light" in quote.lower() and topology != "light") or ("standard" in quote.lower() and topology == "light"):
+            raise ValueError(f"Workflow requires {quote}, selected topology {topology or 'unknown'}")
+        if family != expected_family or not (version == wanted or version.startswith(wanted + ".")):
+            raise ValueError(f"Workflow requires {quote}, selected {family} {version or 'unversioned'}")
+
+
+def project_delivery_policies(base_path: Path) -> dict[str, str]:
+    """Only an explicit policy overrides the controller. A parser default is not an owner choice."""
+    if not base_path.is_file():
+        return {}
+    result = {}
+    for doc in _documents(base_path):
+        family = doc.get("kind")
+        if family in {"IssueFlow", "PrdFlow"}:
+            spec = doc.get("spec") or {}
+            policy = spec.get("deliveryPolicy") or spec.get("delivery_policy")
+            if policy:
+                result[family] = policy
+    return result
+
+
+def controller_catalog(*, project_path: Path | None = None) -> dict[str, dict[str, Any]]:
     """Expose only explicitly opted-in, loadable controller packages."""
     result = {}
+    policies = project_delivery_policies(project_path) if project_path else {}
     for entry in _catalog_entries():
         path = entry.path
         # Avoid reparsing/expanding non-assembly examples on the HTTP enqueue path.
@@ -78,7 +118,7 @@ def controller_catalog() -> dict[str, dict[str, Any]]:
             "skills": sorted({str(s) for r in config.roles for s in r.skills}),
             "profiles": sorted(execution_profile_catalog(config)),
             "completion_profile": {
-                "id": completion["id"], "delivery_policy": completion["delivery_policy"],
+                "id": completion["id"], "delivery_policy": policies.get(flow["kind"], completion["delivery_policy"]),
                 "completion_threshold": completion["completion_threshold"],
             },
             "assembly": "Replaces the controller configuration after explicit config approval. "
@@ -284,6 +324,7 @@ def assemble_controller(
     entry = selected_controller(parameters, family=short_spec["flow_family"], catalog=controller_catalog())
     if entry is None:
         raise ValueError("registered controller selection is required")
+    check_workflow_version(requirement, entry["flow_family"], entry["version"], entry["topology"])
     path = flow_path(entry["id"])
     if path is None:
         raise ValueError("registered controller is no longer available")
@@ -299,6 +340,9 @@ def assemble_controller(
     package = controller_skill_source(root=root, base=base_config, template=template)
     base = renderable_config_to_primitive(base_config)
     flow = next(d for d in documents if d.get("kind") == entry["flow_family"])
+    if policy := project_delivery_policies(base_path).get(flow["kind"]):
+        flow["spec"].pop("delivery_policy", None)
+        flow["spec"]["deliveryPolicy"] = policy
     if flow["kind"] == "PrdFlow":
         from zf.core.workflow.flow_metadata import flow_metadata_for
 

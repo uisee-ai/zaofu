@@ -3,7 +3,7 @@
 > 本文件由 `src/zf/cli/main.py::build_parser()` 生成，禁止手工修改。
 > 重新生成：`uv run python scripts/manual-docs.py generate`。
 
-当前共 **73** 个顶层命令 family、**374** 条可寻址命令路径。
+当前共 **73** 个顶层命令 family、**375** 条可寻址命令路径。
 命令描述直接取自 argparse parser，因此描述语言以代码中的 help 为准。
 
 ## `zf agents`
@@ -890,3 +890,4 @@ Inspect or update local workspace metadata
 | `zf workspace providers openclaw` | Manage OpenClaw bindings |
 | `zf workspace providers openclaw list` | List OpenClaw bindings |
 | `zf workspace providers openclaw set` | Create or update an OpenClaw binding |
+| `zf workspace restore-chat` | Preview visible chat transcripts in a relocated local backup |

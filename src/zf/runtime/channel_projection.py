@@ -1187,6 +1187,11 @@ def _apply_reply(channel: dict[str, Any], event: ZfEvent, payload: dict[str, Any
         "event_id": event.id,
         "created_at": event.ts,
     })
+    if event.type == "channel.agent.reply.requested" and item["event_id"] == event.id:
+        # Bind once, so retry generations of an old turn cannot inherit a restart.
+        restart = channel.get("_provider_restarts", {}).get(_payload_str(payload, "thread_id") or "main")
+        if restart:
+            item["provider_restart_id"] = restart
     incoming_generation = _payload_int(payload.get("run_generation"), _payload_int(item.get("run_generation"), 1))
     current_generation = _payload_int(item.get("run_generation"), 1)
     if stale_reply_transition(item, generation=incoming_generation, status=status):
@@ -1930,6 +1935,8 @@ def _apply_discussion_closed(channel: dict[str, Any], event: ZfEvent, payload: d
     thread_id = _payload_str(payload, "thread_id") or "main"
     session = channel["discussions"].setdefault(thread_id, {"thread_id": thread_id})
     session["state"] = "idle"
+    if payload.get("reason") == "explicit_restart":
+        channel.setdefault("_provider_restarts", {})[thread_id] = event.id
     session["last_outcome"] = _payload_str(payload, "outcome")
     session["closed_event_id"] = event.id
     session["closed_at"] = event.ts

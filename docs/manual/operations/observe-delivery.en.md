@@ -153,3 +153,9 @@ If these are not answerable, the state is not yet an explainable delivery.
 - [From goal to verified delivery](../concepts/delivery-control-model.en.md)
 - [Detailed Delivery Trace reference](../14-delivery-trace-usage.en.md)
 - [Recover a long-running Run](recover-long-running-run.en.md)
+
+## Check the dispatch and review boundary
+
+Read the execution mode on a task proposal before confirming it. Direct execution allows automatic dispatch. Tracking only registers the task. Workflow preparation creates a request for review, with separate approval to start. Check the requested version and the delivery policy on the preview before approving.
+
+For a final review, compare the wait before dispatch and its deferral count with the time from dispatch to session start and first observed action. These last two measurements share a starting point. Missing observations are unknown. A long interval by itself cannot identify a provider or network fault.

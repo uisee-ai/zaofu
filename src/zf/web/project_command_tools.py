@@ -21,6 +21,7 @@ GUIDANCE = (
     "and PATH for dependencies. For JS use require.resolve from the package directory and command -v. "
     "Stop there if missing. Never search the host, /mnt/data, home, global caches or sibling projects. "
     "Do not run find / or scan ancestors, even in the sandbox. "
+    "Use read_guide for built-in ZaoFu methods and action sections without directory access. "
     "Only when the operator needs a specific external directory, "
     "call read_directory with its exact absolute path and a relative read command. The call itself opens "
     "the approval card and waits for the operator. No prior chat confirmation is needed. "
@@ -86,6 +87,8 @@ class ProjectCommandTools(ProjectTools):
 
     def specs(self) -> list[dict]:
         specs = [
+            _spec("read_guide", "Read one built-in guide by name: zf-document-reading for PRD/Plan writing, "
+                  "Task, Workflow, PRD, Handoff or Channel. No paths or directory access.", ["name"]),
             _spec("project_shell", "Run a Bash command in the isolated current project.", ["command"]),
             _spec("read_directory", "Open the approval card for one external directory. Pass its exact "
                   "absolute path and a command relative to it. Only runs read-only after approval.",
@@ -130,6 +133,10 @@ class ProjectCommandTools(ProjectTools):
         try:
             if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
                 raise ValueError
+            if name == "read_guide" and set(args) == {"name"}:
+                from zf.web.headless_methods import read_builtin_guide
+
+                return True, read_builtin_guide(args["name"])
             if name == "project_write" and self.review:
                 paths = permission_profile_write_policy(self.approve.profile)["allowed_write_paths"]
                 if not args.get("path", "").startswith(tuple(paths)):

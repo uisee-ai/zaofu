@@ -172,7 +172,7 @@ def run(args: argparse.Namespace) -> int:
     )
     mode = "workspace" if workspace_shell else "project"
     print(
-        f"zaofu dashboard -> {dashboard_launch_url(args.host, args.port)}"
+        f"zaofu dashboard -> {dashboard_launch_url(args.host, args.port, include_token=sys.stdout.isatty())}"
         f"  (mode={mode}, state_dir={state_dir})", flush=True,
     )
     uvicorn.run(

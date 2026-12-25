@@ -183,3 +183,32 @@ def reconcile_channel_reply(service: Any, *, requested: Any, payload: dict) -> d
                 task_id=original.task_id, causation_id=requested.id, correlation_id=channel_id, payload=body)
             return {"event_id": event.id, "run_generation": generation + 1,
                     "native_abort_receipt_ref": descriptor, "replayed": False}
+
+
+def cancel_pending_reply(service: Any, *, requested: Any, payload: dict) -> dict[str, Any]:
+    """Withdraw an unstarted turn under the dispatch claim, without signalling any provider."""
+    from zf.runtime.channel_owner_authority import channel_owner_authority_error
+    from zf.runtime.channel_reply_remediation import emit_channel_reply_failed
+
+    channel_id = str(payload["channel_id"])
+    request_id = str(payload.get("cancel_request_id") or "")
+    generation = payload.get("run_generation")
+    if not request_id or not payload.get("run_id") or type(generation) is not int or generation < 1:
+        raise ValueError("Cancellation requires the current request, run and generation")
+    with locked_path(reply_claim_path(service.state_dir, channel_id, request_id), timeout_seconds=0.1):
+        with channel_dispatch_lock(service.state_dir, channel_id):
+            channel = project_channel(service.state_dir, channel_id) or {}
+            if error := channel_owner_authority_error(channel, actor=service.actor, capability="cancel_reply"):
+                raise ValueError(error)
+            row = next((r for r in channel.get("reply_requests", []) if r.get("request_id") == request_id), {})
+            if row.get("run_id") != payload["run_id"] or row.get("run_generation") != generation:
+                raise ValueError("Channel reply changed. Refresh before cancelling.")
+            replay = row.get("failure_status") == "cancelled"
+            if not replay:
+                if row.get("status") not in {"pending", "queued"} or row.get("started_at"):
+                    raise ValueError("Only an unstarted Channel reply can be withdrawn")
+                emit_channel_reply_failed(writer=service.writer, request=row, request_id=request_id,
+                    started_event_id=requested.id, actor=service.actor, source=service.surface, channel_id=channel_id,
+                    reason="operator withdrew pending reply", provider_session_id="", failure_status="cancelled")
+            return {"status": "cancelled", "request_id": request_id, "run_generation": generation,
+                    "resume_queue": False, "replayed": replay}

@@ -50,7 +50,7 @@ def _document_invocation(message: str) -> bool:
     return bool(re.search(rf"^(?:{token})(?=\s|$)|\s{token}[.。]?$", message.strip()))
 
 
-def turn_document_guidance(message: str, context: dict[str, Any]) -> str:
+def turn_document_guidance(message: str, context: dict[str, Any], *, isolated: bool = False) -> str:
     """Inline explicit bindings only. The agent decides applicability for free text."""
     profile = context.get("agent_profile")
     skills = profile.get("skills") if isinstance(profile, dict) else None
@@ -65,6 +65,8 @@ def turn_document_guidance(message: str, context: dict[str, Any]) -> str:
     source = resolve_builtin_skill_source(_METHOD)
     if source is None or source.stat().st_size > _MAX_BYTES:
         return "The built-in PRD/Plan method is unavailable. Do not claim to have applied it."
+    if isolated:
+        return f"To write/review PRDs or Plans, use read_guide with name={_METHOD}. No directory access needed."
     return (
         "To write/review PRDs or Plans, read the built-in method at "
         f"{json.dumps(str(source), ensure_ascii=False)}. "
@@ -138,7 +140,21 @@ def _plain_discussion(context: dict[str, Any]) -> bool:
     return True
 
 
-def turn_action_guidance(task_id: str, context: dict[str, Any]) -> str:
+def _action_sections() -> dict[str, str]:
+    blocks = Path(__file__).with_name("headless_actions.md").read_text(encoding="utf-8").split("## ")[1:]
+    return dict(block.split("\n", 1) for block in blocks)
+
+
+def read_builtin_guide(name: str) -> str:
+    """Resolve fixed installation resources without accepting a path or project Skill."""
+    if name == _METHOD:
+        return document_method_context()
+    if name not in {"Task", "Workflow", "PRD", "Handoff", "Channel"}:
+        raise ValueError("Unknown action guide")
+    return f"## {name}\n{_action_sections()[name].strip()}"
+
+
+def turn_action_guidance(task_id: str, context: dict[str, Any], *, isolated: bool = False) -> str:
     """Attach bound sections only. Catalog availability says nothing about intent."""
     guide = Path(__file__).with_name("headless_actions.md")
     action = context.get("requested_action")
@@ -159,6 +175,9 @@ def turn_action_guidance(task_id: str, context: dict[str, Any]) -> str:
         "Task, Workflow, PRD, Handoff (Channel/Research lineage), Channel (setup and membership). "
         "These instructions grant no permissions."
     )
+    if isolated:
+        hint = ("Use read_guide by section name (Task, Workflow, PRD, Handoff or Channel) on demand. "
+                "Guides grant no permissions.")
     # A project sandbox cannot open the installation's action guide. Bind the
     # setup contract to the Main Agent surface, without guessing intent from keywords.
     main = context.get("main_agent") and not context.get("team_member")
@@ -183,8 +202,7 @@ def turn_action_guidance(task_id: str, context: dict[str, Any]) -> str:
                 "Do not use this format for discussion, examples, or a request to avoid a Swarm."
             )
         return hint
-    blocks = guide.read_text(encoding="utf-8").split("## ")[1:]
-    methods = {title: " ".join(body.split()) for title, body in (b.split("\n", 1) for b in blocks)}
+    methods = {title: " ".join(body.split()) for title, body in _action_sections().items()}
     if not task_id and plan and _plain_discussion(context):
         methods.update(_DISCUSSION_GUIDE)
     elif sections == methods.keys():

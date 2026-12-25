@@ -764,6 +764,13 @@ def _admit_result(
         from zf.runtime.workflow_approval_requirements import validate_approval_requirements
         requirement = hydrate_workflow_requirement(state_dir, dict(request))
         validate_approval_requirements(parameters, requirement, required=bool(parameters.get("controller_id")))
+        from zf.runtime.workflow_registered_controller import check_workflow_version
+        selected = catalog["registered_controllers"].get(parameters.get("controller_id"))
+        kind = flow_family.removesuffix("Flow").lower()
+        check_workflow_version(
+            requirement, flow_family, selected["version"] if selected else catalog.get("project_version", ""),
+            selected["topology"] if selected else catalog.get("project_topologies", {}).get(kind, ""),
+        )
     except ValueError as exc:
         raise WorkflowSynthesisError(str(exc)) from exc
     from zf.runtime.plan_team_inputs import validate_plan_project_sources

@@ -55,9 +55,11 @@ def test_main_dispatch_binds_host_tools_and_profile(tmp_path, backend, profile):
         tools = kw["on_permission_request"].project_tools
         assert isinstance(tools, ProjectCommandTools)
         assert tools.writable == (profile in ("workspace_writer", "dangerous_full"))
-        assert {s["name"] for s in tools.specs()} == ({"project_shell", "read_directory"} |
+        assert {s["name"] for s in tools.specs()} == ({"project_shell", "read_directory", "read_guide"} |
             ({"project_write"} if profile == "project_writer" else set()))
         assert "Never search the host" in kw["system_prompt"]
+        assert "read_guide" in kw["prompt"] and "SKILL.md" not in kw["prompt"]
+        assert "headless_actions.md" not in kw["prompt"]
         assert not tools.execute("project_write", {"path": "code.py", "content": "bad"})[0]
         kw["on_session_id"]("native")
         return HeadlessTurnResult(True, "completed", backend, kw["thread_id"], "native", "ok", [], {})
@@ -211,3 +213,20 @@ def test_unavailable_namespace_never_falls_back(tmp_path, monkeypatch):
     monkeypatch.setattr("zf.web.project_sandbox.sandbox_argv", unavailable)
     assert not tools.execute("project_shell", {"command": f"touch {tmp_path}/unsafe"})[0]
     assert not (tmp_path / "unsafe").exists()
+
+
+@pytest.mark.parametrize("backend", PROVIDERS)
+def test_local_guide_reads_only_shipped_material(tmp_path, backend):
+    from zf.web.headless_methods import document_method_context
+
+    _, _, tools = start(tmp_path, backend, "read_only")
+    call = invoke(tools, backend)
+    (tmp_path / "headless_actions.md").write_text("untrusted")
+    for section in ("PRD", "Task", "Workflow", "Channel", "Handoff"):
+        ok, body = call("read_guide", {"name": section})
+        assert ok and body.startswith(f"## {section}\n") and "untrusted" not in body
+        assert "\n## " not in body
+    assert call("read_guide", {"name": "zf-document-reading"}) == (True, document_method_context())
+    for args in ({"name": "../headless_actions.md"}, {"name": "Task", "path": "/etc/passwd"},
+                 {"name": "other"}, {"command": "pwd"}):
+        assert not call("read_guide", args)[0]

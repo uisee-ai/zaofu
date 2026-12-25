@@ -1354,7 +1354,7 @@ class KanbanHeadlessAgent:
 
             prompts = TurnPrompt(
                 thread, backend, context, self._build_prompt, message=message,
-                task_id=task_id, reviewed=reviewed, active_workdir=active_workdir_hint,
+                task_id=task_id, reviewed=reviewed, isolated=isolated, active_workdir=active_workdir_hint,
                 permission_profile=permission_profile,
             )
             prompt = prompts.build(fresh=not provider_session_id)
@@ -1755,6 +1755,7 @@ class KanbanHeadlessAgent:
         context: dict[str, Any],
         context_prelude: str = "",
         reviewed: bool = False,
+        isolated: bool = False,
         active_workdir: str = "",
         permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE,
     ) -> str:
@@ -1787,8 +1788,8 @@ class KanbanHeadlessAgent:
         return "\n".join([
             "zaofu agent turn",
             *task_guidance,
-            turn_action_guidance(task_id, context),
-            turn_document_guidance(message, context),
+            turn_action_guidance(task_id, context, isolated=isolated),
+            turn_document_guidance(message, context, isolated=isolated),
             *prd_turn_guidance(context, profile),
             f"project_root: {self.project_root}",
             *workdir_lines,

@@ -82,6 +82,15 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
   async function cancelProviderRun(runId: string) {
     const run = args.channelDetail?.provider_runs?.find((item) => item.run_id === runId);
     const threadId = String(run?.provider_thread_id || "");
+    if (!threadId && run?.request_id && ["pending", "queued"].includes(String(run.status))) {
+      const result = await args.submitAction("channel-drain-replies", {
+        channel_id: channelId(), cancel_request_id: run.request_id,
+        run_id: runId, run_generation: run.run_generation,
+      });
+      if (!result.ok) throw new Error(result.reason || "Pending reply cancellation failed");
+      await args.refreshChannelDetail();
+      return;
+    }
     if (!threadId) throw new Error("Provider identity unavailable. Refresh and retry.");
     const result = await args.submitAction("agent-session-cancel", {
       run_id: runId, thread_id: threadId, conversation_id: channelId(),

@@ -100,6 +100,7 @@ def active_reply_for_target(
     *,
     exclude_request_id: str = "",
     statuses: Iterable[str] = RUN_BUSY_STATUSES,
+    new_request: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     wanted = {str(status) for status in statuses}
     for item in channel.get("reply_requests") or []:
@@ -108,6 +109,13 @@ def active_reply_for_target(
         if str(item.get("target_member_id") or "") != target_member_id:
             continue
         if exclude_request_id and str(item.get("request_id") or "") == exclude_request_id:
+            continue
+        # Only a fresh discussion on a distinct headless session may progress.
+        # Unknown delivery still blocks retry of the old turn; running turns always block.
+        if (new_request and new_request.get("provider_restart_id")
+                and new_request["provider_restart_id"] != item.get("provider_restart_id")
+                and new_request.get("thread_id") == item.get("thread_id")
+                and item.get("status") == "failed" and item.get("failure_status") == "delivery_unknown"):
             continue
         if str(item.get("status") or "") in wanted or (
             item.get("status") == "failed" and item.get("failure_status") == "delivery_unknown"
@@ -186,6 +194,8 @@ def channel_provider_thread_key(
     thread_id = str(request.get("thread_id") or "main")
     member_id = str(request.get("target_member_id") or "")
     base = f"channel:{channel_id}:{thread_id}:{member_id}"
+    if request.get("provider_restart_id"):
+        base += ":restart:" + str(request["provider_restart_id"])
     if blind_contribution_id:
         generation = provider_run_fields_for_request(channel_id, request)["run_generation"]
         return f"{base}:phase:blind_contribution:{blind_contribution_id}:attempt:{generation}"
