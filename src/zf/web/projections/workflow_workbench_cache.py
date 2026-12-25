@@ -23,7 +23,7 @@ from zf.web.projections.workflow_workbench_snapshot import capture_snapshot, sna
 
 # Change when cached graph or Plan projection semantics change.  The version
 # participates in the storage key and ETag, isolating older running servers.
-CACHE_VERSION = "workflow-workbench.v12-rejected-discovery"
+CACHE_VERSION = "workflow-workbench.v13-parent-receipts"
 
 
 class WorkbenchSourceChanged(RuntimeError):

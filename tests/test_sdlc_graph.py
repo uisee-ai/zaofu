@@ -580,3 +580,108 @@ def test_graph_etag_tracks_integration_receipt_damage_and_repair(setup):
         assert node["status"] == status
         assert node["data"]["accepted_event_ids"] == ([done.id] if status == "done" else [])
         headers = {"If-None-Match": result.headers["etag"]}
+
+
+def _workflow_parent_receipts():
+    run = {"workflow_run_id": "run-a"}
+    link = {**run, "source": "workflow_run_terminal", "trigger_event": "run.goal.completed",
+            "trigger_event_id": "terminal"}
+    return [
+        ZfEvent(id="parent-admit", type="run.admission.admitted", origin="kernel", task_id="PRD", payload=run),
+        ZfEvent(id="terminal", type="run.goal.completed", origin="kernel", payload={
+            **run, "pdd_id": "default", "feature_id": "default", "task_map_generation": "G2",
+            "completed_task_ids": ["T1"]}),
+        ZfEvent(id="status", type="task.status_changed", origin="kernel", task_id="PRD", correlation_id="run-a",
+                causation_id="terminal", payload={**link, "from": "in_progress", "to": "done"}),
+        ZfEvent(id="proof", type="task.done.evidence", origin="kernel", task_id="PRD", correlation_id="run-a",
+                causation_id="status", payload={**link, "evidence_refs": ["terminal"]}),
+    ]
+
+
+@pytest.mark.parametrize("fault", [
+    "", "worker", "missing", "missing_status", "unbound", "wrong_trigger", "foreign", "wrong_task",
+    "stale", "blocked", "missing_reference", "wrong_source", "swapped", "conflict", "request", "revision",
+    "rebound", "unmanaged", "reopened",
+])
+def test_goal_receipt_follows_only_the_actual_workflow_parent(fault):
+    from dataclasses import replace
+
+    task = Task(id="PRD", status="done", execution_binding=TaskExecutionBinding(
+        owner="workflow", request_id="r", request_revision=1))
+    events = _workflow_parent_receipts()
+    if fault == "worker":
+        events[-1] = replace(events[-1], origin="worker")
+    elif fault == "missing":
+        events.pop()
+    elif fault == "missing_status":
+        events.pop(2)
+    elif fault == "unbound":
+        events[-1] = replace(events[-1], causation_id="other")
+    elif fault == "wrong_trigger":
+        events[-2].payload["trigger_event_id"] = "old"
+    elif fault == "foreign":
+        events[-1].payload["workflow_run_id"] = "run-b"
+    elif fault == "wrong_task":
+        events[-2] = replace(events[-2], task_id="T1")
+    elif fault == "stale":
+        events[1].payload["task_map_generation"] = "G1"
+    elif fault == "blocked":
+        events[-2].payload["to"] = "blocked"
+    elif fault == "missing_reference":
+        events[-1].payload["evidence_refs"] = ["another"]
+    elif fault == "wrong_source":
+        events[-1].payload["source"] = "other"
+    elif fault == "swapped":
+        events[-1], events[-2] = events[-2], events[-1]
+    elif fault == "conflict":
+        events.insert(1, replace(events[0], id="different", task_id="T1"))
+    elif fault == "request":
+        task.execution_binding.request_id = "other"
+    elif fault == "revision":
+        task.execution_binding.request_revision = 2
+    elif fault == "rebound":
+        task.execution_binding.workflow_run_id = "run-b"
+    elif fault == "unmanaged":
+        task.execution_binding.owner = ""
+    elif fault == "reopened":
+        events.append(replace(events[-2], id="reopen", payload={"to": "in_progress"}))
+    graph = build_sdlc_graph(sources(tasks={"PRD": task}, events=list(enumerate(events, 1)),
+                                     versions=[{"body": {}, "task_map_generation": "G2"}]))
+    node = next(n for n in graph["nodes"] if n["id"] == "task:PRD")
+    assert node["status"] == ("evidence_missing" if fault else "done")
+    assert node["data"]["accepted_event_ids"] == ([] if fault else ["terminal", "proof"])
+
+
+def test_module_graph_updates_on_workflow_parent_evidence_and_respects_as_of(setup):
+    import hashlib
+    from zf.core.task.store import TaskStore
+    from tests.test_workflow_workbench_cache import submit, url
+
+    client, service, binding = setup
+    submit(service, binding)
+    parent = Task(id="PRD", status="done", execution_binding=TaskExecutionBinding(
+        owner="workflow", request_id=binding["request_id"], request_revision=binding["revision"]))
+    TaskStore(service.state_dir / "kanban.json").add(parent)
+    task_map = service.state_dir / "artifacts/parent-map.json"
+    task_map.parent.mkdir(exist_ok=True)
+    task_map.write_text('{"tasks":[{"task_id":"T1"}]}')
+    events = _workflow_parent_receipts()
+    events.insert(1, ZfEvent(id="map", type="task_map.admitted", origin="kernel", payload={
+        "workflow_run_id": "run-a", "task_map_generation": "G2", "task_map_ref": "artifacts/parent-map.json",
+        "task_map_digest": hashlib.sha256(task_map.read_bytes()).hexdigest()}))
+    for e in events[:-1]:
+        service.writer.append(e)
+
+    def parent_node(response):
+        assert response.status_code == 200
+        return next(n for n in response.json()["nodes"] if n["id"] == "task:PRD")
+
+    first = client.get(url(binding))
+    assert parent_node(first)["status"] == "evidence_missing"
+    cursor = first.json()["scope"]["head_seq"]
+    service.writer.append(events[-1])
+    current = parent_node(client.get(url(binding), headers={"If-None-Match": first.headers["etag"]}))
+    assert current["status"] == "done"
+    assert current["data"]["accepted_event_ids"] == ["terminal", "proof"]
+    past = parent_node(client.get(url(binding), params={"as_of": cursor}))
+    assert past["status"] != "done" and past["data"]["accepted_event_ids"] == []

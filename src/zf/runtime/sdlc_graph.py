@@ -87,6 +87,51 @@ def _task_acceptance_receipts(event_rows, tasks, scope, latest_generation, integ
     return accepted
 
 
+def _workflow_parent_receipt(event_rows, tasks, scope, goal_seq, goal) -> tuple[str, str] | None:
+    """Match the parent lifecycle emitted by settle_workflow_managed_task_from_run_terminal."""
+    from zf.runtime.workflow_anchor import is_workflow_managed_task, workflow_task_request_binding
+    from zf.runtime.workflow_lineage import WorkflowLineageError, resolve_workflow_run_lineage
+    from zf.runtime.workflow_task_lifecycle import WORKFLOW_TASK_TERMINAL_SOURCE
+
+    run = scope["run_id"]
+    if not run or scope["historical"]:
+        return None
+    try:
+        lineage = resolve_workflow_run_lineage(
+            (e for seq, e in event_rows if seq < goal_seq and e.origin == "kernel"), run)
+    except WorkflowLineageError:
+        return None
+    parent = lineage.parent_task_id
+    task = tasks.get(parent)
+    if (not parent or not task or task.status != "done" or not is_workflow_managed_task(task)
+            or task.execution_binding.workflow_run_id not in ("", run)
+            or (goal.task_id or goal.payload.get("parent_task_id") or parent) != parent):
+        return None
+    binding = workflow_task_request_binding(task)
+    if (binding.get("request_id") != scope["request_id"]
+            or binding.get("request_revision") != scope["revision"]):
+        return None
+
+    # A later transition invalidates the earlier pair even if the store is done again.
+    status_id = proof_id = ""
+    for seq, event in event_rows:
+        if seq <= goal_seq or event.origin != "kernel" or event.task_id != parent:
+            continue
+        p = event.payload
+        if event.type == "task.status_changed":
+            status_id = proof_id = ""
+        if (p.get("source") != WORKFLOW_TASK_TERMINAL_SOURCE or p.get("workflow_run_id") != run
+                or event.correlation_id != run or p.get("trigger_event") != goal.type
+                or p.get("trigger_event_id") != goal.id):
+            continue
+        if event.type == "task.status_changed" and p.get("to") == "done" and event.causation_id == goal.id:
+            status_id = event.id
+        if (event.type == "task.done.evidence" and status_id and event.causation_id == status_id
+                and isinstance(p.get("evidence_refs"), list) and goal.id in p["evidence_refs"]):
+            proof_id = event.id
+    return (parent, proof_id) if proof_id else None
+
+
 def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, team_detail_node: str = "*") -> dict[str, Any]:
     nodes: dict[str, dict] = {}
     edges: dict[tuple, dict] = {}
@@ -155,6 +200,9 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
                          event.payload.get("pdd_id"), event.payload.get("feature_id")]
             for task_id in dict.fromkeys(str(value) for value in completed if value):
                 accepted.setdefault(task_id, []).append(event.id)
+            parent = _workflow_parent_receipt(event_rows, tasks, scope, seq, event)
+            if parent and parent[0] not in accepted:
+                accepted[parent[0]] = [event.id, parent[1]]
     for identity in sorted(set(planned) | set(tasks)):
         task, p = tasks.get(identity), planned.get(identity, {})
         status = task.status if task and not scope["historical"] else "draft" if not task else "unknown"
