@@ -62,6 +62,9 @@ function optionRouteMeta(
   parameters: Record<string, unknown>;
   configDigest: string;
   models?: string;
+  roster?: string[];
+  moderator?: string;
+  discussionMode?: string;
 } {
   const pools: unknown[] = [];
   if (Array.isArray(req.options)) pools.push(...req.options);
@@ -77,8 +80,14 @@ function optionRouteMeta(
     if (id !== optionId) continue;
     const effect = asRecord(rec.effect);
     const payload = asRecord(effect.payload ?? rec.submit_payload ?? rec.payload);
-    const profiles = asRecord(rec.submit_details).profiles;
+    const details = asRecord(rec.submit_details);
+    const profiles = details.profiles;
     return {
+      roster: Array.isArray(details.members)
+        ? details.members.map(row => text(asRecord(row).role) || text(asRecord(row).member_id)).filter(Boolean)
+        : undefined,
+      moderator: text(details.moderator_member_id),
+      discussionMode: text(details.product_mode),
       models: Array.isArray(profiles)
         ? [...new Set(profiles.map((row) => text(asRecord(row).model)).filter(Boolean))].join(", ")
         : undefined,
@@ -312,7 +321,14 @@ function AskUserPlanCard({
                     {opt.recommended && <span className="mb-pill-recommended">{t("Recommended")}</span>}
                     {meta.routeId && !label.includes(meta.routeId) && <span className="mono mb-pill-route">{meta.routeId}</span>}
                   </span>
-                  {description && <small className="mb-plan-option-desc">{description}</small>}
+                  {subjectType === "channel_setup" && meta.roster?.length ? (
+                    <small className="mb-plan-option-desc" data-testid="mb-channel-roster">
+                      {meta.discussionMode && <>{meta.discussionMode} · </>}
+                      {meta.moderator && <>{l("主持人", "Moderator")} {meta.moderator} · </>}
+                      {l("实际成员", "Members")} ({meta.roster.length})<br />
+                      {meta.roster.join(" · ")}
+                    </small>
+                  ) : description && <small className="mb-plan-option-desc">{description}</small>}
                 </span>
               </button>
             );

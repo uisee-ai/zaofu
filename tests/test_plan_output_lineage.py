@@ -53,15 +53,19 @@ def test_admission_rejects_same_generation_different_task_map(tmp_path):
     assert identity["plan_artifact_package_ref"] == source.payload["plan_artifact_package_ref"]
 
 
-def test_direct_reader_aggregate_clears_input_identity(tmp_path, monkeypatch):
+@pytest.mark.parametrize("owner_rewrite", [False, True])
+def test_direct_reader_aggregate_clears_input_identity(tmp_path, monkeypatch, owner_rewrite):
     _, log, _, orch = _state(tmp_path)
     manifest = {
         "fanout_id": "f-plan", "stage_id": "plan", "trace_id": "run-1",
+        "topology": "fanout_reader", "trigger_event_id": "request-1",
         "pdd_id": "P1", "children": [{"child_id": "planner", "status": "completed"}],
         "aggregate_config": {"success_event": "task_map.ready"},
         "trigger_payload": {"task_map_ref": "old.json", "task_map_generation": "g-old",
                             "plan_artifact_package_ref": "old-package.json"},
     }
+    if owner_rewrite:
+        manifest["trigger_payload"].update(rework_of="rejected", rework_source="plan.rejected")
     monkeypatch.setattr(orch, "_fanout_manifest", lambda _: manifest)
     monkeypatch.setattr(orch, "_fanout_identity_stale_reason", lambda _: ("", ""))
     monkeypatch.setattr(orch, "_generic_fanout_success_payload", lambda **_: {
@@ -72,7 +76,20 @@ def test_direct_reader_aggregate_clears_input_identity(tmp_path, monkeypatch):
     ready = [e for e in log.read_all() if e.type == "task_map.ready"]
     assert len(ready) == 1
     assert ready[0].payload["task_map_ref"] == "new.json"
-    assert "task_map_generation" not in ready[0].payload
+    if owner_rewrite:
+        from zf.runtime.plan_artifact_package_runtime import plan_output_payload
+
+        def generation(request):
+            projected = plan_output_payload(
+                manifest["trigger_payload"], {"task_map_ref": "new.json"}, fanout_id="f-plan",
+                manifest={**manifest, "trigger_event_id": request},
+            )
+            return projected["task_map_generation"]
+
+        assert ready[0].payload["task_map_generation"] == generation("request-1")
+        assert generation("request-1") not in ("g-old", generation("request-2"))
+    else:
+        assert "task_map_generation" not in ready[0].payload
     assert "plan_artifact_package_ref" not in ready[0].payload
 
 

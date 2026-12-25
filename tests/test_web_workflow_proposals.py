@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import pytest
 import yaml
 
 from zf.cli.flow import build_flow_intake, build_flow_submit_preview
@@ -960,3 +961,64 @@ def test_two_clients_submit_the_same_workflow_only_once(tmp_path, monkeypatch):
     replay = second.post(url, headers=headers, json=body)
     assert replay.status_code == 202 and replay.json()["idempotency"]["status"] == "replayed"
     assert len([e for e in EventLog(state / "events.jsonl").read_all() if e.type == "workflow.invoke.requested"]) == 1
+
+
+def test_workflow_submit_releases_only_its_idle_codex_process(tmp_path, monkeypatch):
+    """An idle app server's cwd is a real holder, even without an advisory lock."""
+    import subprocess
+    import sys
+    from zf.web import codex_app_server_pool as servers
+    from zf.web.codex_rpc_mux import CodexSharedServerKey
+    from zf.runtime.environment_usage import environment_mutation
+    from zf.runtime.control_actions import ControlledActionService
+
+    project = tmp_path / "project"
+    project.mkdir()
+    client, _ = _client(project, monkeypatch)
+    pool = servers.CodexAppServerPool()
+    monkeypatch.setattr(servers, "CODEX_APP_SERVER_POOL", pool)
+
+    def start(server, **_):
+        server._process = subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+            cwd=server.cwd, text=True,
+        )
+
+    monkeypatch.setattr(servers.PooledCodexAppServer, "start", start)
+
+    def acquire(name, cwd):
+        key = CodexSharedServerKey.build(binary_path=name)
+        return pool.acquire(key=key, args=[name], cwd=cwd, env=None, init_params={})
+
+    try:
+        idle, busy, other = acquire("one", project), acquire("two", project), acquire("three", tmp_path)
+        idle.release_handle()
+        other.release_handle()
+        seen = []
+
+        def launch(self, **kwargs):
+            seen.append(kwargs["action"])
+            assert not idle.is_alive() and other.is_alive()
+            if busy.active_handles:
+                assert busy.is_alive()
+                with pytest.raises(TimeoutError, match="resource in use"):
+                    with environment_mutation(project):
+                        pass
+            else:
+                with environment_mutation(project):
+                    assert not busy.is_alive()
+            return {"ok": True}
+
+        monkeypatch.setattr(ControlledActionService, "execute", launch)
+        url = "/api/projects/default/actions/workflow-submit"
+        headers = {"x-zf-web-token": "test-token"}
+        body = {"request_id": "cold", "intake_ref": "intake.json", "kind": "issue"}
+        assert client.post(url, json=_action_body("unauth", body)).status_code >= 400
+        assert idle.is_alive()
+        for name in ("active", "idle"):
+            result = client.post(url, headers=headers, json=_action_body(name, body))
+            assert result.is_success, result.text
+            busy.release_handle()
+        assert seen == ["workflow-submit"] * 2
+    finally:
+        pool.shutdown_all()

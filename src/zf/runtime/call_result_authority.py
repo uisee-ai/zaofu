@@ -630,6 +630,8 @@ class CallResultAuthorityMixin:
             auxiliary_refs = readable_task_citations(
                 self.state_dir, events, current, result, cited - claim_admissions, ledger_descriptor=ledger_descriptor,
             )
+        from zf.runtime.delivery_phase import phase_issues
+        issues.extend(phase_issues(result, current))
         issues.extend(claim_set_issues(
             result, claim_set, auxiliary_refs=auxiliary_refs, candidate_refs=candidate_refs,
             admitted_result_refs=claim_admissions,

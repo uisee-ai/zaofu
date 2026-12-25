@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from zf.runtime.channel_member_proposals import apply_member_proposal_event
-from zf.runtime.channel_synthesis_lock import mark_exhausted_synthesis
+from zf.runtime.channel_synthesis_lock import mark_exhausted_synthesis, retire_reconciled_synthesis
 from zf.runtime.channel_synthesis_routing import mark_rejected_synthesis
 
 from dataclasses import asdict
@@ -1198,6 +1198,8 @@ def _apply_reply(channel: dict[str, Any], event: ZfEvent, payload: dict[str, Any
             "ts": event.ts,
         }))
         return
+    if event.type == "channel.agent.reply.failed":
+        retire_reconciled_synthesis(channel, item, event)
     if incoming_generation > current_generation:
         item.pop("started_at", None)
         item.pop("ended_at", None)

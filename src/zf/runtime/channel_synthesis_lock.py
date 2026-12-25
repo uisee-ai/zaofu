@@ -74,6 +74,42 @@ def prior_synthesis_questions_are_resolved(
     return all(question_statuses.get(question_id) == "resolved" for question_id in question_ids)
 
 
+def reconciles_obsolete_reply(reply: dict[str, Any], event: ZfEvent) -> bool:
+    """Match a terminal receipt to the exact unresolved reply it supersedes."""
+    payload = event.payload
+    return bool(
+        event.type == "channel.agent.reply.failed"
+        and payload.get("terminal_disposition") == "superseded"
+        and payload.get("failure_status") == "cancelled"
+        and payload.get("native_terminal_receipt_ref")
+        and reply.get("status") == "failed"
+        and reply.get("failure_status") == "delivery_unknown"
+        and reply.get("event_id")
+        and reply.get("event_id") == payload.get("reconciles_failure_event_id")
+        and all(reply.get(k) and reply[k] == payload.get(k) for k in
+                ("request_id", "run_generation", "run_id", "thread_id", "message_id", "target_member_id"))
+    )
+
+
+def retire_reconciled_synthesis(channel: dict[str, Any], reply: dict[str, Any], event: ZfEvent) -> None:
+    """Release only the synthesis bound to a confirmed obsolete delivery on replay."""
+    if not reconciles_obsolete_reply(reply, event):
+        return
+    payload = event.payload
+    message = channel["messages"].get(reply["message_id"], {})
+    synthesis_id = (message.get("refs") or {}).get("synthesis_request_id")
+    if not synthesis_id:
+        return
+    for request in reversed(channel["synthesis_requests"]):
+        if request.get("request_id") != synthesis_id or request.get("thread_id") != reply["thread_id"]:
+            continue
+        if request.get("status") in {"requested", "repair_requested"}:
+            request.update(status="stale_ignored", stale_event_id=event.id,
+                           recovery_reply_id=reply["request_id"], updated_at=event.ts,
+                           reason=payload.get("reason", ""))
+        return
+
+
 def mark_exhausted_synthesis(channel: dict[str, Any], event: ZfEvent) -> None:
     """Fold terminal retry exhaustion without rewriting ledger history."""
     payload = event.payload

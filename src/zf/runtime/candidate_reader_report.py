@@ -77,7 +77,17 @@ def bind_scoped_report(
            and not (isinstance(row.get("evidence_refs"), list) and any(isinstance(ref, str) and ref.strip()
                     for ref in row["evidence_refs"])) for row in rows):
         raise ValueError("passed Candidate integration checks must cite evidence for their own assertion")
-    if result.get("verdict") == "passed" and any(row.get("status") != "passed" for row in rows):
+    # Only the kernel-pinned operation scope can defer a human row. Integration
+    # checks and journey assertions always require their own evidence.
+    human_ids = set(scope.get("human_acceptance_ids", []))
+    if not human_ids <= assigned - checks:
+        raise ValueError("Candidate Reader human ownership outside assigned task acceptance")
+    if result.get("verdict") == "passed" and any(
+        (row.get("status") != "not_applicable" or row.get("verification_owner") != "human")
+        if row["acceptance_id"] in human_ids
+        else (row.get("status") != "passed" or row.get("verification_owner") == "human")
+        for row in rows
+    ):
         raise ValueError("passed Candidate Reader requires passing evidence for every assigned acceptance ID")
     if any(result.get(key) for key in ("product_acceptance_report_ref", "product_acceptance_report_digest")):
         raise ValueError("bounded Candidate Reader cannot supply a full-product report reference")

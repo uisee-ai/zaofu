@@ -27,6 +27,41 @@ def _config():
     return SimpleNamespace(workflow=SimpleNamespace(stages=[stage]))
 
 
+def test_rejected_read_only_diagnosis_restores_only_its_own_frozen_binding():
+    def event(kind, body, cause=None):
+        return ZfEvent(type=kind, origin="kernel", actor="zf-cli", correlation_id="run",
+                       causation_id=cause.id if cause else None, payload=body)
+
+    identity = dict(pdd_id="P", rework_of="original-test-failure", source_commit="f" * 40,
+                    task_map_generation="g1", plan_artifact_package_digest="d" * 64,
+                    target_ref="candidate/P", rework_summary={"required_actions": ["review"]},
+                    resume_scope="candidate_diagnosis_only", replan_classification="oa_semantic_return_to_plan")
+    pinned = dict(candidate_event_id="freeze", orchestration_delta_ref="delta", orchestration_delta_digest="a"*64,
+                  orchestrator_decision_ref={"ref": "decision", "sha256": "b"*64})
+    stage = dict(stage_id="issue-triage", fanout_id="plan-review", workflow_run_id="run")
+    trigger = event("issue.requested", {**identity, **pinned})
+    start = event("fanout.started", {**stage, "trigger_event_id": trigger.id}, trigger)
+    aggregate = event("fanout.aggregate.completed", {**stage, "status": "completed"}, start)
+    ready = event("task_map.ready", {**identity, **stage}, aggregate)
+    failure = event("issue.triage.failed", {
+        "failure_scope": "plan_admission", "stage_id": "issue-triage",
+        "trigger_event_id": ready.id, "reason": "missing source index",
+    }, ready)
+    events = [trigger, start, aggregate, ready, failure]
+    retry, reason = plan_reader_stage_replan(_config(), events, failure)
+    assert retry is not None, reason
+    assert retry.causation_id == failure.id
+    assert retry.payload["rework_of"] == "original-test-failure"
+    assert all(retry.payload[k] == v for k, v in pinned.items())
+    assert not retry.payload.get("task_ids")
+
+    for field, value in (("source_commit", "wrong"), ("candidate_event_id", "other-freeze"),
+                         ("task_ids", ["writer"]), ("fanout_id", "other-fanout")):
+        ready.payload = {**identity, **stage, field: value}
+        retry, reason = plan_reader_stage_replan(_config(), events, failure)
+        assert retry is None and "unverified_diagnosis_admission" in reason
+
+
 def _failure(reason="task_map rejected", findings=None):
     return ZfEvent(type="issue.triage.failed", payload={
         "reason": reason,

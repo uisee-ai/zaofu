@@ -34,6 +34,28 @@ export const unique = (values: string[]) => [...new Set(values.filter(Boolean))]
 export const portRows = (port: unknown, field: string) => rows(object(port)[field] ?? object(port).rows);
 export const relatedTasks = (row: Row) => unique([text(row.task_id), ...strings(row.task_ids)]);
 
+export function requirementIndex(port: unknown): boolean {
+  const index = object(port);
+  return !("traceability" in index || "rows" in index) && Array.isArray(index.requirements);
+}
+
+export function groupedSourceIndex(port: unknown): boolean {
+  const index = object(port);
+  return !("traceability" in index || "rows" in index || "requirements" in index)
+    && rows(index.sources).some(row => text(row.source_key) && Array.isArray(row.acceptance_ids));
+}
+
+export function sourceRows(port: unknown): Row[] {
+  const index = object(port);
+  if (groupedSourceIndex(port)) {
+    return rows(index.sources).map(row => ({ ...row, source_id: text(row.source_key),
+      statement: text(row.source_excerpt || row.statement) }));
+  }
+  const source = requirementIndex(port) ? index.requirements
+    : "traceability" in index ? index.traceability : index.rows;
+  return rows(source).map(row => ({ ...row, source_id: text(row.source_id || row.trace_id || row.id) }));
+}
+
 export function decisionStatusDistribution(decisions: Row[]): string {
   const counts = new Map<string, number>();
   for (const decision of decisions) {
@@ -61,10 +83,14 @@ export function buildPlanReview(artifacts: ReviewArtifacts) {
     if (!knownTasks.has(text(partition.task_id))) warnings.push(`执行规格引用未知任务：${text(partition.task_id)}`);
   }
   const decisions = rows(map.owner_decision_items);
-  const sources = portRows(artifacts.source_index, "traceability");
+  const sources = sourceRows(artifacts.source_index);
   const coverage = portRows(artifacts.coverage_ledger, "entries");
   const acceptanceSources = (taskId: string, ac: Row): string[] => {
+    const grouped = groupedSourceIndex(artifacts.source_index) && !artifacts.coverage_ledger
+      ? sources.filter(row => relatedTasks(row).includes(taskId) && strings(row.acceptance_ids).includes(text(ac.id)))
+      : [];
     const ids = unique([...strings(ac.source_acceptance_ids), ...strings(ac.source_ids),
+      ...grouped.map(row => text(row.source_id)),
       ...coverage.filter(row => relatedTasks(row).includes(taskId) && strings(row.acceptance_ids).includes(text(ac.id)))
         .map(row => text(row.source_id))]);
     if (!artifacts.source_index) return []; // The source port may still be lazy-loaded.

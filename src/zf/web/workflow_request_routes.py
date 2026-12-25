@@ -709,7 +709,9 @@ def build_workflow_request_router(
             )
         if apply:
             from zf.runtime.control_actions import ControlledActionService
+            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
 
+            CODEX_APP_SERVER_POOL.reap_idle(project_root=context.project_root)
             writer = EventWriter(
                 event_log_from_project(context.state_dir, config=context.config)
             )
@@ -782,6 +784,8 @@ def build_workflow_request_router(
     router.include_router(build_workbench_router(resolve=resolve, detail=read_workflow_request_detail))
     from zf.web.workflow_session_routes import member_session_router
     router.include_router(member_session_router(resolve, read_workflow_request_detail, auth_response, read_only))
+    from zf.web.delivery_review_routes import delivery_review_router
+    router.include_router(delivery_review_router(resolve, auth_response, read_only))
     from zf.web.plan_artifact_review_routes import build_plan_artifact_review_router
     router.include_router(build_plan_artifact_review_router(resolve=resolve, auth_response=auth_response))
     return router

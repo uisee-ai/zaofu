@@ -18,6 +18,37 @@ def _locator(descriptor: dict) -> dict:
     return {key: descriptor[key] for key in ("ref", "sha256")}
 
 
+def candidate_report_locator(
+    state: Path, admission: ZfEvent, envelope: dict, *, run: str, generation: str, target: str,
+) -> dict[str, str]:
+    """Grant an optional body read for a selected, shareable Candidate vote only."""
+    admitted = admission.payload
+    try:
+        if (admission.origin != "kernel" or admitted.get("admission_status") != "admitted"
+                or admitted.get("workflow_run_id") != run or admitted.get("semantic_verdict") != "passed"
+                or admitted.get("control_result_schema") != "verification-result.v1"
+                or admitted["source_event_id"] not in envelope["source_event_ids"]):
+            return {}
+        _locator(admitted["envelope_ref"])
+        control = _locator(admitted["control_result_ref"])
+        if control != _locator(envelope["control_result"]):
+            return {}
+        report = hydrate_sidecar_ref(state, admitted["control_result_ref"]).payload
+        if (not isinstance(report, dict) or report.get("verification_owner") != "candidate_verify"
+                or report.get("schema_version") != "verification-result.v1" or report.get("verdict") != "passed"):
+            return {}
+        expected = {"workflow_run_id": run, "task_map_generation": generation, "target_commit": target}
+        expected.update({k: admitted[k] for k in ("operation_id", "attempt_id", "request_hash", "dispatch_id")})
+        if not all(expected.values()) or any(
+            source.get(k) != value for source in (envelope["identity"], report) for k, value in expected.items()
+        ):
+            return {}
+        return control
+    except (ValueError, OSError, TypeError, KeyError):
+        # Legacy and unreadable evidence cannot extend the Judge's read scope.
+        return {}
+
+
 def _member_result(state: Path, by_id: dict, member: dict, *, run: str, freeze: str) -> dict:
     publication = by_id[member["verification_event_id"]]
     published = publication.payload

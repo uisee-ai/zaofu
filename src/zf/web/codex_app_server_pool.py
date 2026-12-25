@@ -344,16 +344,23 @@ class CodexAppServerPool:
         if server is not None:
             server.close()
 
-    def reap_idle(self) -> int:
+    def reap_idle(self, *, project_root: Path | None = None) -> int:
+        """At workflow handoff, release only idle holders of the exact workspace."""
         now = time.monotonic()
+        target = project_root.resolve() if project_root is not None else None
         reaped: list[PooledCodexAppServer] = []
         with self._lock:
             for key, server in list(self._servers.items()):
+                if target is not None and server.cwd.resolve() != target:
+                    continue
                 if server.active_handles == 0 and (
-                    not server.is_alive() or (now - server.last_used_at) >= self.idle_ttl_s
+                    target is not None or not server.is_alive() or (now - server.last_used_at) >= self.idle_ttl_s
                 ):
                     self._servers.pop(key, None)
                     reaped.append(server)
+            for tid, owner in list(self._thread_to_server.items()):
+                if owner in reaped:
+                    self._thread_to_server.pop(tid, None)
         for server in reaped:
             server.close()
         return len(reaped)

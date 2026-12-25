@@ -11,6 +11,7 @@ from zf.core.events import EventLog, EventWriter, ZfEvent
 from zf.runtime.control_actions import ControlledActionService
 from zf.runtime.channel_projection import project_channel
 from zf.runtime.channel_reply_reconcile import native_abort_receipt
+from zf.runtime.channel_synthesis_lock import synthesis_request_in_flight
 from zf.runtime.channel_adapter import dispatch_reply_request
 from zf.runtime.channel_run_owner import provider_run_fields_for_request
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
@@ -126,6 +127,9 @@ def test_concurrent_recovery_does_not_duplicate_generation(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("terminal", ["turn_aborted", "task_complete", "task_completed"])
 def test_retire_superseded_synthesis_releases_handoff_without_retry(tmp_path, monkeypatch, terminal):
+    from dataclasses import replace
+
+    from zf.runtime.automation_projection import _channel_attention
     from zf.runtime.workflow_config_handoff import current_handoff_blockers
 
     service, payload, native, rows, dispatch = _fixture(tmp_path, monkeypatch, synthesis=True)
@@ -139,11 +143,24 @@ def test_retire_superseded_synthesis_releases_handoff_without_retry(tmp_path, mo
     assert outcome["ok"], outcome
     assert outcome["status"] == "superseded"
     assert _execute(service, payload)["replayed"]
+    history = service.writer.event_log.read_all()
+    assert not _channel_attention(history)["failed_replies"]
+    failures = [e for e in history if e.type == "channel.agent.reply.failed"]
+    assert len(failures) == 2
+    original, superseded = failures
+    assert _channel_attention([original])["failed_replies"]
+    for key, value in (("run_generation", 2), ("native_terminal_receipt_ref", None),
+                       ("reconciles_failure_event_id", "other"), ("channel_id", "unrelated")):
+        wrong = replace(superseded, payload={**superseded.payload, key: value})
+        assert _channel_attention([original, wrong])["failed_replies"]
     receipt = hydrate_sidecar_ref(service.state_dir, outcome["native_terminal_receipt_ref"]).payload
     assert receipt["native_terminal"]["type"] == terminal
     assert receipt["failure_event_id"] == payload["failure_event_id"]
     assert current_handoff_blockers(service.state_dir) == []
-    rows = project_channel(service.state_dir, "ch-test")["reply_requests"]
+    channel = project_channel(service.state_dir, "ch-test")
+    assert synthesis_request_in_flight(channel, "main") is None
+    assert channel["synthesis_requests"][0]["status"] == "stale_ignored"
+    rows = channel["reply_requests"]
     assert rows[0]["terminal_disposition"] == "superseded" and not rows[0]["retryable"]
     events = service.writer.event_log.read_all()
     assert sum(e.type == "channel.agent.reply.requested" for e in events) == 1
@@ -169,6 +186,7 @@ def test_superseded_synthesis_requires_exact_terminal_and_owner(tmp_path, monkey
         "thread_id": "other" if fault == "other_thread" else "main", "discussion_id": "d-new"})
     assert not _execute(service, payload)["ok"]
     assert current_handoff_blockers(service.state_dir) == ["Channel reply reply-one"]
+    assert synthesis_request_in_flight(project_channel(service.state_dir, "ch-test"), "main")["request_id"] == "synth-30"
     dispatch.assert_not_called()
 
 

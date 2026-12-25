@@ -114,13 +114,17 @@ def validate_goal_closure_result(result: Mapping[str, Any]) -> None:
             raise GoalClosureResultError(
                 f"goal_coverage[{index}] has invalid status {status!r}"
             )
-        statuses.add(status)
+        deferred = raw.get("evidence_stage") == "post_delivery"
+        if not deferred:
+            statuses.add(status)
         refs = _strings(raw.get("supporting_result_refs"))
         waiver_ref = str(raw.get("waiver_ref") or "").strip()
         if status == "closed" and not refs:
             raise GoalClosureResultError(
                 f"goal_coverage[{index}] closed without supporting_result_refs"
             )
+        if deferred and (raw.get("status") != "open" or raw.get("supporting_result_refs") != [] or waiver_ref):
+            raise GoalClosureResultError("pending delivery cannot claim evidence or a waiver")
         if status == "waived" and not waiver_ref:
             raise GoalClosureResultError(
                 f"goal_coverage[{index}] waived without waiver_ref"

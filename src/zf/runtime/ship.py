@@ -24,7 +24,7 @@ from zf.runtime.ship_conflict_classifier import (
     preflight_merge_tree_check,
 )
 from zf.runtime.ship_pr_adapter import merge_remote_pr, sync_remote_pr
-from zf.runtime.ship_worktree import ship_in_isolated_worktree
+from zf.runtime.ship_worktree import exact_delivery_current, ship_in_isolated_worktree
 from zf.runtime.worktree_cleanup import (
     run_post_merge_security_check,
     safe_cleanup_worktree_and_branch,
@@ -98,6 +98,7 @@ class ShipService:
         *,
         target_ref: str = "",
         expected_source_commit: str = "",
+        require_exact_head: bool = False,
         pdd_id: str = "",
         task_id: str = "",
         event_writer: EventWriter | None = None,
@@ -113,6 +114,11 @@ class ShipService:
         lock_path = self.state_dir / "locks" / "main.lock"
         try:
             with MainLock(lock_path):
+                if require_exact_head:
+                    if not expected_source_commit or not target.startswith(f"{self.config.runtime.git.candidate_branch_prefix}/"):
+                        return self._blocked(payload_base, ["exact delivery requires a pinned candidate"],
+                                             event_writer=event_writer, causation_id=causation_id, correlation_id=correlation_id)
+                    payload_base["require_exact_head"] = True
                 if expected_source_commit:
                     try:
                         current = self._git(self.project_root, "rev-parse", "--verify", target)
@@ -127,11 +133,10 @@ class ShipService:
                     payload_base["expected_source_commit"] = expected_source_commit
                 completed = self._completed_delivery(target, payload_base)
                 if completed is not None:
-                    # Watchers may replay the same terminal judge event while
-                    # its original owner is still closing projections.  A
-                    # completed identical delivery is a successful no-op, not
-                    # a second ship attempt that should trip the final-tag
-                    # blocker and reopen terminal attention.
+                    if require_exact_head and not exact_delivery_current(self.project_root, completed, expected_source_commit,
+                                                                         self.config.runtime.git.ship_target_branch):
+                        return self._blocked(payload_base, ["previous delivery does not match the verified head"],
+                                             event_writer=event_writer, causation_id=causation_id, correlation_id=correlation_id)
                     return ShipResult(
                         status="completed",
                         ok=True,
@@ -331,6 +336,10 @@ class ShipService:
         payload_base = {**payload_base, "target_resolved_from": target_resolved_from}
         original_head = self._git(self.project_root, "rev-parse", target_branch)
         source_commit = payload_base.get("expected_source_commit") or self._git(self.project_root, "rev-parse", target_ref)
+        exact = payload_base.get("require_exact_head") is True
+        if exact and not self._is_ancestor(original_head, source_commit):
+            return self._blocked(payload_base, ["target is not an ancestor of the verified candidate"],
+                                 event_writer=event_writer, causation_id=causation_id, correlation_id=correlation_id)
         receipt_id = str(payload_base.get("task_id") or payload_base.get("pdd_id") or "").strip()
         if receipt_id:
             try:
@@ -381,8 +390,8 @@ class ShipService:
                 self.project_root,
                 self.state_dir,
                 target_branch=target_branch,
-                target_ref=target_ref,
-                strategy=strategy,
+                target_ref=source_commit if payload_base.get("expected_source_commit") else target_ref,
+                strategy="ff-only" if exact else strategy,
                 final_command=self.config.runtime.git.ship_final_command,
                 final_tag=final_tag,
                 high_risk_globs=self.config.runtime.git.conflict_high_risk_path_globs,
@@ -458,7 +467,10 @@ class ShipService:
         try:
             self._checkout_target_branch(target_branch)
             if target_ref.startswith(f"{self.config.runtime.git.candidate_branch_prefix}/"):
-                self._merge_candidate(source_commit)
+                if exact:
+                    self._git(self.project_root, "merge", "--ff-only", source_commit)
+                else:
+                    self._merge_candidate(source_commit)
             else:
                 self._cherry_pick_task(source_commit)
             gate_result = self._run_final_gate()
@@ -482,6 +494,8 @@ class ShipService:
                     correlation_id=correlation_id,
                 )
             final_commit = self._git(self.project_root, "rev-parse", "HEAD")
+            if exact and final_commit != source_commit:
+                raise RuntimeError("delivery head differs from the verified candidate")
             final_tag = self._final_tag(target_ref, payload_base)
             if final_tag:
                 self._git(self.project_root, "tag", final_tag, final_commit)
@@ -616,16 +630,7 @@ class ShipService:
         return blockers
 
     def _candidate_ready(self, target_ref: str, pdd_id: str) -> bool:
-        # B-NEW-14 (2026-05-17): the kernel's CandidateRebuilder writes
-        # manifest.status="updated" (not "ready") and emits "candidate.updated"
-        # + "candidate.integration.completed" (not "candidate.ready") on the
-        # happy path (candidates.py:436-448). Nothing in src/zf/ emits
-        # candidate.ready or writes status="ready", so the legacy checks
-        # below are dead. Bridge by also accepting:
-        #   - candidate.integration.completed (terminal success event)
-        #   - manifest status="updated" AND quality_status=="passed"
-        # while still respecting later candidate.conflict / candidate.quality.failed
-        # as override. cangjie r-next-8 + r-next-9 ship.blocked on this gap.
+        # A newer failure supersedes both ready events and successful integrations.
         for event in reversed(self.event_log.read_all()):
             payload = event.payload if isinstance(event.payload, dict) else {}
             matches_target = (

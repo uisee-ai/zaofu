@@ -3427,8 +3427,10 @@ def run_goal_completion_gate_event(
         claim_id=claim_id,
         status=delivery,
     )
-    if _delivery_requires_ship(delivery_policy):
-        if delivery == "settled":
+    from zf.runtime.delivery_phase import post_delivery_gate
+    review_blocker = post_delivery_gate(scoped_events, claim_payload, delivery, delivery_event_id, shared)
+    if _delivery_requires_ship(delivery_policy) or review_blocker:
+        if delivery == "settled" and not review_blocker:
             pass
         elif delivery == "not_requested":
             operation_id = f"delivery-{claim_id}"
@@ -3445,9 +3447,7 @@ def run_goal_completion_gate_event(
                 },
             )
         else:
-            delivery_blockers = [
-                "delivery_failed" if delivery == "failed" else "delivery_pending"
-            ]
+            delivery_blockers = [review_blocker or ("delivery_failed" if delivery == "failed" else "delivery_pending")]
             fingerprint = _completion_blocker_fingerprint(
                 claim_id, delivery_blockers, shared,
             )
@@ -3468,7 +3468,8 @@ def run_goal_completion_gate_event(
                     **shared,
                     "blockers": delivery_blockers,
                     "blocker_fingerprint": fingerprint,
-                    "reason": "completion claim is waiting for delivery",
+                    "reason": review_blocker or "completion claim is waiting for delivery",
+                    **({"delivery_event_id": delivery_event_id, "owner_route": "human"} if review_blocker else {}),
                 },
             )
     return ZfEvent(
@@ -3782,6 +3783,9 @@ def _completion_claim_invalid_reasons(
     if current is None:
         invalid.append("closure_fact_missing")
         return invalid
+    from zf.runtime.delivery_phase import phase_issues
+    if phase_issues({**claim_payload, "verdict": "passed"}, current):
+        invalid.append("delivery_phase_mismatch")
     identity_fields = [
         ("task_map_generation", "task_map_generation"),
         ("target_commit", "candidate_head_commit"),

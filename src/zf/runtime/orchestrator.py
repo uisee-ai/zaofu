@@ -3518,7 +3518,7 @@ class WorkflowRuntimeCoordinator(
                 "ship.failed",
                 "ship.blocked",
                 "ship.conflict",
-                "run.delivery.settled",
+                "run.delivery.settled", "run.delivery.reviewed",
                 "run.delivery.failed",
                 "run.delivery.blocked",
             }:
