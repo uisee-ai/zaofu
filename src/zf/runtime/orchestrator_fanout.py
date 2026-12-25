@@ -5740,7 +5740,9 @@ class FanoutCoordinationMixin(
             and all(status == "failed" for status in statuses)
             and not any(_child_has_findings(child) for child in children)
         )
-        if synth_role and not all_failed_without_reports:
+        from zf.runtime.plan_reader_preregistration import needs_preregistration_verdict
+
+        if synth_role and (not all_failed_without_reports or needs_preregistration_verdict(self, manifest, synth_role)):
             if not all_terminal:
                 return
             if self._fanout_synth_dispatched(manifest):
@@ -6382,7 +6384,7 @@ class FanoutCoordinationMixin(
                         idle_threshold = self._fanout_child_idle_threshold(child)
                         if idle_threshold > 0:
                             last_activity = self._fanout_child_last_activity(
-                                child, events, dispatch_epoch
+                                child, events, dispatch_epoch, dispatch=last_dispatch.payload
                             )
                             if now - last_activity >= idle_threshold:
                                 # An open provider turn may be quiet during compaction;

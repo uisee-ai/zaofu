@@ -282,10 +282,11 @@ class FanoutEvidenceQueriesMixin:
         return threshold
 
     def _fanout_child_last_activity(
-        self, child: dict, events: list[ZfEvent], baseline_epoch: float
+        self, child: dict, events: list[ZfEvent], baseline_epoch: float, *, dispatch: dict | None = None
     ) -> float:
         """Latest worker activity; kernel bookkeeping cannot renew liveness."""
         from zf.runtime.housekeeping import is_worker_activity_event
+        from zf.runtime.worker_load_receipt import matches_worker_load
 
         role_instance = str(child.get("role_instance") or "")
         latest = baseline_epoch
@@ -297,6 +298,12 @@ class FanoutEvidenceQueriesMixin:
                         # Usage is kernel-observed provider activity. Unlike
                         # state mirrors, it remains evidence with kernel origin.
                         is_worker_activity_event(event.type)
+                        or (dispatch and event.type == "worker.runtime.observed" and matches_worker_load(
+                            event, actor=role_instance, run=dispatch.get("workflow_run_id"),
+                            task=dispatch.get("task_id"), operation=dispatch.get("operation_id"),
+                            dispatch=dispatch.get("dispatch_id"), attempt=dispatch.get("attempt_id"),
+                            lease=dispatch.get("lease_id"),
+                        ))
                         or (
                             event.origin != "kernel"
                             and event.type in {"worker.heartbeat", "worker.progress", "phase.progressed"}
@@ -304,6 +311,8 @@ class FanoutEvidenceQueriesMixin:
                     )
                 ):
                     epoch = self._event_epoch(event)
+                    if event.type == "worker.runtime.observed" and epoch > self._now():
+                        continue
                     if epoch > latest:
                         latest = epoch
         return latest

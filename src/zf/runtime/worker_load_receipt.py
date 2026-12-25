@@ -13,6 +13,28 @@ from zf.runtime.artifact_read_capability import canonical_source_manifest_digest
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref, write_sidecar_json
 
 
+def matches_worker_load(event: ZfEvent, *, run: str, task: str, operation: str,
+                        dispatch: str, actor: str, attempt: str, lease: str = "") -> bool:
+    """A kernel CLI load is activity only for the exact authorized invocation."""
+    if event.type != "worker.runtime.observed" or event.origin != "kernel":
+        return False
+    data = event.payload
+    ref = data.get("worker_load_ref")
+    return bool(
+        isinstance(ref, dict) and ref.get("kind") == "worker-load"
+        and ref.get("schema_version") == "worker-load.v1" and ref.get("created_by") == actor
+        and ref.get("ref") and ref.get("sha256")
+        and data.get("manifest_digest")
+        and actor and event.actor == actor == data.get("actor")
+        and task and event.task_id == task == data.get("task_id")
+        and run and run == data.get("workflow_run_id")
+        and operation and operation == data.get("operation_id")
+        and ("lease_id" not in data or (lease and data["lease_id"] == lease))
+        and dispatch and dispatch == data.get("dispatch_id")
+        and attempt and attempt == data.get("attempt_id")
+    )
+
+
 class _ObservationWriter(EventWriter):
     def _latest_task_event(self, task_id: str) -> ZfEvent | None:
         from zf.runtime.artifact_context_events import artifact_context_events

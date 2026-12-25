@@ -466,24 +466,15 @@ def settle_task_attempt_result(runtime: Any, event: ZfEvent) -> None:
     settle_failed_attempt_operations(runtime, [row])
 
 
-def renew_task_attempt_lease(runtime: Any, event: ZfEvent) -> None:
-    if event.type not in {"worker.heartbeat", "agent.usage"} or not event.task_id:
-        return
-    store = task_attempt_store(runtime)
+def _reported_activity(runtime: Any, store: TaskAttemptStore, event: ZfEvent) -> dict | None:
     current = _resolve_event_attempt(store, event)
     if current is None:
-        return
+        return None
     payload = _payload(event)
     if _attempt_mode(runtime) == "enforce":
         expected = _identity(current)
         problems: list[str] = []
-        for key in (
-            "workflow_run_id",
-            "operation_id",
-            "attempt_id",
-            "lease_id",
-            "dispatch_id",
-        ):
+        for key in ("workflow_run_id", "operation_id", "attempt_id", "lease_id", "dispatch_id"):
             actual = str(payload.get(key) or "").strip()
             if actual != str(expected.get(key) or ""):
                 problems.append(
@@ -497,17 +488,36 @@ def renew_task_attempt_lease(runtime: Any, event: ZfEvent) -> None:
                 reason="lease_renewal:" + ",".join(problems),
                 event_type="task.attempt.result_rejected",
             )
-            return
+            return None
     actual = str(payload.get("attempt_id") or "").strip()
     if actual and actual != str(current.get("attempt_id") or ""):
+        return None
+    return current
+
+
+def renew_task_attempt_lease(runtime: Any, event: ZfEvent) -> None:
+    if event.type not in {"worker.heartbeat", "agent.usage", "worker.runtime.observed"} or not event.task_id:
         return
+    from zf.runtime.worker_heartbeat_binding import observed_cli_attempt
+
+    store = task_attempt_store(runtime)
+    cli_load = event.type == "worker.runtime.observed"
+    current = observed_cli_attempt(store, event) if cli_load else _reported_activity(runtime, store, event)
+    if not current:
+        return
+    seen = datetime.fromisoformat(event.ts) if cli_load else None
     row = store.renew_lease(
         str(current.get("attempt_id") or ""),
-        updated_at=_now(),
-        lease_expires_at=_lease_expiry(runtime),
+        updated_at=event.ts if seen else _now(),
+        lease_expires_at=_lease_expiry(runtime, seen),
     )
     if row is None:
         return
+    if cli_load:
+        from zf.runtime.activity_liveness import activity_registry
+        from zf.runtime.housekeeping import refresh_busy_worker
+
+        refresh_busy_worker(activity_registry(runtime), event)
     _emit_once(
         runtime,
         "task.attempt.heartbeat",
@@ -928,16 +938,10 @@ def _max_attempts(runtime: Any) -> int:
     return max(1, min(int(getattr(policy, "max_attempts", 3) or 3), 10))
 
 
-def _lease_expiry(runtime: Any) -> str:
-    seconds = float(
-        getattr(
-            getattr(getattr(runtime, "config", None), "workflow", None),
-            "attempt_lease_grace_s",
-            900.0,
-        )
-        or 900.0
-    )
-    return (datetime.now(timezone.utc) + timedelta(seconds=max(1.0, seconds))).isoformat()
+def _lease_expiry(runtime: Any, seen: datetime | None = None) -> str:
+    policy = getattr(getattr(runtime, "config", None), "workflow", None)
+    seconds = float(getattr(policy, "attempt_lease_grace_s", 900.0) or 900.0)
+    return ((seen or datetime.now(timezone.utc)) + timedelta(seconds=max(1.0, seconds))).isoformat()
 
 
 def _expired(value: str) -> bool:

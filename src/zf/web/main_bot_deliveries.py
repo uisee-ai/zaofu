@@ -149,19 +149,57 @@ def _complete(ctx, events: list[ZfEvent], project: str, row: dict, terminal: ZfE
     return bundle
 
 
+def _replaced_readers(events: list[ZfEvent], operations: dict[str, dict]) -> set[str]:
+    """Match a dispatched repair to the failed reader in this Run's history."""
+    failures = {}
+    dispatched = {}
+    replaced = set()
+    for event in events:
+        if event.origin != "kernel" or not (event.type == "fanout.child.dispatched" or event.type.endswith(".failed")):
+            continue
+        data = event.payload
+        stage, fanout = data.get("stage_id"), data.get("fanout_id")
+        if not all(isinstance(s, str) and s for s in (stage, fanout)):
+            continue
+        if event.type.endswith(".failed") and event.type != "fanout.child.failed":
+            failures[event.id] = (stage, fanout)
+        if event.type != "fanout.child.dispatched":
+            continue
+        slot = tuple(data.get(k) for k in ("task_id", "role_instance", "child_id"))
+        operation = data.get("operation_id")
+        if not all(isinstance(s, str) and s for s in (*slot, operation)):
+            continue
+        op = operations.get(operation)
+        if (not op or op["operation_type"] != "fanout_reader_child"
+                or (op["task_id"], op["role_instance"], op["parent_stage_id"]) != (*slot[:2], stage)):
+            continue
+        dispatched[stage, fanout, slot] = operation
+        source = failures.get(str(data.get("stage_replan_generation_source_event_id") or ""))
+        if not source or source[0] != stage or not data.get("stage_replan_generation"):
+            continue
+        old = dispatched.get((*source, slot))
+        if old and old != operation:
+            replaced.add(old)
+    return replaced
+
+
 def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]) -> list[dict]:
     """Reduce each Run separately so an operation ID cannot cross thread boundaries."""
     # A request receipt is not an executing attempt. Do not synthesize progress
     # from elapsed time or from an obsolete operation generation.
     context = latest_task_pipeline_generation_context(events, workflow_run_id=run) or {}
     current = context.get("task_map_generation")
+    reduced = reduce_workflow_operations(events, workflow_run_id=run)
+    replaced = _replaced_readers(events, reduced)
     pipeline = {}
     writers = {}
     others = []
     # The operation reducer preserves first request order. Retrying a failed
     # batch creates a new fanout ID, but retains the writer's task and stage.
     # A late terminal event from the old attempt must not win by timestamp.
-    for op in reduce_workflow_operations(events, workflow_run_id=run).values():
+    for op in reduced.values():
+        if op["operation_type"] == "fanout_reader_child" and op["operation_id"] in replaced:
+            continue
         if current and op["task_map_generation"] and op["task_map_generation"] != current:
             continue
         if op["operation_type"] == "fanout_writer_child" and not op["task_pipeline_stage"]:
