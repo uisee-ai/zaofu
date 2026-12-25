@@ -250,7 +250,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
           {Object.values(loops).map((loop) => (
             <span key={loop.id} className="loopv2-bchip" style={{ position: "relative" }}>
-              <button type="button" data-testid={`loop-chip-${loop.id}`}
+              <button type="button" data-testid={`loop-chip-${loop.id}`} aria-expanded={openLoop === loop.id}
                 onClick={() => setOpenLoop(openLoop === loop.id ? "" : loop.id)}
                 style={{
                   ...chip, cursor: "pointer",
@@ -298,7 +298,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
               </span>
             </span>
           ))}
-          <style>{`.loopv2-bchip:hover .loopv2-bcard{display:block !important}`}</style>
+          <style>{`.loopv2-bchip:hover button[aria-expanded="false"] + .loopv2-bcard{display:block !important;pointer-events:none}`}</style>
           {faults.map((f) => (
             <button key={f.kind} type="button" data-testid="fault-chip"
               onClick={() => loops[f.owner_loop] && setOpenLoop(f.owner_loop)}

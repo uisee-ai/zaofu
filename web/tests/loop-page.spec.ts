@@ -288,6 +288,7 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
   await expect(loopPage.getByRole("button", { name: "Change replay speed" })).toHaveText("2×");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByTestId("loop-chip-delivery").click();
+  await expect(page.getByTestId("loop-hover-delivery")).toBeHidden();
   await page.getByTestId("loop-member").click();
   const drawer = page.getByTestId("loop-attempt-drawer");
   await expect(drawer).toBeVisible();
@@ -373,7 +374,7 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
   expect(maxActiveLoopRequests).toBe(1);
 
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.getByLabel("Project").selectOption("loop-browser-test-2");
+  await page.getByLabel("Project", { exact: true }).selectOption("loop-browser-test-2");
   await page.getByRole("button", { name: "Loop", exact: true }).click();
   await expect.poll(() => loopRequestProjects.includes("loop-browser-test-2"), { timeout: 4_000 }).toBe(true);
   expect(deliveryFeatureRequests).toBe(0);

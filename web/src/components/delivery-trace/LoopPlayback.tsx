@@ -107,7 +107,7 @@ export function LoopPlayback({ view, jump, conditions }: Props) {
           title={zh ? "查看追踪" : "View traces"}><span>{zh ? "查看追踪" : "View traces"}</span><ArrowUpRight size={15}/></a>
         <button ref={toggle} className="lp-expand" aria-expanded={expanded}
           aria-label={expanded ? zh ? "退出大图" : "Exit expanded view" : zh ? "展开大图" : "Expand topology"}
-          onClick={() => expanded ? close() : setReservedHeight(slot.current!.offsetHeight)}>
+          onClick={() => expanded ? close() : setReservedHeight(slot.current!.getBoundingClientRect().height)}>
           {expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}
           <span>{expanded ? zh ? "收起" : "Collapse" : zh ? "展开" : "Expand"}</span>
         </button>
