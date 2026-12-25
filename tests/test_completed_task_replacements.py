@@ -14,7 +14,7 @@ from zf.runtime.plan_artifact_package import write_plan_artifact_package
 from zf.runtime.task_contract_snapshot import write_task_contract_snapshot
 
 
-def replacement_case(state, fault="", *, composed=False):
+def replacement_case(state, fault="", *, composed=False, retained=None):
     events = []
     previous = {}
 
@@ -34,6 +34,8 @@ def replacement_case(state, fault="", *, composed=False):
         generation_id = "g" + str(index)
         rows = [{"task_id": tid, "supersedes_task_ids": predecessors, "base_commit": base,
                  "source_refs": ["git:" + base]} for tid in ids]
+        if retained:
+            rows.append(retained[index - 1])
         if composed and index == 2:
             rows[1]["blocked_by"] = [] if fault == "undeclared_dependency" else ["X"]
         amended = ({"supersedes_task_map_ref": previous["task_map_ref"],
@@ -85,9 +87,62 @@ def replacement_case(state, fault="", *, composed=False):
         return binding
 
     generation(1, ["OLD"], [])
+    if retained:
+        return generation(2, ["FINAL"], ["OLD"]), events
     generation(2, ["X", "Y"], ["OLD"])
     latest = generation(3, ["FINAL"], ["X", "Y"])
     return latest, events
+
+
+@pytest.mark.parametrize("change", [
+    {}, {"blocked_by": ["OTHER", "FINAL"]}, {"blocked_by": ["FINAL"]},
+    {"blocked_by": ["FINAL", "OTHER", "NEW"]}, {"blocked_by": ["NEW", "OTHER"]},
+    {"blocked_by": ["FINAL", "OTHER", "FINAL"]}, {"acceptance": "edited"},
+    {"verification_read_paths": ["src/ops"]}, {"allowed_paths": ["src/ops"]},
+])
+def test_retained_plan_accepts_only_verified_dependency_substitution(tmp_path, change):
+    from types import SimpleNamespace
+    from zf.runtime.candidate_retained_tasks import _unchanged_plan_task
+
+    original = {"task_id": "GATEWAY", "blocked_by": ["OLD", "OTHER"], "allowed_paths": ["gw/"]}
+    current = {**original, "blocked_by": ["FINAL", "OTHER"], **change}
+    latest, events = replacement_case(tmp_path, retained=(original, current))
+    task = SimpleNamespace(id="GATEWAY", contract=SimpleNamespace(
+        evidence_contract={"source_refs": events[0].payload}))
+    proofs = completed_task_replacements(tmp_path, events, latest, {"OLD", "FINAL"})
+    candidate = {**latest, "completed_task_ids": ["FINAL", "GATEWAY"],
+                 "superseded_task_ids": ["OLD"], "completed_task_replacements": proofs}
+    validate_completed_task_replacements(tmp_path, events, candidate)
+    if change:
+        with pytest.raises(ValueError, match="refresh required"):
+            _unchanged_plan_task(tmp_path, task, candidate, replacements=proofs)
+    else:
+        assert _unchanged_plan_task(tmp_path, task, candidate, replacements=proofs) == original
+        with pytest.raises(ValueError, match="refresh required"):
+            _unchanged_plan_task(tmp_path, task, candidate, replacements={})
+
+
+@pytest.mark.parametrize("fault", ["split", "merge", "chain", "no_verify", "collision", "self"])
+def test_retained_dependency_rewrite_preserves_ambiguous_edges_for_refresh(fault):
+    from zf.runtime.candidate_retained_tasks import _rebind_dependencies
+
+    original = {"task_id": "GATEWAY", "blocked_by": ["OLD"]}
+    current = {"FINAL": {"supersedes_task_ids": ["OLD"]}}
+    link = {"edges": {"OLD": ["FINAL"]}, "verification_event_ids": {"FINAL": "verify"}}
+    replacements = {"OLD": [link]}
+    if fault == "split":
+        link["edges"]["OLD"].append("OTHER")
+    elif fault == "merge":
+        current["FINAL"]["supersedes_task_ids"].append("OTHER")
+    elif fault == "chain":
+        replacements["OLD"].append({"edges": {"FINAL": ["NEXT"]}})
+    elif fault == "no_verify":
+        link["verification_event_ids"].clear()
+    elif fault == "collision":
+        original["blocked_by"].append("FINAL")
+    else:
+        original["task_id"] = "FINAL"
+    assert _rebind_dependencies(original, current, replacements) == original
 
 
 @pytest.mark.parametrize("fault", ["", "content", "digest", "untrusted"])
