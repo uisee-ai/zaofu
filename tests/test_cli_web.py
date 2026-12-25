@@ -209,11 +209,11 @@ def test_web_declares_resources_before_main_agent_holds_project(tmp_path, monkey
     (tmp_path / "runtime-state").mkdir()
     (tmp_path / "zf.yaml").write_text(
         'version: "1.0"\nproject:\n  name: test\n  state_dir: runtime-state\n'
-        'runtime:\n  workdirs:\n    enabled: true\n    provision_paths: [deps]\n'
+        'runtime:\n  workdirs:\n    enabled: true\n    provision_paths: [deps]\n    copy_paths: [seed]\n'
     )
     args = argparse.Namespace(host="127.0.0.1", port=8001, state_dir=None, reload=False,
                               workspace_only=workspace, read_only=read_only)
     with mock.patch("uvicorn.run"), mock.patch("zf.web.server.create_app"), \
             mock.patch("zf.cli.web_access.configure_web_access"):
         assert cli_web.run(args) == 0
-    assert read_resource_paths(tmp_path) == ([] if read_only or workspace else ["deps"])
+    assert read_resource_paths(tmp_path) == ([] if read_only or workspace else ["deps", "seed"])

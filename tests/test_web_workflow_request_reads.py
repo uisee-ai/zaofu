@@ -78,11 +78,19 @@ def test_start_failure_is_scoped_to_the_current_invocation_and_retry(tmp_path, m
     first = emit("workflow.invoke.requested", **identity)
     emit("runtime.start.failed", "different-invocation")
     assert not lifecycle()["runtime_start_failed"]
-    emit("runtime.start.failed", first)
+    failure = emit("runtime.start.failed", first, failure_class="environment_resource_busy",
+                   resource_paths=["/work/project"], holder_pids=[144], reason="internal only")
     result = lifecycle()
+    assert result["runtime_start_failure_event_id"] == failure
+    assert result["runtime_start_resources"] == ["/work/project"]
+    assert result["runtime_start_holder_pids"] == [144]
+    assert "internal only" not in json.dumps(result)
     assert result["runtime_start_failed"] and result["submitted"] and not result["terminal"]
     emit("runtime.start.requested", first)
-    assert not lifecycle()["runtime_start_failed"]
+    cleared = lifecycle()
+    assert not cleared["runtime_start_failed"]
+    assert not cleared["runtime_start_failure_event_id"] and not cleared["runtime_start_resources"]
+    assert not cleared["runtime_start_holder_pids"]
     second = emit("workflow.invoke.requested", **identity)
     emit("runtime.start.failed", first)
     assert not lifecycle()["runtime_start_failed"]

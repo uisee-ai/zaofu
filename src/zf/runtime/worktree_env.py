@@ -19,21 +19,28 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+import re
 import subprocess
 import threading
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from zf.core.security.redaction import redact_text
 from zf.core.state.atomic_io import atomic_write_text
-from zf.core.state.locks import locked_path
+from zf.core.state.locks import lock_path_for, locked_path
 from zf.runtime.environment_preparation import declared_setup_identity, environment_preparation_dir
-from zf.runtime.environment_usage import EnvironmentInUse, environment_in_use, environment_mutation
+from zf.runtime.environment_usage import (
+    EnvironmentInUse, EnvironmentResourceBusy, environment_in_use, environment_mutation,
+)
 from zf.runtime.environment_resources import register_environment_resources
 from zf.runtime.environment_readiness import (
     setup_environment_matches, invalidate_setup_environment, record_setup_environment,
 )
+from zf.runtime.required_environment import RequiredEnvironmentError, python_bootstrap_error
 from zf.runtime.setup_execution import (
     MiddleTruncationLog,
     build_setup_env,
@@ -101,6 +108,7 @@ class ProjectSetupResult:
     enospc: bool = False
     approval_required: bool = False
     steps: tuple[dict[str, object], ...] = field(default_factory=tuple)
+    diagnostics: dict = field(default_factory=dict)
 
 
 def _setup_digest(worktree: Path, script: str, setup_inputs: list[str] | None = None) -> str:
@@ -191,8 +199,9 @@ def run_project_setup(
         raise ValueError('shared setup requires script, setup_inputs and required_paths')
     try:
         register_environment_resources(worktree, required_paths or [])
-    except TimeoutError as exc:
-        return ProjectSetupResult(ran=False, ok=False, detail=str(exc), waiting_for_resources=True)
+    except EnvironmentResourceBusy as exc:
+        return ProjectSetupResult(ran=False, ok=False, detail=str(exc), waiting_for_resources=True,
+                                  diagnostics=exc.diagnostics)
     except (OSError, ValueError) as exc:
         return ProjectSetupResult(ran=False, ok=False, detail=f'environment declaration unavailable: {exc}')
     if not script:
@@ -221,7 +230,16 @@ def run_project_setup(
                 except (OSError, ValueError):
                     pass
         with environment_mutation(worktree):
-            with locked_path(marker, timeout_seconds=0):
+            with ExitStack() as locks:
+                try:
+                    locks.enter_context(locked_path(marker, timeout_seconds=0))
+                except TimeoutError:
+                    return ProjectSetupResult(
+                        ran=False, ok=False, detail="setup already in progress; retry after holders exit",
+                        waiting_for_resources=True,
+                        diagnostics={"resource_paths": [str(worktree)], "holder_pids": [],
+                                     "holder_reasons": [], "lock_path": str(lock_path_for(marker))},
+                    )
                 result = _run_locked_setup(
                     worktree,
                     script,
@@ -242,8 +260,11 @@ def run_project_setup(
                     from zf.runtime.shared_environment_setup import record_shared_setup
                     record_shared_setup(worktree, _setup_digest(worktree, script, setup_inputs))
                 return result
-    except (TimeoutError, EnvironmentInUse):
-        return ProjectSetupResult(ran=False, ok=False, detail="environment in use or setup already in progress; retry after holders exit", waiting_for_resources=True)
+    except (EnvironmentResourceBusy, EnvironmentInUse) as exc:
+        return ProjectSetupResult(
+            ran=False, ok=False, detail="environment in use or setup already in progress; retry after holders exit",
+            waiting_for_resources=True, diagnostics=exc.diagnostics,
+        )
     except (OSError, ValueError) as exc:
         return ProjectSetupResult(ran=False, ok=False, detail=f"setup readiness unavailable: {exc}")
 
@@ -340,13 +361,19 @@ def _run_locked_setup(
                     steps=tuple(step_records),
                 )
         else:
-            cmd_res = run_process_group_command(
-                ["bash", "-c", step_cmd],
-                cwd=worktree,
-                env=env,
-                timeout_s=float(timeout_s),
-                cancel_event=cancel_event,
-            )
+            try:
+                cmd_res = run_process_group_command(
+                    ["bash", "-c", step_cmd],
+                    cwd=worktree,
+                    env=env,
+                    timeout_s=float(timeout_s),
+                    cancel_event=cancel_event,
+                )
+            except (TimeoutError, subprocess.TimeoutExpired):
+                return ProjectSetupResult(
+                    ran=True, ok=False, detail=f"setup step {idx} timed out", timed_out=True,
+                    steps=tuple(step_records),
+                )
             step_records.append({
                 "index": idx,
                 "command": step_cmd,
@@ -406,6 +433,37 @@ def _run_locked_setup(
     return ProjectSetupResult(ran=True, ok=True, exit_code=0, steps=tuple(step_records))
 
 
+def _linked_dependencies(
+    worktree: Path, source_root: Path, paths: list[str], copy_paths: list[str],
+) -> dict[str, tuple[Path, int, int]]:
+    """Identify existing, unchanged links that provisioning only reads."""
+    linked = {}
+    root = worktree.resolve()
+    for name in dict.fromkeys([*paths, *copy_paths]):
+        target = worktree / name
+        if not target.parent.resolve().is_relative_to(root):
+            raise RequiredEnvironmentError(
+                f"environment destination parent escapes the workspace: {name}", resource_path=name,
+            )
+        if name in copy_paths or Path(name).parts[0] == ".venv":
+            continue
+        if not target.is_symlink():
+            continue
+        source = source_root / name
+        if not source.is_dir():
+            continue
+        resolved = source.resolve()
+        if (target.parent.resolve() != root / Path(name).parent
+                or target.resolve() != resolved):
+            raise RequiredEnvironmentError(
+                f"environment link differs from the configured source: {name}; check the workspace",
+                resource_path=name,
+            )
+        identity = resolved.stat()
+        linked[name] = (resolved, identity.st_dev, identity.st_ino)
+    return linked
+
+
 def provision_worktree_env(
     worktree: Path,
     source_root: Path,
@@ -428,15 +486,31 @@ def provision_worktree_env(
     register_environment_resources(worktree, all_paths)
     if source_root.exists():
         register_environment_resources(source_root, all_paths)
+    # Use the same logical names as the resource manifest while preserving declaration order.
+    paths = list(dict.fromkeys(str(Path(name)) for name in paths or []))
+    copy_paths = list(dict.fromkeys(str(Path(name)) for name in copy_paths or []))
+    linked = _linked_dependencies(worktree, source_root, paths, copy_paths)
+
+    def validate_links() -> None:
+        current = _linked_dependencies(worktree, source_root, paths, copy_paths)
+        if current != linked:
+            changed = next(key for key in linked.keys() | current.keys() if linked.get(key) != current.get(key))
+            raise RequiredEnvironmentError(
+                f"environment link changed during preparation: {changed}; retry from the current source",
+                resource_path=changed,
+            )
+
     try:
-        with environment_mutation(worktree):
+        with environment_mutation(worktree, read_only_paths=list(linked)):
+            validate_links()
             return _provision_locked(
                 worktree,
                 source_root,
                 paths,
                 bootstrap_uv_dev=bootstrap_uv_dev,
                 runner=runner,
-                copy_paths=copy_paths or [],
+                validate_links=validate_links,
+                copy_paths=copy_paths,
                 copy_max_bytes=copy_max_bytes,
                 python_extras=python_extras,
                 state_dir=state_dir,
@@ -444,17 +518,18 @@ def provision_worktree_env(
                 target_ref=target_ref,
                 cancel_event=cancel_event,
             )
-    except TimeoutError as busy:
+    except EnvironmentResourceBusy as busy:
         # A worker may hold the environment while another role reuses it.
         # Prove that no mutation is needed; unknown readiness still waits.
         try:
             with environment_in_use(worktree):
+                validate_links()
                 reused = _reuse_provisioned_env(
                     worktree,
                     source_root,
                     paths,
                     bootstrap_uv_dev,
-                    copy_paths=copy_paths or [],
+                    copy_paths=copy_paths,
                     python_extras=python_extras,
                 )
         except EnvironmentInUse:
@@ -481,25 +556,17 @@ def _reuse_provisioned_env(
     python_extras: list[str] | None = None,
 ) -> list[str] | None:
     reused: list[str] = []
-    digest_key = _uv_bootstrap_digest_key(python_extras)
-    for raw in [*(paths or []), *(copy_paths or [])]:
-        relative = str(raw).strip().strip("/")
-        if not relative:
-            continue
+    for relative in [*paths, *(copy_paths or [])]:
         if relative == ".venv" and bootstrap_uv_dev and (worktree / "pyproject.toml").exists():
-            try:
-                receipt = json.loads((environment_preparation_dir(worktree) / "uv-bootstrap.json").read_text())
-                identity = _local_venv_identity(worktree)
-                if (not isinstance(receipt, dict) or receipt.get("status") != "ready" or not identity
-                        or receipt.get("environment") != identity
-                        or receipt.get("digest") != _setup_digest(worktree, digest_key)):
-                    return None
-            except (OSError, ValueError):
+            failure = python_bootstrap_error(worktree, python_extras)
+            if failure:
+                if failure.failure_class == "environment_install_failed":
+                    raise failure
                 return None
             reused.append(relative)
         elif (source_root / relative).exists():
             target = worktree / relative
-            if not target.exists() and not target.is_symlink():
+            if not target.exists():
                 return None
     return reused
 
@@ -509,6 +576,7 @@ def _provision_locked(
     source_root: Path,
     paths: list[str],
     *,
+    validate_links: Callable[[], None],
     bootstrap_uv_dev: bool,
     runner: Runner | None,
     copy_paths: list[str] | None = None,
@@ -519,19 +587,9 @@ def _provision_locked(
     target_ref: str = "",
     cancel_event: threading.Event | None = None,
 ) -> list[str]:
-    normalized_paths = [
-        str(raw).strip().strip("/")
-        for raw in (paths or [])
-        if str(raw).strip().strip("/")
-    ]
-    normalized_copies = [
-        str(raw).strip().strip("/")
-        for raw in (copy_paths or [])
-        if str(raw).strip().strip("/")
-    ]
     bootstrapped: set[str] = set()
     local_python_required = bootstrap_uv_dev and (worktree / "pyproject.toml").exists()
-    if bootstrap_uv_dev and ".venv" in normalized_paths:
+    if bootstrap_uv_dev and ".venv" in paths:
         if _bootstrap_uv_dev_env(
             worktree,
             runner=runner,
@@ -543,12 +601,13 @@ def _provision_locked(
             cancel_event=cancel_event,
         ):
             bootstrapped.add(".venv")
+        validate_links()  # The installer can change the destination of subsequent writes.
 
     provisioned: list[str] = []
     excluded_paths: list[str] = []
     copied: set[str] = set()
-    symlink_fallback = set(normalized_paths)
-    for rel in normalized_copies:
+    symlink_fallback = set(paths)
+    for rel in (copy_paths or []):
         src = source_root / rel
         dst = worktree / rel
         if rel == ".venv" and local_python_required:
@@ -564,7 +623,7 @@ def _provision_locked(
             excluded_paths.append(rel)
             copied.add(rel)
 
-    for rel in normalized_paths:
+    for rel in paths:
         if rel in copied:
             continue
         src = source_root / rel
@@ -675,6 +734,23 @@ def _ensure_worktree_git_excludes(worktree: Path, rel_paths: list[str]) -> None:
         return
 
 
+def _record_bootstrap_failure(
+    receipt: Path, digest: str, *, detail: str, exit_code: int | None = None,
+    cancelled: bool = False, invalid_target: bool = False,
+) -> None:
+    unready = invalid_target or cancelled or exit_code == 0
+    failure = "environment_not_ready" if unready else "environment_install_failed"
+    body = {
+        "status": "failed", "digest": digest, "failure_class": failure,
+        "resource_path": ".venv", "step": "uv sync", "exit_code": exit_code,
+        "cancelled": cancelled, "detail": redact_text(re.sub(r"(?i)https?://[^\s]+", "[URL]", detail)),
+    }
+    atomic_write_text(receipt, json.dumps(body) + "\n")
+    logging.getLogger(__name__).warning(
+        "%s: uv sync for .venv (exit %s); inspect %s and retry setup", failure, exit_code, receipt,
+    )
+
+
 def _bootstrap_uv_dev_env(
     project_root: Path,
     *,
@@ -699,6 +775,12 @@ def _bootstrap_uv_dev_env(
     receipt = environment_preparation_dir(project_root) / "uv-bootstrap.json"
     digest_key = _uv_bootstrap_digest_key(python_extras)
     digest = _setup_digest(project_root, digest_key)
+
+    def redirected() -> bool:
+        return (project_root / ".venv").is_symlink() or (project_root / "uv.lock").is_symlink()
+
+    if redirected():
+        return False  # Never modify dependencies or a lockfile outside the checkout.
     previous = {}
     if receipt.exists():
         try:
@@ -711,7 +793,7 @@ def _bootstrap_uv_dev_env(
         if (previous.get("status") == "ready" and previous.get("digest") == digest
                 and previous.get("environment") and previous["environment"] == _local_venv_identity(project_root)):
             return True
-        if previous.get("status") not in {"preparing", "failed"}:
+        if previous.get("status") not in ("preparing", "failed") or previous.get("digest") != digest:
             return False  # Preserve externally managed/in-use environments; no implicit rebuild.
     atomic_write_text(receipt, json.dumps({"status": "preparing", "digest": digest}) + "\n")
     extras = [e.strip() for e in (python_extras if python_extras is not None else ["dev"]) if e.strip()]
@@ -730,26 +812,31 @@ def _bootstrap_uv_dev_env(
         workspace_kind=workspace_kind,
         target_ref=target_ref,
     )
+    # Ignore outer uv project selectors. Keep the package cache and offline policy.
+    for key in ("UV_PROJECT", "UV_DIRECTORY", "UV_WORKING_DIRECTORY"):
+        env.pop(key, None)
+    env["UV_PROJECT_ENVIRONMENT"] = str(project_root.resolve() / ".venv")
     had_uv_lock = (project_root / "uv.lock").exists()
     pre_egg_infos = _discover_egg_info_rel_paths(project_root)
     last_detail = ""
     last_exit_code: int | None = None
     for argv in attempts:
+        if redirected():
+            _record_bootstrap_failure(receipt, digest, detail="local install target changed", invalid_target=True)
+            return False
         if runner is not None:
             try:
                 result = runner(
                     argv,
                     cwd=str(project_root),
+                    env=env,
                     capture_output=True,
                     text=True,
                     timeout=180,
                     check=False,
                 )
             except (FileNotFoundError, OSError, subprocess.TimeoutExpired) as exc:
-                atomic_write_text(
-                    receipt,
-                    json.dumps({"status": "failed", "digest": digest, "command": argv, "detail": str(exc)}) + "\n",
-                )
+                _record_bootstrap_failure(receipt, digest, detail=str(exc))
                 return False
             log = MiddleTruncationLog()
             log.append((result.stdout or "") + (result.stderr or ""))
@@ -757,28 +844,26 @@ def _bootstrap_uv_dev_env(
             last_exit_code = result.returncode
             last_detail = log.render()
         else:
-            cmd_res = run_process_group_command(
-                argv,
-                cwd=project_root,
-                env=env,
-                timeout_s=180.0,
-                cancel_event=cancel_event,
-            )
+            try:
+                cmd_res = run_process_group_command(
+                    argv,
+                    cwd=project_root,
+                    env=env,
+                    timeout_s=180.0,
+                    cancel_event=cancel_event,
+                )
+            except (TimeoutError, subprocess.TimeoutExpired):
+                _record_bootstrap_failure(receipt, digest, detail="uv sync timed out")
+                return False
             ok = cmd_res.ok
             last_exit_code = cmd_res.exit_code
             last_detail = cmd_res.output
             if cmd_res.cancelled:
-                atomic_write_text(
-                    receipt,
-                    json.dumps({
-                        "status": "failed",
-                        "digest": digest,
-                        "command": argv,
-                        "cancelled": True,
-                        "detail": last_detail,
-                    }) + "\n",
-                )
+                _record_bootstrap_failure(receipt, digest, detail=last_detail, cancelled=True)
                 return False
+        if redirected():
+            _record_bootstrap_failure(receipt, digest, detail="local install target changed", invalid_target=True)
+            return False
         if not had_uv_lock:
             transient_lock = project_root / "uv.lock"
             if transient_lock.is_file():
@@ -795,15 +880,7 @@ def _bootstrap_uv_dev_env(
             atomic_write_text(receipt, json.dumps({"status": "ready", "digest": digest,
                 "command": argv, "environment": environment}) + "\n")
             return True
-    atomic_write_text(
-        receipt,
-        json.dumps({
-            "status": "failed",
-            "digest": digest,
-            "exit_code": last_exit_code,
-            "detail": last_detail,
-        }) + "\n",
-    )
+    _record_bootstrap_failure(receipt, digest, exit_code=last_exit_code, detail=last_detail)
     return False
 
 

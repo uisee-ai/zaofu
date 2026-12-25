@@ -701,6 +701,7 @@ def _run_headless_reply(
 ) -> Any:
     # Lazy import avoids making the deterministic channel projection import the
     # optional headless provider runtime unless a real provider is requested.
+    from zf.web.chat_environment import declare_chat_environment
     from zf.web.headless_agent import (
         ClaudeHeadlessBackend,
         HeadlessTurnResult,
@@ -725,6 +726,7 @@ def _run_headless_reply(
     if not adapter.available():
         raise RuntimeError(f"{backend} command is unavailable")
 
+    declare_chat_environment(project_root, state_dir)
     store = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
     channel_id = str(channel.get("channel_id") or request.get("channel_id") or "")
     frozen = channel_context_pack_by_id(channel, str(request.get("context_pack_id") or ""), state_dir=state_dir)

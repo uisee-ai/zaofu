@@ -344,6 +344,21 @@ class CodexAppServerPool:
         if server is not None:
             server.close()
 
+    def release_idle_holders(self, project_root: Path, holder_pids: list[int]) -> int:
+        """Detach only our idle children observed blocking this project."""
+        root = project_root.resolve()
+        detached = []
+        with self._lock:
+            for key, server in list(self._servers.items()):
+                proc = server.process
+                if (proc is not None and proc.pid in holder_pids and server.is_alive()
+                        and not server.active_handles and server not in self._thread_to_server.values()
+                        and server.cwd.resolve() == root):
+                    detached.append(self._servers.pop(key))
+        for server in detached:
+            server.close()
+        return len(detached)
+
     def reap_idle(self, *, project_root: Path | None = None) -> int:
         """At workflow handoff, release only idle holders of the exact workspace."""
         now = time.monotonic()

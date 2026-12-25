@@ -19,6 +19,8 @@ from zf.core.events.factory import event_log_from_project
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
 from zf.runtime.cli_command import default_zf_cli_cmd
+from zf.runtime.environment_resources import register_with_recovery, source_resource_paths
+from zf.runtime.environment_usage import EnvironmentResourceBusy
 
 
 _POLL_INITIAL_SECONDS = 0.1
@@ -188,6 +190,7 @@ def ensure_project_runtime(
     launched = False
     pid = 0
     auto_exit = _resolve_exit_on_idle(exit_on_idle)
+    details: dict[str, Any] = {}
     try:
         with locked_path(record_path, timeout_seconds=5.0):
             owner = _ready_owner(state_dir)
@@ -206,11 +209,20 @@ def ensure_project_runtime(
                 # workspace holder. Keep the normal exclusive lock and checks.
                 config_path = project_root / "zf.yaml"
                 if config_path.is_file():
-                    from zf.runtime.environment_resources import register_environment_resources
-
+                    original = config_path.read_bytes()
                     workdirs = load_config(config_path).runtime.workdirs
                     if workdirs.enabled:
-                        register_environment_resources(project_root, workdirs.provision_paths)
+                        retries = register_with_recovery(
+                            project_root, source_resource_paths(workdirs), timeout_seconds=timeout_seconds,
+                        )
+                        if config_path.read_bytes() != original:
+                            raise ValueError("project configuration changed during environment registration")
+                        if retries:
+                            details["environment_retries"] = retries
+                            if guard := _runtime_owner(state_dir):
+                                owner = _ready_owner(state_dir)
+                                return {"ok": bool(owner), "status": "running" if owner else "starting",
+                                        "pid": int(guard["owner_pid"]), "launched": False, **details}
                 ensure_minimal_runtime_state(project_root, state_dir)
                 log_path.parent.mkdir(parents=True, exist_ok=True)
                 child_env = {
@@ -240,14 +252,14 @@ def ensure_project_runtime(
                     "exit_on_idle": auto_exit,
                 }) + "\n")
                 writer.emit("runtime.start.requested", actor="kernel", causation_id=causation_id or None,
-                            payload={"pid": pid, "project_root": str(project_root),
+                            payload={**details, "pid": pid, "project_root": str(project_root),
                                      "log_ref": str(log_path), "exit_on_idle": auto_exit})
         deadline = time.monotonic() + timeout_seconds
         intervals = _poll_intervals()
         while True:
             owner = _ready_owner(state_dir)
             if owner:
-                return {"ok": True, "status": "running", "pid": owner,
+                return {**details, "ok": True, "status": "running", "pid": owner,
                         "launched": launched, "log_ref": str(log_path)}
             code = child.poll() if child is not None else None
             if code is not None or not _process_identity(pid):
@@ -256,16 +268,18 @@ def ensure_project_runtime(
                 break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return {"ok": False, "status": "starting", "pid": pid,
+                return {**details, "ok": False, "status": "starting", "pid": pid,
                         "launched": launched, "log_ref": str(log_path),
                         "reason": "project runtime is still starting; follow runtime readiness and Workflow events"}
             time.sleep(min(next(intervals), remaining))
     except (ConfigError, OSError, ValueError, TimeoutError) as exc:
         reason, status = f"could not start project runtime: {exc}", "failed"
+        if isinstance(exc, EnvironmentResourceBusy):
+            details.update(failure_class="environment_resource_busy", **exc.diagnostics)
     writer.emit("runtime.start.failed", actor="kernel", causation_id=causation_id or None,
-                payload={"pid": pid, "status": status, "reason": reason,
+                payload={**details, "pid": pid, "status": status, "reason": reason,
                          "project_root": str(project_root), "log_ref": str(log_path)})
-    return {"ok": False, "status": status, "pid": pid, "launched": launched,
+    return {**details, "ok": False, "status": status, "pid": pid, "launched": launched,
             "reason": reason, "log_ref": str(log_path)}
 
 

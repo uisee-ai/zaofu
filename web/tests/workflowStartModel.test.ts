@@ -1,4 +1,4 @@
-import { startWorkflow, workflowStartActions } from "../src/components/workflow/workflowStartModel.js";
+import { workflowRecoveryPayload, startWorkflow, workflowStartActions } from "../src/components/workflow/workflowStartModel.js";
 import type { ActionResponse, WorkflowRequestDetail } from "../src/api/types.js";
 
 const detail = { result: { request_id: "R", status: "proposed", proposal_digest: "digest", proposal_ref: { ref: "proposal" }, kind: "issue" },
@@ -63,4 +63,21 @@ for (const retry of [false, true]) {
 }
 if (appliedCount !== 2 || receipts.length !== 2 || new Set(receipts).size !== 1) {
   throw new Error("Retry must revalidate config and reuse a single submission identity");
+}
+
+const blocked = { ...reviewed, result: { ...detail.result, status: "requested" },
+  lifecycle: { submitted: true, runtime_start_failed: true, runtime_start_failure_event_id: "event-1" } };
+const recovery = workflowRecoveryPayload(blocked);
+if (recovery?.idempotency_key !== "web-recover-event-1" || recovery.proposal_digest !== "digest"
+    || recovery.prd_review_event_id !== "review/3" || workflowStartActions(blocked).length) {
+  throw new Error("A saved submission must retry its exact proposal without reapplying configuration");
+}
+for (const delta of [{ run_started: true }, { terminal: "run.failed" }, { submitted: false },
+  { runtime_start_failed: false }, { runtime_start_failure_event_id: "" }]) {
+  if (workflowRecoveryPayload({ ...blocked, lifecycle: { ...blocked.lifecycle, ...delta } })) {
+    throw new Error("Retry requires the current unconsumed submission and its failed launch");
+  }
+}
+if (workflowRecoveryPayload({ ...blocked, prd_blocker: "Changed" }) || workflowRecoveryPayload(detail)) {
+  throw new Error("An unresolved approval cannot resume a runtime");
 }
