@@ -120,6 +120,11 @@ const waitingView = presentChannelDiscussionAttention(waiting);
 assert(waitingView.label === "Waiting for you", "idle owner gate becomes explicit waiting state");
 assert(waitingView.actionLabel === "Answer 2", "waiting state presents a bounded decision action");
 
+const ownerReview = presentChannelDiscussionAttention(attention("needs_input", {
+  attention_kind: "review", execution_state: "ready", blocks_transition: "consensus",
+}));
+assert(ownerReview.label === "Needs input" && ownerReview.action === "result", "owner review requires action");
+
 const ready = attention("ready", { can_synthesize: true });
 const readyView = presentChannelDiscussionAttention(ready);
 assert(readyView.label === "Ready", "ready state does not expose the kernel phase");
@@ -238,3 +243,11 @@ assert(rejectedRound.action === "restart", "roster recovery uses an explicit res
 const pendingReview = presentChannelDiscussionAttention(attention("blocked", {reason: "synthesis_review_pending"}));
 assert(pendingReview.label.includes("评审尚未启动"), "do not describe a present PRD as missing");
 assert(pendingReview.action === "result", "keep the PRD reviewable");
+
+const reviewing = presentChannelDiscussionAttention(attention("running", {reason: "synthesis_review_active"}));
+assert(reviewing.label.includes("评审中"), "show the ongoing review before Owner approval");
+const revision = presentChannelDiscussionAttention(attention("ready", {
+  reason: "synthesis_revision_requested", can_synthesize: true,
+}));
+assert(revision.action === "synthesize" && revision.label.includes("需修改"),
+  "a returned draft should offer revision instead of restarting the discussion");

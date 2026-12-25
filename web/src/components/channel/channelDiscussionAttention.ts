@@ -76,6 +76,19 @@ export function presentChannelDiscussionAttention(
       : `续轮请求被拒绝：${attention.next_round_rejection_reason || "请查看诊断"}`,
       tone: "blocked", action: "restart", actionLabel: "查看阻塞", visible: true };
   }
+  if (attention.reason === "synthesis_review_active") {
+    return { label: "PRD 独立评审中", summary: "等待当前版本的评审意见。",
+      tone: "info", action: "result", actionLabel: "查看 PRD", visible: true };
+  }
+  if (attention.reason === "synthesis_revision_requested") {
+    return { label: "PRD 需修改", summary: "当前版本已收到退修意见，修订后将重新评审。",
+      tone: "warning", action: attention.can_synthesize ? "synthesize" : "result",
+      actionLabel: attention.can_synthesize ? "按评审意见修订" : "查看 PRD", visible: true };
+  }
+  if (attention.reason === "synthesis_answers_ready") {
+    return { label: "补充问题已答完", summary: "可按已有决定更新 PRD。",
+      tone: "ready", action: "synthesize", actionLabel: "按决定修订", visible: true };
+  }
   if (attention.reason === "synthesis_review_pending") {
     return { label: "PRD 已生成，评审尚未启动", summary: "请查看当前 PRD 和讨论诊断，完成补充讨论后继续评审。",
       tone: "blocked", action: "result", actionLabel: "查看 PRD", visible: true };
@@ -174,7 +187,7 @@ export function presentChannelDiscussionAttention(
       };
     }
     return {
-      label: "Waiting for review",
+      label: attention.state === "needs_input" ? "Needs input" : "Waiting for review",
       summary: `Owner decision blocks ${transition}`,
       tone: "warning",
       action: "result",

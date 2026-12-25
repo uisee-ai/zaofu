@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from zf.runtime.channel_fact_replies import fact_reply_refs
 from zf.runtime.channel_member_proposals import apply_member_proposal_event
 from zf.runtime.channel_synthesis_lock import mark_exhausted_synthesis, retire_reconciled_synthesis
 from zf.runtime.channel_synthesis_routing import mark_rejected_synthesis
@@ -2002,6 +2003,7 @@ def _apply_question(channel: dict[str, Any], event: ZfEvent, payload: dict[str, 
             **normalized,
             "status": "open",
             "opened_event_id": event.id,
+            **({"opening_cause": event.causation_id} if event.causation_id else {}),
             **question_source_fields(payload),
             "ts": event.ts,
         })
@@ -2942,6 +2944,9 @@ def _public_channel(
         "discussion": channel["discussion"],
         "discussions": channel["discussions"],
         "discussion_attention": discussion_attention,
+        "fact_reply_refs": fact_reply_refs(
+            channel["open_questions"].values(), messages, reply_requests,
+        ) if include_messages else [],
         "evaluation_summary": evaluation_summary,
         "open_questions": sorted(
             channel["open_questions"].values(),

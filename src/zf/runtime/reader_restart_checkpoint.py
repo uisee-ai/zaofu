@@ -145,7 +145,24 @@ def inspect_reader_restart_checkpoint(runtime: Any, role: Any, failure_id: str,
             raise ValueError("requested failure is no longer the reader checkpoint")
         synths = [e for e in scoped if e.type == "fanout.synth.completed"]
         if not synths:
-            raise ValueError("reader chain has no terminal aggregate evidence")
+            # Reportless failures go directly to the aggregate. Require the
+            # same kernel-owned, single-child transport chain on both records.
+            direct = [e for e in scoped if e.type == "fanout.aggregate.completed"]
+            stage_failures = [e for e in scoped if e.type == (s.get("aggregate") or {}).get("failure_event")]
+            if (len(direct) != 1 or len(stage_failures) != 1
+                    or stage_failures[0].causation_id != direct[0].id
+                    or not scoped.index(failed) < scoped.index(direct[0]) < scoped.index(stage_failures[0])
+                    or any(e.origin != "kernel" or e.actor != "zf-cli"
+                           or e.payload.get("workflow_run_id") != run_id
+                           or e.payload.get("stage_id") != s["stage_id"]
+                           or e.payload.get("status") != "failed"
+                           or e.payload.get("failure_kind") != "infra"
+                           or e.payload.get("failure_class") or e.payload.get("report")
+                           or e.payload.get("failed_children") != [child_id]
+                           for e in (*direct, *stage_failures))):
+                raise ValueError("reader chain has no terminal aggregate evidence")
+            latest_failure = stage_failures[0]
+            continue
         synth = synths[-1]
         if (synth.origin != "kernel" or synth.actor != "zf-cli"
                 or synth.payload.get("status") != "failed"

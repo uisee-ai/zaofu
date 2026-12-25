@@ -4,6 +4,14 @@ from zf.core.events import ZfEvent
 from zf.runtime.failure_kind import FAILURE_KIND_INFRA, failure_kind_from_payload
 
 
+def reportless_plan_failure(stage, children: list[dict]) -> bool:
+    """Let the Plan handler check the full roster before classifying a failed registration."""
+    return getattr(stage, "attempt_domain", "") == "plan" and all(
+        child.get("failure_class") == "reader_execution_failure"
+        and child.get("failure_kind") == FAILURE_KIND_INFRA for child in children
+    )
+
+
 def _same_run(event: ZfEvent, run: str) -> bool:
     ids = [v for v in (event.payload.get("workflow_run_id"), event.payload.get("trace_id"),
                        event.correlation_id) if v]

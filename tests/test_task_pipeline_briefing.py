@@ -36,6 +36,7 @@ def test_impl_output_contract_exposes_structured_scope_blockers(tmp_path) -> Non
             encoding="utf-8"
         )
     )
+    assert "truthy numbers and strings" in "\n".join(lines)
     assert result["failure_class"] == "none"
     assert result["blocker_kind"] == "none"
     assert "upstream_contract_gap" in "\n".join(lines)
@@ -295,3 +296,12 @@ def test_acceptance_template_pins_independent_verify_evidence() -> None:
     assert result["evidence_refs"] == ["artifacts/verify/TASK-A.json"]
     assert result["feedback"] == []
     assert result["delta_intent"] == {}
+
+@pytest.mark.parametrize("profile,expected", [("candidate-verify", True), ("plan-synth", False)])
+def test_fanout_boolean_check_is_scoped_to_verification(profile, expected):
+    from zf.runtime.stage_execution_card import prepare_fanout_result_guidance
+
+    lines, _, _ = prepare_fanout_result_guidance(
+        child_payload={"output_profile_id": profile}, has_contract_snapshot=True,
+    )
+    assert ("truthy numbers and strings" in "\n".join(lines)) is expected

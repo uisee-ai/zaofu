@@ -157,6 +157,7 @@ def test_published_impl_briefing_and_completion_bind_the_same_commit(published_c
         ).read_text()
 
     ordinary = render({**operation, "operation_generation": 3})
+    assert "Boolean authorization" in ordinary and "before accessing protected data" in ordinary
     assert f"- workspace_base_commit: `{base}`" in ordinary and "actual workspace HEAD at submission" in ordinary
     assert "- target_commit: `" not in ordinary and "reproduce these failures first" in ordinary
     assert "failure_class=host_publication_required" in ordinary

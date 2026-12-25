@@ -149,6 +149,9 @@ class ChannelConsensusActionsMixin:
                 "resolution": resolution,
             },
         )
+        if self.surface == "web" and question.get("opening_cause") and resolution == "answered":
+            from zf.runtime.channel_web_reviews import continue_answered_draft
+            continue_answered_draft(self, event)
         return {
             "_status_code": 202,
             "ok": True,

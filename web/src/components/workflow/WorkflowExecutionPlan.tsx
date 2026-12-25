@@ -63,7 +63,9 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
   const profile = asRecord(proposal.completion_profile);
   const outputs = asRecordArray(profile.required_delivery_artifacts).map(expectedOutputLabel);
   const acceptance = asStringArray(requirement.acceptance);
-  const constraints = asStringArray(requirement.constraints);
+  const constraints = asStringArray(requirement.constraints).map(item =>
+    item === "Use only the approved Task verification commands for Light workflow synthesis."
+      ? t("轻量流程仅使用任务中已批准的验证命令。", item) : item);
   const blockers = planBlockers(detail);
   const stages = planStages(detail);
   const planning = planningPath(stages);

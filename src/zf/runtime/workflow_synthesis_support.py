@@ -57,7 +57,9 @@ COMPLETION_KEYS = frozenset({
 })
 
 
-def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
+def admission_catalog(
+    config: Any, project_root: Path, *, requirement: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     roles: set[str] = set()
     skills: set[str] = set()
     for role in getattr(config, "roles", []) or []:
@@ -120,7 +122,7 @@ def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
                                   for role in getattr(config, "roles", []) or []},
         "configured_completion_by_family": completion_by_family,
         "issue_topology": metadata_by_kind.get("issue", {}).get("topology"),
-        "registered_controllers": controller_catalog(project_path=project_root / "zf.yaml"),
+        "registered_controllers": controller_catalog(project_path=project_root / "zf.yaml", requirement=requirement),
         "project_topologies": {kind: meta.get("topology", "fanout") for kind, meta in metadata_by_kind.items()},
         "project_version": str(getattr(config, "version", "") or ""),
     }
@@ -165,6 +167,13 @@ def synthesis_prompt(
         **admission_contract(catalog),
         "requirement": dict(requirement),
     }
+    if requirement.get("task_input_binding") and str(requirement.get("source_ref") or "").startswith("evt-"):
+        contract["source_resolution"] = (
+            "A Task-bound source_ref of the form evt-<12 lowercase hex digits> can identify "
+            "a project user.message. The controller verifies that event against the project log and "
+            "the Task contract before snapshotting the complete confirmed requirement. "
+            "Do not require a file or Git ref for this chat provenance."
+        )
     if (requirement.get("kind") == "issue" and requirement.get("task_input_binding")
             and catalog.get("issue_topology") == "light"
             and "issue" in catalog.get("configured_completion_by_family", {}) and not catalog.get("run_program")):
@@ -192,7 +201,11 @@ def synthesis_prompt(
         "with no prose or code fence. Do not emit expanded config, handlers, "
         "approval, submit, or task objects. For a requested registered controller (including V5), "
         "select its exact controller_id and controller_digest in short_flow_spec.parameters, "
-        "and supply verification_commands appropriate to this project's acceptance. This selects "
+        "and supply verification_commands appropriate to this project's acceptance. Use commands that "
+        "run from the project root without assumed shell variables. For Git comparisons use the "
+        "actual bound revisions or request missing inputs. Apply commits zf.yaml before workers start. "
+        "Do not compare the whole tree to the preview commit. Scope Git comparisons to product files "
+        "and prefer the project's test commands. This selects "
         "the full registered configuration, including its profiles/roles/completion policy; "
         "those selected capabilities need not already exist in the current project. Use "
         "parameters.approval_requirements with exactly plan (required or not_requested) and "
@@ -202,6 +215,8 @@ def synthesis_prompt(
         "alone is a separate gate. Do not infer no Plan approval from a template default. "
         "For topology=light (5.2 Issue Light and PRD Light), dispatch one task directly to implementation, "
         "then independent Verify and Judge. They have no Plan, Plan Critic or stage teams. "
+        "Respect any Task-only verification constraint. Do not append Git or document checks for "
+        "read-only requirement sources. The kernel binds pinned Task commands before preview. "
         "Omit plan_mode, plan_review, plan_critic_enabled and stage_teams for light controllers. "
         "If Plan approval is required, select a compatible controller or report the conflict. "
         "For direct OA planning, preserve the controller's scan and review settings. Omit stage_teams.plan. "
@@ -219,7 +234,7 @@ def synthesis_prompt(
         "The 5.1 light PRD tier uses fanout with OA task-map compilation. Preserve its skip_scan setting. "
         "Choose the light PRD tier only for one well-defined approved change with explicit acceptance. "
         "Use the standard PRD tier for broader scope, unknown dependencies or cross-boundary changes. "
-        "For a confirmed Task-bound Requirement without source_ref, the compiler validates "
+        "For a confirmed Task-bound Requirement with chat provenance or without source_ref, the compiler validates "
         "task_input_contract_ref/digest/binding and snapshots the entire Requirement as the "
         "project-local input, including its objective and clarification answers. Do not ask "
         "the owner to invent a separate PRD file when these canonical inputs are present. "

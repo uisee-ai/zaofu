@@ -9056,6 +9056,7 @@ def test_reader_briefing_with_candidate_ref_keeps_candidate_block(
     assert transport.sent
     briefing = Path(transport.sent[0][1]).read_text(encoding="utf-8")
     assert "EVALUATE THE CANDIDATE" in briefing
+    assert "ship.completed" in briefing and "pre-delivery" in briefing
     assert "SUBJECT OF REVIEW" not in briefing
 
 

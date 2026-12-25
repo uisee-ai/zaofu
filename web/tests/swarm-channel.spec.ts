@@ -131,12 +131,26 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
     turns:[{turn_id:"seed-"+name,active:false,current_attempt_id:"attempt-"+name,created:"2026-12-15T01:00:00Z",
       state:"completed",answer:"Private answer",message:"Private question",interactions:[]}],
   }));
+  const proof = "artifact://artifact-version-" + "a".repeat(32);
+  const summary = "Reject duplicate refunds. [Combined test](" + proof + ") [Unknown](artifact://unknown)";
   const board={id:"board-run",phase:"reviewed",mode:"ask",goal:"Order safety",coordinator:"PM",verifier:"QA",
-    names:{PM:"PM",Dev:"Dev",QA:"QA"},summary:"Reject duplicate refunds.",reason:"",
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},summary,reason:"",
     posts:[{number:1,sender:"Dev",target:"PM",stage:"coordinate",state:"answered",body:"Retry?",answer:"Check the ledger",
-      decision:"guide",turn_id:"answer"},{number:2,sender:"QA",target:"PM",stage:"summary",state:"answered",
-      body:"Complete",answer:"Reject duplicate refunds.",turn_id:"final-turn"}],
-    timeline:[{number:1,state:"running",at:10},{number:1,state:"answered",at:12},{number:2,state:"answered",at:14}],
+      decision:"guide",turn_id:"answer"},
+      {number:2,sender:"PM",target:"QA",stage:"team_verify",state:"answered",body:"Check",verdict:"revise",answer:"Duplicate"},
+      {number:3,sender:"PM",target:"Dev",stage:"revise",ref:2,state:"answered",body:"Fix",answer:"Fixed"},
+      {number:4,sender:"PM",target:"QA",stage:"team_verify",state:"answered",body:"Check",verdict:"pass",answer:"Verified"},
+      {number:5,sender:"QA",target:"PM",stage:"draft",state:"answered",
+        body:"Complete",answer:"Reject duplicate refunds.",turn_id:"draft-turn"},
+      {number:6,sender:"PM",target:"QA",stage:"design_review",ref:5,state:"answered",
+        body:"Check",answer:"Verified",verdict:"pass",turn_id:"final-turn"}],
+    final_review:{draft:5,review:6,reviewer:"QA",verdict:"pass",versions:{Dev:"fixed"}},
+    review_history:[
+      {number:2,check_status:"failed",tree:"old-tree",verdict:"revise",owner:"Dev"},
+      {number:3,review:2,found_at:"team_verify"},
+      {number:4,stage:"team_verify",check_status:"passed",tree:"new-tree",verdict:"pass",retest_of:2,
+        artifact_ref:proof,digest:"sha256:"+"b".repeat(64)}],
+    timeline:[{number:1,state:"running",at:10},...[1,2,3,4,5,6].map(number=>({number,state:"answered",at:10+2*number}))],
     progress:{turns_left:46,questions_left:7,authors:{Dev:{verified:true,pending:[],interventions_left:2,revisions_left:2}}}};
   await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
     default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
@@ -163,8 +177,27 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
   await id("board-play").click();
   await expect(id("board-posts")).not.toContainText("Check the ledger");
   await expect(id("board-posts").locator("li")).toHaveCount(1);
+  await expect(id("swarm-review-receipt")).toHaveCount(0);
   await page.getByRole("button",{name:"Exit replay"}).click();
   await expect(id("board-posts")).toContainText("Check the ledger");
+  await expect(id("swarm-review-receipt")).toHaveText([
+    "Combined test · Failed · old-tree · Returned to @Dev",
+    "Combined review revision #2",
+    "Combined test · Passed · new-tree · Retest of #2",
+  ]);
+  await id("board-summary").locator(":scope > summary").click();
+  await expect(id("swarm-final-review")).toHaveText("Final review passed #6 · @QA · Draft #5 · Awaiting human acceptance");
+  const evidence = id("swarm-evidence");
+  await expect(evidence).toHaveCount(1);
+  await expect(evidence).toContainText("Combined test");
+  await expect(id("board-summary").locator("a[href^='artifact:']")).toHaveCount(0);
+  await expect(id("board-summary").locator('[title^="Blocked URL"]')).toHaveCount(1);
+  await evidence.locator("summary").click();
+  await expect(evidence.getByRole("textbox", {name: "Evidence reference #4"})).toHaveValue(proof);
+  await expect(evidence.getByText("Passed", {exact:true})).toBeVisible();
+  await expect(evidence.getByText("new-tree", {exact:true})).toBeVisible();
+  await expect(evidence.getByText("sha256:"+"b".repeat(64), {exact:true})).toBeVisible();
+  await expect(evidence).toContainText("new-tree");
   await id("swarm-workflow").locator("summary").click();
   await expect(id("swarm-preview")).toBeDisabled();
   await id("swarm-workflow").locator("select").selectOption("general:scope");
@@ -174,7 +207,7 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
   await id("swarm-preview").click();
   await expect.poll(()=>previews.length).toBe(1);
   expect(previews[0]).toMatchObject({route_id:"general:scope",config_digest:"pinned",
-    objective:"Order safety\n\nReject duplicate refunds.\n\nSwarm board-run · final-turn"});
+    objective:"Order safety\n\n"+summary+"\n\nFinal review passed #6 · @QA · Draft #5 · Awaiting human acceptance\n\nSwarm board-run · final-turn"});
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -216,7 +249,12 @@ test("only the latest failed synthesis exposes its recovery action in current ac
   const events=page.locator(".channel-events");
   await expect(events.locator("button.delivery-action-button")).toHaveCount(1);
   await expect(events.locator("button.delivery-action-button")).toBeVisible();
-  await expect(events.locator(".channel-reply-history")).toContainText("原回复投递结果未知");
+  const history=events.locator(".channel-reply-history");
+  await expect(history).toContainText(/Original delivery outcome unknown|原回复投递结果未知/);
+  await expect(events.getByRole("button",{name:"Check synthesis status"})).toHaveCount(1);
+  await history.locator("summary").click();
+  await expect(history.getByRole("button",{name:"Check synthesis status"})).toBeVisible();
+  await expect(history.locator(".delivery-action-button")).toHaveCount(0);
   channel.synthesis_requests.push({thread_id:"main",request_id:"latest",recovery_reply_id:"",status:"requested"});
   await page.reload();
   await expect(page.getByTestId("channel-header-members")).toBeVisible();
@@ -271,7 +309,8 @@ test("a design candidate stays unpublished through targeted rework", async ({pag
 });
 
 test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers", async ({page})=>{
-  const {errors,writes}=await installUiFixture(page);
+  const dividers:Record<string,unknown>[]=[];
+  const {errors,writes}=await installUiFixture(page,{dividers});
   const id=(name:string)=>page.getByTestId(name);
   const requests:Record<string,unknown>[]=[];
   await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
@@ -286,10 +325,14 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
     requests.push(r.request().postDataJSON());
     return r.fulfill({json:{ok:true,link:{swarm:"new"}}});
   });
-  await page.route("**/main-bot/threads/parent/compact",r=>r.fulfill({json:{
-    ok:true,summary_id:"test",summary:"Current goal retained",covered_count:2,reset_backends:[],
-  }}));
-  await page.route("**/main-bot/threads/parent/clear",r=>r.fulfill({json:{ok:true,reset_backends:[]}}));
+  await page.route("**/main-bot/threads/parent/compact",r=>{
+    dividers.push({id:"test",kind:"compact",summary:"Current goal retained",created_at:"2026-12-16T09:00:00Z"});
+    return r.fulfill({json:{ok:true,summary_id:"test",summary:"Current goal retained",covered_count:2,reset_backends:[]}});
+  });
+  await page.route("**/main-bot/threads/parent/clear",r=>{
+    dividers.push({id:"clear",kind:"clear",summary:"",created_at:"2026-12-16T09:01:00Z"});
+    return r.fulfill({json:{ok:true,reset_backends:[]}});
+  });
   await page.goto("/?project=ui-review&page=chat");
   const send=async(text:string)=>{
     await id("mb-composer-textarea").fill(text);

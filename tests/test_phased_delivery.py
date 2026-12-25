@@ -118,3 +118,45 @@ def test_completion_requires_matching_human_confirmation(tmp_path):
     assert completed.payload["delivery_review_event_id"] == review.id
     assert completed.payload["goal_coverage"][0]["status"] == "closed"
     assert p["goal_coverage"][0]["status"] == "open"
+
+
+def test_inbox_only_links_the_latest_unsigned_human_delivery(tmp_path):
+    from zf.runtime.operator_inbox import build_operator_inbox
+
+    _, log, _ = _pending(tmp_path)
+    events = log.read_all()
+    claim = next(e for e in events if e.type == "run.goal.completion.claimed")
+    closure = next(e for e in events if e.type == "flow.goal.closed")
+    closure.payload["post_delivery_claims"] = {"DEL": {"owner": "human"}}
+    claim.payload["goal_coverage"] = [{"goal_claim_id": "DEL", "status": "open", "evidence_stage": "post_delivery"}]
+    run = claim.payload["run_id"]
+    request = events[-1]
+    target = claim.payload["target_commit"]
+    ship = {"source_commit": target, "final_commit": target, "target_branch": "dev"}
+    settlement = ZfEvent(type="run.delivery.settled", origin="kernel", causation_id=request.id,
+                         payload={**request.payload, "ship_result": ship, "ship_event_type": "ship.completed"})
+    events.append(settlement)
+    hold = run_goal_completion_gate_event(events, claim=claim, delivery_policy="ship_candidate")
+    hold.origin = "kernel"
+    events.append(hold)
+
+    def pending():
+        items = build_operator_inbox(tmp_path, events=events)["items"]
+        return [item for item in items if item.get("owner_route") == "delivery_review"]
+
+    assert not pending()
+    events.insert(0, ZfEvent(type="workflow.invoke.accepted", origin="kernel",
+                            payload={"workflow_run_id": run, "request_id": "request & 1"}))
+    item, = pending()
+    assert item["deep_link"] == "?page=workflows&request=request+%26+1&expected_run=RUN-RECOVER"
+    assert item["actions"] == [] and item["reviewable"] and "DEL" in item["summary"]
+    ship["final_commit"] = "other"
+    assert not pending()
+    ship["final_commit"] = target
+    hold.origin = "worker"
+    assert not pending()
+    hold.origin = "kernel"
+    for kind in ("run.goal.completed", "run.cancelled", "run.delivery.reviewed", "run.delivery.requested"):
+        events.append(ZfEvent(type=kind, origin="kernel", payload={"run_id": run}))
+        assert not pending()
+        events.pop()

@@ -526,6 +526,44 @@ class TestI41LivenessGate:
 
         assert transport.spawn_calls.count("dev") == 1 + expected_respawns
 
+    @pytest.mark.parametrize("fault", ["", "live", "stale", "ack", "busy", "early", "restarted"])
+    def test_dead_pipeline_startup_requires_timeout_and_idle_workspace(
+        self, state_dir, config, monkeypatch, fault,
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        role = config.roles[0]
+        role.backend = "codex"
+        task_id = "TASK-LIVENESS-DEV"
+        store = TaskStore(state_dir / "kanban.json")
+        store.update(task_id, active_dispatch_id="dispatch")
+        transport = _AliveControllableTransport()
+        orch = Orchestrator(state_dir, config, transport)
+        orch._dead_threshold = 1
+        transport.alive_flags["dev"] = fault == "live"
+        now = datetime.now(timezone.utc)
+        log = orch.event_log
+        log.append(ZfEvent(type="task.dispatched", actor="zf-cli", origin="kernel", task_id=task_id,
+            ts=(now - timedelta(seconds=1 if fault == "early" else 32)).isoformat(),
+            payload={"task_pipeline_stage": "verify", "assignee": "dev",
+                     "dispatch_id": "old" if fault == "stale" else "dispatch"}))
+        log.append(ZfEvent(type="worker.spawn_warning", actor="zf-cli", ts=now.isoformat(),
+            payload={"instance_id": "dev", "code": "codex_observe_timeout", "backend": "codex"}))
+        if fault == "ack":
+            log.append(ZfEvent(type="worker.heartbeat", actor="dev"))
+        if fault == "restarted":
+            log.append(ZfEvent(type="worker.respawned", actor="zf-cli", payload={"instance_id": "dev"}))
+        monkeypatch.setattr(orch, "_worker_liveness_stale", lambda _: (False, "dispatch_seed_age=32s"))
+        monkeypatch.setattr(orch, "_active_task_pipeline_spawn_cwd", lambda _: state_dir)
+        def idle(_):
+            if fault == "busy":
+                raise RuntimeError("workspace busy")
+        monkeypatch.setattr("zf.runtime.environment_usage.assert_workspace_idle", idle)
+        calls = []
+        monkeypatch.setattr(orch, "_respawn_instance", lambda r: calls.append(r.instance_id))
+        orch._capture_logs()
+        assert calls == ([] if fault else ["dev"])
+
     def test_worker_heartbeat_keeps_long_running_turn_grace(
         self, state_dir, config, monkeypatch,
     ):
@@ -699,3 +737,61 @@ class TestI41LivenessGate:
 
         events = EventLog(state_dir / "events.jsonl").read_all()
         assert any(e.type == "worker.respawned" for e in events)
+
+
+@pytest.mark.parametrize("signal", ["timeout", "silent"])
+@pytest.mark.parametrize("fault", ["", "live", "early", "busy", "ack", "new", "completed", "restarted", "no_signal"])
+def test_watchdog_recovers_only_unacknowledged_fanout_startup(state_dir, config, monkeypatch, signal, fault):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    role = config.roles[0]
+    role.backend = "codex"
+    config.runtime.workdirs.enabled = True
+    TaskStore(state_dir / "kanban.json").update("TASK-LIVENESS-DEV", status="done")
+    transport = _AliveControllableTransport()
+    transport.alive_flags["dev"] = fault == "live"
+    orch = Orchestrator(state_dir, config, transport)
+    orch._dead_threshold = 1
+    now = datetime.now(timezone.utc)
+    payload = dict(role_instance="dev", fanout_id="scan", child_id="reader",
+                   run_id="scan-reader", dispatch_id="scan-reader", task_id="ROOT")
+
+    def dispatch(data):
+        orch.event_log.append(ZfEvent(type="fanout.child.dispatched", actor="zf-cli", origin="kernel",
+            task_id="ROOT", ts=(now - timedelta(seconds=3 if fault == "early" else 92)).isoformat(),
+            payload=data))
+
+    dispatch(payload)
+    # A cumulative usage poll from the previous session is not an ACK.
+    orch.event_log.append(ZfEvent(type="agent.usage", actor="dev", origin="kernel",
+        payload={"source": "disk_reader", "capture_phase": "lifecycle_poll"}))
+    if fault != "no_signal":
+        if signal == "timeout":
+            orch.event_log.append(ZfEvent(type="worker.spawn_warning", actor="zf-cli",
+                payload={"instance_id": "dev", "code": "codex_observe_timeout", "backend": "codex"}))
+        else:
+            orch.event_log.append(ZfEvent(type="worker.probe.silent", actor="dev", origin="kernel",
+                payload={"instance_id": "dev", "source": "heartbeat_sweep", "heartbeat_age_s": 90}))
+    if fault == "ack":
+        orch.event_log.append(ZfEvent(type="worker.heartbeat", actor="dev"))
+    if fault == "new":
+        dispatch({**payload, "run_id": "new", "dispatch_id": "new"})
+    if fault == "completed":
+        orch.event_log.append(ZfEvent(type="fanout.child.completed", actor="dev", payload=payload))
+    if fault == "restarted":
+        orch.event_log.append(ZfEvent(type="worker.respawned", actor="dev", payload={"instance_id": "dev"}))
+
+    def idle(path):
+        assert path == state_dir
+        if fault == "busy":
+            raise RuntimeError("still in use")
+
+    monkeypatch.setattr("zf.runtime.workdirs.WorkdirManager.plan",
+                        lambda *_: SimpleNamespace(enabled=True, project_path=state_dir))
+    monkeypatch.setattr("zf.runtime.environment_usage.assert_workspace_idle", idle)
+    monkeypatch.setattr(orch, "_worker_liveness_stale", lambda _: (False, "dispatch_seed_age=90s"))
+    calls = []
+    monkeypatch.setattr(orch, "_respawn_instance", lambda r: calls.append(r.instance_id))
+    orch._capture_logs()
+    assert calls == ([] if fault else ["dev"])

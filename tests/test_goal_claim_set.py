@@ -284,3 +284,88 @@ def test_hydrate_pinned_goal_claim_set_accepts_equivalent_generation_encodings(
     )
 
     assert hydrated == claim_set
+
+
+def test_exact_unnumbered_objectives_use_unique_plan_criterion_ids():
+    criteria = [{"id": f"AC-0{i}", "statement": text} for i, text in
+                enumerate(("deadline", "tests", "owner review"), 1)]
+    def claims(acceptance, **extra):
+        return build_goal_claim_set(
+            {"tasks": [{"task_id": "T1", "acceptance_criteria": criteria}]},
+            workflow_run_id="R", goal_id="G", task_map_generation="g",
+            objective_ref="requirements.json", objective={"acceptance": acceptance, **extra},
+        )["claims"]
+    rows = claims(["deadline", {"text": "tests"}, "owner review"])
+    assert [row["goal_claim_id"] for row in rows] == ["AC-01", "AC-02", "AC-03"]
+    assert all(row["mandatory"] and row["source_ref"] == "requirements.json" for row in rows)
+    assert len(claims(["OTHER: deadline"])) == 4
+    assert len(claims(["deadline"], acceptance_claim_ids=["PIN-1"])) == 4
+    assert len(claims(["owner review!"])) == 4
+    assert len(claims(["owner review", "owner review"])) == 5
+    criteria.append({"id": "AC-04", "statement": "owner review"})
+    assert len(claims(["owner review"])) == 5
+
+
+@pytest.mark.parametrize("variant", [
+    "inherited", "override", "pinned", "changed", "unconfirmed", "digest", "binding", "explicit",
+])
+def test_pin_restated_criteria_requires_confirmed_task_identity(tmp_path, variant):
+    import json
+
+    from zf.runtime.workflow_request_acceptance import task_workflow_input_contract_digest
+
+    root = tmp_path / "artifacts"
+    root.mkdir()
+    contract = {
+        "schema_version": "task-workflow-input-contract.v1",
+        "task_id": "TASK-1", "task_contract_digest": "task-digest",
+        "acceptance_criteria": [
+            {"id": "AC-01", "text": "Wait for human signoff", "verification_owner": "human"},
+            "AC-02 Verify the exported CSV",
+        ],
+    }
+    digest = task_workflow_input_contract_digest(contract)
+    binding = {
+        "schema_version": "task-workflow-input-binding.v1",
+        "task_id": "TASK-2" if variant == "binding" else "TASK-1",
+        "task_contract_digest": "task-digest", "task_input_contract_digest": digest,
+        "override_fields": ["acceptance"] if variant == "override" else [],
+        "inherited_fields": ["acceptance"],
+    }
+    spec = {
+        "schema_version": "requirement-spec.v1", "confirmed": variant != "unconfirmed",
+        "task_input_binding": binding, "task_input_contract_ref": "artifacts/task-input-contract.json",
+        "task_input_contract_digest": digest if variant != "digest" else "stale",
+        "acceptance": ["Wait for human signoff", "AC-02 Verify the exported CSV"],
+    }
+    if variant == "changed":
+        spec["acceptance"][0] = "Revised after intake"
+    if variant == "pinned":
+        spec["acceptance_claim_ids"] = ["OLD-1", "OLD-2"]
+    plan = {"tasks": [{"task_id": "TASK-1", "acceptance_criteria": [
+        {"id": "AC-01", "statement": "Display the signoff form"},
+        {"id": "AC-02", "statement": "Test the CSV headers"},
+        {"id": "AC-03", "statement": "Preserve sort order"},
+    ]}]}
+    if variant == "explicit":
+        plan["goal_claims"] = [{"id": "AC-01", "text": "Different top-level obligation"}]
+    for name, doc in [("task-input-contract", contract), ("requirements", spec), ("task-map", plan)]:
+        (root / f"{name}.json").write_text(json.dumps(doc), encoding="utf-8")
+    result, _ = pin_goal_claim_set_from_task_map(
+        state_dir=tmp_path / "state", project_root=tmp_path, task_map_ref="artifacts/task-map.json",
+        workflow_run_id="run-1", goal_id="GOAL-1", task_map_generation="generation-1",
+        objective_ref="artifacts/requirements.json",
+    )
+    claims = {c["goal_claim_id"]: c["text"] for c in result["claims"]}
+    if variant == "inherited":
+        assert claims == {
+            "AC-01": "Wait for human signoff",
+            "AC-02": "AC-02 Verify the exported CSV",
+            "AC-03": "Preserve sort order",
+        }
+    elif variant == "explicit":
+        assert len(claims) == 3 and claims["AC-01"] == "Different top-level obligation"
+    else:
+        assert len(claims) == 5
+        if variant == "pinned":
+            assert claims["OLD-1"] == "Wait for human signoff"

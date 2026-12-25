@@ -707,6 +707,8 @@ def test_interrupt_starts_one_new_fenced_attempt_on_same_turn(
             "line = sys.stdin.readline()",
             "prompt = json.loads(line).get('prompt', line) if line.strip().startswith('{') else line",
             "print(json.dumps({'type':'system','session_id':'interrupt-session'}), flush=True)",
+            "if 'operator steer' in prompt and 'use the smaller implementation' not in prompt:",
+            "    sys.exit(1)",
             "if 'operator steer' not in prompt:",
             "    time.sleep(20)",
             "print(json.dumps({'type':'result','session_id':'interrupt-session','result':'resumed'}), flush=True)",
@@ -754,3 +756,29 @@ def test_interrupt_starts_one_new_fenced_attempt_on_same_turn(
     assert duplicate.status_code == 200
     assert duplicate.json()["created"] is False
     assert len(store.attempts("turn-interrupt")) == 2
+
+
+def test_cancelled_stream_does_not_wait_for_inherited_pipe():
+    """A stopped launcher may leave its sandbox's pipe open after exit."""
+    import io
+    from types import SimpleNamespace
+    from threading import Event
+
+    from zf.web.headless_agent import _stream_claude_process
+
+    release = Event()
+
+    def inherited_stdout():
+        release.wait(timeout=3)
+        yield ""
+
+    process = SimpleNamespace(stdin=io.StringIO(), stdout=inherited_stdout(), stderr=None,
+                              poll=lambda: -15, wait=lambda **kw: -15)
+    try:
+        _, _, timed_out = _stream_claude_process(
+            process, prompt="read only", timeout_s=1, on_session_id=lambda _: None,
+            on_message=None, cancelled=lambda: True,
+        )
+        assert not timed_out and not release.is_set()
+    finally:
+        release.set()

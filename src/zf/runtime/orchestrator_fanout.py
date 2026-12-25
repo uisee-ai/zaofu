@@ -5740,7 +5740,11 @@ class FanoutCoordinationMixin(
             and all(status == "failed" for status in statuses)
             and not any(_child_has_findings(child) for child in children)
         )
-        if synth_role and not all_failed_without_reports:
+        from zf.runtime.plan_reader_preregistration import reportless_plan_failure
+        plan_preregistration = all_failed_without_reports and reportless_plan_failure(
+            self._fanout_stage_by_id(str(manifest.get("stage_id"))), children,
+        )
+        if synth_role and (not all_failed_without_reports or plan_preregistration):
             if not all_terminal:
                 return
             if self._fanout_synth_dispatched(manifest):

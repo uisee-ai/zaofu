@@ -12,6 +12,15 @@ from typing import Any, Mapping
 from zf.core.state.atomic_io import atomic_write_text
 
 
+BOOLEAN_AUTHORIZATION_GUIDANCE = (
+    "For a Boolean authorization gate, check the caller and the declared trust boundary. "
+    "Require explicit true before accessing protected data. Cover false, missing values, "
+    "truthy numbers and strings with tests that detect any premature read. "
+    "Preserve explicit alternate contract semantics. Record unspecified input risks separately "
+    "from mandatory acceptance results."
+)
+
+
 _CONTEXT_KEYS = (
     "workflow_run_id",
     "goal_id",
@@ -144,6 +153,13 @@ _IMMUTABLE_RESULT_FIELDS = frozenset({
 })
 
 
+PRE_DELIVERY_REVIEW = (
+    "At pre-delivery review, verify all candidate behavior and policy now. Defer future "
+    "ship.completed, target and push receipts to delivery. Never fail or replan solely "
+    "for those, infer shipment, ship or sign for a human."
+)
+
+
 def render_review_subject_lines(
     *,
     candidate_ref: str,
@@ -176,11 +192,9 @@ def render_review_subject_lines(
             f"- candidate_ref: `{candidate_ref}`",
             f"- candidate_head_commit: `{candidate_head}`",
             "",
-            "EVALUATE THE CANDIDATE: judge/inspect `candidate_ref` at "
-            "`candidate_head_commit` — this is the deliverable under review. "
-            "`target_ref` is only the merge DESTINATION after ship; it may be "
-            "unresolved or stale at review time and its state MUST NOT be a "
-            "rejection reason.",
+            "EVALUATE THE CANDIDATE at `candidate_head_commit`. "
+            "A stale or missing merge destination `target_ref` is no rejection reason.",
+            PRE_DELIVERY_REVIEW,
             "",
         ]
     if artifact_delivery:
@@ -197,6 +211,7 @@ def render_review_subject_lines(
         f"{example}), evaluate THAT branch at its head. `target_ref` is only "
         "the merge DESTINATION after ship; it may be unresolved or empty at "
         "review time and its state MUST NOT be a rejection reason.",
+        PRE_DELIVERY_REVIEW,
         "",
     ]
 
@@ -318,6 +333,8 @@ def prepare_fanout_result_guidance(
         f"the enum value, and put rationale in `{result_prefix}summary` or "
         f"`{result_prefix}findings`.",
     ]
+    if child_payload.get("output_profile_id") in {"task-verify", "candidate-verify"}:
+        guidance.append(BOOLEAN_AUTHORIZATION_GUIDANCE)
     if semantic_submit and str(child_payload.get("output_profile_id") or "") == "plan-synth":
         guidance.extend([
             "Plan Synth status fields are intentionally distinct: top-level "
@@ -805,6 +822,8 @@ def prepare_writer_execution_card(
         "`event:<id>` can cite short output. Read truncated command previews in full.",
         "",
     ]
+    if not is_task_impl:
+        lines.append(BOOLEAN_AUTHORIZATION_GUIDANCE)
     return command, command, display, lines
 
 

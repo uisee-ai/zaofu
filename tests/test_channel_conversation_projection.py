@@ -416,3 +416,36 @@ def test_restart_source_and_attachments_survive_public_conversation(tmp_path: Pa
     assert 'data_base64' not in original['refs']['attachments'][0]
     assert review['refs']['consensus_review_id'] == 'review-1'
     assert review['refs']['source_requirement_message_id'] == 'original'
+
+
+def test_open_fact_keeps_directed_reply_when_messages_leave_the_page(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "events.jsonl")
+    _append(log, "channel.created", {"name": "Review"})
+    _append(log, "channel.member.added", {"member_id": "dev", "member_type": "provider_agent"})
+    _append(log, "channel.question.opened", {
+        "question_id": "q-sla", "thread_id": "main", "question": "What is the equality rule?",
+        "kind": "fact", "category": "boundary", "asked_by": "critic", "target_member_id": "dev",
+    })
+    _append(log, "channel.message.posted", {
+        "message_id": "ask", "thread_id": "main", "role": "user", "member_id": "operator",
+        "text": "@dev check q-sla", "mentions": ["dev"],
+    })
+    request = {"message_id": "ask", "request_id": "req", "thread_id": "main", "target_member_id": "dev"}
+    _append(log, "channel.agent.reply.requested", request)
+    _append(log, "channel.message.posted", {
+        "message_id": "answer", "thread_id": "main", "role": "assistant", "member_id": "dev",
+        "text": "Missing a boundary test.", "refs": {"request_id": "req", "run_id": "run-1"},
+    })
+    _append(log, "channel.agent.reply.completed", {**request, "run_id": "run-1"})
+    _append(log, "channel.message.posted", {
+        "message_id": "later", "thread_id": "main", "role": "user", "member_id": "operator",
+        "text": "Another subject",
+    })
+
+    page = project_channel_conversation(tmp_path, CHANNEL_ID, limit=1)
+    assert [m["message_id"] for m in page["messages"]] == ["later"]
+    assert page["open_questions"][0]["status"] == "open"
+    assert page["fact_reply_refs"] == [{
+        "thread_id": "main", "question_id": "q-sla", "member_id": "dev",
+        "request_id": "req", "run_id": "run-1", "message_id": "answer",
+    }]

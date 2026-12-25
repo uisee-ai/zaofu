@@ -453,6 +453,7 @@ def test_live_kernel_dispatches_one_reader_through_normal_briefing_and_transport
         "finding_results" in briefing
         and "result submit" in briefing
         and "reassessment.json" in briefing
+        and "ship.completed" in briefing
     )
     assert (
         reader_reassessment_state(

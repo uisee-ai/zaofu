@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { MarkdownText } from "../agent-session/MarkdownText";
+import { SwarmEvidenceSummary } from "./SwarmEvidenceSummary";
 import { mbFetch } from "../../api/mainBotClient";
 import { teamRequestId, useTeamText } from "../main-bot/useAgentTeam";
 import type { OpenWorkflow } from "../main-bot/SwarmLinks";
@@ -25,6 +25,9 @@ export type Post = {
   head?: string; tree?: string; delivery?: string; mode?: string;
 };
 export type Board = {
+  final_review?: {draft:number; review:number; verdict:"pass"; reviewer:string; version:string; versions:Record<string,string>};
+  review_history?: {found_at?:string; stage:string; number:number; state:string; owner?:string; review?:number;
+    artifact_ref?:string; digest?:string; reviewer?:string; verdict?:string; check_status?:string; tree?:string; retest_of?:number; superseded?:boolean}[];
   revision?:number; verified?:Record<string,string>; models?:Record<string,string>; retired?:string[];
   quality?:boolean; clarification?:{question:string;version:string;number:number};
   pause?:{kind:string;member:string;number:number;turn:string;at?:number;retry_after?:number};
@@ -60,13 +63,20 @@ function Progress({board}:{board:Board}) {
   </details>;
 }
 
+function reviewReceipt(board:Board, l:ReturnType<typeof useTeamText>) {
+  const final=board.final_review;
+  if (!final) return "";
+  return l("终审通过","Final review passed")+" #"+final.review+" · @"+(board.names[final.reviewer] || final.reviewer)
+    +" · "+l("稿件","Draft")+" #"+final.draft+" · "+l("待人工验收","Awaiting human acceptance");
+}
+
 function WorkflowHandoff({swarm,board,open}:{swarm:Swarm;board:Board;open:OpenWorkflow}) {
   const l=useTeamText();
   const [id,select]=useState("");
   const options=swarm.workflow_options || [];
   const route=options.find(r=>r.routeId===id);
   const source="Swarm "+board.id+" · "+board.posts.at(-1)?.turn_id;
-  const [objective,edit]=useState(board.goal+"\n\n"+board.summary);
+  const [objective,edit]=useState([board.goal,board.summary,reviewReceipt(board,l)].filter(Boolean).join("\n\n"));
   return <details data-testid="swarm-workflow">
     <summary>{l("转入 Workflow","Continue in Workflow")}</summary>
     <p>{l("核对目标与复核结论。只移交文字，不合并工作树。执行前仍须审核。","Review the goal and findings. Only text is transferred. Execution requires separate review.")}</p>
@@ -105,6 +115,8 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
   const retry = useRef<{key:string;id:string}>();
   const board = swarm.boards?.[0];
   const running = board?.phase==="pending";
+  const earlyRevision = board?.review_history?.find(r=>r.found_at==="verify" && !r.superseded);
+  const combinedFailure = board?.review_history?.some(r=>r.stage==="team_verify" && r.check_status==="failed" && !r.superseded);
   const ready = swarm.members.every(m=>m.history.at(-1)?.state==="completed" && !m.pending);
   const allowed = reviewers.length>=2 && swarm.members.length>=3 && swarm.members.length<=8;
   const check = async (post:Post, review:Check) => {
@@ -234,6 +246,11 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
         {running && board.armed && !swarm.archived && enabled && <SwarmControls key={[board.id,board.pause?.turn,board.clarification?.version,board.revision,updateGoal].join("/")}
           {...{board,swarm,project,refresh,updateGoal}} done={onStarted}/>}
         {board.reason && <p role="status">{board.reason}</p>}
+        {board.phase==="blocked" && earlyRevision && !combinedFailure && <p className="zs-meta">
+          {l("独立复核","Independent review")} #{earlyRevision.review} → {l("返工","revision")} #{earlyRevision.number} ·{" "}
+          {l("没有组合测试失败记录。如需演练组合失败，请在新一轮协作中明确失败条件，或改为验收独立复核发现的问题。",
+             "No combined test failed on record. Start a new board to specify the integration failure or accept the earlier discovery as the goal.")}
+        </p>}
         {board.mode==="ask" && <p className="zs-meta">{l("只读评审，未执行独立测试。","Read-only review. No independent tests run.")}</p>}
         {running && !board.pause && !board.clarification && board.posts.map(p=>p.state==="awaiting_check" && p.check &&
           <section key={p.number} className="zs-check">
@@ -257,7 +274,8 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
         </div>}
         {board.phase==="reviewed" && board.summary && <details className="zs-summary" data-testid="board-summary">
           <summary><FileText size={16}/>{l("查看完整交付","Read full delivery")}<ChevronDown size={15}/></summary>
-          <MarkdownText content={board.summary}/>
+          {board.final_review && <p data-testid="swarm-final-review">{reviewReceipt(board,l)}</p>}
+          <SwarmEvidenceSummary board={board}/>
         </details>}
         <div className="zs-actions">
         {board.phase==="reviewed" && enabled && !swarm.archived && onWorkflow &&

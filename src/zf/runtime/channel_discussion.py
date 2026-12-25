@@ -49,6 +49,7 @@ from zf.runtime.channel_question_dedup_retry import (
     repair_rejected_question_dedup,
 )
 from zf.runtime.channel_review_rework import (
+    answered_draft,
     automatic_revision_request_count,
     open_unseen_consensus_blockers,
 )
@@ -401,6 +402,7 @@ def advance_discussion(
     now: datetime | None = None,
     config: Any | None = None,
     project_root: Path | None = None,
+    answer_event_id: str = "",
 ) -> list[str]:
     """Emit due transitions for one discussion thread. Returns emitted types.
 
@@ -412,6 +414,8 @@ def advance_discussion(
     session = discussion_state(channel, thread_id)
     state = str(session.get("state") or "idle")
     emitted: list[str] = []
+    if answer_event_id and not answered_draft(channel, thread_id, answer_id=answer_event_id):
+        return emitted
     if state == "idle":
         consensus = _approved_unsettled_revision(channel, session, thread_id)
         if consensus:
@@ -435,57 +439,11 @@ def advance_discussion(
             ))
             return emitted
         if _phase1_complete(channel, session, thread_id):
-            changed = writer.emit(
-                "channel.discussion.phase.changed",
-                actor=actor,
-                correlation_id=channel_id,
-                payload={
-                    "channel_id": channel_id,
-                    "thread_id": thread_id,
-                    "phase": "phase2_relay",
-                    "reason": "blind_round_complete",
-                    "source": source,
-                },
-            )
-            emitted.append("channel.discussion.phase.changed")
-            ledger = question_ledger(channel, thread_id=thread_id)
-            if any(item["status"] == "open" for item in ledger):
-                request_id = stable_question_dedup_request_id(
-                    channel_id,
-                    thread_id,
-                    str(session.get("started_event_id") or ""),
-                )
-                if not _question_dedup_already_requested(
-                    channel,
-                    request_id,
-                ):
-                    writer.emit(
-                        "channel.question.dedup.requested",
-                        actor=actor,
-                        task_id=changed.task_id,
-                        causation_id=changed.id,
-                        correlation_id=channel_id,
-                        payload={
-                            "schema_version": "channel.question.dedup.v1",
-                            "channel_id": channel_id,
-                            "thread_id": thread_id,
-                            "request_id": request_id,
-                            "target_member_id": str(
-                                session.get("synthesizer") or ""
-                            ),
-                            "ledger_digest": question_ledger_digest(
-                                channel,
-                                thread_id=thread_id,
-                            ),
-                            "question_count": len(ledger),
-                            "generation": 1,
-                            "source": source,
-                        },
-                    )
-                    emitted.append("channel.question.dedup.requested")
+            # The last Web completion and the watcher may race to advance the same round.
+            return _finish_blind_round(state_dir, writer, channel, session, channel_id, thread_id, actor, source)
         return emitted
 
-    if state == "phase2_relay":
+    if state == "phase2_relay" or (state == "phase3_synthesis" and answered_draft(channel, thread_id)):
         emitted.extend(_reject_invalid_resolutions(
             writer, channel, actor=actor, source=source,
             channel_id=channel_id, thread_id=thread_id,
@@ -542,8 +500,8 @@ def advance_discussion(
                 current = project_channel(Path(state_dir), channel_id) or channel
                 current_session = discussion_state(current, thread_id)
                 if (
-                    str(current_session.get("state") or "idle")
-                    != "phase2_relay"
+                    ((answer_event_id or current_session.get("state") != "phase2_relay")
+                     and not answered_draft(current, thread_id, answer_id=answer_event_id))
                     or not _ledger_converged(current, current_session, thread_id)
                 ):
                     return emitted
@@ -558,6 +516,7 @@ def advance_discussion(
                     writer.emit(
                         "channel.synthesis.requested",
                         actor=actor,
+                        causation_id=answer_event_id or None,
                         correlation_id=channel_id,
                         payload={
                             "channel_id": channel_id,
@@ -679,6 +638,67 @@ def advance_discussion(
 # ---------------------------------------------------------------------------
 # advance helpers (pure folds over the projection)
 # ---------------------------------------------------------------------------
+
+def _finish_blind_round(state_dir: Path, writer: EventWriter, channel: dict, session: dict,
+                        channel_id: str, thread_id: str, actor: str, source: str) -> list[str]:
+    emitted: list[str] = []
+    with locked_path(channel_synthesis_lock_path(state_dir, channel_id, thread_id)):
+        channel = project_channel(Path(state_dir), channel_id) or channel
+        current = discussion_state(channel, thread_id)
+        if (current.get("state") != "phase1_blind"
+                or current.get("started_event_id") != session.get("started_event_id")
+                or not _phase1_complete(channel, current, thread_id)):
+            return []
+        changed = writer.emit(
+            "channel.discussion.phase.changed",
+            actor=actor,
+            correlation_id=channel_id,
+            payload={
+                "channel_id": channel_id,
+                "thread_id": thread_id,
+                "phase": "phase2_relay",
+                "reason": "blind_round_complete",
+                "source": source,
+            },
+        )
+        emitted.append("channel.discussion.phase.changed")
+        ledger = question_ledger(channel, thread_id=thread_id)
+        if any(item["status"] == "open" for item in ledger):
+            request_id = stable_question_dedup_request_id(
+                channel_id,
+                thread_id,
+                str(session.get("started_event_id") or ""),
+            )
+            if not _question_dedup_already_requested(
+                channel,
+                request_id,
+            ):
+                writer.emit(
+                    "channel.question.dedup.requested",
+                    actor=actor,
+                    task_id=changed.task_id,
+                    causation_id=changed.id,
+                    correlation_id=channel_id,
+                    payload={
+                        "schema_version": "channel.question.dedup.v1",
+                        "channel_id": channel_id,
+                        "thread_id": thread_id,
+                        "request_id": request_id,
+                        "target_member_id": str(
+                            session.get("synthesizer") or ""
+                        ),
+                        "ledger_digest": question_ledger_digest(
+                            channel,
+                            thread_id=thread_id,
+                        ),
+                        "question_count": len(ledger),
+                        "generation": 1,
+                        "source": source,
+                    },
+                )
+                emitted.append("channel.question.dedup.requested")
+    return emitted
+
 
 def _phase1_complete(channel: dict[str, Any], session: dict[str, Any], thread_id: str) -> bool:
     roster = {

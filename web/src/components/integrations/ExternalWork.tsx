@@ -57,16 +57,18 @@ export function WorkDetail({
     let live = true;
     show(undefined);
     fail("");
-    api<Detail>(state.project, { operation: "detail", key: item.key, digest: item.digest })
-      .then((result) => {
+    queueMicrotask(async () => {
+      if (!live) return;
+      try {
+        const result = await api<Detail>(state.project, { operation: "detail", key: item.key, digest: item.digest });
         if (live) show(result);
-      })
-      .catch((e) => {
+      } catch (e) {
         if (live) {
           fail(String(e));
           void state.reload();
         }
-      });
+      }
+    });
     return () => {
       live = false;
     };

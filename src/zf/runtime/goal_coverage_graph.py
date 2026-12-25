@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, is_dataclass
+from pathlib import Path
 from typing import Any
 
 from zf.core.events.model import ZfEvent
@@ -21,6 +22,7 @@ from zf.runtime.goal_claim_set import (
     canonical_task_map_generation,
     validate_goal_claim_set,
 )
+from zf.runtime.goal_task_evidence import bind_objective_criteria, task_verification_payload
 from zf.runtime.verification_result import (
     VerificationResultError,
     validate_verification_result,
@@ -40,6 +42,7 @@ def build_goal_coverage_graph(
     feature_id: str,
     task_map_ref: str = "",
     goal_claim_set: Mapping[str, Any] | None = None,
+    state_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Build the current Goal Coverage projection without writing state."""
 
@@ -134,8 +137,10 @@ def build_goal_coverage_graph(
     }
 
     task_rows = _task_rows(source, tasks)
+    bind_objective_criteria(source, claim_set, task_rows)
     verification_by_task, verification_diagnostics = _verification_results(
         events,
+        state_dir=state_dir,
         task_rows=task_rows,
         workflow_run_id=workflow_run_id,
         task_map_generation=task_map_generation,
@@ -224,6 +229,11 @@ def build_goal_coverage_graph(
             artifact_delivery=bool(current_closure.get("_artifact_delivery")),
         )
         gap_refs = _claim_gap_refs(closure_row, current_closure)
+        requirements = [
+            verification_by_task.get(key, {}).get("requirements", {}).get(claim_id, {})
+            for key in covering
+        ]
+        owners = {str(item.get("verification_owner") or "") for item in requirements}
         node = {
             "node_id": f"claim:{claim_id}",
             "kind": "goal_claim",
@@ -241,6 +251,7 @@ def build_goal_coverage_graph(
                 else "covered" if covering else "uncovered"
             ),
             "execution": _claim_execution(covering, task_rows),
+            "verification_owner": owners.pop() if len(owners) == 1 else "",
             "task_verification": (
                 "passed"
                 if current_closure.get("_artifact_delivery")
@@ -249,8 +260,8 @@ def build_goal_coverage_graph(
                     "waived",
                 }
                 else _claim_verification(
-                    covering,
-                    verification_by_task,
+                    covering, verification_by_task, requirements,
+                    require_match=claim_set.get("source") == "objective.acceptance",
                 )
             ),
             "closure": str(closure_row.get("status") or "unknown"),
@@ -424,6 +435,7 @@ def _task_rows(
 def _verification_results(
     events: EventSlice,
     *,
+    state_dir: Path | None,
     task_rows: Mapping[str, Mapping[str, Any]],
     workflow_run_id: str,
     task_map_generation: str,
@@ -440,6 +452,16 @@ def _verification_results(
     for _seq, event in events:
         payload = event.payload if isinstance(event.payload, Mapping) else {}
         raw = payload.get("verification_result")
+        if (payload.get("control_result_ref") and event.type in {
+            "task.pipeline.verify.completed", "task.pipeline.verify.failed",
+        }):
+            if state_dir is None:
+                continue
+            try:
+                raw = task_verification_payload(state_dir, event, admissions.get(event.id, {}), workflow_run_id)
+            except ValueError as exc:
+                diagnostics.append({"code": str(exc), "event_id": event.id})
+                continue
         if not isinstance(raw, Mapping):
             report = payload.get("report") if isinstance(payload.get("report"), Mapping) else {}
             raw = report.get("verification_result")
@@ -481,6 +503,10 @@ def _verification_results(
         candidate = {
             "status": status,
             "current": current,
+            "requirements": {
+                str(row.get("acceptance_id")): row for row in result["requirement_results"]
+                if isinstance(row, Mapping)
+            } if current and isinstance(result.get("requirement_results"), list) else {},
             "result_ref": ref,
             "summary": str(result.get("summary") or ""),
             "evidence_refs": _strings(result.get("evidence_refs")),
@@ -669,6 +695,7 @@ def _claim_execution(
 
 def _claim_verification(
     task_ids: list[str], results: Mapping[str, Mapping[str, Any]],
+    requirements: list[Mapping], *, require_match: bool,
 ) -> str:
     if not task_ids:
         return "unverified"
@@ -678,6 +705,13 @@ def _claim_verification(
     if "blocked" in statuses:
         return "blocked"
     if len(statuses) == len(task_ids) and statuses and set(statuses) == {"passed"}:
+        details = [row.get("status") for row in requirements]
+        if require_match and None in details:
+            return "unverified"
+        if all(status == "not_applicable" for status in details):
+            return "not_applicable"
+        if any(status not in {None, "passed", "not_applicable"} for status in details):
+            return "unverified"
         return "passed"
     if "stale" in statuses and not set(statuses) & {"passed", "rejected", "blocked"}:
         return "stale"
@@ -775,14 +809,14 @@ def _identity_stale_reasons(
 def _admitted_results_by_source(events: EventSlice) -> dict[str, dict[str, Any]]:
     admissions: dict[str, dict[str, Any]] = {}
     for _seq, event in events:
-        if event.type != "workflow.call.result.admitted":
+        if event.type != "workflow.call.result.admitted" or event.origin not in {"kernel", ""}:
             continue
         payload = event.payload if isinstance(event.payload, Mapping) else {}
         if str(payload.get("admission_status") or "") != "admitted":
             continue
         source_event_id = str(payload.get("source_event_id") or "")
         if source_event_id:
-            admissions[source_event_id] = dict(payload)
+            admissions[source_event_id] = {**payload, "_kernel": event.origin == "kernel"}
     return admissions
 
 

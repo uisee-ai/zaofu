@@ -485,9 +485,11 @@ class LifecycleManagerMixin(
                     )
                     stale, stale_basis = self._worker_liveness_stale(role)
                     if not stale and (active_task is not None or active_fanout is not None):
-                        from zf.runtime.provider_exit_evidence import active_provider_exit_confirmed
-                        if active_provider_exit_confirmed(self, role):
-                            stale, stale_basis = True, "registered_provider_exited_workspace_idle"
+                        from zf.runtime.liveness_guards import dead_startup_basis
+
+                        evidence = dead_startup_basis(self, role, active_task, active_fanout, stale_basis)
+                        if evidence:
+                            stale, stale_basis = True, evidence
                     instance_state = getattr(self, "_instance_state", {})
                     # Fast adoption is for a restarted watcher with no local
                     # recycle marker. Local recycle failures retain the

@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
+
+
+def is_chat_source(root: Path, source: str) -> bool:
+    """An existing file with an event-shaped name retains file semantics."""
+    return bool(re.fullmatch(r"evt-[0-9a-f]{12}", source)) and not (root / source).exists()
 
 
 def request_source_ref(project_root: Path, state_dir: Path, payload: Mapping[str, Any]) -> str:

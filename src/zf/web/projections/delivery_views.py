@@ -465,6 +465,7 @@ def _goal_coverage(inputs: _Inputs, *, state_dir: Path) -> dict[str, Any]:
         if generation:
             projection_task_map["task_map_generation"] = generation
         return build_goal_coverage_graph(
+            state_dir=state_dir,
             task_map=projection_task_map or None,
             tasks=inputs.tasks,
             events=inputs.events,

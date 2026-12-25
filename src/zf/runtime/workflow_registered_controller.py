@@ -9,12 +9,14 @@ import copy
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
 
+from zf.runtime.workflow_request_identity import is_chat_source
 from zf.core.config.loader import (
     _config_env_map,
     _expand_env_vars,
@@ -50,7 +52,18 @@ _VERSION = re.compile(r"(?<![a-z0-9])(?:PRD|Issue)(?:[ \-]+(?:Light|Standard))?[
 
 def workflow_version_quotes(text: str) -> list[str]:
     """Capture explicit workflow literals only. Other version numbers are project data."""
-    return list(dict.fromkeys(_VERSION.findall(text)))
+    # Keep the most specific original quote for a given family/version.
+    # An unspecified topology is compatible with either, never both at once.
+    pins: dict[tuple[str, str], dict[str, str]] = {}
+    for quote in _VERSION.findall(text):
+        words = re.split(r"[ \-]+", quote.lower())
+        key = (words[0], words[-1].removeprefix("v"))
+        topology = words[1] if len(words) == 3 else ""
+        group = pins.setdefault(key, {})
+        if topology or not group:
+            group.pop("", None)
+            group.setdefault(topology, quote)
+    return [quote for group in pins.values() for quote in group.values()]
 
 
 def check_workflow_version(requirement: Mapping[str, Any], family: str, version: str, topology: str) -> None:
@@ -83,7 +96,9 @@ def project_delivery_policies(base_path: Path) -> dict[str, str]:
     return result
 
 
-def controller_catalog(*, project_path: Path | None = None) -> dict[str, dict[str, Any]]:
+def controller_catalog(
+    *, project_path: Path | None = None, requirement: Mapping[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Expose only explicitly opted-in, loadable controller packages."""
     result = {}
     policies = project_delivery_policies(project_path) if project_path else {}
@@ -98,6 +113,16 @@ def controller_catalog(*, project_path: Path | None = None) -> dict[str, dict[st
             raise ValueError("registered controller requires exactly one Flow")
         config = load_config(path)
         flow = flows[0]
+        if (requirement and requirement.get("kind") in ("prd", "auto") and requirement.get("confirmed") is True
+                and requirement.get("task_input_binding") and flow["kind"] == "PrdFlow"):
+            # Do not offer a single-task controller that its own writer would reject.
+            # Explicit topology/version requests still go through check_workflow_version.
+            from zf.runtime.light_prd_admission import light_prd_conflict, light_prd_limits
+
+            if light_prd_conflict(
+                light_prd_limits(config), requirement.get("acceptance") or [], requirement.get("scope") or [],
+            ):
+                continue
         from zf.runtime.workflow_proposal_projection import completion_profile
         from zf.core.config.stage_teams import authorized_judges
         completion = completion_profile({}, {"effective_flow_metadata": config.workflow.flow_metadata})
@@ -237,9 +262,27 @@ def _git(root: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _requirement_source(root: Path, requirement: Mapping[str, Any]) -> str:
-    if requirement.get("source_ref"):
-        return _project_path(root, requirement["source_ref"], field="source_ref", file=True)
+def submit_reader_source(
+    root: Path, config: Any, request: dict, manifest: dict, kind: str,
+) -> str:
+    """Keep the canonical Task provenance separate from the file consumed by readers."""
+    from zf.runtime.workflow_requests import hydrate_workflow_requirement
+
+    source = str(manifest.get("source_ref") or "")
+    if (kind not in {"prd", "issue"} or not request or not manifest.get("task_input_binding")
+            or not is_chat_source(root, source)):
+        return source
+    requirement = hydrate_workflow_requirement(root / config.project.state_dir, request)
+    if requirement.get("source_ref") != source:
+        raise ValueError("source_ref does not match the confirmed Requirement")
+    return requirement_source(root, requirement, config=config)
+
+
+def requirement_source(root: Path, requirement: Mapping[str, Any], *, config) -> str:
+    """Resolve the same immutable reader input for assembly and submission."""
+    source = str(requirement.get("source_ref") or "")
+    if source and not is_chat_source(root, source):
+        return _project_path(root, source, field="source_ref", file=True)
     if (requirement.get("schema_version") != "requirement-spec.v1"
             or requirement.get("confirmed") is not True
             or not requirement.get("task_input_binding")):
@@ -254,8 +297,17 @@ def _requirement_source(root: Path, requirement: Mapping[str, Any]) -> str:
     if (not isinstance(contract, dict) or task_workflow_input_contract_digest(contract)
             != requirement.get("task_input_contract_digest")):
         raise ValueError("Task input contract digest mismatch")
+    if source:
+        # A chat event is provenance. Resolve only a user message from this project's log.
+        from zf.core.events.factory import event_log_from_project
+
+        log = event_log_from_project(root / config.project.state_dir, config=config)
+        if contract.get("source_ref") != source or not any(
+            event.id == source and event.type == "user.message" for event in log.read_all()
+        ):
+            raise ValueError("controller source_ref must match the Task's project user message")
     assert_task_workflow_input_coverage(
-        binding=requirement["task_input_binding"], input_contract=contract, source_ref="",
+        binding=requirement["task_input_binding"], input_contract=contract, source_ref=source,
         source_refs=requirement.get("source_refs") or {},
         artifact_refs=requirement.get("artifact_refs") or [],
         acceptance=requirement.get("acceptance") or [], constraints=requirement.get("constraints") or [],
@@ -315,6 +367,26 @@ def _preserve_delivery_providers(base_path: Path, flow: dict, config: dict) -> N
         match = by_id.get(role.get("instance_id") or role["name"])
         if match and match["name"] == role["name"]:
             bind(match, role)
+
+
+def _checks_pre_apply_tree(command: str, head: str) -> bool:
+    """Identify simple whole-tree cleanliness checks against the pre-Apply commit."""
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return False
+    if args[:2] != ["git", "diff"] or not {"--exit-code", "--quiet"}.intersection(args):
+        return False
+    if any(token in {"&&", "||", ";", "|"} for token in args):
+        return False
+    end = args.index("--") if "--" in args else len(args)
+    revisions = [arg for arg in args[2:end] if not arg.startswith("-")]
+    paths = args[end + 1:]
+    if len(revisions) != 1 or len(revisions[0]) < 7 or not head.startswith(revisions[0]):
+        return False
+    return all(path in {".", "./"} or (
+        path.startswith(":(exclude)") and "/" in path and "*" not in path
+    ) for path in paths)
 
 
 def assemble_controller(
@@ -425,7 +497,7 @@ def assemble_controller(
         if "skill_sources" in body:
             body["skill_sources"] = copy.deepcopy(sources)
     spec["skill_sources"] = sources
-    flow["spec"][_FAMILIES[entry["flow_family"]]] = _requirement_source(root, requirement)
+    flow["spec"][_FAMILIES[entry["flow_family"]]] = requirement_source(root, requirement, config=base_config)
     target_root = requirement.get("target_root")
     if entry["flow_family"] == "IssueFlow" and not target_root:
         target_root = "."
@@ -433,7 +505,13 @@ def assemble_controller(
     if entry["flow_family"] == "RefactorFlow":
         flow["spec"]["sourceRoot"] = _project_path(root, requirement.get("source_root"), field="source_root")
     branch = _git(root, "symbolic-ref", "--short", "HEAD")
-    _git(root, "rev-parse", "--verify", "HEAD^{commit}")
+    head = _git(root, "rev-parse", "--verify", "HEAD^{commit}")
+    if (any(_checks_pre_apply_tree(c, head) for c in parameters["verification_commands"])
+            and _git(root, "ls-files", "--", base_path.name)):
+        raise ValueError(
+            f"Whole-tree verification against pre-Apply HEAD includes the approved {base_path.name} "
+            "change. Scope git diff to product files or use project tests."
+        )
     git = spec.setdefault("runtime", {}).setdefault("git", {})
     git.update(candidate_base_ref=branch, ship_target_branch=branch)
     base_workdirs = base.get("runtime", {}).get("workdirs", {}) or {}

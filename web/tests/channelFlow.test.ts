@@ -103,3 +103,14 @@ assert(channelFlow({ ...reviewing, synthesis_requests: [...reviewing.synthesis_r
   detail.synthesis_requests!.push({ thread_id: "main", request_id: "retry", status: "requested" });
   assert(channelFlow(detail, "main").generationError === "", "explicit retry retires the prior error");
 }
+
+{
+  const detail = { discussions: { main: { state: "phase3_synthesis" } },
+    synthesis_requests: [{ thread_id: "main", request_id: "s", repair_id: "r", status: "repair_requested",
+      repair_revision: 1, max_repair_attempts: 2, contract_error: "invalid revision" }] } as unknown as ChannelDetail;
+  const flow = channelFlow(detail, "main");
+  assert(flow.repairProgress?.attempt === 1 && flow.repairProgress.limit === 2, "show bounded repair progress");
+  assert(flow.statuses.prd === "Generating" && !flow.ready, "wait for the admitted PRD");
+  detail.synthesis_requests!.push({ thread_id: "main", request_id: "s", status: "blocked" });
+  assert(!channelFlow(detail, "main").repairProgress, "terminal requests retire repair progress");
+}

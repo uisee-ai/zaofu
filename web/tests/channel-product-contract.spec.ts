@@ -186,6 +186,13 @@ test("Channel product contract stays durable across Web actions and reload", asy
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.locator(".channel-page")).toContainText(retryText);
 
+  // Mark the conversation only after the asynchronous default responder has replied.
+  // A later message is legitimately unread.
+  await expect.poll(async () => {
+    const { messages = [] } = await json<ChannelDetail>(request, detailPath);
+    const sent = messages.findIndex(row => row.text === retryText);
+    return sent >= 0 && messages.slice(sent + 1).some(row => row.member_id === "product-pm");
+  }).toBeTruthy();
   await page.getByTitle("Search messages").click();
   await page.getByRole("button", { name: "Mark Read" }).click();
   await expect.poll(async () => {
@@ -208,6 +215,12 @@ test("Channel product contract stays durable across Web actions and reload", asy
     name: "Workflow",
     exact: true,
   }).click();
+  // The historical receipt has no current PRD-to-Task binding. Keep it in Diagnostics.
+  await expect(page.locator(".channel-drawer")).toContainText("Workflow · Not started");
+  await expect(page.locator(".channel-drawer")).not.toContainText("TASK-PRODUCT-E2E");
+  await page.getByRole("button", { name: "Close drawer" }).click();
+  await page.getByTestId("channel-more").click();
+  await page.getByTestId("channel-more-diagnostics").click();
   await expect(page.locator(".channel-drawer")).toContainText("Linked results");
   await expect(page.locator(".channel-drawer")).toContainText(
     "workflow terminal",

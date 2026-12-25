@@ -90,3 +90,25 @@ def inherit_light_task_contract(
         known_commands.add(item['command'])
         known_ids.add(item['id'])
     target['validation'] = inherited
+
+
+TASK_CHECKS_ONLY = "Use only the approved Task verification commands for Light workflow synthesis."
+
+
+def bind_light_checks(
+    parameters: Mapping[str, Any], requirement: Mapping[str, Any], state_dir: Path,
+) -> Mapping[str, Any]:
+    """Bind a pinned Task check list before sealing the selected controller spec."""
+    if TASK_CHECKS_ONLY not in (requirement.get("constraints") or []):
+        return parameters
+    from zf.core.task.store import TaskStore
+
+    task_id = (requirement.get("task_input_binding") or {}).get("task_id")
+    digest = (requirement.get("source_refs") or {}).get("task_contract_digest")
+    task = TaskStore(state_dir / "kanban.json").get(task_id) if task_id else None
+    if not task or task_workflow_binding_digest(task) != digest or TASK_CHECKS_ONLY not in task.contract.constraints:
+        raise ValueError("Light verification requires the approved Task contract")
+    checks = [item["command"] for item in task_contract_verification_commands(task.contract)]
+    if not checks or checks != [task.contract.verification.strip()]:
+        raise ValueError("The approved Task verification and validation must agree")
+    return {**parameters, "verification_commands": checks}

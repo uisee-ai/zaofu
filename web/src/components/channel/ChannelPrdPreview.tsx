@@ -12,6 +12,25 @@ import { channelEvaluationFinding } from "./channelEvaluationFinding";
 import { ChannelPrdSources } from "./ChannelPrdSources";
 
 /** Mounted with an exact project/thread/PRD key; old reads cannot enable Process. */
+function RepairStatus({repair, zh}: {repair: NonNullable<ChannelFlow["repairProgress"]>; zh: boolean}) {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, []);
+  const elapsed = Math.max(0, Math.floor((now - Date.parse(repair.since)) / 1000));
+  return <div role="status" data-testid="channel-prd-repair">
+    <p>{zh ? "已请求自动修复" : "Automatic repair requested"}
+      {repair.limit ? " "+repair.attempt+"/"+repair.limit : ""}
+      {Number.isFinite(elapsed) && <time dateTime={repair.since}> · {zh ? "已等待 "+elapsed+" 秒" : "Waiting "+elapsed+" s"}</time>}</p>
+    {repair.error && <p>{repair.error}</p>}
+    <small>{repair.running
+      ? (zh ? "修复正在执行，等待新版本复审。" : "Repair in progress. A new review is required.")
+      : (zh ? "尚未观察到修复执行。若等待持续，请检查 Web 后台或启动项目运行时。无需重复生成。"
+        : "No active repair observed. If this persists, check the Web process or start the project runtime. Do not resubmit.")}</small>
+  </div>;
+}
+
 export function ChannelPrdPreview({ selection, flow, actionReady, busy, onProcess, onEvaluate, onDiscuss, onClose, decision, children }: {
   selection: ChannelPrdSelection; flow: ChannelFlow; actionReady: boolean; busy: boolean;
   onProcess: () => Promise<void>; onEvaluate: (role: "full" | "focused", retry: boolean) => Promise<void>;
@@ -121,6 +140,7 @@ export function ChannelPrdPreview({ selection, flow, actionReady, busy, onProces
     setPage(next);
     bodyRef.current?.scrollTo({ top: 0 });
   };
+  const repair = flow.repairProgress;
   const generating = flow.statuses.prd === "Generating";
   const disabledReason = generating ? "完整 PRD 生成并通过当前版本复审后，才能规划 Task。" : !document ? "Load and verify the full PRD first."
     : !flow.ready ? "Confirm the current PRD and resolve open questions first."
@@ -167,7 +187,7 @@ export function ChannelPrdPreview({ selection, flow, actionReady, busy, onProces
         <p>PRD 生成受阻：{flow.generationError}</p>
         <p>请处理该原因后重试；从文件生成的草案，请重新打开原文件并选择“生成正式 PRD 草案”。</p>
       </div> : null}
-      {!flow.hasArtifact ? <p role="status">{generating ? "正在生成完整 PRD。请等待当前综合结果，无需重复触发。" : "尚无完整 PRD。请先完成当前讨论与审查。"}</p>
+      {repair ? <RepairStatus repair={repair} zh={zh}/> : !flow.hasArtifact ? <p role="status">{generating ? "正在生成完整 PRD。请等待当前综合结果，无需重复触发。" : "尚无完整 PRD。请先完成当前讨论与审查。"}</p>
         : !document && !error ? <p role="status">Loading full PRD…</p> : null}
       {error ? <div role="alert"><p>Preview unavailable. No summary has been substituted for the document.</p><small>{error}</small>
         <button className="icon-button" type="button" onClick={() => setAttempt(attempt + 1)}><RotateCcw size={14} />Retry</button></div> : null}

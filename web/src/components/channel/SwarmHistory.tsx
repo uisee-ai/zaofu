@@ -49,6 +49,7 @@ function Posts({board,posts,replay,dates,firstNew}:{
   const name=(id:string)=>id ? "@"+(board.names[id] || id) : l("你","You");
   return <ol className="zs-posts" data-testid="board-posts">{posts.map(p=>{
     const at=dates.get(p.number);
+    const receipt=!replay && board.review_history?.find(row=>row.number===p.number);
     const time=at ? new Date(at*1000).toISOString() : "";
     const status=p.superseded ? "superseded" : p.decision || p.verdict || p.state;
     return <li key={p.number} data-number={p.number} data-stage={p.stage} data-state={p.state}>
@@ -61,6 +62,17 @@ function Posts({board,posts,replay,dates,firstNew}:{
         <small>#{p.number}{time && <time dateTime={time} title={formatDateTime(time)}>{formatDateTime(time,undefined,true)}</time>}</small>
       </div>
       <div className="zs-content">
+        {receipt && (receipt.check_status || receipt.review) && <small data-testid="swarm-review-receipt">
+          {receipt.review ? (receipt.found_at==="verify" ? l("独立复核返工","Independent review revision")
+            : receipt.found_at==="team_verify" ? l("组合复核返工","Combined review revision") : l("返工依据","Revision for"))
+            +" #"+receipt.review : <>
+            {p.stage==="team_verify" ? l("组合测试","Combined test") : l("独立测试","Independent test")}
+            {" · "}{receipt.check_status==="passed" ? l("通过","Passed") : l("失败","Failed")}
+            {receipt.tree && " · "+receipt.tree.slice(0,10)}
+            {receipt.retest_of && " · "+l("复测","Retest of")+" #"+receipt.retest_of}
+            {receipt.verdict==="revise" && receipt.owner && " · "+l("退回给","Returned to")+" "+name(receipt.owner)}
+          </>}
+        </small>}
         {p.monitor && <small>{l("监测唤醒","Monitor wake")}</small>}
         {p.repair && <small>{p.repair==="conflict" ? l("自动介入 · 协作冲突","Automatic · conflict")
           : l("自动介入 · 最后一次返工","Automatic · last revision")}</small>}

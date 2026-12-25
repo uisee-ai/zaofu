@@ -557,12 +557,15 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     setSessionError(false);
-    getWebSession()
-      .then((session) => {
-        if (cancelled) return;
-        setWebSessionStatus(session);
-      })
-      .catch(() => { if (!cancelled) setSessionError(true); });
+    queueMicrotask(async () => {
+      if (cancelled) return;
+      try {
+        const session = await getWebSession();
+        if (!cancelled) setWebSessionStatus(session);
+      } catch {
+        if (!cancelled) setSessionError(true);
+      }
+    });
     return () => { cancelled = true; };
   }, [sessionAttempt]);
   const sessionMode = webSessionStatus?.mode;

@@ -39,6 +39,11 @@ def test_software_oa_receives_the_same_version_and_fields_as_admission(tmp_path)
     fields = instruction.split("top-level output fields are ")[1].split(". ")[0].split(", ")
     assert set(fields) == RESULT_KEYS | {"returned_program"}
     assert "source_ref" not in fields
+    assert "source_resolution" not in embedded
+    chat = synthesis_prompt(request={"request_id": "R", "revision": 2},
+                            requirement={"source_ref": "evt-1234567890ab", "task_input_binding": {"task_id": "T"}},
+                            catalog=catalog)
+    assert "project user.message" in json.loads(chat.split("JSON input:\n")[1])["source_resolution"]
     assert embedded["schema_version"] == SYNTHESIS_V2
     assert embedded["requirement_ref"] == "requirements/R.json" and embedded["requirement"]["source_ref"] == "prd.md"
 

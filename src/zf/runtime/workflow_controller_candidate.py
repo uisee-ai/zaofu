@@ -74,7 +74,7 @@ def materialize_controller_candidate(
         documents = assemble_controller(
             base_path=base_path, short_spec=short_spec, requirement=requirement or {},
         )
-        return _write_candidate(base_path, request_id, documents)
+        return _write_candidate(base_path, request_id, documents, registered=True)
     is_prd_fast_path = family == "PrdFlow" and bool(_PRD_ROUTING.keys() & parameters.keys())
     if ("plan_critic_enabled" in parameters or "plan_review" in parameters) and "lanes" not in parameters and not is_prd_fast_path:
         raise ValueError("plan_critic_enabled requires explicit existing lanes")
@@ -189,8 +189,13 @@ def materialize_controller_candidate(
     return _write_candidate(base_path, request_id, documents)
 
 
-def _write_candidate(base_path: Path, request_id: str, documents: list) -> Path:
+def _write_candidate(base_path: Path, request_id: str, documents: list, *, registered: bool = False) -> Path:
     content = yaml.safe_dump_all(documents, sort_keys=False, allow_unicode=True)
+    if registered and "${" in content:
+        # Registered templates are already expanded. Preserve shell parameters
+        # in generated checks without resolving them against the Web host.
+        content = yaml.safe_dump_all(documents, sort_keys=False, allow_unicode=True,
+                                     default_style='"').replace("${", r"\x24{")
     digest = hashlib.sha256(content.encode()).hexdigest()
     request_digest = hashlib.sha256(request_id.encode()).hexdigest()[:12]
     candidate = base_path.parent / f".{base_path.name}.workflow-candidate-{request_digest}-{digest[:16]}.tmp"

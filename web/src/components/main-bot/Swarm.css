@@ -154,3 +154,10 @@
 .zs-channel-heading .zs-mode {display:flex;align-items:center;border-radius:10px;background:var(--surface-2);padding:3px}
 .zs-mode button {border:1px solid transparent;border-radius:8px;padding:6px 10px;background:transparent;color:var(--text-secondary);font-size:var(--text-13)}
 .zs-mode button[aria-pressed=true] {background:var(--surface-1);border-color:var(--border);color:var(--text-primary);font-weight:550}
+.zs-summary .zs-citation summary {display:list-item;cursor:pointer;font-size:12px}
+.zs-citation dl {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 12px;margin:10px 0}
+.zs-citation dt,.zs-citation label {font-size:12px;color:var(--text-secondary)}
+.zs-citation dd {margin:0;overflow-wrap:anywhere}
+.zs-citation input,.zs-citation pre,.zs-citation code {min-width:0;max-width:100%;font-size:12px}
+.zs-citation input {display:block;width:100%;margin-top:6px}
+.zs-citation pre {white-space:pre-wrap;max-height:12rem;overflow:auto}

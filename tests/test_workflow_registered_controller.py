@@ -555,3 +555,68 @@ def test_version_preserves_explicit_topology_and_rejects_cross_family_selection(
                                       ("IssueFlow", "5.20.0", "light")]:
         with pytest.raises(ValueError, match="requires"):
             check_workflow_version(requirement, family, version, topology)
+
+
+def test_registered_commands_preserve_runtime_shell_expansion(assembly, monkeypatch):
+    command = 'test -n "${BASE_COMMIT:-}" && git rev-parse --verify "${BASE_COMMIT}^{commit}"'
+    assembly[3]["short_flow_spec"]["parameters"]["verification_commands"] = [command]
+    monkeypatch.delenv("BASE_COMMIT", raising=False)
+    path = _candidate(assembly)[2]
+    monkeypatch.setenv("BASE_COMMIT", "host-only-value")
+    assert load_config(path).quality_gates["static"].required_checks == [command]
+    assert "host-only-value" not in path.read_text()
+
+
+def test_registered_checks_do_not_compare_approved_config_with_preview_head(assembly):
+    base, _, _, result, _ = assembly
+    for args in [("add", "--", base.name), ("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                                             "commit", "-m", "test: include workflow config", "--", base.name)]:
+        subprocess.run(["git", "-C", str(base.parent), *args], check=True, capture_output=True)
+    head = subprocess.check_output(["git", "-C", str(base.parent), "rev-parse", "HEAD"], text=True).strip()
+    result["short_flow_spec"]["parameters"]["verification_commands"] = [
+        f"git diff --exit-code {head} -- . ':(exclude)desk/sla.py' ':(exclude)tests/test_sla.py'"
+    ]
+    with pytest.raises((ValueError, WorkflowProposalError, WorkflowSynthesisError), match="pre-Apply HEAD"):
+        _candidate(assembly)
+    assert not list(assembly[1].glob("**/task_map.json"))
+
+
+def test_pre_apply_guard_does_not_rewrite_scoped_or_historical_comparisons():
+    from zf.runtime.workflow_registered_controller import _checks_pre_apply_tree
+
+    head = "ab12cd34" * 5
+    assert _checks_pre_apply_tree(f"git diff --quiet {head[:8]}", head)
+    for args in [f"--exit-code {head} -- desk tests", f"{head} -- .", "--quiet 12345abcd",
+                 f"--quiet {head} -- . ':(exclude)zf.yaml'", f"--quiet {head} HEAD -- .",
+                 f"--quiet {head} || echo changed", "--exit-code HEAD"]:
+        assert not _checks_pre_apply_tree(f"git diff {args}", head)
+
+
+@pytest.mark.parametrize("kind", ["prd", "auto"])
+def test_synthesis_catalog_uses_registered_writer_limits_for_task_bound_prd(assembly, kind):
+    from zf.runtime.workflow_registered_controller import check_workflow_version
+    from zf.runtime.workflow_synthesis_support import admission_catalog, admission_contract
+
+    base = assembly[0]
+    config = load_config(base)
+    light = "zaofu-prd-light-v5-2-production-codex"
+    standard = "zaofu-prd-v5-2-production-codex"
+
+    def offered(count, *, bound=True):
+        requirement = {
+            "kind": kind, "confirmed": True,
+            "task_input_binding": {"task_id": "TASK-1"} if bound else {},
+            "acceptance": [f"AC-{i:02}: condition {i}" for i in range(1, count + 1)],
+            "scope": ["desk/due.py", "tests/test_due.py"],
+        }
+        catalog = admission_catalog(config, base.parent, requirement=requirement)
+        return admission_contract(catalog)["registered_controllers"]
+
+    assert light in offered(8)
+    assert light in offered(17, bound=False)
+    eligible = offered(17)
+    assert light not in eligible and standard in eligible
+    assert any(v["flow_family"] == "IssueFlow" for v in eligible.values())
+    with pytest.raises(ValueError, match="requires PRD Light"):
+        check_workflow_version({"constraints": ["Workflow version: PRD Light 5.2"]},
+                               "PrdFlow", eligible[standard]["version"], eligible[standard]["topology"])

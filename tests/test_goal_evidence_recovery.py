@@ -7,7 +7,7 @@ from zf.runtime.goal_evidence_recovery import GoalEvidenceRecovery
 from zf.runtime.sidecar_refs import write_sidecar_json
 
 
-def _held(tmp_path, monkeypatch, task_gap=None, *, light=False):
+def _held(tmp_path, monkeypatch, task_gap=None, *, light=False, missing_generation=False):
     log = EventLog(tmp_path / "events.jsonl")
     service = GoalEvidenceRecovery(
         SimpleNamespace(config=None, project_root=tmp_path, state_dir=tmp_path),
@@ -36,6 +36,10 @@ def _held(tmp_path, monkeypatch, task_gap=None, *, light=False):
         plan = emit("task_map.ready", source="light_flow_kernel", flow_kind="issue")
         emit("plan.artifact_package.admitted", package_slot="execution_plan", package_digest="package",
              task_map_generation="revision", source_event_id=plan.id)
+    elif missing_generation:
+        plan = emit("task_map.ready")
+        emit("plan.artifact_package.admitted", package_slot="execution_plan",
+             package_digest="package", task_map_generation="revision", source_event_id=plan.id)
     else:
         plan = emit("task_map.ready", **scope)
     pin = {}
@@ -432,3 +436,11 @@ def test_light_hold_without_gap_paths_needs_new_exact_reader_results(tmp_path, m
         with pytest.raises(ValueError):
             service.review(blocked.id, apply=False)
     assert len(service.event_log.read_all()) == count
+
+
+def test_native_freeze_uses_only_the_generation_admitted_for_this_plan(tmp_path, monkeypatch):
+    service, blocked, emit = _held(tmp_path, monkeypatch, missing_generation=True)
+    assert service.review(blocked.id, apply=False)["historical_results"] == ["prior-verify"]
+    emit("task_map.ready")
+    with pytest.raises(ValueError, match="approved plan"):
+        service.review(blocked.id, apply=False)

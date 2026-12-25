@@ -1006,8 +1006,10 @@ test("Delivery views bound live refreshes and Overview accepts task-only SSE", a
   expect(maxActiveRequests).toBe(1);
 
   await page.getByTestId("dt-mode-tabs").getByRole("button", { name: "Overview" }).click();
-  await expect(page.getByRole("heading", { name: "Delivery", exact: true })).toBeVisible();
+  await expect(page.getByTestId("delivery-trace-page").getByRole("heading", { name: "Delivery", exact: true })).toBeVisible();
   await expect.poll(() => requests.deliveryTraceRequestCount()).toBe(5);
+  // The request counter increments before the Overview response supplies its task scope.
+  await expect(page.getByRole("heading", { name: "Task Progress", exact: true })).toBeVisible();
   await emit({ type: "task.updated", task_id: "TASK-REPLAY", payload: {} });
   await expect.poll(() => requests.deliveryTraceRequestCount()).toBe(6);
   expect(maxActiveRequests).toBe(1);
@@ -1041,7 +1043,7 @@ test("Runs keeps one Run surface and scopes evidence to the selected task", asyn
   });
   await page.goto("/?page=delivery-trace");
 
-  await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
+  await expect(page.getByTestId("delivery-trace-page").getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
   await expect(page.getByTestId("dt-mode-tabs").getByRole("button")).toHaveText(["Overview", "Runs", "Graph"]);
   await expect(page.getByTestId("delivery-run-surface-head")).toContainText("Run");
   await expect(page.getByRole("tablist", { name: "Runs views" })).toHaveCount(0);
@@ -1360,14 +1362,14 @@ test("Delivery preserves the selected feature across tabs and reload", async ({ 
   await expect(page).toHaveURL(/feature=F-SECOND/);
   await expect(page.getByTestId("run-graph")).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
+  await expect(page.getByTestId("delivery-trace-page").getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/feature=F-SECOND/);
   await expect(page.getByRole("button", { name: secondFeature.title, exact: true })).toHaveClass(/active/);
 
   await page.getByTestId("dt-mode-tab-overview").click();
   await expect(page).toHaveURL(/page=delivery/);
   await expect(page).toHaveURL(/feature=F-SECOND/);
-  await expect(page.getByRole("heading", { name: "Delivery", exact: true })).toBeVisible();
+  await expect(page.getByTestId("delivery-trace-page").getByRole("heading", { name: "Delivery", exact: true })).toBeVisible();
   await page.getByTestId("dt-mode-tab-graph").click();
   await expect(page).toHaveURL(/page=delivery-graph/);
   await expect(page).toHaveURL(/feature=F-SECOND/);
@@ -1386,7 +1388,7 @@ test("Delivery clears the previous view while a view-scoped request is deferred"
   await expect(page.getByTestId("goal-coverage-goal-node")).toContainText("Ship deterministic authentication");
 
   await page.getByTestId("dt-mode-tab-trace").click();
-  await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
+  await expect(page.getByTestId("delivery-trace-page").getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
   await expect(page.getByTestId("goal-coverage-page")).toHaveCount(0);
   releaseRuns();
   await expect(page.getByTestId("run-graph")).toBeVisible();
@@ -1519,6 +1521,8 @@ test("mobile Graph keeps Coverage and the lazy Work tree inside the viewport", a
   await expect(page.getByRole("tablist", { name: "Graph view" })).toBeVisible();
   await expectNoPageOverflow(page);
   await page.getByRole("tab", { name: "Work" }).click();
+  await expect(page.getByTestId("delivery-map-work")).toHaveCount(0);
+  await page.getByRole("radio", { name: /Ship deterministic authentication/ }).click();
   await expect(page.getByTestId("delivery-map-work")).toBeVisible();
   await expectNoPageOverflow(page);
   await page.screenshot({ path: testInfo.outputPath("delivery-graph-mobile.png"), fullPage: true });

@@ -43,6 +43,7 @@ def empty_channel_conversation(channel_id: str) -> dict[str, Any]:
         "workflow_requests": [],
         "discussion_attention": {},
         "open_questions": [],
+        "fact_reply_refs": [],
         "contributions": [],
         "message_count": 0,
         "has_more": False,
@@ -218,6 +219,7 @@ def project_channel_conversation(
         "discussions": detail.get("discussions") or {},
         "discussion_attention": detail.get("discussion_attention") or {},
         "open_questions": detail.get("open_questions") or [],
+        "fact_reply_refs": detail.get("fact_reply_refs") or [],
         "cross_reviews": [
             {key: item.get(key) for key in (
                 "request_id", "thread_id", "question_id", "target_member_id", "status", "outcome", "reason", "updated_at",
@@ -233,6 +235,7 @@ def project_channel_conversation(
             {key: row[key] for key in (
                 "thread_id", "request_id", "repair_id", "recovery_reply_id",
                 "synthesis_event_id", "status", "reason", "contract_error",
+                "repair_revision", "max_repair_attempts", "ts",
             )
              if key in row}
             for row in _compact_rows(detail.get("synthesis_requests"), limit=8)

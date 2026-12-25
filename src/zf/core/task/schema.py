@@ -157,6 +157,8 @@ class TaskContract:
     # Kernel-issued snapshot and digest of the approved L1 handoff manifest.
     handoff_snapshot_ref: str = ""
     handoff_context_digest: str = ""
+    # Local product classification only. This does not bind a remote tracker or select a workflow.
+    work_item_kind: str = ""
 
     def __post_init__(self) -> None:
         # Legacy tracker imports supplied the external version in source_revision.
@@ -178,7 +180,7 @@ class TaskContract:
 def task_contract_identity_payload(contract: TaskContract) -> dict[str, Any]:
     """Preserve legacy identities when additive source conditions are absent."""
     payload = asdict(contract)
-    for key in ("constraints", "handoff_snapshot_ref", "handoff_context_digest"):
+    for key in ("constraints", "handoff_snapshot_ref", "handoff_context_digest", "work_item_kind"):
         if not payload[key]:
             payload.pop(key)
     return payload

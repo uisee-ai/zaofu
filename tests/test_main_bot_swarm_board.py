@@ -370,6 +370,15 @@ def test_combined_check_fails_reworks_one_writer_then_verifies_new_tree(board):
     assert [p["evidence"]["status"] for p in (first, second)] == ["failed", "passed"]
     assert first["verdict"] == "revise" and second["verdict"] == "pass"
     assert "candidate_results" not in run
+    assert second["evidence"]["previous_failure_id"] == first["evidence"]["id"]
+    history = run["review_history"]
+    failed, retest = [r for r in history if r["stage"] == "team_verify"]
+    repair, = [r for r in history if r["stage"] == "revise" and r["review"] == failed["number"]]
+    assert repair["owner"] == failed["owner"] and repair["version"]
+    assert failed["check_status"] == "failed" and failed["verdict"] == "revise"
+    assert retest["retest_of"] == failed["number"] and retest["tree"] != failed["tree"]
+    assert retest["check_status"] == "passed" and retest["verdict"] == "pass"
+    assert retest["digest"] == second["evidence"]["digest"]
     assert [(c[0], c[1]) for c in calls if c[0] in ("coordinate", "revise")] == [
         ("coordinate", "PM"), ("revise", "Dev")]
     assert not (arch / "dev.txt").exists() and not (dev / "arch.txt").exists()

@@ -301,8 +301,8 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
                       : t("暂无工单", "No issues yet")}
                 </h3>
                 {!pool.length && !goals && !extra && <p>
-                  {t("工单仅统计外部来源。可在「工作流」查看项目内发起的任务。",
-                    "Issues count external records only. Find project tasks under Workflows.")}
+                  {t("这里显示本地工单和已同步的外部工单。项目运行记录可在「工作流」查看。",
+                    "Issues include local and synced records. Find project runs under Workflows.")}
                 </p>}
                 {pool.length ? (
                   <button onClick={() => filter(initialFilters)}>{t("清除筛选", "Reset filters")}</button>
@@ -357,6 +357,7 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
               />
             ) : (
               <GoalDetail
+                openGoal={linkedGoal && detail.localKind === "issue" ? openGoal : undefined}
                 row={detail}
                 project={project}
                 close={close}
@@ -482,6 +483,7 @@ function Rows({
           <b>{row.title}</b>
           <small>
             {row.id}
+            {row.parentId && " · " + t("上级", "Parent") + " " + row.parentId}
             {item?.assignee && " · " + item.assignee}
             {item?.link.agent_id && " · " + item.link.agent_id}
             {item?.link.feature_id && " · " + item.link.feature_id}
@@ -499,8 +501,10 @@ function Rows({
             t("外部项目", "External project")
           ) : (
             <>
-              <span>ZaoFu</span>
-              <small>{row.goal?.status || row.tasks[0]?.status}</small>
+              <span>{row.localKind === "feat" ? t("本地功能", "Local feature")
+                : row.localKind === "issue" ? t("本地工单", "Local issue") : "ZaoFu"}</span>
+              <small>{row.localKind && (row.tasks[0]?.source === "main-bot-proposal" ? "Main Agent · " : "ZaoFu · ")}
+                {row.goal?.status || row.tasks[0]?.status}</small>
             </>
           )}
         </span>

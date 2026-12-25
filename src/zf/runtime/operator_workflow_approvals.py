@@ -79,3 +79,48 @@ def project_workflow_approval_event(
             if status in {"submitted", "running"}:
                 item["execution_status"] = status
     return True
+
+
+def pending_delivery_reviews(events: list) -> dict[str, dict]:
+    """Link to the current delivery form. Only the controlled action can sign it."""
+    from zf.runtime.delivery_review import DELIVERY_CHECKPOINTS, delivery_checkpoint
+    from zf.runtime.run_admission import fold_terminal_run_scope
+
+    by_run: dict[str, list] = {}
+    requests: dict[str, str] = {}
+    for event in events:
+        if event.origin != "kernel":
+            continue
+        body = event.payload
+        run = str(body.get("workflow_run_id") or body.get("run_id") or event.correlation_id or "")
+        if not run:
+            continue
+        if event.type == "workflow.invoke.accepted":
+            requests[run] = str(body.get("request_id") or "")
+        elif event.type in DELIVERY_CHECKPOINTS:
+            by_run.setdefault(run, []).append(event)
+    if not by_run:
+        return {}
+    aliases, terminal = fold_terminal_run_scope(events)
+    items = {}
+    for run, scoped in by_run.items():
+        hold = scoped[-1]
+        request = requests.get(run)
+        if (not request or aliases.get(run, run) in terminal or hold.type != "run.goal.completion.blocked"
+                or hold.payload.get("blockers") != ["post_delivery_human_review"]):
+            continue
+        receipt, ship = delivery_checkpoint(scoped, hold)
+        if not ship:
+            continue
+        ref = f"delivery:{run}:{receipt['delivery_event_id']}"
+        summary = " · ".join([receipt["branch"], receipt["delivered_commit"][:12], *sorted(receipt["checks"])])
+        items[hold.id] = {
+            "id": f"approval:{ref}", "kind": "approval", "owner_route": "delivery_review",
+            "reviewable": True, "status": "pending", "approval_ref": ref, "request_id": request,
+            "title": "已交付，待人工核验", "summary": summary,
+            "created_event_id": hold.id, "created_ts": hold.ts, "resolved_event_id": "", "resolved_ts": "",
+            "source_role": "workflow", "source_actor": hold.actor,
+            "deep_link": "?" + urlencode({"page": "workflows", "request": request, "expected_run": run}),
+            "deep_link_label": "核验交付", "actions": [],
+        }
+    return items

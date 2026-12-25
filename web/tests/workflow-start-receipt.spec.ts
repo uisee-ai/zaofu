@@ -74,7 +74,8 @@ for (const [createdId, scenario] of [["UI-107", "plain"], ["", "plain"], ["UI-10
       schema_version: "kanban-agent.pending-proposals.v1",
       items: calls ? [] : [{
         proposal_event_id: "evt-order", proposal_id: "order", thread_key: "orders", action: "create-task",
-        valid: true, title: "Share owner filters", payload: { title: "Share owner filters", task_id: "UI-OLD", prepare_workflow: scenario !== "plain" },
+        valid: true, title: "Share owner filters", payload: { title: "Share owner filters", task_id: "UI-OLD", prepare_workflow: scenario !== "plain",
+          contract: scenario === "prepared" ? { scope: ["desk/counts.py", "tests/test_counts.py"] } : {} },
       }],
     } }));
     await page.route("**/actions/create-task", route => {
@@ -89,6 +90,10 @@ for (const [createdId, scenario] of [["UI-107", "plain"], ["", "plain"], ["UI-10
       task: { id: "UI-107", title: "Share owner filters", status: "ready" }, events: [], contract: {},
     } }));
     await page.goto("/?project=ui-review&page=chat");
+    const card = page.getByTestId("mb-action-proposal-card");
+    if (scenario === "prepared") await expect(card).toContainText("desk/counts.py, tests/test_counts.py");
+    if (scenario === "failed") await expect(card).toContainText("A Light workflow may write across the project.");
+    if (scenario === "plain") await expect(card).not.toContainText("No file limit");
     await page.getByTestId("mb-approve-proposal-btn").click();
     const receipt = page.getByTestId("mb-action-receipt-banner");
     await expect(receipt).toContainText("Task created");

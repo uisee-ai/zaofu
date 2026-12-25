@@ -76,6 +76,8 @@ export interface TaskCardProjection {
 }
 
 export interface Task {
+  work_item_kind?: "feat" | "issue";
+  parent_task_id?: string;
   id: string;
   title: string;
   status: string;
@@ -376,7 +378,7 @@ export interface GoalCoverageNode {
   gap_ref?: string;
   plan_coverage?: "covered" | "uncovered";
   execution?: "pending" | "running" | "done" | "failed" | "blocked";
-  task_verification?: "unverified" | "passed" | "rejected" | "blocked" | "stale";
+  task_verification?: "unverified" | "not_applicable" | "passed" | "rejected" | "blocked" | "stale";
   closure?: "unknown" | "open" | "closed" | "waived" | "blocked";
   task_ids?: string[];
   task_ids_total?: number;
@@ -3171,6 +3173,8 @@ export interface WorkspaceProjectsPage {
 }
 
 export interface ChannelDetail extends ChannelSummary {
+  fact_reply_refs?: Array<{ thread_id: string; question_id: string; member_id: string;
+    request_id: string; run_id: string; message_id: string }>;
   member_invitation_proposals?: Array<Record<string, unknown>>;
   empty?: boolean;
   schema_version?: string;

@@ -35,16 +35,19 @@ REVIEW = (
 
 
 def rule(run: dict, stage: str, base: str) -> str:
+    if stage == "draft":
+        if run.get("quality"):
+            base = (base + " Omit unrequested policy. Only the goal confirms business rules."
+                    if run.get("design") else DRAFT + " Address any listed blockers.")
+        return (base + " Omit final review status, including pending or approved. The board records "
+                "it after review. Distinguish independent QA findings from failed combined tests. "
+                "Never describe a first successful combination as a retest.")
     if not run.get("quality"):
         return base
     if stage in ("verify", "team_verify"):
         return base + PROBE + DECISION
     if stage == "design_review":
         return (base if run.get("design") else REVIEW) + DECISION
-    if stage == "draft":
-        if not run.get("design"):
-            return DRAFT + " Address any listed blockers."
-        return base + " Omit unrequested policy. Only the goal confirms business rules."
     if stage in ("plan", "coordinate"):
         return base + " Do not invent policy. Escalate missing required business choices to the operator."
     if stage in ("work", "integrate", "revise"):
@@ -78,3 +81,51 @@ def inspect(run: dict, row: dict, response: dict) -> str:
                 raise ValueError("Each probe requires input, expected, observed and a valid status.")
         row["probes"] = [{k: redact_text(p[k].strip()) for k in keys} for p in probes]
     return redact_text(question.strip())
+
+
+def final_review(run: dict) -> dict:
+    """Keep the final decision distinct from the coordinator's immutable draft."""
+    from zf.runtime.swarm_design import version
+
+    if run["phase"] != "reviewed" or len(run["posts"]) < 2:
+        return {}
+    draft, review = run["posts"][-2:]
+    if (review["stage"] != "design_review" or draft["stage"] != "draft"
+            or any(p.get("superseded") or p["state"] != "answered" for p in (draft, review))
+            or review["ref"] != draft["number"] or review.get("verdict") != "pass"
+            or review["target"] != run["verifier"] or draft["answer"] != run["summary"]
+            or draft["versions"] != run["verified"] or review["version"] != version(run, draft)):
+        return {}
+    return dict(draft=draft["number"], review=review["number"], verdict=review["verdict"],
+                reviewer=review["target"], version=review["version"], versions=dict(draft["versions"]))
+
+
+def review_history(run: dict) -> list[dict]:
+    """Project check results separately from the QA decisions on the same versions."""
+    rows = []
+    checks: dict[str, int] = {}
+    for post in run["posts"]:
+        stage, number = post["stage"], post["number"]
+        if stage == "revise":
+            rows.append(dict(stage=stage, number=number, review=post["ref"], owner=post["target"],
+                             found_at=run["posts"][post["ref"] - 1]["stage"],
+                             superseded=bool(post.get("superseded")),
+                             state=post["state"], version=post.get("delivery", "")))
+            continue
+        if stage not in {"verify", "team_verify", "design_review"}:
+            continue
+        proof = post.get("evidence") or {}
+        check = post.get("check") or {}
+        row = dict(stage=stage, number=number, version=post.get("version", ""), reviewer=post["target"],
+                   state=post["state"], verdict=post.get("verdict", "") if post["state"] == "answered" else "",
+                   owner=post.get("owner") or (post["sender"] if stage == "verify" else ""),
+                   superseded=bool(post.get("superseded")))
+        if proof.get("artifact_ref") and proof.get("digest"):
+            row.update(check_id=proof.get("id"), check_status=proof.get("status"), tree=check.get("tree"),
+                       artifact_ref=proof["artifact_ref"], digest=proof["digest"])
+            if stage == "team_verify" and proof.get("previous_failure_id") in checks:
+                row["retest_of"] = checks[proof["previous_failure_id"]]
+            if stage == "team_verify" and proof.get("status") == "failed" and proof.get("id"):
+                checks[proof["id"]] = number
+        rows.append(row)
+    return rows

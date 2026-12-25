@@ -105,6 +105,26 @@ def criterion_text(value: Any) -> str:
     return str(value or "").strip()
 
 
+def merge_acceptance_summaries(existing: list[Any], summaries: list[str]) -> list[Any]:
+    """Keep a complete numbered summary in acceptance without duplicating its typed criteria."""
+    ids = [
+        str(item.get("id") or "").strip()
+        for item in existing if isinstance(item, Mapping) and criterion_text(item)
+    ]
+    labels = [
+        match[1] for text in summaries
+        if (match := re.match(r"^(AC-\d+[a-zA-Z]?)(?:\s+|[:：]\s*)\S", text))
+    ]
+    if (len(ids) == len(existing) == len(summaries) == len(set(labels))
+            and set(ids) == set(labels)):
+        return list(existing)
+    merged = list(existing)
+    for text in summaries:
+        if text not in merged:
+            merged.append(text)
+    return merged
+
+
 def normalize_acceptance_criteria(
     values: Any,
     *,

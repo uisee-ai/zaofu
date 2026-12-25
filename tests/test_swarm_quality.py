@@ -119,3 +119,43 @@ def test_final_reviewer_and_coordinator_share_only_current_test_artifact_referen
     with pytest.raises(ValueError, match="current candidate"):
         answer_post(run, final, reply(version=final["version"], blocking=[]))
     assert not run["summary"]
+
+
+def test_final_acknowledgement_binds_only_reviewed_draft_and_original_evidence():
+    from zf.web.main_bot_swarm_board import public_board
+
+    run = board()
+    post = review(run)
+    answer_post(run, post, reply())
+    advance(run)
+    draft = run["posts"][-1]
+    draft.update(state="running", delivery="draft")
+    text = "The API returns inclusive results. Final decision pending."
+    answer_post(run, draft, text)
+    final = run["posts"][-1]
+    assert not public_board(run).get("final_review")
+    final["state"] = "running"
+    answer_post(run, final, reply(version=final["version"], blocking=[]))
+    view = public_board(run)
+    receipt = view["final_review"]
+    assert receipt == {"draft": draft["number"], "review": final["number"], "verdict": "pass",
+                       "reviewer": "v", "version": final["version"], "versions": {"a": "id"}}
+    assert draft["answer"] == text == view["summary"]
+    assert not any(r["stage"] == "team_verify" for r in view["review_history"])
+    assert "final review status" in prompt(run, draft)
+    run["verified"] = {"a": "new"}
+    assert not public_board(run).get("final_review")
+
+
+def test_early_qa_rejection_cannot_be_presented_as_failed_integration():
+    from zf.runtime.swarm_quality import review_history
+
+    run = board()
+    post = review(run)
+    post["evidence"] = dict(id="single", artifact_ref="artifact://single", digest="digest", status="passed")
+    answer_post(run, post, reply(verdict="revise", evidence="incorrect inclusive boundary"))
+    rejection, revision = review_history(run)
+    assert rejection["stage"] == "verify" and rejection["check_status"] == "passed"
+    assert rejection["verdict"] == "revise" and revision["review"] == rejection["number"]
+    assert revision["found_at"] == "verify"
+    assert "retest_of" not in revision

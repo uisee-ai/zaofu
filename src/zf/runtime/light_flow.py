@@ -183,10 +183,7 @@ def _bound_light_task_map(
             payload.get("target_root") or metadata.get("target_root") or ""
         ),
         workflow_refs=workflow_refs,
-        verification_commands=[
-            *_workflow_task_verification_commands(task_store, task_id.strip()),
-            *_light_verification_commands(config=config, workflow_refs=workflow_refs, state_dir=state_dir),
-        ],
+        verification_commands=_slice_checks(config, workflow_refs, state_dir, task_store, task_id.strip()),
         flow_kind=flow_kind,
         ready_plan_ports=ready_plan_ports,
     )
@@ -492,6 +489,57 @@ def _light_verification_commands(
     return configured_light_checks(config)
 
 
+def light_preview_scope_blockers(
+    config: Any, *, requirement: dict[str, Any], flow_kind: str, state_dir: Path,
+) -> list[dict[str, str]]:
+    """Preflight only the single slice whose scope is already fixed by intake."""
+    from zf.core.task.store import TaskStore
+    from zf.runtime.light_flow_contract import inherit_light_task_contract
+    from zf.runtime.task_map import verification_scope_errors
+
+    sources = requirement.get("source_refs") or {}
+    scope = requirement.get("scope")
+    metadata = light_flow_metadata(config, flow_kind=flow_kind)
+    if not (metadata and isinstance(scope, list) and scope and isinstance(sources, dict)
+            and (sources.get("task_contract_digest") or sources.get("integration_review"))):
+        return []
+    refs = _workflow_refs_from_payload(requirement, state_dir=state_dir)
+    task_id = str((requirement.get("task_input_binding") or {}).get("task_id") or "")
+    store = TaskStore(state_dir / "kanban.json") if task_id else None
+    checks = _slice_checks(config, refs, state_dir, store, task_id)
+    task_map = synthesize_light_task_map(
+        pdd_id=requirement["request_id"], objective=str(requirement.get("objective") or ""),
+        prd_ref="", target_root=str(requirement.get("target_root") or ""), flow_kind=flow_kind,
+        verification_commands=checks,
+    )
+    task = task_map["tasks"][0]
+    task["allowed_paths"] = scope
+    if task_id and sources.get("task_contract_digest"):
+        try:
+            inherit_light_task_contract(
+                task_map, task_store=store, task_id=task_id, source_refs=sources,
+                request_id=requirement["request_id"],
+            )
+        except ValueError as exc:
+            return [{"kind": "light_task_contract_invalid", "severity": "STOP", "message": str(exc)}]
+    blockers = []
+    for check in task.get("validation", {}).get("commands", []):
+        for error in verification_scope_errors(task, check["command"], payload=task_map):
+            blockers.append({
+                "kind": "verification_path_out_of_scope",
+                "severity": "STOP",
+                "message": f"{check['id']} {error}. Revise the check or confirm its read scope before approval.",
+            })
+    if blockers and store and metadata.get("flow_kind") == "issue":
+        root = store.get(task_id)
+        if root and root.contract.work_item_kind == "feat":
+            blockers[0]["fix_it"] = (
+                "该 Feat 当前使用 Issue Light。可调整检查后重新预览，"
+                "或在项目提供标准 PRD 路线时选择该路线并重新审批。"
+            )
+    return blockers
+
+
 def configured_light_checks(config: Any) -> list[str]:
     """Share enabled project checks across Issue and PRD entry points."""
     commands: list[str] = []
@@ -508,7 +556,16 @@ def light_anchor_verification(config: Any) -> str:
     return checks[0] if checks else "python3 -m pytest -q"
 
 
-def _workflow_task_verification_commands(task_store: Any, task_id: str) -> list[str]:
+def _slice_checks(
+    config: Any, refs: dict[str, Any], state_dir: Path, task_store: Any | None, task_id: str,
+) -> list[str]:
+    return _dedupe_strings([
+        *_workflow_task_verification_commands(task_store, task_id),
+        *_light_verification_commands(config=config, workflow_refs=refs, state_dir=state_dir),
+    ])
+
+
+def _workflow_task_verification_commands(task_store: Any | None, task_id: str) -> list[str]:
     if task_store is None or not task_id:
         return []
     try:

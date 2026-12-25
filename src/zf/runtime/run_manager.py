@@ -1723,7 +1723,7 @@ def _pending_action_priority(action: dict[str, Any]) -> tuple[int, str, str]:
     readiness = _pending_action_readiness(action)
     if (
         safe_action == "blocked_external_gate"
-        and str(action.get("failure_class") or "") == "manual_evidence_required"
+        and action.get("failure_class") in {"manual_evidence_required", "semantic_replan_route_unavailable"}
     ):
         return (-20, action_name, str(action.get("checkpoint_id") or ""))
     if str(action.get("failure_class") or "") == "no_progress_breaker":
@@ -8891,8 +8891,10 @@ def _consume_human_decisions(
         if decision == "dismissed" and escalation:
             writer.emit(
                 RUN_MANAGER_HUMAN_DECISION_APPLIED,
-                actor="run-manager", task_id=event.task_id,
-                causation_id=event.id, correlation_id=event.correlation_id,
+                actor="run-manager", task_id=event.task_id or escalation.get("task_id") or None,
+                causation_id=event.id,
+                correlation_id=(event.correlation_id or escalation.get("workflow_run_id")
+                                or escalation.get("run_id") or None),
                 payload={
                     "schema_version": "run-manager.human-decision.v1",
                     "decision_token": token, "source_event_id": event.id,

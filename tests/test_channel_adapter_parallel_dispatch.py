@@ -314,3 +314,30 @@ def test_parallel_limit_caps_running_but_drains_every_target(
     detail = channel_adapter.project_channel(state_dir, CH)
     assert detail is not None
     assert {item["status"] for item in detail["reply_requests"]} == {"completed"}
+
+
+def test_busy_first_claim_cannot_strand_a_second_review(tmp_path: Path) -> None:
+    """The Web callback and watcher may observe the same first pending request."""
+    state_dir, writer = _seed(tmp_path, members=2, backend="fake")
+    claimed = threading.Event()
+    release = threading.Event()
+
+    @with_channel_reply_dispatch_claim
+    def other_consumer(**kwargs):
+        claimed.set()
+        assert release.wait(10)
+        return ChannelDispatchResult(dispatched=[kwargs["request_id"]])
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        peer = pool.submit(other_consumer, state_dir=state_dir, channel_id=CH, request_id="req-0")
+        try:
+            assert claimed.wait(5)
+            result = dispatch_pending_replies(
+                state_dir=state_dir, writer=writer, channel_id=CH, actor="web",
+                source="runtime:background", max_dispatch=1, allow_queued=True,
+            )
+        finally:
+            release.set()
+        assert peer.result().dispatched == ["req-0"]
+    assert result.skipped == [{"request_id": "req-0", "reason": "dispatch_claim_busy"}]
+    assert result.dispatched == result.completed == ["req-1"]
