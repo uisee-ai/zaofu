@@ -715,7 +715,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "All types": "所有类型", "Plan Ready": "计划待审批", "Human Decision": "人工决策", "Channel Decision": "频道决策", "Kanban Question": "任务提问", "Runtime Attention": "运行提醒", "Approval": "审批", "Run Delivery": "运行交付", "Repair": "修复", "Needs review": "待核实", "Decision submitted": "已提交，处理中", "Action failed": "处理失败", "Decision result": "处理结果",
   "Review the original context to determine the available action.": "请查看原始上下文，确认可用的处理方式。",
   "Needs action": "待决定",
-  "Overview": "概览", "Inbox": "待处理", "Tasks": "任务", "Settings": "设置", "Workspace": "工作区",
+  "Overview": "概览", "Inbox": "收件箱", "Tasks": "任务", "Settings": "设置", "Workspace": "工作区",
   "Workflows": "工作流", "Agent Monitor": "执行监控", "Automations": "自动化", "Delivery": "交付", "Loop": "循环", "Traces": "追踪",
   "Monitoring": "监控", "System": "跟随系统", "General": "通用", "Appearance": "外观", "Language": "语言", "Date & time": "日期与时间",
   "Personalize your workspace.": "个性化你的工作区。", "Workspace details": "工作区信息", "Project name": "项目名称", "Project root": "项目目录",

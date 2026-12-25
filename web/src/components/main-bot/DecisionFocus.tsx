@@ -69,7 +69,7 @@ export function DecisionFocus({project,thread}:{project:string;thread:string}) {
     }
   }
   return <div className="channel-return-link" data-testid="decision-focus">
-    <a href={"?"+back}>← {source?l("返回原话题","Back to topic"):l("返回待处理","Back to inbox")}</a>
+    <a href={"?"+back}>← {source?l("返回原话题","Back to topic"):l("返回收件箱","Back to inbox")}</a>
     <span role="status">{status==="expired" ? l("原请求已处理、已变更或不可用","Request closed, changed or unavailable")
       : status==="found" ? l("已定位原请求","Original request")+" · v"+revision : ""}</span>
   </div>;
