@@ -685,6 +685,11 @@ def apply_task_contract_event(store: TaskStore, event: ZfEvent) -> None:
         # Authority-stamped tasks reject the legacy last-write-wins adapter.
         # New semantic changes must enter through TaskContractAuthorityService.
         return
+    evidence = contract_data.get("evidence_contract")
+    if not isinstance(evidence, dict):
+        evidence = existing.evidence_contract
+    if existing.tracker_revision:
+        evidence = {**evidence, "tracker_revision": existing.tracker_revision}
     behavior = contract_data.get("behavior", existing.behavior)
     if not behavior:
         behavior = _first_contract_text(
@@ -857,14 +862,7 @@ def apply_task_contract_event(store: TaskStore, event: ZfEvent) -> None:
             ),
         ),
         acceptance=acceptance,
-        evidence_contract=(
-            contract_data.get("evidence_contract", existing.evidence_contract)
-            if isinstance(
-                contract_data.get("evidence_contract", existing.evidence_contract),
-                dict,
-            )
-            else existing.evidence_contract
-        ),
+        evidence_contract=evidence,
         complexity=contract_data.get("complexity", existing.complexity),
         review_route=(
             contract_data.get("review_route", existing.review_route)

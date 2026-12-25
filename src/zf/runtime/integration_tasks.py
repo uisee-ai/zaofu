@@ -65,6 +65,7 @@ class DeliveryTasks:
     """Index once per read, including archived members. Active records win during archival."""
 
     def __init__(self, state: Path):
+        self.state = state.resolve()
         self.tasks: dict[str, Task] = {}
         self.runs: dict[str, set[str]] = defaultdict(set)
         self.requests: dict[str, set[str]] = defaultdict(set)
@@ -79,7 +80,53 @@ class DeliveryTasks:
             if binding.request_id:
                 self.requests[binding.request_id].add(task.id)
             if task.contract.source_ref:
-                self.reviews[task.contract.source_ref].add(task.id)
+                self.reviews[self._source_ref(task)].add(task.id)
+
+    def _source_ref(self, task: Task) -> str:
+        ref = Path(task.contract.source_ref)
+        return ref.relative_to(self.state).as_posix() if ref.is_relative_to(self.state) else ref.as_posix()
+
+    def _matches_revision(self, task: Task, key: str, link: dict, review_ref: str) -> bool:
+        from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+        from zf.runtime.task_doc import compute_task_capsule_revisions
+        from zf.runtime.workflow_requests import hydrate_workflow_requirement, load_workflow_request
+
+        contract = task.contract
+        expected = link.get("source_revision")
+        if contract.tracker_revision and contract.tracker_revision != expected:
+            return False
+        if not contract.capsule_revision:
+            return (contract.source_revision or contract.tracker_revision) == expected
+        if contract.source_revision != compute_task_capsule_revisions(task)["source_revision"]:
+            return False
+        if contract.tracker_revision and (not review_ref or self._source_ref(task) != review_ref):
+            return True
+
+        # Plan writers may carry only a review reference and a run binding. Recover
+        # the external version from the approved, digest-checked requirement.
+        request = link.get("request_id")
+        if not request or not link.get("run_id") or self._source_ref(task) != review_ref:
+            return False
+        try:
+            current = load_workflow_request(self.state, request)
+            if current.get("revision") != link.get("request_revision") or current.get("run_id") != link["run_id"]:
+                return False
+            requirement = hydrate_workflow_requirement(self.state, current)
+            refs = requirement.get("source_refs")
+            if not (
+                requirement.get("confirmed") is True
+                and isinstance(refs, dict)
+                and refs.get("integration_review") == request
+                and refs.get("source_key") == key
+                and refs.get("source_revision") == expected
+                and refs.get("integration_item_digest") == link.get("accepted")
+                and refs.get("source_digest")
+            ):
+                return False
+            hydrate_sidecar_ref(self.state, {"ref": review_ref, "sha256": refs["source_digest"]})
+        except (OSError, ValueError):
+            return False
+        return True
 
     def resolve(self, key: str, link: dict) -> DeliveryScope:
         run = link.get("run_id")
@@ -105,6 +152,8 @@ class DeliveryTasks:
             # Writer tasks can have their own plan/source-index keys and revisions.
             # Only a tracker identity or a direct review ref asserts tracker provenance.
             source = contract.source_key
+            ref = self._source_ref(task)
+            direct_review = request and ref.startswith("artifacts/integrations/")
             if (
                 (run and binding.workflow_run_id and binding.workflow_run_id != run)
                 or (request and binding.request_id and binding.request_id != request)
@@ -113,22 +162,17 @@ class DeliveryTasks:
                     and link.get("request_revision")
                     and binding.request_revision != link["request_revision"]
                 )
-                or (
-                    contract.source_ref.startswith("artifacts/integrations/")
-                    and request
-                    and (
-                        contract.source_ref != review_ref
-                        or source != key
-                        or contract.source_revision != link.get("source_revision")
-                    )
-                )
+                or (direct_review and (ref != review_ref or source != key))
                 or (key and re.fullmatch(r"[0-9a-f]{64}", source) and source != key)
                 or (
                     source == key
                     and key
-                    and contract.source_revision
-                    and link.get("source_revision")
-                    and contract.source_revision != link["source_revision"]
+                    and (
+                        direct_review
+                        or contract.tracker_revision
+                        or (contract.source_revision and link.get("source_revision"))
+                    )
+                    and not self._matches_revision(task, key, link, review_ref)
                 )
                 or (
                     link.get("feature_id")

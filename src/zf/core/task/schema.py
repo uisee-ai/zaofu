@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
@@ -156,6 +157,22 @@ class TaskContract:
     # Kernel-issued snapshot and digest of the approved L1 handoff manifest.
     handoff_snapshot_ref: str = ""
     handoff_context_digest: str = ""
+
+    def __post_init__(self) -> None:
+        # Legacy tracker imports supplied the external version in source_revision.
+        # Once published, that field belongs to the kernel's task document.
+        if (
+            self.source_revision
+            and not self.tracker_revision
+            and not self.capsule_revision
+            and re.fullmatch(r"[0-9a-f]{64}", self.source_key or "")
+        ):
+            self.evidence_contract = {**self.evidence_contract, "tracker_revision": self.source_revision}
+
+    @property
+    def tracker_revision(self) -> str:
+        """Return the imported tracker version independently of the task capsule."""
+        return str(self.evidence_contract.get("tracker_revision") or "")
 
 
 def task_contract_identity_payload(contract: TaskContract) -> dict[str, Any]:

@@ -702,6 +702,15 @@ class TaskStore:
                 if d.get("id") != task_id:
                     continue
                 contract = dict(d.get("contract") or {})
+                # Upgrade a legacy tracker version before replacing its only copy.
+                if (
+                    "source_revision" in updates
+                    and contract.get("source_revision")
+                    and not contract.get("capsule_revision")
+                ):
+                    imported = task_contract_from_mapping(contract)
+                    if imported.tracker_revision:
+                        contract["evidence_contract"] = imported.evidence_contract
                 for key, value in updates.items():
                     if key == "acceptance_evidence":
                         merged = dict(contract.get(key) or {})

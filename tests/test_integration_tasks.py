@@ -292,11 +292,16 @@ def test_agent_assignment_requires_operator_and_has_no_dispatch_side_effect(cont
     assert [t.id for t in store.list_all_with_archive()] == ["existing"]
 
 
-def test_confirmed_workflow_to_delivery_without_manual_link(context, tmp_path, monkeypatch):
+@pytest.mark.parametrize("explicit_version", [True, False])
+def test_confirmed_workflow_to_delivery_without_manual_link(context, tmp_path, monkeypatch, explicit_version):
     from tests.test_project_integrations import Fake
     from zf.cli.main import main
     from zf.core.events.factory import event_log_from_project
     from zf.runtime.integration_delivery import available
+    from zf.runtime.task_map_materialization import (
+        commit_task_map_materialization,
+        prepare_task_map_materialization,
+    )
     from zf.runtime.project_integrations import ProjectIntegrations
 
     root = tmp_path / "delivery"
@@ -354,9 +359,83 @@ def test_confirmed_workflow_to_delivery_without_manual_link(context, tmp_path, m
     implementation.execution_binding.request_id = task["request_id"]
     implementation.execution_binding.request_revision = invokes[0]["request_revision"]
     store.add(implementation)
-    store.add(work("test", run="", evidence_contract={"workflow_run_id": result["run_id"]}))
+    review = s.state / "artifacts" / "integrations" / task["request_id"] / "review.json"
+    writer = work(
+        "test",
+        run="",
+        source_key=item["key"],
+        source_ref=str(review) if not explicit_version else str(review.relative_to(s.state)),
+        evidence_contract={
+            "workflow_run_id": result["run_id"],
+            **({"tracker_revision": item["revision"]} if explicit_version else {}),
+        },
+    )
+    plan, descriptor = prepare_task_map_materialization(
+        state_dir=s.state, tasks=[writer], task_map_ref="artifacts/plan/task_map.json"
+    )
+    commit_task_map_materialization(state_dir=s.state, plan=plan, descriptor=descriptor, project_root=root)
+    assert store.get("test").contract.source_revision.startswith("source-r")
     current = s.view()["items"][0]["link"]
     assert current["request_revision"] == invokes[0]["request_revision"] > task["revision"]
     assert current["task_ids"] == ["implementation", "test"]
+    assert current["verified_count"] == 2 and not current["scope_conflict"]
+    # A task document cannot grant writeback if the reviewed source changes.
+    original = review.read_bytes()
+    review.write_bytes(original + b" ")
+    assert s.view()["items"][0]["link"]["scope_conflict"]
+    with pytest.raises(IntegrationError, match="provenance conflicts"):
+        s.execute({**post(ref), "scope_version": current["scope_version"]})
+    review.write_bytes(original)
     monkeypatch.setattr(Tracker, "post_comment", lambda *_: "receipt")
     assert s.execute({**post(ref), "scope_version": current["scope_version"]})["status"] == "sent"
+
+
+@pytest.mark.parametrize("field", ["source_revision", "tracker_revision"])
+@pytest.mark.parametrize("published", [False, True])
+@pytest.mark.parametrize("current", [False, True])
+def test_tracker_revision_survives_task_doc(tmp_path, current, published, field):
+    from zf.runtime.integration_tasks import DeliveryTasks
+    from zf.runtime.task_doc import task_doc_contract_metadata, write_task_doc
+
+    state = tmp_path / "state"
+    store = TaskStore(state / "kanban.json")
+    key = "9" * 64
+    revision = "2026-12-25T09:42:21.596837+00:00"
+    version = revision if current else "old"
+    data = {"source_revision": version} if field == "source_revision" else {"evidence_contract": {field: version}}
+    task = work("writer", source_key=key, **data)
+    store.add(task)
+    if published:
+        for _ in range(2):
+            doc = write_task_doc(state, store.get(task.id), project_root=tmp_path)
+            store.patch_contract_fields(task.id, task_doc_contract_metadata(doc))
+    scope = DeliveryTasks(state).resolve(key, {"run_id": "run-a", "source_revision": revision})
+    assert scope.conflict == (not current)
+    assert [t.id for t in scope.tasks] == (["writer"] if current else [])
+
+
+def test_existing_tracker_task_retains_imported_version_across_updates(tmp_path):
+    from zf.core.events.model import ZfEvent
+    from zf.runtime.housekeeping import apply_task_contract_event
+    from zf.runtime.task_doc import task_doc_contract_metadata, write_task_doc
+
+    store = TaskStore(tmp_path / "kanban.json")
+    # Simulate a pre-upgrade record with only the old source_revision field.
+    task = Task(title="Legacy writer", contract=TaskContract(source_key="d" * 64))
+    task.contract.source_revision = "remote-before-approval"
+    store.add(task)
+    doc = write_task_doc(tmp_path, store.get(task.id))
+    store.patch_contract_fields(task.id, task_doc_contract_metadata(doc))
+    assert store.get(task.id).contract.tracker_revision == "remote-before-approval"
+    apply_task_contract_event(
+        store,
+        ZfEvent(
+            type="task.contract.update",
+            actor="zf-cli",
+            task_id=task.id,
+            payload={"contract": {"evidence_contract": {"check": "smoke"}}},
+        ),
+    )
+    updated = store.get(task.id).contract
+    assert updated.evidence_contract["check"] == "smoke"
+    assert updated.tracker_revision == "remote-before-approval"
