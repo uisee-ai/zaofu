@@ -553,3 +553,56 @@ def test_retry_history_preserves_each_attempt_and_its_own_reason():
         ("started", "first", ""), ("failed", "first", "timeout"),
         ("retry_started", "second", ""), ("settled", "second", "verified"),
     ]
+
+
+@pytest.mark.parametrize("fault", ["", "revision", "unissued", "no_feedback", "other_task", "other_pipeline", "other_map",
+                                   "same_generation", "wrong_attempt", "foreign", "abstained", "independent"])
+def test_actual_impl_rework_replaces_its_verification_block_only(tmp_path, fault):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    bind(EventWriter(log))
+    web = app(state)
+
+    def append(kind, payload, origin="kernel"):
+        log.append(ZfEvent(type=kind, origin=origin, task_id=payload["task_id"], payload=payload))
+
+    first = dict(workflow_run_id="run", task_id="T1", task_map_generation="map", pipeline_key="pipeline",
+                 operation_type="task-stage", task_pipeline_stage="verify", operation_generation=1,
+                 operation_id="verify", role_instance="verifier", request_hash="verify-hash",
+                 active_attempt_id="verify-attempt")
+    if fault == "revision":
+        first["task_pipeline_stage"] = "acceptance_review"
+    for phase in ("requested", "started"):
+        append("workflow.operation." + phase, first)
+    verdict = {"abstained": "abstained", "revision": "revise"}.get(fault, "rejected")
+    append("workflow.call.result.admitted", {**first, "semantic_verdict": verdict})
+    append("workflow.operation.settled", first)
+    old, = feed(web)["items"]
+    assert old["status"] == "blocked" and old["operation_verdict"] == verdict
+    new = {**first, "task_pipeline_stage": "impl", "operation_id": "rework",
+           "operation_generation": 2, "role_instance": "developer",
+           "request_hash": "rework-hash", "active_attempt_id": "rework-attempt"}
+    new.update({"other_task": {"task_id": "T2"}, "other_pipeline": {"pipeline_key": "different"},
+                "other_map": {"task_map_generation": "different"},
+                "same_generation": {"operation_generation": 1}}.get(fault, {}))
+    for phase in ("requested", "started"):
+        append("workflow.operation." + phase, new)
+    if fault != "unissued":
+        append("task.pipeline.stage.dispatched", {
+            **new, "attempt_id": "other" if fault == "wrong_attempt" else "rework-attempt",
+            "rework_feedback": [] if fault == "no_feedback" else [{"rework_item_id": "CF-01"}],
+        }, origin="worker" if fault == "foreign" else "kernel")
+    if fault == "independent":
+        other = {**first, "task_id": "T3", "operation_id": "unrelated", "pipeline_key": "second"}
+        for phase in ("requested", "started", "failed"):
+            append("workflow.operation." + phase, other)
+    row, = feed(web)["items"]
+    if fault in {"", "revision"}:
+        assert (row["status"], row["stage"], row["role"]) == ("running", "impl", "developer")
+        assert not row.get("retry") and not row["verified"]
+        assert any(step["operation_id"] == "verify" and step["state"] == "settled" for step in row["history"])
+    else:
+        assert row["status"] == "blocked"
+        assert row["operation_id"] == ("unrelated" if fault == "independent" else "verify")

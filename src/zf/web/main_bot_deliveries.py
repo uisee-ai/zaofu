@@ -15,6 +15,7 @@ from zf.runtime.goal_dossier_delivery import owner_summary_from_goal_dossier
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_pipeline_contexts import latest_task_pipeline_generation_context
+from zf.runtime.task_pipeline_failure_accounting import is_semantic_failure
 from zf.runtime.thread_pipeline_retry import thread_runs
 from zf.runtime.workflow_operation import OPERATION_EVENT_TYPES, reduce_workflow_operations
 from zf.runtime.workflow_origin import workflow_origin_from_request
@@ -183,6 +184,39 @@ def _replaced_readers(events: list[ZfEvent], operations: dict[str, dict]) -> set
     return replaced
 
 
+def _reworked_reviews(events: list[ZfEvent], operations: dict[str, dict], indexes: dict[str, int]) -> set[str]:
+    """A dispatched implementation consumes the preceding generation's review feedback."""
+    def slot(op: dict, generation: int) -> tuple:
+        return op["task_id"], op["task_map_generation"], op["pipeline_key"], generation
+
+    dispatched = {}
+    for event in events:
+        if event.type != "task.pipeline.stage.dispatched" or event.origin != "kernel":
+            continue
+        data = event.payload
+        feedback = data.get("rework_feedback")
+        if data.get("task_pipeline_stage") != "impl" or not isinstance(feedback, list) or not feedback:
+            continue
+        impl = operations.get(str(data.get("operation_id") or ""))
+        if (not impl or impl["operation_type"] != "task-stage" or not impl["started_event_id"]
+                or impl["operation_generation"] < 2
+                or not impl["active_attempt_id"] or impl["active_attempt_id"] != data.get("attempt_id")
+                or any(not impl[k] or impl[k] != data.get(k) for k in (
+                    "task_id", "task_map_generation", "pipeline_key", "operation_generation",
+                    "task_pipeline_stage", "role_instance"))):
+            continue
+        dispatched[slot(impl, impl["operation_generation"])] = indexes[event.id]
+
+    return {
+        op["operation_id"] for op in operations.values()
+        if (op["task_pipeline_stage"] == "verify"
+            or (op["task_pipeline_stage"] == "acceptance_review" and op["semantic_verdict"] == "revise"))
+        and op["operation_type"] == "task-stage" and is_semantic_failure(op)
+        and 0 <= indexes.get(op["call_result_admitted_event_id"], -1)
+        < dispatched.get(slot(op, op["operation_generation"] + 1), -1)
+    }
+
+
 def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]) -> list[dict]:
     """Reduce each Run separately so an operation ID cannot cross thread boundaries."""
     # A request receipt is not an executing attempt. Do not synthesize progress
@@ -191,6 +225,7 @@ def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]
     current = context.get("task_map_generation")
     reduced = reduce_workflow_operations(events, workflow_run_id=run)
     replaced = _replaced_readers(events, reduced)
+    replaced.update(_reworked_reviews(events, reduced, indexes))
     pipeline = {}
     writers = {}
     others = []
@@ -198,7 +233,7 @@ def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]
     # batch creates a new fanout ID, but retains the writer's task and stage.
     # A late terminal event from the old attempt must not win by timestamp.
     for op in reduced.values():
-        if op["operation_type"] == "fanout_reader_child" and op["operation_id"] in replaced:
+        if op["operation_id"] in replaced:
             continue
         if current and op["task_map_generation"] and op["task_map_generation"] != current:
             continue
