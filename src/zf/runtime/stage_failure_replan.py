@@ -652,7 +652,11 @@ def plan_reader_stage_replan(
     if superseding_success is not None:
         return None, "superseded_by_candidate_ready"
     from zf.runtime.orchestrator_gap_admission import rejected_gap_admission
+    from zf.runtime.plan_admission_reader_closeout import admitted_discovery_gap
 
+    # Earlier discovery bridges dropped the owner's replan generation.
+    if admitted_discovery_gap(events, failure_event) is not None:
+        return None, "handled_by_gap_plan"
     gap_repairs: list[dict[str, Any]] = []
     failure_index = index.positions.get(failure_event.id, -1)
     for position, event in index.ordered(_GAP_PLAN_READY_EVENTS):

@@ -463,12 +463,8 @@ class ModuleParityBridgeMixin(CandidateSuccessCurrentnessMixin, GoalClosureBridg
         source_commit = str(
             payload.get("source_commit") or candidate_head_commit
         ).strip()
-        candidate_base_commit = str(
-            payload.get("candidate_base_commit") or source_commit
-        ).strip()
-        dispatch_base_commit = str(
-            payload.get("dispatch_base_commit") or candidate_head_commit
-        ).strip()
+        candidate_base_commit = str(payload.get("candidate_base_commit") or source_commit).strip()
+        dispatch_base_commit = str(payload.get("dispatch_base_commit") or candidate_head_commit).strip()
         workflow_identity = self._gap_workflow_identity(payload)
         ref_payload = {
             key: list(value)
@@ -508,6 +504,9 @@ class ModuleParityBridgeMixin(CandidateSuccessCurrentnessMixin, GoalClosureBridg
                 correlation_id=trace_id,
                 payload={
                     **workflow_identity,
+                    **{key: payload[key] for key in (
+                        "stage_replan_generation", "stage_replan_generation_source_event_id",
+                    ) if payload.get(key)},
                     "schema_version": "goal-gap-plan.v1",
                     "pdd_id": pdd_id,
                     "feature_id": feature_id,
