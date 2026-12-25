@@ -143,14 +143,16 @@ export function ChannelActivity({ detail, topic, flow, health, rejections, revie
         <strong>{name(member)}</strong> {status}
         {running && <ChannelLiveElapsed startedAt={flowText(row.started_at) || timestamp(row)} />}
         {pending && Number(row.run_generation)>1 && <small>{l("重试次数", "Retries")} · {Number(row.run_generation)-1}</small>}
-        {!live && !unknownSynthesis && row.failure_status === "delivery_unknown" ? <small>
-          {l("原回复投递结果未知，当前无需重试。", "Original delivery outcome unknown. No retry is pending.")}
+        {!live && row.failure_status === "delivery_unknown" ? <small>
+          {unknownSynthesis ? l("原回复投递结果未知。核验后可关闭已结束的过期请求。",
+            "Original delivery outcome unknown. Check the record to close an obsolete request after it finishes.")
+            : l("原回复投递结果未知，当前无需重试。", "Original delivery outcome unknown. No retry is pending.")}
         </small> : unknownSynthesis ? <small>{l(
           "原回复结束后可关闭过期请求。仅当当前回复已中止时才会重试。",
           "Finished requests can be closed if obsolete. Only aborted, current requests will retry.",
         )}</small> : failure && <small>{failure.advice}</small>}
         {(currentFailures.includes(row) || unknownSynthesis) && row.failure_status === "delivery_unknown" && Boolean(row.event_id) && <button type="button"
-          className="delivery-action-button" disabled={!enabled} onClick={() => onRetry(row)}>
+          className={live ? "delivery-action-button" : "channel-event-link"} disabled={!enabled} onClick={() => onRetry(row)}>
           {unknownSynthesis ? l("核验综合状态", "Check synthesis status") : "核验终止并重试原回复"}
         </button>}
         {reason && !pending && !done && <details className="channel-reply-error">

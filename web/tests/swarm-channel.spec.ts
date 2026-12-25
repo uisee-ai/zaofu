@@ -235,7 +235,12 @@ test("only the latest failed synthesis exposes its recovery action in current ac
   const events=page.locator(".channel-events");
   await expect(events.locator("button.delivery-action-button")).toHaveCount(1);
   await expect(events.locator("button.delivery-action-button")).toBeVisible();
-  await expect(events.locator(".channel-reply-history")).toContainText(/Original delivery outcome unknown|原回复投递结果未知/);
+  const history=events.locator(".channel-reply-history");
+  await expect(history).toContainText(/Original delivery outcome unknown|原回复投递结果未知/);
+  await expect(events.getByRole("button",{name:"Check synthesis status"})).toHaveCount(1);
+  await history.locator("summary").click();
+  await expect(history.getByRole("button",{name:"Check synthesis status"})).toBeVisible();
+  await expect(history.locator(".delivery-action-button")).toHaveCount(0);
   channel.synthesis_requests.push({thread_id:"main",request_id:"latest",recovery_reply_id:"",status:"requested"});
   await page.reload();
   await expect(page.getByTestId("channel-header-members")).toBeVisible();
