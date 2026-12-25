@@ -19,6 +19,57 @@ def rejected_candidate(tmp_path, monkeypatch):
     return runtime, event
 
 
+def _summary_incident(tmp_path, monkeypatch):
+    from tests import test_candidate_task_repair_decision as repair
+
+    plan = repair._task_map()
+    ac, = plan["tasks"][0]["acceptance_criteria"]
+    ac["summary"] = ac.pop("statement")
+    monkeypatch.setattr(repair, "_task_map", lambda: plan)
+    return incident(tmp_path, monkeypatch, canonical=True)
+
+
+def test_bound_summary_passes_gap_validation_without_changing_the_plan(tmp_path, monkeypatch):
+    runtime, request, repair = _summary_incident(tmp_path, monkeypatch)
+    _, outcome = submit(runtime, request, repair)
+    assert outcome["applied"], outcome.get("reason")
+    ready, = [e for e in runtime.event_log.read_all() if e.type == "task_map.ready"]
+    gap, = ready.payload["rework_summary"]["gap_tasks"]
+    assert gap == repair["gap_tasks"][0]
+    assert gap["acceptance_criteria"][0]["summary"] == "The command succeeds."
+
+
+def test_replay_exact_bound_summary_validation_failure_once(tmp_path, monkeypatch):
+    from zf.runtime import module_gap_plan
+
+    runtime, request, repair = _summary_incident(tmp_path, monkeypatch)
+    with monkeypatch.context() as old:
+        old.setattr(module_gap_plan, "_acceptance", lambda _: [])
+        event, outcome = submit(runtime, request, repair)
+    assert outcome["reason"] == "gap plan validation failed: TASK-2-FIX.acceptance is required"
+    before = runtime.event_log.read_all()
+    assert retry_rejected_candidate_repair(runtime, event.id)["status"] == "ready"
+    assert runtime.event_log.read_all() == before
+    with pytest.raises(ValueError, match="approval"):
+        retry_rejected_candidate_repair(runtime, event.id, apply=True)
+    for expected in ["applied", "already_applied"]:
+        assert retry_rejected_candidate_repair(runtime, event.id, apply=True, approval_ref="owner:case")["status"] == expected
+    assert len([e for e in runtime.event_log.read_all() if e.type == "task_map.ready"]) == 1
+
+
+def test_replay_does_not_accept_other_gap_failures(tmp_path, monkeypatch):
+    from zf.runtime import module_gap_plan
+
+    runtime, request, repair = incident(tmp_path, monkeypatch, canonical=True)
+    with monkeypatch.context() as old:
+        old.setattr(module_gap_plan, "_acceptance", lambda _: [])
+        event, outcome = submit(runtime, request, repair)
+    assert "acceptance is required" in outcome["reason"]
+    with pytest.raises(ValueError, match="no admitted Candidate repair"):
+        retry_rejected_candidate_repair(runtime, event.id, apply=True, approval_ref="owner:case")
+    assert not any(e.type == "task_map.ready" for e in runtime.event_log.read_all())
+
+
 def test_candidate_repair_cli_preview_apply_and_replay(tmp_path, monkeypatch, capsys):
     runtime, event = rejected_candidate(tmp_path, monkeypatch)
     from zf.cli import recover_oa_review

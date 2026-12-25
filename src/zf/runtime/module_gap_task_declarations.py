@@ -3,6 +3,8 @@
 from copy import deepcopy
 from typing import Any, Mapping
 
+from zf.runtime.task_contract_snapshot import criterion_text
+
 
 def preserve_gap_task_declarations(item: dict[str, Any], raw: Mapping[str, Any]) -> None:
     """Preserve supplied content without inferring scope or inheriting old semantics.
@@ -34,7 +36,7 @@ def _acceptance(raw: dict[str, Any]) -> list[str]:
         return _string_list(values)
     return _string_list([
         item.get("statement") or item.get("text") or item.get("criterion")
-        or item.get("description") or item.get("acceptance") or item.get("title") or ""
+        or item.get("description") or item.get("acceptance") or item.get("title") or criterion_text(item)
         if isinstance(item, dict) else item
         for item in values
     ])
