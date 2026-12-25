@@ -445,6 +445,7 @@ export const WORKSPACE_MESSAGES: Record<string, string> = {
   "Select workflow": "选择工作流",
   "Run Controls": "运行控制",
   "Answer Questions": "回答问题",
+  "Next question": "下一题",
   "Refresh workflows": "刷新工作流",
   "Goal context": "目标上下文",
   "Collapse goal": "收起目标",

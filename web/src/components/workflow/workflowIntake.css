@@ -1,0 +1,177 @@
+/* Before a plan exists, keep the decision and its context in one reading column. */
+.workflow-graph-page .wf-intake-toolbar {
+  background: transparent;
+  border-bottom-color: var(--line-soft);
+  flex-wrap: nowrap;
+}
+.wf-intake-toolbar .workflow-selector { flex: 1 1 auto; order: 0; }
+.wf-intake-toolbar code { min-width: 0; color: var(--text-tertiary); }
+.wf-intake-toolbar > .wf-intake-tools {
+  display: flex;
+  margin-left: auto;
+  gap: 6px;
+  flex: none;
+}
+.wf-intake-tools button, .wf-intake-status button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-13);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  border: 0;
+  padding: 7px 9px;
+  background: transparent;
+  cursor: pointer;
+}
+.wf-intake-tools button:hover, .wf-intake-tools button[aria-pressed=true],
+.wf-intake-edit summary:hover { background: var(--surface); color: var(--text); }
+.wf-intake-scroll { min-width: 0; min-height: 0; overflow: auto; container-type: inline-size; }
+.wf-intake-content {
+  width: min(100%, 810px);
+  margin-inline: auto;
+  padding: clamp(32px, 7vh, 80px) 40px 40px;
+  overflow-wrap: anywhere;
+}
+.wf-intake-content h2 {
+  font-size: var(--text-24);
+  font-weight: 650;
+  letter-spacing: var(--tracking-tight);
+  line-height: 1.42;
+  margin: 12px 0 26px;
+}
+.wf-intake-status, .wf-intake-status span, .wf-question-heading > div, .wf-intake-edit summary,
+.wf-intake .ask-user-required, .wf-intake .agent-inline-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wf-intake-status {
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.wf-intake-status span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 4px var(--warn-subtle);
+  margin: 0 3px;
+}
+.wf-intake-status small {
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+  margin-left: 4px;
+  line-height: 1;
+  font-size: var(--text-12);
+  color: var(--text-tertiary);
+}
+.wf-intake-pending { color: var(--text-secondary); font-size: var(--text-14); line-height: 1.6; }
+.wf-intake-status button { padding: 0; color: var(--brand-strong); }
+.wf-requirement-fields { display: grid; min-width: 0; gap: 12px; }
+.wf-intake {
+  --gutter: 28px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 4px color-mix(in srgb, var(--shadow) 35%, transparent),
+    0 8px 28px color-mix(in srgb, var(--shadow) 30%, transparent);
+}
+.wf-intake .ask-user-question {
+  background: none;
+  padding: var(--gutter);
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.wf-question-heading > div { color: var(--brand-strong); }
+.wf-question-heading strong { font-size: var(--text-14); font-weight: 600; }
+.wf-question-heading > div > span { margin-left: auto; font-variant-numeric: tabular-nums; font-size: var(--text-12); color: var(--text-secondary); }
+.wf-question-heading .ask-user-progress { margin: 0 0 0 4px; gap: 4px; }
+.wf-question-heading .ask-user-progress i { width: 30px; height: 4px; }
+.wf-question-heading h3 {
+  font-size: var(--text-16);
+  font-weight: 450;
+  margin: 18px 0 0;
+  white-space: pre-wrap;
+  line-height: 1.85;
+  text-wrap: pretty;
+}
+.wf-question-heading h3 span {
+  display: block;
+  font-size: var(--text-14);
+  font-weight: 400;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+  line-height: 1.7;
+}
+.wf-question-heading code {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  font: 0.87em var(--font-mono);
+  box-decoration-break: clone;
+}
+.wf-intake textarea, .wf-intake input {
+  border-radius: 9px;
+  background: var(--canvas);
+  padding: 12px 14px;
+  font-size: var(--text-14);
+  line-height: 1.65;
+}
+.wf-intake .ask-user-textarea.direct { display: block; min-height: 115px; font-size: var(--text-15); }
+.wf-intake textarea:focus { background: var(--panel); outline-width: 3px; }
+.wf-intake .ask-user-actions { border: 0; padding: 0; justify-content: flex-start; }
+.wf-intake .ask-user-required { font-size: var(--text-12); color: var(--text-tertiary); gap: 6px; }
+.wf-intake .agent-inline-button { min-height: 37px; padding: 8px 15px; border-radius: 8px; font-weight: 550; }
+.wf-intake .ask-user-submit { background: var(--brand); color: var(--brand-foreground); border-color: transparent; }
+.wf-intake .ask-user-submit:enabled:hover { background: var(--brand-strong); }
+.wf-intake .ask-user-submit:disabled { opacity: .62; }
+.wf-intake-edit { border-top: 1px solid var(--line-soft); }
+.wf-intake-edit summary {
+  padding: 17px var(--gutter);
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+  list-style: none;
+  border-radius: 0 0 16px 16px;
+}
+.wf-intake-edit summary::-webkit-details-marker { display: none; }
+.wf-intake-edit summary svg:last-child { margin-left: auto; }
+.wf-intake-edit[open] summary svg:last-child { transform: rotate(180deg); }
+.wf-intake .wf-requirement-fields, .wf-intake > p, .wf-intake .workflow-clarification-actions {
+  padding: 0 var(--gutter) var(--gutter);
+  font-size: var(--text-13);
+}
+.wf-intake > .wf-requirement-fields { padding-top: var(--gutter); }
+.wf-intake label { font-size: var(--text-13); }
+
+@media (max-width: 1400px) {
+  .wf-intake-layout { position: relative; }
+  .wf-intake-layout .workflow-review-drawer {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(520px, 100%);
+  }
+}
+@container (max-width: 620px) {
+  .wf-intake-content { padding: 24px 14px; }
+  .wf-intake-content h2 { font-size: var(--text-20); margin: 10px 0 18px; }
+  .wf-intake { --gutter: 17px; }
+  .wf-intake .ask-user-question { gap: 14px; }
+  .wf-question-heading h3 { font-size: var(--text-15); margin: 12px 0 0; line-height: 1.7; }
+  .wf-question-heading .ask-user-progress i { width: 19px; }
+  .wf-intake .ask-user-required { flex-basis: 100%; order: 1; margin-top: 6px; }
+  .wf-intake .workflow-clarification-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 650px) {
+  .workflow-graph-page .wf-intake-toolbar { padding-inline: 12px; gap: 4px; flex-wrap: wrap; }
+  .wf-intake-toolbar :is(code, .wfr-slash) { display: none; }
+  .wf-intake-toolbar .workflow-selector { order: 2; flex-basis: 100%; }
+  .wf-intake-tools button { padding-inline: 5px; }
+}

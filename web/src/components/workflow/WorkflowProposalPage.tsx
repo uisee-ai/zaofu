@@ -1,6 +1,6 @@
 import { WorkflowDeliveryReview } from "./WorkflowDeliveryReview";
 import { useUiPreferences } from "../../app/UiPreferences";
-import { ArrowLeft, CircleAlert, CircleDot, Clock3, Coins, Files, History, ListChecks, Network, RefreshCw, Users, X } from "lucide-react";
+import { ArrowLeft, CircleAlert, CircleDot, Clock3, Coins, Files, History, Info, ListChecks, Network, RefreshCw, Users, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { getWorkflowRequestDetail, clarifyWorkflowRequest, prepareWorkflowProposal } from "../../api/client";
 import type { ActionResponse, RecentEvent, Snapshot } from "../../api/types";
@@ -8,6 +8,7 @@ import type { ProjectionKind } from "../../app/sharedTypes";
 import { asRecord, asRecordArray, asStringArray, textValue } from "../../app/shared";
 import { WorkflowEmpty } from "./WorkflowProposalParts";
 import { WorkflowPreviewReview } from "./WorkflowPreviewReview";
+import { WorkflowClarificationPanel } from "./WorkflowClarificationPanel";
 import { WorkflowProposalDetail } from "./WorkflowProposalDetail";
 import { useWorkflowRequests } from "./useWorkflowRequests";
 import { startWorkflow, workflowStartActions } from "./workflowStartModel";
@@ -17,6 +18,7 @@ import { defaultQuery, duration, metrics, statusInfo } from "./workflowIndexMode
 import { WorkflowRunPanels } from "./WorkflowRunPanels";
 import "./workflowGraph.css";
 import "./workflowDetails.css";
+import "./workflowIntake.css";
 import { preparationFeedback } from "./workflowProposalModel";
 const WorkflowIndex = lazy(() => import("./WorkflowIndex"));
 type Section = "plan" | "graph" | "activity" | "artifacts";
@@ -198,6 +200,14 @@ function WorkflowProposalWorkbench({
         });
       }
       if (!current()) return;
+      // An empty graph deep link must not pin the operator to the graph after answering.
+      if (intake && action === "workflow-clarify" && result.ok && result.status !== "clarifying") {
+        setView(null);
+        const url = new URL(location.href);
+        url.searchParams.delete("graph");
+        url.searchParams.delete("section");
+        history.replaceState(null, "", url);
+      }
       setFeedback(workflowRequestFeedback(action, result));
       await loadRequests();
       await loadDetail();
@@ -258,9 +268,9 @@ function WorkflowProposalWorkbench({
     setAgentOpen(false); setPanel("raw");
   }
   const objective = textValue(detail?.requirement.objective) || textValue(current?.objective);
-  const objectiveChars = Array.from(objective);
-  const longObjective = objectiveChars.length > 140;
-  const displayedObjective = !goalExpanded && longObjective ? `${objectiveChars.slice(0, 140).join("")}…` : objective;
+  const title = goalTitle(objective);
+  const longObjective = objective.length > 72 && title !== objective;
+  const displayedObjective = longObjective && !goalExpanded ? title : objective;
   const acceptance = asStringArray(detail?.requirement.acceptance);
   const boundTask = textValue(current?.task_id);
   const sourceTask = new URLSearchParams(location.search).get("task") || "";
@@ -290,6 +300,16 @@ function WorkflowProposalWorkbench({
   </Suspense>;
 
   const observed = metrics(requests.find(item => item.request_id === selectedId && runId && item.run_id === runId));
+  const params = new URLSearchParams(location.search);
+  const intake = (phase === "clarifying" || phase === "preparing") && !submitted && !yaml
+    && !asRecordArray(asRecord(detail?.proposal.stage_graph).nodes).length
+    && !params.has("node") && (!params.has("graph") || params.get("graph") === "workflow");
+  const showIntake = intake && section !== "activity" && section !== "artifacts";
+  const clarification = detail && <WorkflowClarificationPanel
+    key={JSON.stringify([selectedId, detail.requirement.revision, current?.requirement_spec_digest])}
+    detail={detail} focused={intake} actionReady={actionReady} actionState={actionState} busyAction={busyAction}
+    onClarify={payload => void executeRequestTransition("workflow-clarify", payload)}
+    onPrepare={payload => void executeRequestTransition("workflow-prepare", payload)} />;
   const sections = [
     ["graph", Network, t("执行图", "Execution graph")],
     ["plan", ListChecks, t("执行方案", "Execution plan")],
@@ -297,7 +317,7 @@ function WorkflowProposalWorkbench({
     ["artifacts", Files, t("产物", "Artifacts")],
   ] as const;
   return <div ref={pageRoot} className="workflow-proposal-page workflow-graph-page" data-testid="workflow-proposal-page">
-    <header className="workflow-proposal-toolbar">
+    <header className={`workflow-proposal-toolbar${intake ? " wf-intake-toolbar" : ""}`}>
       <button className="wfr-back" disabled={!!busyAction} onClick={() => selectRequest("")}>
         <ArrowLeft size={15}/>{t("工作流", "Workflows")}
       </button>
@@ -309,10 +329,20 @@ function WorkflowProposalWorkbench({
           {requests.map(item => <option key={textValue(item.request_id)} value={textValue(item.request_id)}>{textValue(item.request_id)} · {textValue(item.selected_flow_family) || textValue(item.kind).toUpperCase()} · {statusInfo(textValue(item.status), t).label} · R{textValue(item.revision)}</option>)}
         </select>
       </label>}
-      {needsAnswers && <button className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{uiText("Answer Questions")}</button>}
-      <button aria-label={uiText("Refresh workflows")} className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => { void loadRequests(); void loadDetail(); }}><RefreshCw size={16} /></button>
+      {intake && <div className="wf-intake-tools">
+        <button disabled={!!busyAction} onClick={() => changeView(showIntake ? "activity" : "graph")}>
+          {showIntake ? <History size={15}/> : <ArrowLeft size={15}/>}
+          {showIntake ? t("活动记录", "Activity") : needsAnswers ? uiText("Answer Questions") : t("返回", "Back")}
+        </button>
+        <button aria-pressed={panel === "review"} disabled={!!busyAction}
+          onClick={() => setPanel(panel === "review" ? null : "review")}>
+          <Info size={15}/>{t("详情", "Details")}
+        </button>
+      </div>}
+      {needsAnswers && !intake && <button className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{uiText("Answer Questions")}</button>}
+      {(!intake || error) && <button aria-label={uiText("Refresh workflows")} className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => { void loadRequests(); void loadDetail(); }}><RefreshCw size={16} /></button>}
     </header>
-    {detail && <section className="workflow-goal-context" aria-label={uiText("Goal context")}>
+    {detail && !intake && <section className="workflow-goal-context" aria-label={uiText("Goal context")}>
       <div className="wfr-summary">
         <div className="wfr-heading">
           <h2>{displayedObjective || t("目标尚未确认", "Goal not confirmed")}</h2>
@@ -350,7 +380,7 @@ function WorkflowProposalWorkbench({
       <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{uiText("Review preparation")}</button>
     </div>}
     {feedback && !superseded && <div className={`workflow-proposal-notice ${feedback.ok ? "tone-ok" : "tone-error"}`} data-testid="workflow-proposal-feedback"><strong>{feedback.status}</strong><span>{feedback.reason || decisionFeedback(feedback)}</span></div>}
-    {detail && <nav className="wf-plan-nav wfr-nav" aria-label={t("工作流详情", "Workflow details")}>
+    {detail && !intake && <nav className="wf-plan-nav wfr-nav" aria-label={t("工作流详情", "Workflow details")}>
       {sections.map(([id, Icon, label]) =>
         <button key={id} aria-pressed={section === id} disabled={!!busyAction}
           data-testid={"workflow-plan-" + id} onClick={() => changeView(id)}><Icon size={15}/>{label}</button>)}
@@ -364,8 +394,24 @@ function WorkflowProposalWorkbench({
         anchor={agentAnchor} open={agentOpen} onOpen={() => setAgentOpen(true)} onClose={() => setAgentOpen(false)}
         onBusy={busy => { reviewBusy.current = busy; setBusyAction(current => busy ? "preview-review" : current === "preview-review" ? "" : current); }}
         onRefresh={async () => { await loadRequests(); await loadDetail(); }}>
-      <div className={`workflow-graph-layout${panel ? " has-panel" : ""}`}>
-        {section === "activity" || section === "artifacts" ? <main className="wf-review-scroll">
+      <div className={`workflow-graph-layout${intake ? " wf-intake-layout" : ""}${panel ? " has-panel" : ""}`}>
+        {intake && <main className="wf-intake-scroll" hidden={!showIntake}>
+          <div className="wf-intake-content">
+            <header aria-label={uiText("Goal context")}>
+              <div className="wf-intake-status" role="status">
+                <span>{needsAnswers ? t("等待你回答", "Awaiting your input") : phases.preparing}</span>
+                {current?.revision != null && <small>{uiText("Revision")} {textValue(current.revision)}</small>}
+                {boundTask && <button onClick={() => onSelectTask(boundTask)}>{boundTask}</button>}
+                {sourceTask && sourceTask !== boundTask && <small>{sourceTask} · {uiText("Link unconfirmed")}</small>}
+              </div>
+              <h2>{title || t("目标尚未确认", "Goal not confirmed")}</h2>
+            </header>
+            {needsAnswers ? clarification : <p className="wf-intake-pending">
+              {t("方案准备好后会自动显示，你可以先查看活动记录。", "The plan will appear here when ready. You can check Activity for updates.")}
+            </p>}
+          </div>
+        </main>}
+        {showIntake ? null : section === "activity" || section === "artifacts" ? <main className="wf-review-scroll">
           <WorkflowRunPanels key={section} detail={detail} activity={section === "activity"}
             onRaw={openRaw} onOpenRun={id => onOpenProjection("run", id)} />
         </main> : section === "plan" ? <main className="wf-review-scroll">
@@ -406,10 +452,10 @@ function WorkflowProposalWorkbench({
                 title={!actionReady ? actionState : uiText("Apply and commit this exact approved configuration, then start its workflow")}
                 onClick={() => void start()}>{busyAction === "workflow-start" ? uiText("Starting…") : uiText("Start Workflow")}</button>}
               <button type="button" data-workflow-agent-trigger aria-expanded={agentOpen} onClick={() => setAgentOpen(!agentOpen)}>{uiText("Agent")}</button>
-              {(needsAnswers || submitted || !yaml) && <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{needsAnswers ? uiText("Answer Questions") : submitted ? uiText("Run Controls") : t("准备工作流", "Prepare Workflow")}</button>}
+              {(needsAnswers || submitted || !yaml) && <button type="button" disabled={Boolean(busyAction)} onClick={() => intake ? changeView("graph") : setPanel("review")}>{needsAnswers ? uiText("Answer Questions") : submitted ? uiText("Run Controls") : t("准备工作流", "Prepare Workflow")}</button>}
             </section> : <WorkflowProposalDetail actionReady={actionReady} actionState={actionState} busyAction={busyAction} detail={detail}
-              onCancel={payload => void execute("workflow-cancel", payload)} onClarify={payload => void executeRequestTransition("workflow-clarify", payload)}
-              onOpenRuns={runId => onOpenProjection("run", runId)} onPrepare={payload => void executeRequestTransition("workflow-prepare", payload)}
+              clarification={intake ? null : clarification} onCancel={payload => void execute("workflow-cancel", payload)}
+              onOpenRuns={runId => onOpenProjection("run", runId)}
               onReject={payload => void execute("workflow-reject", payload)} onRunCancel={payload => void execute("run-cancel", payload)}
               onRunPause={payload => void execute("run-pause", payload)} onRunResume={payload => void execute("run-resume", payload)} />}
           <div ref={setAgentAnchor} className="workflow-agent-anchor" />
@@ -417,6 +463,12 @@ function WorkflowProposalWorkbench({
       </div>
       </WorkflowPreviewReview>}
   </div>;
+}
+
+function goalTitle(objective: string) {
+  const first = objective.split(/[。！？\n]|[.!?](?=\s)/u, 1)[0].trim();
+  const chars = Array.from(first.length >= 6 && first.length < objective.trim().length - 1 ? first : objective);
+  return chars.length > 72 ? chars.slice(0, 72).join("") + "…" : chars.join("");
 }
 
 function decisionFeedback(result: ActionResponse): string {

@@ -22,16 +22,15 @@ test(`${action} asks, resumes, previews complete YAML, then starts only after ap
   const created = await response.json();
   const rid = created.request_id || created.workflow_preparation?.request_id;
   expect(rid).toBeTruthy();
-  await page.goto(`/?page=workflows&project=${encodeURIComponent(project)}&request=${encodeURIComponent(rid)}`);
-  await page.getByRole("button", { name: "Answer Questions", exact: true }).click();
+  await page.goto(`/?page=workflows&project=${encodeURIComponent(project)}&request=${encodeURIComponent(rid)}${action === "idea-to-product" ? "&graph=workflow" : ""}`);
   const clarification = page.getByTestId("workflow-clarification");
   await expect(clarification).toBeVisible({ timeout: 25_000 });
   await expect(clarification).toContainText("Which session behavior should be preserved?");
+  await expect(page.getByTestId("workflow-graph-canvas")).toHaveCount(0);
   const before = await (await request.get(`/api/projects/${project}/workflow-requests/${rid}`)).json();
   expect(before.lifecycle.submitted).toBe(false);
   await clarification.getByPlaceholder("Type a concrete answer.").fill("Keep active sessions valid; reject expired sessions.");
   await clarification.getByRole("button", { name: "Save & prepare proposal" }).click();
-  await page.getByRole("button", { name: "Close workflow panel" }).click();
   const plan = page.getByTestId("workflow-execution-plan");
   await expect(plan).toBeVisible({ timeout: 30_000 });
   await expect(plan.locator(".wf-plan-step").first()).toBeVisible();

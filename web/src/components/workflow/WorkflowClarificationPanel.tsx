@@ -1,6 +1,8 @@
-import { Check, FileDiff } from "lucide-react";
+import { Check, ChevronDown, FileDiff, FileText, MessageCircleQuestion, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import type { WorkflowRequestDetail } from "../../api/types";
+import { usePlanText } from "./WorkflowExecutionPlan";
 import { asRecordArray, asStringArray, textValue } from "../../app/shared";
 import {
   AskUserQuestion,
@@ -12,27 +14,27 @@ export function WorkflowClarificationPanel({
   actionReady,
   actionState,
   busyAction,
-  intakeRef,
+  detail,
+  focused = false,
   onClarify,
   onPrepare,
-  requestKind,
-  requestId,
-  requestStatus,
-  requirement,
-  requirementDigest,
 }: {
   actionReady: boolean;
   actionState: string;
   busyAction: string;
-  intakeRef: string;
+  detail: WorkflowRequestDetail;
+  focused?: boolean;
   onClarify: (payload: Record<string, unknown>) => void;
   onPrepare: (payload: Record<string, unknown>) => void;
-  requestKind: string;
-  requestId: string;
-  requestStatus: string;
-  requirement: Record<string, unknown>;
-  requirementDigest: string;
 }) {
+  const t = usePlanText();
+  const { result: request, requirement, links } = detail;
+  const requestId = textValue(request.request_id);
+  const requestStatus = textValue(request.status);
+  const selectedKind: Record<string, string> = { IssueFlow: "issue", PrdFlow: "prd", RefactorFlow: "refactor", Workflow: "workflow" };
+  const requestKind = selectedKind[textValue(request.selected_flow_family)] || textValue(request.kind);
+  const requirementDigest = textValue(request.requirement_spec_digest);
+  const intakeRef = textValue(links.intake_ref);
   const [objective, setObjective] = useState(textValue(requirement.objective));
   const [sourceRoot, setSourceRoot] = useState(textValue(requirement.source_root));
   const [targetRoot, setTargetRoot] = useState(textValue(requirement.target_root));
@@ -47,7 +49,7 @@ export function WorkflowClarificationPanel({
     setConstraints(asStringArray(requirement.constraints).join("\n"));
     setEditing(false);
   }, [requestId, requirement.revision]);
-  const openQuestions = asStringArray(requirement.open_questions);
+  const openQuestions = asStringArray(request.open_questions ?? requirement.open_questions);
   const questionBatch = openQuestions.slice(0, 3);
   const remainingOpenQuestions = openQuestions.slice(3);
   const clarificationAnswerCount = asRecordArray(
@@ -99,20 +101,13 @@ export function WorkflowClarificationPanel({
     constraints: multilineValues(constraints),
     requested_by: "web",
   };
-  return (
-    <section className="workflow-clarification" data-testid="workflow-clarification">
-      <div className="workflow-clarification-head">
-        <div>
-          <span className="eyebrow">Requirement revision</span>
-          <strong>Clarify request</strong>
-        </div>
-        <StatusBadge status={requestStatus} />
-      </div>
+  const fields = (
+    <div className="wf-requirement-fields">
       <label>
-        <span>Objective</span>
+        <span>{t("需求目标", "Objective")}</span>
         <textarea
-          aria-label="Objective"
-          rows={3}
+          aria-label={t("需求目标", "Objective")}
+          rows={focused ? 5 : 3}
           value={objective}
           onChange={(event) => setObjective(event.target.value)}
         />
@@ -120,9 +115,9 @@ export function WorkflowClarificationPanel({
       <div className="workflow-clarification-paths">
         {requestKind === "refactor" ? (
           <label>
-            <span>Source root</span>
+            <span>{t("源目录", "Source root")}</span>
             <input
-              aria-label="Source root"
+              aria-label={t("源目录", "Source root")}
               value={sourceRoot}
               onChange={(event) => setSourceRoot(event.target.value)}
             />
@@ -130,9 +125,9 @@ export function WorkflowClarificationPanel({
         ) : null}
         {["prd", "refactor"].includes(requestKind) ? (
           <label>
-            <span>Target root</span>
+            <span>{t("目标目录", "Target root")}</span>
             <input
-              aria-label="Target root"
+              aria-label={t("目标目录", "Target root")}
               value={targetRoot}
               onChange={(event) => setTargetRoot(event.target.value)}
             />
@@ -141,26 +136,56 @@ export function WorkflowClarificationPanel({
       </div>
       <div className="workflow-clarification-columns">
         <label>
-          <span>Acceptance</span>
+          <span>{t("验收标准", "Acceptance")}</span>
           <textarea
-            aria-label="Acceptance"
+            aria-label={t("验收标准", "Acceptance")}
             rows={4}
             value={acceptance}
             onChange={(event) => setAcceptance(event.target.value)}
           />
         </label>
         <label>
-          <span>Constraints</span>
+          <span>{t("约束条件", "Constraints")}</span>
           <textarea
-            aria-label="Constraints"
+            aria-label={t("约束条件", "Constraints")}
             rows={4}
             value={constraints}
             onChange={(event) => setConstraints(event.target.value)}
           />
         </label>
       </div>
+    </div>
+  );
+  const foldFields = focused && questionBatch.length > 0;
+  return (
+    <section className={`workflow-clarification${focused ? " wf-intake" : ""}`} data-testid="workflow-clarification">
+      {!focused && <div className="workflow-clarification-head">
+        <div>
+          <span className="eyebrow">Requirement revision</span>
+          <strong>Clarify request</strong>
+        </div>
+        <StatusBadge status={requestStatus} />
+      </div>}
+      {!foldFields && fields}
       {questionBatch.length ? (
         <AskUserQuestion
+          renderHeader={focused ? (item, step, total) => (
+            <header className="wf-question-heading" aria-live="polite">
+              <div>
+                <MessageCircleQuestion size={19} aria-hidden="true" />
+                <strong>{t("需求澄清", "Clarification")}</strong>
+                <span>{step} / {total}</span>
+                <div className="ask-user-progress" aria-hidden="true">
+                  {questionBatch.map((_, i) => <i key={i} className={i + 1 <= step ? "active" : ""} />)}
+                </div>
+              </div>
+              <h3>{questionText(item.question)}</h3>
+            </header>
+          ) : undefined}
+          requiredHint={focused ? <>
+            <ShieldCheck size={15} aria-hidden="true" />
+            {t("启动前仍需你确认", "You’ll review the plan before starting")}
+          </> : undefined}
           busy={busyAction !== ""}
           disabled={!actionReady || !objective.trim()}
           onSubmit={(answers: AskUserQuestionAnswer[]) => onClarify({
@@ -180,7 +205,7 @@ export function WorkflowClarificationPanel({
             id: `workflow-question-${index + 1}`,
             header: "Clarification",
             question,
-            inputPlaceholder: "Type a concrete answer.",
+            inputPlaceholder: t("输入你的回答…", "Type a concrete answer."),
             required: true,
           }))}
           requestId={[
@@ -189,8 +214,8 @@ export function WorkflowClarificationPanel({
             openQuestions.join("|"),
           ].join(":")}
           submitLabel={remainingOpenQuestions.length
-            ? "Save answers"
-            : "Save & prepare proposal"}
+            ? t("保存本轮回答", "Save answers")
+            : t("保存并生成方案", "Save & prepare proposal")}
         />
       ) : (
         <div className="workflow-clarification-actions">
@@ -216,6 +241,19 @@ export function WorkflowClarificationPanel({
           </button>
         </div>
       )}
+      {focused && (!actionReady || !objective.trim()) && (
+        <p role="status">{!actionReady
+          ? t("当前无法提交，请检查连接和操作权限。", "Check your connection and access before answering.")
+          : t("请先填写需求目标。", "Enter an objective to continue.")}</p>
+      )}
+      {foldFields && <details className="wf-intake-edit">
+        <summary>
+          <FileText size={16} aria-hidden="true" />
+          {t("查看与编辑需求", "View and edit requirements")}
+          <ChevronDown size={16} aria-hidden="true" />
+        </summary>
+        {fields}
+      </details>}
     </section>
   );
 }
@@ -225,4 +263,16 @@ function multilineValues(value: string): string[] {
     .split("\n")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+// Keep the exact question for submission. Only typeset identifiers in the visible copy.
+function questionText(value: string) {
+  const parts = value.match(/^(.+(?:[。！？]|[.!?]\s+))([^。！？?]+[？?])\s*$/su);
+  if (!parts) return formatTokens(value);
+  return <><span>{formatTokens(parts[1])}</span>{formatTokens(parts[2])}</>;
+}
+
+function formatTokens(value: string) {
+  return value.split(/(`[^`\n]+`|\b[\w.-]+(?:\/[\w.-]+)+\b|\b[a-zA-Z]+(?:_\w+)+\b)/g)
+    .map((part, index) => index % 2 ? <code key={index}>{part}</code> : part);
 }

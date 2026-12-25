@@ -1,9 +1,8 @@
 import { AlertTriangle, Check, CheckCircle2, CircleStop, ExternalLink, FileDiff, Info, MoreHorizontal, PackageCheck, Pause, Play, ShieldCheck, X } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { WorkflowRequestDetail } from "../../api/types";
 import { asRecord, asRecordArray, asStringArray, stringify, textValue } from "../../app/shared";
 import { SectionHeading, StatusBadge, WorkflowDiagnostics, WorkflowList } from "./WorkflowProposalParts";
-import { WorkflowClarificationPanel } from "./WorkflowClarificationPanel";
 import { diagnosticSeverity, expectedOutputLabel, numberValue, readinessPresentation, shortDigest, stageRoleLabel } from "./workflowProposalModel";
 
 export function WorkflowProposalDetail({
@@ -12,9 +11,8 @@ export function WorkflowProposalDetail({
   busyAction,
   detail,
   onCancel,
-  onClarify,
+  clarification,
   onOpenRuns,
-  onPrepare,
   onReject,
   onRunCancel,
   onRunPause,
@@ -25,9 +23,8 @@ export function WorkflowProposalDetail({
   busyAction: string;
   detail: WorkflowRequestDetail;
   onCancel: (payload: Record<string, unknown>) => void;
-  onClarify: (payload: Record<string, unknown>) => void;
+  clarification: ReactNode;
   onOpenRuns: (runId: string) => void;
-  onPrepare: (payload: Record<string, unknown>) => void;
   onReject: (payload: Record<string, unknown>) => void;
   onRunCancel: (payload: Record<string, unknown>) => void;
   onRunPause: (payload: Record<string, unknown>) => void;
@@ -45,8 +42,6 @@ export function WorkflowProposalDetail({
   const proposalDigest = textValue(request.proposal_digest);
   const requestId = textValue(request.request_id);
   const requestStatus = textValue(request.status);
-  const selectedKind: Record<string, string> = { IssueFlow: "issue", PrdFlow: "prd", RefactorFlow: "refactor", Workflow: "workflow" };
-  const requestKind = selectedKind[textValue(request.selected_flow_family)] || textValue(request.kind);
   const changeMode = textValue(proposal.change_mode);
   const configApplied = lifecycle.config_applied === true;
   const submitted = lifecycle.submitted === true || ["submitted", "running"].includes(requestStatus);
@@ -225,7 +220,7 @@ export function WorkflowProposalDetail({
         </div>
       </header>
 
-      <section
+      {(requestStatus !== "clarifying" || blockerCount + warningCount + infoCount > 0 || preparationBlockers.length > 0) && <section
         className={`workflow-readiness tone-${readiness.tone}`}
         data-testid="workflow-readiness"
       >
@@ -267,21 +262,9 @@ export function WorkflowProposalDetail({
             Review details
           </button>
         ) : null}
-      </section>
+      </section>}
 
-      <WorkflowClarificationPanel
-        actionReady={actionReady}
-        actionState={actionState}
-        busyAction={busyAction}
-        intakeRef={textValue(links.intake_ref)}
-        onClarify={onClarify}
-        onPrepare={onPrepare}
-        requestKind={requestKind}
-        requestId={requestId}
-        requestStatus={requestStatus}
-        requirement={{ ...requirement, open_questions: request.open_questions ?? requirement.open_questions }}
-        requirementDigest={textValue(request.requirement_spec_digest)}
-      />
+      {clarification}
 
       {expectedOutputs.length ? (
         <section className="workflow-expected-output">
@@ -297,7 +280,7 @@ export function WorkflowProposalDetail({
         </section>
       ) : null}
 
-      <section className="workflow-proposal-section workflow-requirements">
+      {requestStatus !== "clarifying" && <section className="workflow-proposal-section workflow-requirements">
         <SectionHeading icon={Check} meta="confirmed requirement" title="Requirements" />
         <div>
           <div><h4>Acceptance</h4><ul>{asStringArray(requirement.acceptance).map((item, index) => <li key={index} data-review-field={`requirement.acceptance.${index}`}>{item}</li>)}</ul></div>
@@ -306,7 +289,7 @@ export function WorkflowProposalDetail({
             <div><h4>Open questions</h4><ul>{asStringArray(requirement.open_questions).map((item, index) => <li key={index} data-review-field={`requirement.open_questions.${index}`}>{item}</li>)}</ul></div>
           ) : null}
         </div>
-      </section>
+      </section>}
 
       <details
         className="workflow-proposal-advanced"

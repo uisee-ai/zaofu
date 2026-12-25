@@ -267,6 +267,8 @@ To read another directory, name its absolute path in chat. Check the path and co
 5. Configuration changes are applied and committed to local Git before submission. Parameter-only plans leave the configuration intact. A linked draft pauses the previous pending proposal until it is reviewed again after withdrawal. Submitted runs keep their original snapshots.
 6. Wait for run evidence after submission. Open the receipt to follow the same request or use Operations to inspect blockers and evidence. Completed deliveries remain in the conversation.
 
+When a workflow needs clarification before a plan exists, open the request to answer its questions. **View and edit requirements** lets you change the objective, directories and acceptance criteria. Visiting Activity or Details preserves unsent answers on the same revision. Review the resulting plan and approve it separately to start the run.
+
 The execution plan lists planned steps. When a full PRD includes a post-verification review, it appears between verification and final review. Open the execution graph to inspect active parallel tasks and their actual progress. If a completed task shows “Evidence Missing”, check the task map generation and its acceptance receipt.
 
 For candidate delivery, Deliverables describes the planned code changes before launch. Once the run completes, the target branch and short delivery commit appear only if the completion record matches the settlement, claim, and candidate for that run. Hover over the hash for the full commit. If the records do not match, check Delivery. Report workflows continue to list their declared artifacts.

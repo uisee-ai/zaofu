@@ -1,0 +1,72 @@
+import { expect, test, type Page } from "@playwright/test";
+import { installUiFixture } from "./ui-alignment.fixture";
+
+const objective = "交付离线教学小游戏。保留原来的游戏入口。";
+const questions = [
+  "需要明确输入范围。当前没有指定 target_root。是否使用 " + "project/".repeat(10) + "request.json？",
+  "如何验收？",
+];
+const path = "/?project=ui-review&page=workflows&request=intake-1&graph=workflow";
+
+async function setup(page: Page, locked = false) {
+  const fixture = await installUiFixture(page, { locked });
+  await page.addInitScript(() => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({ language: "zh-CN" })));
+  const result = { request_id: "intake-1", revision: 2, selected_flow_family: "PrdFlow", kind: "auto",
+    status: "clarifying", open_questions: questions, requirement_spec_digest: "version-2" };
+  const detail = { result, requirement: { revision: 2, objective, open_questions: ["Outdated"] },
+    proposal: {}, lifecycle: {}, operation: {}, links: { intake_ref: "request.json" }, artifacts: {} };
+  await page.route("**/workflow-requests*", route => route.fulfill({ json: { items: [result] } }));
+  await page.route("**/workflow-requests/intake-1", route => route.fulfill({ json: detail }));
+  await page.goto(path);
+  return { ...fixture, detail };
+}
+
+test("empty graph link goes directly to questions and keeps drafts through activity and details", async ({ page }) => {
+  const { errors, writes } = await setup(page);
+  const editor = page.getByTestId("workflow-clarification");
+  const field = editor.getByPlaceholder("输入你的回答…");
+  const next = editor.getByTestId("ask-user-submit");
+  await expect(page.getByRole("heading", { name: "交付离线教学小游戏" })).toBeVisible();
+  await expect(page.getByTestId("workflow-plan-graph")).toHaveCount(0);
+  await expect(page.getByTestId("workflow-graph-canvas")).toHaveCount(0);
+  await expect(next).toBeDisabled();
+  await field.fill("使用项目目录");
+  await next.click();
+  await field.fill("离线可用");
+  await page.getByRole("button", { name: "详情", exact: true }).click();
+  await expect(page.locator(".workflow-review-drawer")).toBeVisible();
+  await expect(editor).toHaveCount(1);
+  await page.getByRole("button", { name: "活动记录" }).click();
+  await expect(page.getByTestId("workflow-activity")).toBeVisible();
+  await expect(editor).toBeHidden();
+  await page.getByRole("button", { name: "回答问题" }).click();
+  await expect(field).toHaveValue("离线可用");
+  await editor.getByRole("button", { name: "上一步" }).click();
+  await expect(field).toHaveValue("使用项目目录");
+  await editor.getByText("查看与编辑需求").click();
+  await expect(editor.getByLabel("需求目标")).toHaveValue(objective);
+  await editor.getByLabel("目标目录").fill("games");
+  await next.click();
+  expect(writes).toEqual([]);
+  await next.click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({
+    path: "/api/projects/ui-review/workflow-clarify",
+    body: { request_id: "intake-1", expected_revision: 2, expected_requirement_digest: "version-2",
+      kind: "prd", target_root: "games", confirm: true, open_questions: [],
+      clarification_answers: [{ question: questions[0], answer: "使用项目目录" }, { question: questions[1], answer: "离线可用" }] },
+  });
+  expect(errors).toEqual([]);
+});
+
+test("small screens keep long paths inside the reading column and locked sessions cannot answer", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { writes } = await setup(page, true);
+  const panel = page.getByTestId("workflow-clarification");
+  await expect(panel.getByPlaceholder("输入你的回答…")).toBeDisabled();
+  await expect(panel.getByTestId("ask-user-submit")).toBeDisabled();
+  await expect(panel.getByTestId("ask-user-submit")).toBeInViewport();
+  expect(await panel.evaluate(el => Math.max(el.scrollWidth - el.clientWidth,
+    document.documentElement.scrollWidth - innerWidth))).toBeLessThanOrEqual(1);
+  expect(writes).toEqual([]);
+});
