@@ -373,3 +373,15 @@ check(pendingPlan.workflows[1].requestId === "request-prd", "a pending proposal 
   check(model.standalone.length === 1 && model.standalone[0].id === "T", "do not guess from titles or lineage");
   check(matchesWork(model.issues[0], { ...initialFilters, source: "local", query: "P" }), "find parent");
 }
+
+{
+  const parent = task("P", "in_progress", { work_item_kind: "feat", fanout: { child_id: "judge-prd" } });
+  const child = task("I", "in_progress", {
+    work_item_kind: "issue", parent_task_id: "P", fanout: { child_id: "orchestrator" },
+  });
+  const internal = task("W", "in_progress", { fanout: { child_id: "dev-lane-0" } });
+  const model = workModel([], [], [child, parent, internal], [parent]);
+  check(model.issues.length === 1 && deliveryFeatureId(model.issues[0]) === "P", "active Issue retains its parent");
+  check(model.features.length === 1 && model.features[0].tasks.length === 2, "pending Feat retains children");
+  check(!model.standalone.length && !model.workflows.length, "internal fanout does not create a row");
+}

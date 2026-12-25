@@ -314,7 +314,7 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
     const kind = task.work_item_kind ?? task.contract?.work_item_kind;
     const localKind = kind === "feat" || kind === "issue" ? kind : undefined;
     const parent = task.parent_task_id || task.contract?.parent_task_id;
-    if (linked.has(task.id) || (parent && localKind !== "issue") || task.fanout?.child_id) continue;
+    if (linked.has(task.id) || (parent && localKind !== "issue") || (!localKind && task.fanout?.child_id)) continue;
     const execution = task.task_card?.execution;
     const runId = execution?.workflow_run_id;
     let requestId = execution?.request_id;

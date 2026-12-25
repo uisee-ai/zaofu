@@ -48,6 +48,16 @@ def applied_human_decisions(events: list[ZfEvent]) -> dict[str, ZfEvent]:
     return decisions
 
 
+def matching_alert_scope(alert: ZfEvent, source: ZfEvent) -> bool:
+    """A shared cause cannot retire an alert explicitly addressed to another run."""
+    def scope(event):
+        data = event.payload or {}
+        return (event.task_id or data.get("task_id"),
+                data.get("workflow_run_id") or data.get("run_id") or event.correlation_id)
+
+    return all(not left or not right or left == right for left, right in zip(scope(alert), scope(source)))
+
+
 def _human_decision_matches_escalation(
     decision_event: ZfEvent,
     decision_payload: dict[str, Any],
@@ -62,6 +72,13 @@ def _human_decision_matches_escalation(
         return False
     escalation_task = str(escalation.task_id or escalation_payload.get("task_id") or "").strip()
     decision_task = str(decision_event.task_id or decision_payload.get("task_id") or "").strip()
+    # Legacy Web dismissals carry the exact source and token but omit both
+    # routing fields. Never infer scope from a summary, title or task alone.
+    legacy = (decision_event.actor == "run-manager" and bool(escalation_token)
+              and not decision_task and not decision_event.correlation_id
+              and not decision_payload.get("workflow_run_id") and not decision_payload.get("run_id"))
+    if legacy:
+        return True
     if escalation_task and decision_task != escalation_task:
         return False
     escalation_run = str(

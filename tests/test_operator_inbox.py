@@ -703,3 +703,28 @@ def test_operator_inbox_web_human_decision_action_acknowledges(
     assert after["items"] == []
     source = client.get(f"/api/projects/{project_id}/observability/operations").json()["source_requests"]
     assert source["items"][0]["status"] == "processing"
+
+
+def test_runtime_dismissal_resolves_only_exact_owner_alert(tmp_path: Path) -> None:
+    state, log = _state(tmp_path)
+    source = ZfEvent(
+        id="evt-source", type="human.escalate", actor="run-manager", task_id="TASK-1",
+        correlation_id="run-1", payload={"decision_token": "token-1", "run_id": "run-1"},
+    )
+    log.append(source)
+    for i, cause in enumerate([source.id, "evt-other", source.id, source.id]):
+        log.append(ZfEvent(
+            type="owner.visible_message.requested", actor="supervisor", causation_id=cause,
+            task_id="TASK-2" if i == 2 else "TASK-1", correlation_id="run-2" if i == 3 else "run-1",
+            payload={"attention_id": f"a{i}", "human_action_required": True, "title": "Same title"},
+        ))
+    log.append(ZfEvent(
+        type="run.manager.human_decision.applied", actor="run-manager",
+        payload={"decision_token": "token-1", "source_escalation_event_id": source.id,
+                 "decision": "dismissed", "next_route": "none"},
+    ))
+    history = build_runtime_requests(state, log.read_all())
+    alerts = {r["attention_id"]: r for r in history if r["kind"] == "owner_attention"}
+    assert alerts["a0"]["status"] == "resolved" and alerts["a0"]["resolved_event_id"]
+    assert not alerts["a0"]["verification_required"]
+    assert [alerts[f"a{i}"]["status"] for i in (1, 2, 3)] == ["pending"] * 3

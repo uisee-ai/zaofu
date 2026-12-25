@@ -58,7 +58,10 @@ def _project_operator_requests(
         _event_id(event): event for event in events if _event_id(event)
     }
     from zf.runtime.operator_workflow_approvals import pending_delivery_reviews
+    from zf.runtime.supervisor_human_decisions import applied_human_decisions, matching_alert_scope
 
+    dismissals = applied_human_decisions(typed_events)
+    dismissed_sources = {e.id: e for e in typed_events if e.id in dismissals}
     prd_reviews = pending_prd_reviews(state_dir, typed_events)
     delivery_reviews = pending_delivery_reviews(typed_events)
     items: dict[str, dict[str, Any]] = {}
@@ -101,7 +104,14 @@ def _project_operator_requests(
                 and payload.get("delivery_class") != "run_terminal"):
                 key = _attention_item_id(payload, event_id, attention_aliases)
                 if key not in items:
-                    put_inbox_item(items, key, _owner_attention_item(event=event, payload=payload, key=key))
+                    item = _owner_attention_item(event=event, payload=payload, key=key)
+                    alert = ZfEvent.from_dict(event) if isinstance(event, dict) else event
+                    cause = alert.causation_id
+                    resolved = dismissals.get(cause)
+                    if resolved and matching_alert_scope(alert, dismissed_sources[cause]):
+                        item.update(status="resolved", resolved_event_id=resolved.id, resolved_ts=resolved.ts,
+                                    resolution="已处理同一升级请求", verification_required=False)
+                    put_inbox_item(items, key, item)
             continue
 
         if etype == PLAN_APPROVAL_REQUESTED:
