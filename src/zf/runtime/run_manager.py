@@ -1723,7 +1723,7 @@ def _pending_action_priority(action: dict[str, Any]) -> tuple[int, str, str]:
     readiness = _pending_action_readiness(action)
     if (
         safe_action == "blocked_external_gate"
-        and str(action.get("failure_class") or "") == "manual_evidence_required"
+        and action.get("failure_class") in {"manual_evidence_required", "semantic_replan_route_unavailable"}
     ):
         return (-20, action_name, str(action.get("checkpoint_id") or ""))
     if str(action.get("failure_class") or "") == "no_progress_breaker":

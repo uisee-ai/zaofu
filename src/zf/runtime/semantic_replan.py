@@ -161,6 +161,27 @@ def enrich_semantic_replan_action(
     )
     if route is None or not anchor.get("task_map_ref") or not anchor.get("pdd_id"):
         reason = "semantic replan requires a declared gap-planning stage and current task-map anchor"
+        if (action.get("recommended_action") == "replan"
+                and not config.runtime.autoresearch_resident.enabled
+                and not config.runtime.run_manager.resident_agent.enabled):
+            trigger = next((event for event in reversed(events)
+                            if event.id == action.get("source_event_id")), None)
+            run = (trigger.payload.get("workflow_run_id") if trigger else "")
+            return {
+                **action,
+                "workflow_run_id": action.get("workflow_run_id") or run or action.get("run_id", ""),
+                "action": "diagnose-attention",
+                "safe_resume_action": "blocked_external_gate",
+                "failure_class": "semantic_replan_route_unavailable",
+                "action_policy": "human_escalate",
+                "intervention_class": "human_decision",
+                "owner_route": "human",
+                "summary": reason,
+                "question": "当前流程缺少重规划阶段或有效的任务映射，且未配置常驻诊断。请核对失败证据，补全流程配置后重新准备工作流，或显式请求诊断。关闭提示不会重新派工。",
+                "suggested_options": ["dismissed", "request_autoresearch", "safe_halt"],
+                "expected_downstream_events": ["human.escalate"],
+                "verify_condition": "expected_downstream_event:human.escalate",
+            }
         return {
             **action,
             "action": "diagnose-attention",

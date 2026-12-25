@@ -229,6 +229,9 @@ def decide_action_policy(
         return route_decision
     if action in DIAGNOSIS_ACTIONS:
         preflight = preflight_action(action=action, payload=payload)
+        if payload.get("action_policy") == "human_escalate":
+            return _decision("human_escalate", executable=False, payload=payload, preflight=preflight,
+                             reason=str(payload.get("summary") or "Diagnosis requires owner review"))
         if preflight["status"] == "blocked":
             return _decision(
                 "needs_approval",
