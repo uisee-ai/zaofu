@@ -186,3 +186,35 @@ test("approval overview binds independent readers by task and criterion", async 
   await page.screenshot({ path: test.info().outputPath("reader-assignments.png") });
   await expect(page.getByTestId("actions")).toHaveText("[]");
 });
+
+test("recover the exact accepted request after refresh without reapplying its config", async ({ page }, info) => {
+  const { detail, errors } = await setupReview(page);
+  detail.result.status = "requested";
+  detail.links = { intake_ref: "artifacts/intake/REQ-UI.json", run_id: "REQ-UI" };
+  detail.lifecycle = { submitted: true, runtime_start_failed: true, runtime_start_failure_event_id: "failure-1",
+    runtime_start_resources: ["/work/checkout/web/node_modules"], runtime_start_holder_pids: [541, 542] };
+  const calls: string[] = [];
+  await page.route("**/actions/workflow-*", route => {
+    const action = route.request().url().split("/").pop()!;
+    calls.push(action);
+    expect(route.request().postDataJSON()).toMatchObject({
+      idempotency_key: "web-recover-failure-1",
+      payload: { request_id: "REQ-UI", proposal_digest: "current", proposal_ref: { ref: "proposal-3" },
+        intake_ref: "artifacts/intake/REQ-UI.json" },
+    });
+    detail.lifecycle = { submitted: true };
+    return route.fulfill({ status: 202, json: { action, ok: true, status: "accepted" } });
+  });
+  await page.reload();
+  const failure = page.getByTestId("workflow-runtime-start-failure");
+  await expect(failure).toContainText("REQ-UI");
+  await expect(failure).toContainText("/work/checkout/web/node_modules");
+  await expect(failure).toContainText("541, 542");
+  await expect(page.getByTestId("workflow-start")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("recover.png"), animations: "disabled" });
+  await failure.getByRole("button", { name: "重试原请求" }).click();
+  await expect(failure).toHaveCount(0);
+  await expect(page.locator(".workflow-goal-context")).toContainText("已提交，等待运行");
+  expect(calls).toEqual(["workflow-submit"]);
+  expect(errors).toEqual([]);
+});

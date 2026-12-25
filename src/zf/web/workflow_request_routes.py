@@ -827,13 +827,13 @@ def _workflow_request_lifecycle(
         "goal_dossier_ref",
     )
     invocation_id = ""
-    start_failed = False
+    start_failure = None
     for event in events:
         # Runtime startup events point to their invocation by causation ID.
         # A failed launch leaves the accepted request available for recovery.
         if (invocation_id and event.causation_id == invocation_id
                 and event.type in {"runtime.start.requested", "runtime.start.failed"}):
-            start_failed = event.type == "runtime.start.failed"
+            start_failure = event if event.type == "runtime.start.failed" else None
         payload = event.payload if isinstance(event.payload, dict) else {}
         event_request_id = str(payload.get("request_id") or "")
         event_run_id = str(payload.get("run_id") or payload.get("workflow_run_id") or "")
@@ -857,7 +857,7 @@ def _workflow_request_lifecycle(
             not effective_run_id or event_run_id == effective_run_id
         ):
             invocation_id = event.id
-            start_failed = False
+            start_failure = None
         matched.append(event)
         for key in ref_keys:
             value = payload.get(key)
@@ -882,11 +882,19 @@ def _workflow_request_lifecycle(
     if admission.get("active"):
         terminal = None
     started = "workflow.invoke.accepted" in types or "run.admission.admitted" in types
+    if started or terminal or admission.get("active"):
+        start_failure = None
+    failure = start_failure.payload if start_failure and isinstance(start_failure.payload, dict) else {}
+    paths = failure.get("resource_paths")
+    pids = failure.get("holder_pids")
     return {
         "config_applied": "workflow.config.change.applied" in types,
         "submitted": "workflow.submit.accepted" in types,
         "run_started": started,
-        "runtime_start_failed": start_failed and not (started or terminal or admission.get("active")),
+        "runtime_start_failed": start_failure is not None,
+        "runtime_start_failure_event_id": start_failure.id if start_failure else "",
+        "runtime_start_resources": [p for p in paths if isinstance(p, str)][:8] if isinstance(paths, list) else [],
+        "runtime_start_holder_pids": [p for p in pids if type(p) is int and p > 0][:16] if isinstance(pids, list) else [],
         "terminal": terminal.type if terminal is not None else "",
         "terminal_event_id": str(terminal.id if terminal is not None else ""),
         "shipped": shipped_commit(matched, terminal, effective_run_id),

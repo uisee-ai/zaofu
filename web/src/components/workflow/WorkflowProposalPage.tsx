@@ -9,7 +9,7 @@ import { WorkflowEmpty } from "./WorkflowProposalParts";
 import { WorkflowPreviewReview } from "./WorkflowPreviewReview";
 import { WorkflowProposalDetail } from "./WorkflowProposalDetail";
 import { useWorkflowRequests } from "./useWorkflowRequests";
-import { startWorkflow, workflowStartActions } from "./workflowStartModel";
+import { startWorkflow, workflowRecoveryPayload, workflowStartActions } from "./workflowStartModel";
 import { WorkflowExecutionPlan, WorkflowPlanActions, usePlanText } from "./WorkflowExecutionPlan";
 import { executionState, sameWorkflowVersion, type StageQuote } from "./executionPlanModel";
 import "./workflowGraph.css";
@@ -120,6 +120,10 @@ function WorkflowProposalWorkbench({
         action,
         reason: reason instanceof Error ? reason.message : String(reason),
       });
+      if (action === "workflow-submit") {
+        await loadRequests();
+        await loadDetail();
+      }
     } finally {
       if (current()) setBusyAction("");
     }
@@ -208,6 +212,9 @@ function WorkflowProposalWorkbench({
   const receiptKey = JSON.stringify([selectedId, current?.revision, current?.proposal_digest]);
   const projected = detail ? executionState(detail) : "unknown";
   const phase = receipt === receiptKey && projected === "review" ? "submitted" : projected;
+  const recovery = detail && workflowRecoveryPayload(detail);
+  const resources = asStringArray(detail?.lifecycle.runtime_start_resources);
+  const holders = asStringArray(detail?.lifecycle.runtime_start_holder_pids);
   const submitted = Boolean(detail?.lifecycle.submitted || detail?.links.run_id || current?.run_id
     || ["submitted", "running", "paused", "completed", "failed", "cancelled"].includes(phase));
   const ready = current?.status === "proposed" || (current?.status === "ready" && !!detail?.proposal.approval_status);
@@ -278,7 +285,12 @@ function WorkflowProposalWorkbench({
       <div className="workflow-proposal-notice tone-error wf-start-failure" role="alert" data-testid="workflow-runtime-start-failure">
         <CircleAlert size={16} aria-hidden="true" />
         <strong>{t("运行环境启动失败", "Runtime failed to start")}</strong>
-        <span>{t("审批已保留。请先检查项目的启动日志，修复环境后再恢复运行。", "Approval saved. Check the project startup log and resolve the failure before resuming.")}</span>
+        <span>{t("审批已保留", "Approval saved")} · {selectedId}</span>
+        {resources.length > 0 ? <span>{t("资源被占用", "Resource in use")} · {resources.join(", ")}
+          {holders.length > 0 && " · PID " + holders.join(", ")} · {t("请等占用结束后重试。", "Retry after the resource is released.")}</span>
+          : <span>{t("请先检查项目的启动日志，修复环境后再恢复运行。", "Check the project startup log and resolve the failure before resuming.")}</span>}
+        {recovery && <button type="button" className="icon-button" disabled={!actionReady || !!busyAction || !!error}
+          onClick={() => void execute("workflow-submit", recovery)}>{t("重试原请求", "Retry original request")}</button>}
       </div>}
     {preparationFailed && <div className="workflow-proposal-notice tone-error" role="alert" data-testid="workflow-preparation-failure">
       <strong>{current?.status === "preparation_blocked" ? uiText("Workflow preparation blocked") : uiText("Workflow preparation failed")}</strong>

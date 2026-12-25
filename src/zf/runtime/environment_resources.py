@@ -8,11 +8,21 @@ from pathlib import Path
 import stat
 import subprocess
 import tempfile
+import time
+from typing import TYPE_CHECKING
 
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import lock_path_for
 from zf.runtime.environment_preparation import environment_preparation_dir
 from zf.runtime.environment_exec import path_identity
+
+if TYPE_CHECKING:
+    from zf.core.config.schema import WorkdirConfig
+
+
+def source_resource_paths(workdirs: WorkdirConfig) -> list[str]:
+    """Declare every source read by provisioning before providers hold the root."""
+    return relative_resource_paths([*workdirs.provision_paths, *workdirs.copy_paths])
 
 
 def relative_resource_paths(paths: object) -> list[str]:
@@ -60,6 +70,32 @@ def register_environment_resources(worktree: Path, paths: list[str]) -> None:
         }) + '\n')
 
 
+def register_with_recovery(worktree: Path, paths: list[str], *, timeout_seconds: float) -> int:
+    """Retry only resource contention. Never retry admission, approval or launch."""
+    from zf.runtime.environment_usage import EnvironmentResourceBusy
+
+    deadline = time.monotonic() + min(timeout_seconds, 2.0)
+    retries = 0
+    delay = 0.1
+    while True:
+        try:
+            register_environment_resources(worktree, paths)
+            return retries
+        except EnvironmentResourceBusy as exc:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            released = 0
+            if pids := exc.diagnostics.get('holder_pids'):
+                from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+
+                released = CODEX_APP_SERVER_POOL.release_idle_holders(worktree, pids)
+            if not released:
+                time.sleep(min(remaining, delay))
+                delay = min(delay * 1.5, 0.5)
+            retries += 1
+
+
 def environment_lock_plan(worktree: Path) -> dict:
     root = worktree.resolve()
     manifest = resource_manifest(root)
@@ -69,8 +105,8 @@ def environment_lock_plan(worktree: Path) -> dict:
         raw = None
     paths = _parse_resources(raw) if raw is not None else []
     bindings = {str(root / p): str((root / p).resolve()) for p in paths}
-    locks = set()
-    for target in bindings.values():
+    lock_targets: dict[str, str] = {}
+    for target in sorted(set(bindings.values())):
         path = Path(target)
         # Keep the lock outside a dependency directory that an installer may
         # replace. The same physical target yields the same key for all users.
@@ -82,10 +118,11 @@ def environment_lock_plan(worktree: Path) -> dict:
             cwd=parent, capture_output=True, text=True, timeout=10, check=False)
         storage = (Path(result.stdout.strip()) / 'zf-resource-locks' if result.returncode == 0
                    else _host_resource_lock_dir())
-        locks.add(str(storage / (key + '.lock')))
+        lock_targets[str(storage / (key + '.lock'))] = target
     return {
         'workspace': str(root),
-        'locks': [str(lock_path_for(environment_preparation_dir(root) / 'prepare')), *sorted(locks)],
+        'locks': [str(lock_path_for(environment_preparation_dir(root) / 'prepare')), *sorted(lock_targets)],
+        'lock_targets': lock_targets,
         'bindings': bindings,
         'instances': {logical: path_identity(logical) for logical in bindings},
         'manifest': str(manifest),

@@ -1,5 +1,21 @@
 import type { ActionResponse, WorkflowRequestDetail } from "../../api/types";
 
+export function workflowRecoveryPayload(detail: WorkflowRequestDetail): Record<string, unknown> | null {
+  const { result, lifecycle, links } = detail;
+  const failure = lifecycle.runtime_start_failure_event_id;
+  const ref = result.proposal_ref as Record<string, unknown> | undefined;
+  if (detail.prd_blocker || lifecycle.submitted !== true || lifecycle.runtime_start_failed !== true
+    || lifecycle.run_started || lifecycle.terminal || typeof failure !== "string" || !failure
+    || !["requested", "submitted"].includes(String(result.status)) || !result.request_id
+    || !ref?.ref || !result.proposal_digest || !links.intake_ref) return null;
+  return {
+    request_id: result.request_id, proposal_ref: ref, proposal_digest: result.proposal_digest,
+    intake_ref: links.intake_ref, kind: result.kind, allow_missing_env: true,
+    ...(detail.prd_review_event_id && { prd_review_event_id: detail.prd_review_event_id }),
+    idempotency_key: "web-recover-" + encodeURIComponent(failure),
+  };
+}
+
 export function workflowStartActions(detail: WorkflowRequestDetail): { action: string; payload: Record<string, unknown> }[] {
   const { result: request, proposal, lifecycle, links } = detail;
   const proposalRef = request.proposal_ref as Record<string, unknown> | undefined;

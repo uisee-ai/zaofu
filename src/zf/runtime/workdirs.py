@@ -170,6 +170,10 @@ class WorkdirManager:
                     result.detail,
                     digest=script_content_sha256(setup) if setup else "",
                 )
+            if workspace_kind == "reader":
+                from zf.runtime.required_environment import raise_reader_setup_error
+
+                raise_reader_setup_error(project_path, result)
             if result.waiting_for_resources:
                 raise EnvironmentInUse(result.detail)
             raise RuntimeError(
@@ -178,8 +182,11 @@ class WorkdirManager:
             )
         from zf.runtime.required_environment import require_workspace_environment
 
-        require_workspace_environment(project_path, self.config.runtime.workdirs.required_paths,
-            qualified_setup=bool(setup), bootstrap_uv_dev=True)
+        require_workspace_environment(
+            project_path, self.config.runtime.workdirs.required_paths,
+            qualified_setup=bool(setup), bootstrap_uv_dev=True,
+            python_extras=getattr(self.config.project, "python_setup_extras", ["dev"]),
+        )
 
     def _reader_checkout_mode(self) -> str:
         raw = str(getattr(self.config.runtime.workdirs, "reader_checkout_mode", "auto") or "auto").strip().lower()

@@ -58,6 +58,7 @@ from zf.web.agent_session_runtime import (
     run_key,
 )
 
+from zf.web.chat_environment import declare_chat_environment
 from zf.web.codex_models import codex_default_effort
 from zf.web.codex_public_text import CodexPublicText
 from zf.web.codex_rpc_mux import _extract_thread_id as _rpc_thread_id, _extract_turn_id
@@ -1210,6 +1211,7 @@ class KanbanHeadlessAgent:
                 "isolated_writer requires the selected project root to be a Git linked worktree",
             )
 
+        declare_chat_environment(self.project_root, self.state_dir)
         # Keep the operator's visible thread while isolating native sessions per report.
         session_key = f"{thread_key}:report:{report_id}" if report_id else thread_key
         if team and context.get("team_board"):

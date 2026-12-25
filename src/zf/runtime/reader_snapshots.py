@@ -546,10 +546,9 @@ class ReaderSnapshotPool:
                     if not result.ok:
                         if result.enospc:
                             self._cleanup_partial_env_on_enospc(project_path)
-                        raise ReaderSnapshotError(
-                            f"snapshot setup failed for {commit[:12]} "
-                            f"(exit {result.exit_code}): {result.detail}"
-                        )
+                        from zf.runtime.required_environment import raise_reader_setup_error
+
+                        raise_reader_setup_error(project_path, result)
                 from zf.runtime.required_environment import require_workspace_environment
 
                 require_workspace_environment(
@@ -557,6 +556,7 @@ class ReaderSnapshotPool:
                     self.config.runtime.workdirs.required_paths,
                     qualified_setup=bool(setup_steps),
                     bootstrap_uv_dev=True,
+                    python_extras=getattr(self.config.project, "python_setup_extras", ["dev"]),
                 )
 
             _write_meta(snapshot_dir, {

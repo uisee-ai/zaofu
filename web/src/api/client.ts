@@ -1521,6 +1521,8 @@ export async function postAction(
     body: JSON.stringify(body),
   }, receiptThread && projectId && kind ? { project: projectId, thread: receiptThread, kind } : undefined);
   const data = (await response.json()) as ActionResponse & { detail?: string; error_kind?: string };
+  // Runtime launch can fail after the workflow submission has been persisted.
+  if (action === "workflow-submit" && response.status === 503) clearGetCache(projectPrefix(projectId));
   if (receiptThread && kind && (!response.ok || data.status === "duplicate_pending" || data.status === "interrupted_by_server_restart")) {
     if (kind === "send" && data.error_kind) {
       throw new WebChatMutationError(data.detail || data.reason, response.status, data.error_kind);
