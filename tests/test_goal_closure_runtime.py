@@ -116,3 +116,72 @@ def test_blocked_result_routes_to_run_manager_attention(tmp_path) -> None:  # no
     )
     assert attention.payload["owner_route"] == "run_manager"
     assert attention.payload["human_action_required"] is True
+
+
+def test_light_judge_gap_retries_only_the_verified_task_once(tmp_path):
+    from copy import deepcopy
+
+    from zf.runtime.candidate_rework import plan_candidate_rework
+    from zf.runtime.goal_task_verify_evidence import light_review_candidate
+
+    runtime = _runtime(tmp_path)
+    runtime.event_writer = EventWriter(runtime.event_log, default_origin="kernel")
+    config = SimpleNamespace(workflow=SimpleNamespace(flow_metadata={"topology": "light", "flow_kind": "issue"}))
+    source = _source("rejected", "gap_plan")
+    source.origin = "kernel"
+    source.payload["flow_kind"] = "issue"
+    result = source.payload["goal_closure_result"]
+    result.update(flow_kind="issue", summary="Add the missing before and after regression cases.")
+    common = {"workflow_run_id": "run-1", "flow_kind": "issue", "pdd_id": "GOAL-1"}
+
+    def emit(kind, **fields):
+        return runtime.event_writer.append(ZfEvent(type=kind, actor="zf-cli", origin="kernel",
+                                                   correlation_id="run-1", payload={**common, **fields}))
+
+    plan = emit("task_map.ready", source="light_flow_kernel", task_map_ref="map.json")
+    emit("plan.artifact_package.admitted", package_slot="execution_plan", source_event_id=plan.id,
+         package_digest="pkg", task_map_generation="generation-1")
+    pins = {k: result[k] for k in ("candidate_ref", "target_commit", "task_map_generation",
+                                    "goal_claim_set_digest", "closure_fact_digest")}
+    target = result["target_commit"]
+    candidate = emit("candidate.ready", **pins, plan_artifact_package_digest="pkg",
+                     commit=target, candidate_head_commit=target, status="completed", completed_task_ids=["T"])
+    batch = {"candidate_event_id": candidate.id}
+    emit("flow.goal.closed", **pins, judge_batch_admissions=batch)
+    runtime.event_log.append(source)
+    process_goal_closure_result(runtime, source)
+    events = runtime.event_log.read_all()
+    rejection = next(e for e in events if e.type == "goal.closure.rejected")
+    retry, = plan_candidate_rework(events, config=config)
+    assert (retry.source_event_id, retry.failed_task_ids, retry.feedback) == (rejection.id, ("T",), (result["summary"],))
+    assert retry.action == "retrigger" and retry.attempt == 1
+    assert plan_candidate_rework(events, config=config, max_attempts=0)[0].action == "escalate"
+    for kind, key, value in (("candidate.ready", "completed_task_ids", ["T", "U"]),
+                             ("flow.goal.closed", "closure_fact_digest", "other"),
+                             ("goal.closure.rejected", "source_event_id", "wrong"),
+                             ("goal.closure.synthesized", "admitted_call_result_ref", {}),
+                             ("goal.closure.rejected", "task_map_generation", "old")):
+        altered = deepcopy(events)
+        next(e for e in altered if e.type == kind).payload[key] = value
+        assert not plan_candidate_rework(altered, config=config)
+    hold = ZfEvent(type="goal.closure.blocked", origin="kernel", payload=common)
+    assert not plan_candidate_rework([*events, hold], config=config)
+    prior = ZfEvent(type="task_map.ready", origin="kernel", payload={
+        **common, "rework_of": "older-gap", "rework_source": rejection.type, "rework_attempt": 1,
+    })
+    config.goal = SimpleNamespace(rework_fingerprint=True)
+    assert plan_candidate_rework([prior, *events], config=config, max_attempts=1)[0].action == "escalate"
+    config.workflow.admission_replan = SimpleNamespace(enabled=True, resynth_trigger="issue.replan")
+    assert not plan_candidate_rework(events, config=config)
+    config.workflow.admission_replan.enabled = False
+    replay = emit("task_map.ready", source="run_manager_candidate_rework", task_map_ref="map.json",
+                  rework_of=rejection.id, rework_attempt=1, rework_source=rejection.type,
+                  plan_artifact_package_digest="pkg", task_map_generation="generation-1")
+    replay.causation_id = rejection.id
+    assert not plan_candidate_rework([*events, replay], config=config)
+    assert not light_review_candidate([*events, replay], batch, "run-1", "generation-1", target)
+    fresh = deepcopy(candidate)
+    fresh.id = "new-candidate"
+    fresh.payload.update(commit="f" * 40, candidate_head_commit="f" * 40)
+    assert light_review_candidate([*events, replay, fresh], {"candidate_event_id": fresh.id},
+                                  "run-1", "generation-1", "f" * 40) is fresh

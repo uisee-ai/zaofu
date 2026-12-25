@@ -120,7 +120,9 @@ def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
                                   for role in getattr(config, "roles", []) or []},
         "configured_completion_by_family": completion_by_family,
         "issue_topology": metadata_by_kind.get("issue", {}).get("topology"),
-        "registered_controllers": controller_catalog(),
+        "registered_controllers": controller_catalog(project_path=project_root / "zf.yaml"),
+        "project_topologies": {kind: meta.get("topology", "fanout") for kind, meta in metadata_by_kind.items()},
+        "project_version": str(getattr(config, "version", "") or ""),
     }
 
 

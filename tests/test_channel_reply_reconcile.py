@@ -227,3 +227,70 @@ def test_stale_timeout_and_queued_replies_release_cross_channel_blockers(tmp_pat
         "failure_status": "delivery_unknown"})
     assert not current_handoff_blockers(service.state_dir)
     assert not active_reply_for_target(project_channel(service.state_dir, "ch-test"), "critic")
+
+
+def _new_reply(service, *, worker=""):
+    writer = service.writer
+    writer.emit("channel.message.posted", actor="web", payload={
+        "message_id": "fresh", "channel_id": "ch-test", "thread_id": "main", "role": "user",
+        "member_id": "web", "text": "Start a new discussion."})
+    request = {"channel_id": "ch-test", "thread_id": "main", "message_id": "fresh",
+               "target_member_id": "critic", "request_id": "new", "backend": "codex-headless",
+               "status": "pending", "run_generation": 1}
+    if worker:
+        request["worker_session_id"] = worker
+    request.update(provider_run_fields_for_request("ch-test", request))
+    writer.emit("channel.agent.reply.requested", actor="web", payload=request)
+    return request
+
+
+@pytest.mark.parametrize(("restart", "worker"), [(False, ""), (True, ""), (True, "shared-session")])
+def test_only_explicit_restart_isolates_a_new_channel_turn_after_unknown_delivery(tmp_path, monkeypatch, restart, worker):
+    from zf.runtime.channel_run_owner import channel_provider_thread_key
+    service, _, *_ = _fixture(tmp_path, monkeypatch)
+    if restart:
+        service.writer.emit("channel.discussion.closed", actor="web", payload={
+            "channel_id": "ch-test", "thread_id": "main", "reason": "explicit_restart"})
+        service.writer.emit("channel.discussion.started", actor="web", payload={
+            "channel_id": "ch-test", "thread_id": "main", "discussion_id": "new-session"})
+    _new_reply(service, worker=worker)
+    rows = project_channel(service.state_dir, "ch-test")["reply_requests"]
+    keys = [channel_provider_thread_key(channel_id="ch-test", request=r, message={}) for r in rows]
+    result = dispatch_reply_request(state_dir=service.state_dir, writer=service.writer, channel_id="ch-test",
+                                    request_id="new", actor="web", source="web", deterministic_reply="Fresh answer")
+    assert result.completed == (["new"] if restart and not worker else [])
+    assert (keys[0] != keys[1]) == restart
+    assert rows[0]["failure_status"] == "delivery_unknown"
+    assert sum(e.type == "channel.agent.reply.started" and e.payload["request_id"] == "reply-one"
+               for e in service.writer.event_log.read_all()) == 1
+
+
+@pytest.mark.parametrize("fault", ["", "moved", "wrong-run", "not-owner", "started"])
+def test_cancel_unstarted_request_checks_owner_generation_and_dispatch(tmp_path, monkeypatch, fault):
+    service, _, _, _, dispatch = _fixture(tmp_path, monkeypatch)
+    request = _new_reply(service)
+    payload = {"channel_id": "ch-test", "cancel_request_id": "new", "run_id": request["run_id"], "run_generation": 1}
+    if fault == "wrong-run":
+        payload["run_id"] = "another"
+    if fault == "moved":
+        payload["run_generation"] = 2
+    if fault == "not-owner":
+        service.actor = "other"
+    if fault == "started":
+        service.writer.emit("channel.agent.reply.started", actor="web", payload=request)
+    receipt = _execute(service, payload)
+    if fault:
+        assert receipt["_status_code"] == 409
+    else:
+        from zf.runtime.channel_conversation_projection import project_channel_conversation
+
+        assert receipt["ok"] and receipt["status"] == "cancelled"
+        assert _execute(service, payload)["replayed"]
+        page = project_channel_conversation(service.state_dir, "ch-test")
+        receipts = {r["request_id"]: r for msg in page["messages"] for r in msg.get("recipient_status", [])}
+        assert receipts["new"]["status"] == "cancelled"
+        assert receipts["reply-one"]["status"] == "failed"
+    cancels = [e for e in service.writer.event_log.read_all()
+               if e.type == "channel.agent.reply.failed" and e.payload.get("failure_status") == "cancelled"]
+    assert len(cancels) == (0 if fault else 1)
+    dispatch.assert_not_called()

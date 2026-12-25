@@ -130,6 +130,14 @@ class ProductActionsMixin:
                 status_code=422,
                 status="invalid_payload",
             )
+        if payload.get("prepare_workflow") is True and (
+            execution_mode != "workflow" or payload.get("workflow_plan") is not None
+        ):
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=task_id or None, status_code=422, status="invalid_payload",
+                reason="prepare_workflow requires execution_mode workflow without a legacy workflow_plan",
+            )
         request_id = _required_text(payload, "request_id")
         if execution_mode == "direct" and (
             request_id or payload.get("workflow_plan") is not None

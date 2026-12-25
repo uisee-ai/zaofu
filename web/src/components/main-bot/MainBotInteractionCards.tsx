@@ -1,3 +1,4 @@
+import { taskCreationImpact } from "../agent-session/previewRegistry";
 import { prepareChatPlan, previewChatPlan } from "./prepareChatPlan";
 import type { ChatWorkflowScope } from "./mainBotWorkflowModel";
 import { useTeamText } from "./useAgentTeam";
@@ -532,7 +533,10 @@ export function MainBotInteractionCards({
       {proposalItems.map((prop) => {
         const isWf = prop.action === "workflow-start" || prop.action === "task-workflow-start";
         const canPreview = isWf && onPreviewWorkflow && (text(prop.payload.route_id) || text(prop.payload.request_id));
+        const impact = prop.action === "create-task" ? taskCreationImpact(prop.payload) : null;
         const rows = proposalDetailRows(prop);
+        if (impact?.version) rows.unshift(["Workflow version", impact.version]);
+        if (impact?.description) rows.unshift(["Execution mode", t(impact.description)]);
         const busy = busyKey === prop.key;
         const err = errorsByKey[prop.key] || "";
         return (
@@ -599,7 +603,7 @@ export function MainBotInteractionCards({
                     : "Applying…"
                   : isWf
                     ? t("Approve & Start Workflow")
-                    : "Approve & Execute"}
+                    : impact ? t(impact.confirm) : "Approve & Execute"}
               </button>}
               {canPreview && onPreviewWorkflow && (
                 <button

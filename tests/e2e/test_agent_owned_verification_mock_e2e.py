@@ -403,10 +403,12 @@ def test_light_profile_mock_e2e_exact_verify(
     orchestrator.run_once(events=[entry_event])
     trigger = ZfEvent(
         type="task_map.ready",
+        origin="kernel",
         actor="orchestrator",
         causation_id=entry_event.id,
         correlation_id=workflow_run_id,
         payload={
+            "source": "light_flow_kernel",
             "pdd_id": "LIGHT-148",
             "feature_id": "LIGHT-148",
             "workflow_run_id": workflow_run_id,
@@ -865,6 +867,36 @@ def test_light_profile_mock_e2e_exact_verify(
         state_dir,
         judge_child_payload["attempt_source_manifest"],
     ).payload
+    if not discovery_closeout:
+        # A Light reader is also the direct verifier of the integrated commit.
+        fact = hydrate_sidecar_ref(state_dir, {"ref": goal_closed.payload["closure_fact_ref"],
+                                             "sha256": goal_closed.payload["closure_fact_digest"]}).payload
+        task_reports = {row["control_result_ref"]["ref"] for row in (
+            e.payload for e in log.read_all() if e.type == "verify.child.completed"
+        )}
+        assert task_reports and {r["control_result"]["ref"] for r in fact["task_verify_evidence"]} == task_reports
+        assert task_reports <= {s["ref"] for s in judge_source_manifest["sources"]
+                                if s["kind"] == "task_verification_result"}
+        required = {r["source_id"] for r in judge_child_payload["required_reads"]}
+        assert all(row["source_id"] in required for row in fact["task_verify_evidence"])
+        from types import SimpleNamespace
+        from zf.runtime import goal_task_verify_evidence as evidence
+
+        closed = goal_closed.payload
+        def reports():
+            return evidence.judge_task_verify_evidence(
+                state_dir, log.read_all(), batch=closed["judge_batch_admissions"], run=workflow_run_id,
+                generation=closed["task_map_generation"], target=closed["target_commit"],
+            )
+
+        assert reports() == fact["task_verify_evidence"]
+        for key in ("candidate_ref", "plan_artifact_package_digest"):
+            def wrong_candidate(state, descriptor, field=key):
+                body = hydrate_sidecar_ref(state, descriptor).payload
+                return SimpleNamespace(payload={**body, field: "stale"})
+            with monkeypatch.context() as patch:
+                patch.setattr(evidence, "hydrate_sidecar_ref", wrong_candidate)
+                assert not reports()
     for required_read in judge_child_payload["required_reads"]:
         read_attempt_artifact(
             state_dir,

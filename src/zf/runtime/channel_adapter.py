@@ -152,11 +152,14 @@ def dispatch_reply_request(
                 "request_id": request_id,
                 "reason": "parallel_limit",
             }])
+        backend = str(member.get("backend") or request.get("backend") or "").strip().lower()
+        headless = backend in HEADLESS_BACKENDS and not (_worker_session(member) or request.get("worker_session_id"))
         if target_member_id:
             active_reply = active_reply_for_target(
                 channel,
                 target_member_id,
                 exclude_request_id=request_id,
+                new_request=request if headless else None,
             )
             if active_reply:
                 return ChannelDispatchResult(skipped=[{
@@ -164,8 +167,7 @@ def dispatch_reply_request(
                     "reason": "target_busy",
                     "active_request_id": str(active_reply.get("request_id") or ""),
                 }])
-        backend = str(member.get("backend") or request.get("backend") or "").strip().lower()
-        if backend in HEADLESS_BACKENDS and not (_worker_session(member) or request.get("worker_session_id")) and deterministic_reply is None:
+        if headless and deterministic_reply is None:
             request = {**request, "provider_timeout_seconds": _channel_provider_headless_timeout_s(config),
                        "codex_context_window_tokens": config.channel.codex_context_window_tokens if config else 0,
                        "codex_model": str(member.get("model") or (config.channel.codex_model if config else "")),

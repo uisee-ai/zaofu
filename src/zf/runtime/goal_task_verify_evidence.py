@@ -49,10 +49,11 @@ def candidate_report_locator(
         return {}
 
 
-def _member_result(state: Path, by_id: dict, member: dict, *, run: str, freeze: str) -> dict:
+def _member_result(state: Path, by_id: dict, member: dict, *, run: str, freeze: str,
+                   publication_type: str = "task.pipeline.verify.completed") -> dict:
     publication = by_id[member["verification_event_id"]]
     published = publication.payload
-    if publication.type != "task.pipeline.verify.completed" or publication.task_id != member["task_id"]:
+    if publication.type != publication_type or publication.task_id != member["task_id"]:
         raise ValueError("wrong Task Verify publication")
     admission = by_id[published["semantic_submit_admission_event_id"]]
     admitted = admission.payload
@@ -73,6 +74,10 @@ def _member_result(state: Path, by_id: dict, member: dict, *, run: str, freeze: 
         "workflow_run_id", "task_id", "task_map_generation", "target_commit",
         "contract_snapshot_ref", "contract_snapshot_digest", "target_snapshot_ref", "target_snapshot_digest",
     )}
+    if publication_type == "verify.child.completed":
+        expected["plan_artifact_package_digest"] = member["plan_artifact_package_digest"]
+        if not isinstance(body, dict) or body.get("candidate_ref") != member["candidate_ref"]:
+            raise ValueError("Light verification belongs to a different candidate")
     invocation = {key: admitted[key] for key in ("operation_id", "request_hash", "attempt_id", "dispatch_id")}
     if (not isinstance(body, dict) or not all(invocation.values()) or not all(expected.values())
             or any(row.get(key) != value for key, value in (expected | invocation).items()
@@ -84,6 +89,82 @@ def _member_result(state: Path, by_id: dict, member: dict, *, run: str, freeze: 
     return {"source_id": "task-verify-" + member["task_id"], "task_id": member["task_id"],
             "candidate_event_id": freeze, "target_commit": member["target_commit"], "verification_event_id": publication.id,
             "admitted_event_id": admission.id, **invocation, "envelope": envelope_ref, "control_result": control}
+
+
+def light_review_candidate(events: list[ZfEvent], batch: dict, run: str, generation: str, target: str) -> ZfEvent | None:
+    """Resolve a Light integration for read-only review, never as a native freeze receipt."""
+    plan = package = candidate = None
+    for event in events:
+        data = event.payload
+        if (data.get("workflow_run_id") or event.correlation_id) != run:
+            continue
+        if event.type == "task_map.ready":
+            if (plan and package and event.origin == "kernel" and data.get("source") == "run_manager_candidate_rework"
+                    and data.get("rework_of") and data["rework_of"] == event.causation_id
+                    and data.get("task_map_generation") == generation
+                    and data.get("plan_artifact_package_digest") == package.payload.get("package_digest")
+                    and all(data.get(k) and data[k] == plan.payload.get(k) for k in ("flow_kind", "pdd_id", "task_map_ref"))):
+                # An unchanged, already admitted Light map may be retried. Require a fresh candidate.
+                plan, candidate = event, None
+                continue
+            plan = event if (event.origin == "kernel" and data.get("source") == "light_flow_kernel"
+                             and data.get("flow_kind") in {"issue", "prd"}) else None
+            package = candidate = None
+        elif event.type == "plan.artifact_package.admitted" and data.get("package_slot") == "execution_plan":
+            package = event if (plan and event.origin == "kernel" and data.get("source_event_id") == plan.id
+                                and data.get("task_map_generation") == generation) else None
+            candidate = None
+        elif event.type in {"candidate.started", "candidate.integration.started", "candidate.updated"}:
+            candidate = None
+        elif event.type == "candidate.ready":
+            candidate = None
+            if (plan and package and event.origin == "kernel" and event.id == batch.get("candidate_event_id")
+                    and data.get("workflow_run_id") == run and not data.get("schema_version")
+                    and data.get("flow_kind") == plan.payload["flow_kind"]
+                    and data.get("status") == "completed" and data.get("candidate_ref")
+                    and target and data.get("commit") == data.get("candidate_head_commit") == target
+                    and generation and data.get("task_map_generation") == generation
+                    and data.get("plan_artifact_package_digest")
+                    and data["plan_artifact_package_digest"] == package.payload.get("package_digest")):
+                candidate = event
+    return candidate
+
+
+def _light_task_results(state: Path, events: list[ZfEvent], by_id: dict, batch: dict, candidate: ZfEvent,
+                        task_ids: set[str] | None) -> list[dict]:
+    """Light task readers validate the integrated head directly after candidate.ready."""
+    head = candidate.payload
+    run = head["workflow_run_id"]
+    publication = events[-1].payload
+    pins = {k: head[k] for k in ("task_map_generation", "plan_artifact_package_digest", "candidate_ref")}
+    pins["target_commit"] = head["candidate_head_commit"]
+    if any(publication.get(k) != v for k, v in pins.items()):
+        return []
+    after = {e.id for e in events[events.index(candidate) + 1:]}
+    results = {}
+    for reader_id in batch["readers"]:
+        try:
+            admission = by_id[reader_id]
+            vote = by_id[admission.payload["source_event_id"]]
+            task = vote.task_id
+            if (reader_id not in after or vote.id not in after or not task
+                    or task not in head.get("completed_task_ids", [])
+                    or (task_ids is not None and task not in task_ids)
+                    or vote.payload.get("semantic_submit_admission_event_id") != reader_id
+                    or vote.payload.get("status") != "completed"
+                    or any(vote.payload.get(k) != v for k, v in pins.items())):
+                continue
+            control = _locator(admission.payload["control_result_ref"])
+            member = {**vote.payload, "task_id": task, "verification_event_id": vote.id,
+                      "verification_result_ref": control["ref"], "verification_result_digest": control["sha256"]}
+            row = _member_result(state, by_id, member, run=run, freeze=candidate.id,
+                                 publication_type="verify.child.completed")
+        except (KeyError, ValueError, OSError, TypeError):
+            continue
+        if task in results and results[task] != row:
+            raise JudgeAdmissionError("Light readers disagree on Task Verify evidence: " + task)
+        results[task] = row
+    return [results[k] for k in sorted(results)]
 
 
 def judge_task_verify_evidence(state: Path, events: list[ZfEvent], *, batch: dict | None,
@@ -100,6 +181,9 @@ def judge_task_verify_evidence(state: Path, events: list[ZfEvent], *, batch: dic
     if (publication.origin != "kernel" or publication.type not in {"test.passed", "verify.passed"}
             or publication.payload.get("workflow_run_id") != run):
         return []
+    light = light_review_candidate(before, batch, run, generation, target)
+    if light:
+        return _light_task_results(state, before, by_id, batch, light, task_ids)
     members_by_task = {}
     native = None
     for reader_id in batch["readers"]:

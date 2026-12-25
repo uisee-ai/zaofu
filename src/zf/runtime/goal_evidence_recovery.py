@@ -9,7 +9,7 @@ from zf.core.state.locks import locked_path
 from zf.runtime.candidate_verification_authority import frozen_candidate_for_payload
 from zf.runtime.goal_closure_bridge import GoalClosureBridgeMixin
 from zf.runtime.goal_historical_candidate_evidence import historical_candidate_reports
-from zf.runtime.goal_task_verify_evidence import judge_task_verify_evidence
+from zf.runtime.goal_task_verify_evidence import judge_task_verify_evidence, light_review_candidate
 from zf.runtime.run_admission import fold_terminal_run_scope
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
@@ -93,12 +93,19 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
             plan_package = plan.payload.get("plan_artifact_package_digest") if plan else None
             if plan and not plan_package and package and package.payload.get("source_event_id") == plan.id:
                 plan_package = package.payload.get("package_digest")
+            generation = plan.payload.get("task_map_generation") if plan else None
+            if not candidate and not human and plan and package and package.payload.get("source_event_id") == plan.id:
+                # Direct Light verification has no native freeze. Never grant execution rights here.
+                candidate = light_review_candidate(events, p.get("judge_batch_admissions") or {}, run,
+                                                   p.get("task_map_generation"), body["target_commit"])
+                if candidate and not generation:
+                    generation = package.payload.get("task_map_generation")
             if (
                 not candidate
                 or not plan
                 or candidate.origin != "kernel"
                 or candidate.payload["candidate_head_commit"] != body["target_commit"]
-                or plan.payload.get("task_map_generation") != p.get("task_map_generation")
+                or generation != p.get("task_map_generation")
                 or plan_package != p.get("plan_artifact_package_digest")
                 or any(candidate.payload.get(k) != p.get(k) for k in ("task_map_generation", "plan_artifact_package_digest"))
             ):
@@ -193,7 +200,7 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
         gaps = hold.get("open_gap_refs")
         if (
             not isinstance(gaps, list)
-            or not gaps
+            or (not gaps and candidate.payload.get("schema_version") == "candidate-freeze-receipt.v1")
             or not all(isinstance(ref, str) and ref for ref in gaps)
             or not batch.get("candidate_event_id")
         ):
@@ -212,6 +219,13 @@ class GoalEvidenceRecovery(GoalClosureBridgeMixin):
             for row in rows
             if row["candidate_event_id"] == candidate.id
         }
+        if not gaps:
+            # Older Light holds name no gaps. Only expose a complete, previously absent
+            # set of the *same* admitted reader bodies. No external inputs or verdicts.
+            if (not by_ref or not batch.get("readers")
+                    or {row["admitted_event_id"] for row in by_ref.values()} != set(batch["readers"])):
+                return []
+            gaps = list(by_ref)
         if not set(gaps).issubset(by_ref):
             return []
         already_pinned = {

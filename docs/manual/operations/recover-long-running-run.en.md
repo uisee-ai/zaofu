@@ -137,3 +137,19 @@ Recovery is complete through one of these outcomes:
 - [Observe a delivery](observe-delivery.en.md)
 - [Troubleshooting](../07-troubleshooting.en.md)
 - [Autoresearch](../10-autoresearch-usage.en.md)
+
+## Review a blocked Light candidate
+
+Use `zf recover goal-evidence --blocked-event EVENT_ID` to preview new evidence for the same candidate. Check the commit and admitted verification results before adding `--apply`. The action requests a fresh judgment. A changed candidate, a missing result, or a requirement for an external decision still needs its own resolution. A Judge rejection requesting a gap plan can instead reopen the single Light task under the existing retry budget when the project has no admission replanner.
+
+If a Channel reply has unknown delivery, check for a provider abort receipt before retrying the original request. Restarting the discussion starts a new headless session. The original request retains its status. Cancellation without a provider thread is available only for a queued or pending request that has never started.
+
+## Recover chat text after relocating a backup
+
+In the restored local project, with its original conversation database and configuration in place, run the preview using the original absolute project path.
+
+```sh
+zf workspace restore-chat --from-root /original/project
+```
+
+Check both project identities and the message count. Add `--apply` to copy visible user and assistant text to separate local threads. Repeating the command skips previously imported messages. Archived threads, hidden messages, attachments, approvals and provider sessions stay out of the import. The command requires an unmanaged workspace.

@@ -732,6 +732,27 @@ class GoalClosureBridgeMixin:
                     "sha256": identity["closure_fact_digest"]}).payload
                 for source in fact[evidence]["read_sources"]:
                     add_descriptor(ref=source["ref"], digest=source["sha256"], source_id=source["source_id"], kind=source["kind"])
+        optional_tasks = []
+        if identity.get("has_task_verify_evidence"):
+            fact = hydrate_sidecar_ref(self.state_dir, {"ref": identity["closure_fact_ref"],
+                "sha256": identity["closure_fact_digest"]}).payload
+            for row in fact["task_verify_evidence"]:
+                member = candidate_child_authorities.get(row["task_id"], {})
+                control = row["control_result"]
+                if (member.get("verification_event_id") == row["admitted_event_id"]
+                        and row["admitted_event_id"] in batch["readers"]
+                        and row["target_commit"] == member.get("target_commit")
+                        and any(ref.get("ref") == control["ref"] and ref.get("sha256") == control["sha256"]
+                                for ref in reader_controls)):
+                    # Light's direct verification is the only detailed result for this task.
+                    add_descriptor(ref=control["ref"], digest=control["sha256"], source_id=row["source_id"],
+                                   kind="task_verification_result")
+                    continue
+                if (member.get("verification_event_id") != row["verification_event_id"]
+                        or member.get("verification_result_ref") != control["ref"]
+                        or member.get("verification_result_digest") != control["sha256"]):
+                    raise JudgeAdmissionError("Task Verify evidence no longer matches the current Candidate reader")
+                optional_tasks.append(row)
         required_reads = [
             {
                 "source_id": str(item.get("source_id") or ""),
@@ -753,18 +774,10 @@ class GoalClosureBridgeMixin:
         # Keep older signed results discoverable, outside both current acceptance and mandatory reads.
         for index, (ref, digest) in enumerate(history, 1):
             add_descriptor(ref=ref, digest=digest, source_id=f"historical-admission-{index}", kind="historical_call_result")
-        if identity.get("has_task_verify_evidence"):
-            fact = hydrate_sidecar_ref(self.state_dir, {"ref": identity["closure_fact_ref"],
-                "sha256": identity["closure_fact_digest"]}).payload
-            for row in fact["task_verify_evidence"]:
-                member = candidate_child_authorities.get(row["task_id"], {})
-                control = row["control_result"]
-                if (member.get("verification_event_id") != row["verification_event_id"]
-                        or member.get("verification_result_ref") != control["ref"]
-                        or member.get("verification_result_digest") != control["sha256"]):
-                    raise JudgeAdmissionError("Task Verify evidence no longer matches the current Candidate reader")
-                add_descriptor(ref=control["ref"], digest=control["sha256"], source_id=row["source_id"],
-                               kind="task_verification_result")
+        for row in optional_tasks:
+            control = row["control_result"]
+            add_descriptor(ref=control["ref"], digest=control["sha256"], source_id=row["source_id"],
+                           kind="task_verification_result")
         # The compact summary is already a required part of closure-fact.
         if detail := identity.get("candidate_lifecycle_input"):
             from zf.runtime.milestone_task_lifecycles import SOURCE

@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **73** top-level families and **374** addressable command paths.
+The parser currently exposes **73** top-level families and **375** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -890,3 +890,4 @@ Inspect or update local workspace metadata
 | `zf workspace providers openclaw` | Manage OpenClaw bindings |
 | `zf workspace providers openclaw list` | List OpenClaw bindings |
 | `zf workspace providers openclaw set` | Create or update an OpenClaw binding |
+| `zf workspace restore-chat` | Preview visible chat transcripts in a relocated local backup |

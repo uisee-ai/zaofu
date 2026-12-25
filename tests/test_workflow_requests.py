@@ -313,3 +313,14 @@ def test_workflow_request_rejects_unknown_revision_reason(
             revision_reason="protocol_repair",
             writer=writer,
         )
+
+
+@pytest.mark.parametrize("typed", [None, "/explicit"])
+def test_canonical_root_answer_fills_only_missing_target(tmp_path, typed):
+    state, manifest, writer = _request_fixture(tmp_path)
+    register_workflow_intake(state, manifest, actor="test", writer=writer)
+    updated = revise_workflow_request(state, manifest, actor="owner", writer=writer,
+        target_root=typed, clarification_answers=[{"question": "Please provide target_root for refactor.",
+                                                  "answer": "/repo/target"}])
+    spec = json.loads(Path(updated["requirement_spec_ref"]).read_text())
+    assert spec["target_root"] == (typed or "/repo/target")

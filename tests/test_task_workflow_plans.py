@@ -1081,3 +1081,15 @@ def test_event_watcher_does_not_dispatch_new_workflow_managed_task(
         and event.task_id == "TASK-WATCH"
         for event in writer.event_log.read_all()
     )
+
+
+@pytest.mark.parametrize("extra", [
+    {"execution_mode": "direct"},
+    {"execution_mode": "workflow", "workflow_plan": {"route_id": "delivery:issue:light", "parameters": {}}},
+])
+def test_conflicting_automatic_preparation_never_creates_a_partial_task(tmp_path, extra):
+    state, writer, service = _service(tmp_path)
+    result = _execute(service, writer, "create-task", {"title": "Prepare", "prepare_workflow": True, **extra})
+    assert result["_status_code"] == 422
+    assert not TaskStore(state / "kanban.json").list_all()
+    assert not any(e.type == "task.created" for e in writer.event_log.read_all())
