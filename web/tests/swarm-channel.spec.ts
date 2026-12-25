@@ -134,9 +134,17 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
   const board={id:"board-run",phase:"reviewed",mode:"ask",goal:"Order safety",coordinator:"PM",verifier:"QA",
     names:{PM:"PM",Dev:"Dev",QA:"QA"},summary:"Reject duplicate refunds.",reason:"",
     posts:[{number:1,sender:"Dev",target:"PM",stage:"coordinate",state:"answered",body:"Retry?",answer:"Check the ledger",
-      decision:"guide",turn_id:"answer"},{number:2,sender:"QA",target:"PM",stage:"summary",state:"answered",
-      body:"Complete",answer:"Reject duplicate refunds.",turn_id:"final-turn"}],
-    timeline:[{number:1,state:"running",at:10},{number:1,state:"answered",at:12},{number:2,state:"answered",at:14}],
+      decision:"guide",turn_id:"answer"},
+      {number:2,sender:"PM",target:"QA",stage:"team_verify",state:"answered",body:"Check",verdict:"revise",answer:"Duplicate"},
+      {number:3,sender:"PM",target:"Dev",stage:"revise",ref:2,state:"answered",body:"Fix",answer:"Fixed"},
+      {number:4,sender:"PM",target:"QA",stage:"team_verify",state:"answered",body:"Check",verdict:"pass",answer:"Verified"},
+      {number:5,sender:"QA",target:"PM",stage:"summary",state:"answered",
+        body:"Complete",answer:"Reject duplicate refunds.",turn_id:"final-turn"}],
+    review_history:[
+      {number:2,check_status:"failed",tree:"old-tree",verdict:"revise",owner:"Dev"},
+      {number:3,review:2},
+      {number:4,check_status:"passed",tree:"new-tree",verdict:"pass",retest_of:2}],
+    timeline:[{number:1,state:"running",at:10},...[1,2,3,4,5].map(number=>({number,state:"answered",at:10+2*number}))],
     progress:{turns_left:46,questions_left:7,authors:{Dev:{verified:true,pending:[],interventions_left:2,revisions_left:2}}}};
   await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
     default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
@@ -163,8 +171,14 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
   await id("board-play").click();
   await expect(id("board-posts")).not.toContainText("Check the ledger");
   await expect(id("board-posts").locator("li")).toHaveCount(1);
+  await expect(id("swarm-review-receipt")).toHaveCount(0);
   await page.getByRole("button",{name:"Exit replay"}).click();
   await expect(id("board-posts")).toContainText("Check the ledger");
+  await expect(id("swarm-review-receipt")).toHaveText([
+    "Combined test · Failed · old-tree · Returned to @Dev",
+    "Revision for #2",
+    "Combined test · Passed · new-tree · Retest of #2",
+  ]);
   await id("swarm-workflow").locator("summary").click();
   await expect(id("swarm-preview")).toBeDisabled();
   await id("swarm-workflow").locator("select").selectOption("general:scope");
