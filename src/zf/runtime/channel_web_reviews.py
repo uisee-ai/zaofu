@@ -6,7 +6,7 @@ from typing import Any
 
 from zf.core.events import EventWriter
 from zf.runtime.channel_dedup_recovery import resume_unstarted_question_dedup
-from zf.runtime.channel_discussion import advance_discussion
+from zf.runtime.channel_discussion import advance_discussion, settle_signed_discussion
 from zf.runtime.channel_projection import project_channel
 from zf.runtime.channel_synthesis_currentness import current_synthesis_consensus
 from zf.runtime.channel_synthesis_reactor import (
@@ -60,6 +60,9 @@ def continue_question_reviews(
     if source == "web":
         for thread in threads:
             session = channel["discussions"].get(thread) or {}
+            consensus = current_synthesis_consensus(channel, thread)
+            if consensus.get("human_confirmed") and consensus.get("product_mode") == "multi_lens":
+                settle_signed_discussion(state_dir, writer, channel_id, thread, consensus, source=source)
             if not any(q.get("thread_id") == thread and q.get("status") == "open"
                        for q in channel.get("open_questions") or []):
                 continue

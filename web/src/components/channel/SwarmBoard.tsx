@@ -29,7 +29,7 @@ export type Board = {
   review_history?: {found_at?:string; stage:string; number:number; state:string; owner?:string; review?:number;
     artifact_ref?:string; digest?:string; reviewer?:string; verdict?:string; check_status?:string; tree?:string; retest_of?:number; superseded?:boolean}[];
   revision?:number; verified?:Record<string,string>; models?:Record<string,string>; retired?:string[];
-  quality?:boolean; clarification?:{question:string;version:string;number:number};
+  rework_author?:string; quality?:boolean; clarification?:{question:string;version:string;number:number};
   pause?:{kind:string;member:string;number:number;turn:string;at?:number;retry_after?:number};
   changes?:{goal:string;at:string;invalidated:Record<string,string>;affected:string[];resolution?:{question:string}}[];
   design?: "risk" | "review"; profiles?:string[];

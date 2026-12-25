@@ -34,6 +34,8 @@ def swarm(lab, monkeypatch):
                           verdict="pass", evidence="Aligned")
             if '"clarify"' in prompt:
                 review.update(clarify="", probes=[dict(input="t=0", expected="open", observed="open", status="match")])
+            if stage == "verify" and "clarify import" in prompt and "Author: Views" in prompt:
+                review.update(verdict="revise", needs_coordinator=True)
             if stage == "design_review":
                 review.update(blocking=[], clarify="Which start event?" if "new period" not in prompt else "")
             msg = json.dumps(review)
@@ -45,6 +47,8 @@ def swarm(lab, monkeypatch):
             msg = "@standby Need an example."
         if stage == "coordinate":
             msg = '{"action":"guide","brief":"Use order 45."}'
+            if "clarify import" in prompt:
+                msg = '{"action":"block","brief":"Are empty identifiers invalid?"}'
         return HeadlessTurnResult(ok=True, status="completed", backend="codex-headless", thread_id=thread_id,
                                   provider_session_id="session-" + who, reply=msg, messages=[], usage={})
 
@@ -226,3 +230,28 @@ def test_quality_review_waits_for_bound_decision_and_rechecks_all_authors(swarm)
 def test_interruption_exposes_only_valid_provider_hints(message, info):
     assert interruption(dict(state="failed", answer=message)) == info
     assert interruption(dict(state="cancelled", answer=message)) == {"kind": "cancelled"}
+
+def test_scoped_operator_resolution_retains_only_the_other_verified_writer(swarm):
+    client, launch, post, advance, calls, _ = swarm
+    link = post(dict(launch, quality=True, goal="clarify import"))["link"]
+    before = advance(link, lambda d: d.get("clarification"))
+    ids = {name: mid for mid, name in before["names"].items()}
+    question = before["clarification"]
+    assert before["posts"][-1]["stage"] == "coordinate"
+    assert set(before["verified"]) == {ids["Data"]}
+    cmd = dict(link, action="swarm_board_change", confirmed=True, id=before["id"], request_id="target",
+               resolution=question["version"], goal="new period, empty IDs invalid", revision=0,
+               affected=[ids["Views"]])
+    for override in (dict(affected=[ids["Data"]]), dict(affected=[before["coordinator"]]),
+                     dict(resolution="old"), dict(confirmed=False)):
+        assert client.post(TEAM, json={**cmd, **override}).status_code == 409
+    updated = post(cmd)["board"]
+    assert updated["verified"] == before["verified"]
+    assert updated["changes"][-1]["affected"] == [ids["Views"]]
+    assert post(cmd)["replayed"]
+    final = advance(link)
+    assert final["phase"] == "reviewed"
+    assert final["verified"][ids["Data"]] == before["verified"][ids["Data"]]
+    assert [who for stage, who, *_ in calls if stage == "work"] == ["Data", "Views", "Views"]
+    assert [p["sender"] for p in final["posts"] if p["stage"] == "verify"].count(ids["Views"]) == 2
+    assert final["final_review"]["versions"] == final["verified"]

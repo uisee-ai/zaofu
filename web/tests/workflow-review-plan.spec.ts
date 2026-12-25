@@ -3,7 +3,7 @@ import { installWorkspacePages } from "./workspace-pages.fixture";
 
 test.use({ locale: "zh-CN" });
 
-async function setupReview(page: Page) {
+async function setupReview(page: Page, configure?: () => Promise<void>) {
   const { errors, writes } = await installWorkspacePages(page);
   const request = {
     request_id: "REQ-UI", task_id: "GAME-21", revision: 3, status: "proposed", kind: "workflow",
@@ -36,6 +36,7 @@ async function setupReview(page: Page) {
   };
   await page.route("**/workflow-requests*", route => route.fulfill({ json: { items: [request] } }));
   await page.route("**/workflow-requests/REQ-UI", route => route.fulfill({ json: detail }));
+  await configure?.();
   await page.setViewportSize({ width: 1440, height: 1060 });
   await page.goto("/?project=ui-review&page=workflows&request=REQ-UI");
   await expect(page.getByTestId("workflow-execution-plan")).toBeVisible();
@@ -216,5 +217,31 @@ test("recover the exact accepted request after refresh without reapplying its co
   await expect(failure).toHaveCount(0);
   await expect(page.locator(".workflow-goal-context")).toContainText("已提交，等待运行");
   expect(calls).toEqual(["workflow-submit"]);
+  expect(errors).toEqual([]);
+});
+
+test("a report-only preview offers an explicit delivery draft without applying or starting", async ({ page }) => {
+  const actions: string[] = [];
+  const { errors, writes } = await setupReview(page, () => page.route("**/workflow-preview-review", async route => {
+    const body = route.request().postDataJSON();
+    actions.push(body.operation);
+    if (body.operation === "context") return route.fulfill({ json: { ok: true, fields: {
+      "config.0.deliveryPolicy": { editable: true, value: "report_only", replacement: "ship_candidate" },
+    } } });
+    expect(body).toMatchObject({ operation: "delivery", delivery_policy: "ship_candidate",
+      request_id: "REQ-UI", revision: 3, proposal_digest: "current" });
+    return route.fulfill({ json: { ok: true, draft_ref: { ref: "review-1" },
+      changes: [{ field: "config.0.deliveryPolicy", before: "report_only", after: "ship_candidate" }] } });
+  }));
+  await page.getByRole("button", { name: "请 Agent 调整" }).click();
+  await page.getByTestId("review-delivery").click();
+  const diff = page.getByTestId("review-diff");
+  await expect(diff).toContainText("report_only");
+  await expect(diff).toContainText("ship_candidate");
+  await expect(page.getByTestId("workflow-start")).toBeDisabled();
+  await diff.getByRole("button", { name: "Discard" }).click();
+  await expect(page.getByTestId("workflow-start")).toBeEnabled();
+  expect(actions.filter(op => op !== "context")).toEqual(["delivery"]);
+  expect(writes).toHaveLength(0);
   expect(errors).toEqual([]);
 });

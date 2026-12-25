@@ -202,7 +202,10 @@ export function WorkflowPlanActions({ detail, disabled, busy, onStart, onAdjust,
   const modified = detail.proposal.change_mode === "config_change";
   const applied = detail.lifecycle.config_applied === true;
   return <div className="wf-launch">
-    <div><strong>{t("版本","Revision")} {String(detail.result.revision || "—")}</strong>
+    <div>{onAdjust && ["IssueFlow", "PrdFlow"].includes(textValue(detail.proposal.flow_family))
+        && asRecord(detail.proposal.completion_profile).delivery_policy === "report_only" &&
+        <strong data-testid="workflow-report-only">{t("仅报告，不交付到目标分支", "Report only. No delivery to the target branch.")} · </strong>}
+      <strong>{t("版本","Revision")} {String(detail.result.revision || "—")}</strong>
       <small>{detail.prd_blocker || (modified
         ? applied ? t("配置已提交，工作流未提交","Config committed, workflow not submitted")
           : t("将提交 zf.yaml 到本地 Git","Commits zf.yaml to local Git")

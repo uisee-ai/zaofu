@@ -652,3 +652,31 @@ def test_issue_skill_input_matches_selected_topology(tmp_path, topology, bundle)
     assert field in fields
     path.write_text(yaml.safe_dump_all(apply_config_field(docs, field, ['zf-plan-task-map-contract'])))
     assert any(role.skills == ['zf-plan-task-map-contract'] and 'fix' in role.name for role in load_config(path).roles)
+
+
+def test_delivery_choice_is_token_gated_and_bound_to_the_preview(setup):
+    client, service, binding = setup
+    url = "/api/projects/default/workflow-preview-review"
+    headers = {"x-zf-web-token": "test-token"}
+    choice = {**binding, "operation": "delivery", "delivery_policy": "ship_candidate"}
+    assert client.post(url, json=choice).status_code == 403
+    assert client.post(url, json={**choice, "delivery_policy": "push_remote"}, headers=headers).status_code == 422
+    assert client.post(url, json={**choice, "revision": 1000}, headers=headers).status_code == 409
+    # Candidate delivery also requires a clean local Git baseline.
+    import subprocess
+
+    blocked = client.post(url, json=choice, headers=headers)
+    assert blocked.status_code == 422 and blocked.json()["status"] == "config_preflight_blocked"
+    for args in (("init", "-b", "dev"), ("-c", "user.name=Tester", "-c", "user.email=test@example.test",
+                                         "commit", "--allow-empty", "-m", "test: initialize")):
+        subprocess.run(["git", *args], cwd=service.project_root, check=True, capture_output=True)
+    before = service.config_path.read_bytes()
+    result = client.post(url, json=choice, headers=headers)
+    assert result.status_code == 200, result.text
+    draft = result.json()
+    assert draft["changes"] == [dict(field="config.0.deliveryPolicy", before="report_only", after="ship_candidate")]
+    applied = client.post(url, json=dict(operation="apply", draft_ref=draft["draft_ref"]), headers=headers)
+    assert applied.status_code == 200, applied.text
+    assert not applied.json()["started"] and not applied.json()["blockers"]
+    assert service.config_path.read_bytes() == before
+    assert client.post(url, json=choice, headers=headers).status_code == 409

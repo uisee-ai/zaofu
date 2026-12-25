@@ -316,9 +316,17 @@ def _run_multilens_to_consensus(
         },
     )
     assert confirmed["status"] == "confirmed"
+    # The Web action completes a fully signed discussion without waiting for a watcher.
+    after = project_channel(state_dir, channel_id)
+    assert after["discussions"]["main"]["state"] == "idle"
+    assert confirmed["reached_event_id"] == after["consensus"]["main"]["reached_event_id"]
+    assert confirmed["reached_event_id"]
+    # Even a watcher with a stale projection must not settle the same round twice.
     assert advance_discussion(
-        state_dir, writer, channel_id=channel_id, thread_id="main", source="test"
-    ) == ["channel.consensus.reached", "channel.discussion.closed"]
+        state_dir, writer, channel_id=channel_id, thread_id="main", source="test", channel=channel,
+    ) == []
+    for kind in ("channel.consensus.reached", "channel.discussion.closed"):
+        assert sum(e.type == kind for e in log.read_all()) == 1
     return state_dir, log, writer, service, channel_id
 
 

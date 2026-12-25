@@ -52,7 +52,7 @@ test("graph views, themed cards and live projection updates preserve viewport", 
   await expect(canvas).toBeVisible();
   await expect(page.getByRole("tab", { name: /Needs decision|Active|History/ })).toHaveCount(0);
   if (await page.getByLabel("Select workflow").count()) await expect(page.getByLabel("Select workflow")).toHaveValue(id);
-  await expect(page.getByRole("heading", { name: "Workflow", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Work items", level: 1, exact: true })).toHaveCount(1);
   await expect(page.locator(".workflow-proposal-toolbar")).not.toContainText("Graph browser fixture");
   await expect(page.locator(".workflow-context-bar,.workflow-selection-meta")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Review & Approve", exact: true })).toHaveCount(0);

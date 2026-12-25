@@ -11,7 +11,9 @@ import uuid
 
 import yaml
 
-from zf.runtime.workflow_review_fields import apply_config_field, config_review_fields, flow_input_roles
+from zf.runtime.workflow_review_fields import (
+    DELIVERY_KEYS, apply_config_field, config_review_fields, delivery_review_field, flow_input_roles,
+)
 
 from zf.core.config.loader import load_config
 from zf.core.events.writer import EventWriter
@@ -198,7 +200,8 @@ class WorkflowPreviewReview:
         role_inputs_by_name = role_review_inputs(compiled_config)
         docs = list(yaml.safe_load_all(config_text))
         family = str(proposal.get("flow_family") or "").lower().removesuffix("flow")
-        light = flow_metadata_for(compiled_config, family).get("topology") == "light"
+        metadata = flow_metadata_for(compiled_config, family)
+        light = metadata.get("topology") == "light"
         for index, doc in enumerate(docs):
             if isinstance(doc, dict) and doc.get("kind") == "ZfConfig":
                 fields.update(role_review_fields(index, role_inputs_by_name))
@@ -220,6 +223,8 @@ class WorkflowPreviewReview:
             if str(doc["kind"]).lower().removesuffix("flow") != family:
                 continue
             spec = doc.get("spec") or {}
+            if family in {"issue", "prd"}:
+                fields.update(delivery_review_field(index, spec, metadata.get("delivery_policy", "")))
             role_inputs = flow_input_roles(docs, index, family, config_path=candidate_path)
             fields.update(config_review_fields(index, spec, role_names=list(role_inputs),
                 family=family, inherited_skills=role_inputs))
@@ -384,22 +389,7 @@ class WorkflowPreviewReview:
                 changes.append({"field": target, "before": before, "after": after})
         if changes:
             self._validate_changes(ctx, changes)
-            draft_ref = write_immutable_json_sidecar(
-                self.state_dir,
-                {
-                    "schema_version": SCHEMA,
-                    "binding": ctx["binding"],
-                    "config_digest": ctx["config_digest"],
-                    "changes": changes,
-                    "quote": quote,
-                    "answer": reply["answer"],
-                    "source_event_id": source.id,
-                    "base_request": ctx["request"],
-                    "base_proposal_ref": ctx["proposal_ref"],
-                },
-                root="workflow/preview-reviews", kind="workflow_preview_review",
-                schema_version=SCHEMA, created_by="workflow-preview-review",
-            )
+            draft_ref = self._write_draft(ctx, changes, reply["answer"], source.id, quote)
         self.writer.emit(
             "kanban.agent.reply",
             actor="web",
@@ -419,6 +409,38 @@ class WorkflowPreviewReview:
             "draft_ref": draft_ref,
             "binding": ctx["binding"],
         }
+
+    def propose_delivery(self, payload: dict) -> dict:
+        """Offer the same immutable review draft without granting a chat agent delivery authority."""
+        ctx = self.context(payload)
+        choices = [(field, spec) for field, spec in ctx["fields"].items()
+                   if field.startswith("config.") and field.count(".") == 2
+                   and field.split(".")[-1] in DELIVERY_KEYS]
+        if len(choices) != 1 or payload.get("delivery_policy") != choices[0][1]["replacement"]:
+            raise PreviewReviewError("invalid_patch", "Choose the available delivery policy for this Flow", 422)
+        field, spec = choices[0]
+        changes = [{"field": field, "before": spec["value"], "after": spec["replacement"]}]
+        self._validate_changes(ctx, changes)
+        source = self.writer.emit("web.action.requested", actor="web", payload={
+            "action": "workflow-preview-delivery", **ctx["binding"], "delivery_policy": spec["replacement"],
+        })
+        draft = self._write_draft(ctx, changes, spec["reason"], source.id)
+        self.writer.emit("web.action.completed", actor="web", causation_id=source.id, payload={
+            "action": "workflow-preview-delivery", "review_ref": draft, "mutates_task_state": False,
+        })
+        return {"ok": True, "changes": changes, "draft_ref": draft, "binding": ctx["binding"]}
+
+    def _write_draft(self, ctx: dict, changes: list, answer: str, source_id: str, quote: dict | None = None) -> dict:
+        return write_immutable_json_sidecar(
+            self.state_dir,
+            {
+                "schema_version": SCHEMA, "binding": ctx["binding"], "config_digest": ctx["config_digest"],
+                "changes": changes, "quote": quote, "answer": answer, "source_event_id": source_id,
+                "base_request": ctx["request"], "base_proposal_ref": ctx["proposal_ref"],
+            },
+            root="workflow/preview-reviews", kind="workflow_preview_review",
+            schema_version=SCHEMA, created_by="workflow-preview-review",
+        )
 
     def _validate_changes(self, ctx: dict, changes: list) -> None:
         if not changes or len(changes) > len(ctx["fields"]):
@@ -677,6 +699,8 @@ class WorkflowPreviewReview:
         for change in changes:
             if change["field"].startswith("config."):
                 key = change["field"].split(".")[-1]
+                if key in DELIVERY_KEYS and len(change["field"].split(".")) == 3:
+                    result.setdefault("completion_profile", {})["delivery_policy"] = change["after"]
                 if change["field"].endswith(STATIC_CHECKS):
                     parameters["verification_commands"] = change["after"]
                 if key in {"lanes", "strictness"} and not parameters.get("controller_id"):

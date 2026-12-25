@@ -6,8 +6,9 @@ import type { WorkflowRequestDetail } from "../../api/types";
 import { asRecord } from "../../app/shared";
 import { previewQuote, reviewBinding, reviewFieldLabel, reviewText, reviewablePreview, discussablePreview, previewUnavailableReason } from "./workflowReviewModel";
 import PreviewAgentReply from "./PreviewAgentReply";
+import { usePlanText } from "./WorkflowExecutionPlan";
 
-type Field = { value: unknown; editable: boolean; reason: string };
+type Field = { value: unknown; editable: boolean; reason: string; replacement?: unknown };
 type Change = { field: string; before: unknown; after: unknown };
 
 export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onRefresh, children, open, onOpen, onClose, anchor, stageQuote }: {
@@ -34,7 +35,13 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
   const conversation = useRef<HTMLDivElement>(null);
   const [quoteAction, setQuoteAction] = useState<{ left: number; top: number } | null>(null);
   const epoch = useRef(0);
+  const t = usePlanText();
   const pending = reviewablePreview(detail);
+  const delivery = Object.entries(fields).find(([key, spec]) =>
+    /^config\.\d+\.(deliveryPolicy|delivery_policy)$/.test(key) && spec.editable)?.[1].replacement;
+  const canSwitch = pending && (delivery === "ship_candidate" || delivery === "report_only");
+  const deliveryLabel = delivery === "ship_candidate" ? t("改为交付候选版本", "Switch to candidate delivery")
+    : t("改为仅报告", "Switch to report only");
   const canDiscuss = discussablePreview(detail);
   const unavailableReason = previewUnavailableReason(detail, !disabled);
   useEffect(() => {
@@ -69,21 +76,30 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
     const rect = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
     setQuoteAction({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 130)), top: Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 48)) });
   }
-  async function send() {
-    if (!message.trim() || working || draft || disabled || !canDiscuss || !Object.keys(fields).length) return;
+  async function send(switchDelivery = false) {
+    if ((switchDelivery ? !canSwitch : !message.trim()) || working || draft || disabled || !canDiscuss || !Object.keys(fields).length) return;
     const generation = epoch.current;
     setQuoteAction(null);
     setWorking(true); onBusy(true); setError("");
-    setMessages(previous => [...previous, { role: "You", text: message }]);
+    setMessages(previous => [...previous, { role: "You", text: switchDelivery ? deliveryLabel : message }]);
     let hasDraft = false;
     try {
       const context = field === "stage" ? "工作流阶段" : field === "yaml" ? "YAML 片段" : "";
-      const result = await reviewWorkflowPreview(projectId, { ...binding, operation: "discuss", mode: "chat",
+      const result = await reviewWorkflowPreview(projectId, switchDelivery ? {
+        ...binding, operation: "delivery", delivery_policy: delivery,
+      } : { ...binding, operation: "discuss", mode: "chat",
         message: quote && context ? `引用当前 ${context}（仅作修改上下文）：\n${quote}\n\n${message}` : message,
         ...(quote && !context ? { field, quote: { text: quote, ...quoteRange } } : {}) });
       if (generation !== epoch.current) return;
       if (!result.ok) { setError(String(result.reason)); return; }
-      setMessages(previous => [...previous, { role: "Agent", text: String(result.answer || "") }]); setMessage("");
+      if (switchDelivery) {
+        setMessages(previous => [...previous, { role: t("预览", "Preview"),
+          text: t("应用后将生成新版预览。核对目标分支和配置后，再批准启动。",
+            "Apply to generate a new preview. Review the target branch and configuration before starting.") }]);
+      } else {
+        setMessages(previous => [...previous, { role: "Agent", text: String(result.answer || "") }]);
+        setMessage("");
+      }
       const next = result.draft_ref ? asRecord(result.draft_ref) : null;
       hasDraft = Boolean(next); setDraft(next); setChanges((result.changes || []) as Change[]);
     } catch (reason) { if (generation === epoch.current) setError(String(reason)); }
@@ -99,7 +115,8 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
       if (generation !== epoch.current) return;
       if (!result.ok) { setError(String(result.reason)); return; }
       setDraft(null); setChanges([]); setQuote("");
-      setMessages(previous => [...previous, { role: "Agent", text: "已更新 YAML。" }]);
+      setMessages(previous => [...previous, { role: "Agent", text: changes.some(c => /\.delivery(Policy|_policy)$/.test(c.field))
+        ? t("已更新预览，尚未启动。", "Preview updated. Run not started.") : "已更新 YAML。" }]);
       onBusy(false); await onRefresh();
     } catch (reason) { if (generation === epoch.current) setError(String(reason)); }
     finally { if (generation === epoch.current) setWorking(false); }
@@ -131,6 +148,9 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
         {quote && <blockquote data-testid="review-quote"><span>{quote}</span>
           <button type="button" aria-label="Clear quote" disabled={working || Boolean(draft)} onClick={() => setQuote("")}><X size={14} /></button>
         </blockquote>}
+        {canSwitch && !quote && !draft && !message && !working && !disabled &&
+          <button type="button" data-testid="review-delivery" className="workflow-delivery-choice"
+            onClick={() => void send(true)}>{deliveryLabel}</button>}
         <form className="workflow-agent-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
           <textarea ref={input} aria-label="Preview discussion" value={message} disabled={disabled || !canDiscuss || working || Boolean(draft)}
             onChange={event => setMessage(event.target.value)} placeholder={pending ? "回复…例如把 lanes 改成 2" : "询问当前 Workflow 的配置和执行方式"}

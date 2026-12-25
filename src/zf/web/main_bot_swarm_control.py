@@ -9,7 +9,7 @@ from typing import Any
 
 from zf.core.security.redaction import redact_text
 from zf.core.state.locks import FileLock
-from zf.runtime.swarm_board import MAX_AUTHORS, MAX_POSTS, transition
+from zf.runtime.swarm_board import MAX_AUTHORS, MAX_POSTS, rework_author, transition
 from zf.web.agent_runtime_db import digest_json, utc_now
 from zf.web.chat_checkout import checkout_catalog, resolve_checkout
 from zf.web.main_bot_checkpoint_git import capture_workspace_tree
@@ -204,7 +204,12 @@ def change(ctx: Any, project: str, parent: str, link: dict, run: dict, body: dic
         if pending:
             if body.get("resolution") != pending["version"] or goal == run["goal"]:
                 raise ValueError("Answer the current operator question in the revised goal.")
-            _replan(run, goal, run["authors"])
+            selected = body.get("affected", [])
+            if selected != []:
+                owner = rework_author(run)
+                if not owner or selected != [owner]:
+                    raise ValueError("Only the blocked author can be selected for this decision.")
+            _replan(run, goal, selected or run["authors"])
             run["changes"][-1]["resolution"] = run.pop("clarification")
         elif "resolution" in body:
             raise ValueError("The operator question has changed.")

@@ -42,17 +42,20 @@ def build_preview_review_router(*, resolve, auth_response) -> APIRouter:
                 result = {"ok": True, **service.public_context(payload)}
             elif operation == "discuss":
                 result = await run_in_threadpool(service.discuss, payload)
-            elif operation == "apply":
+            elif operation in {"delivery", "apply"}:
                 denied = auth_response(
                     "workflow-intake", request, authorization, x_zf_web_token
                 )
                 if denied is not None:
                     return denied
-                if not isinstance(payload.get("draft_ref"), dict):
+                if operation == "delivery":
+                    result = await run_in_threadpool(service.propose_delivery, payload)
+                elif not isinstance(payload.get("draft_ref"), dict):
                     raise PreviewReviewError(
                         "invalid_patch", "draft_ref is required", 422
                     )
-                result = await run_in_threadpool(service.apply, payload["draft_ref"])
+                else:
+                    result = await run_in_threadpool(service.apply, payload["draft_ref"])
             else:
                 raise PreviewReviewError(
                     "invalid_operation", "Unknown review operation", 422

@@ -51,6 +51,7 @@ export function reviewFieldLabel(field: string): string {
   if (field.includes(".workflow.plan_approval")) return "计划生成后等待审批";
   if (field === "execution_plan") return "执行计划";
   const parts = field.split(".");
+  if (["deliveryPolicy", "delivery_policy"].includes(parts[2])) return "执行配置 · 产出方式";
   if (["roleDefaults", "role_defaults"].includes(parts[2])) return "执行配置 · 模型（model）";
   if (["roleSkillBundles", "role_skill_bundles"].includes(parts[2])) return `执行配置 · ${parts[3]} skills`;
   if (parts[0] === "requirement") {
