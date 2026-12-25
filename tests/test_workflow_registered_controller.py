@@ -590,3 +590,33 @@ def test_pre_apply_guard_does_not_rewrite_scoped_or_historical_comparisons():
                  f"--quiet {head} -- . ':(exclude)zf.yaml'", f"--quiet {head} HEAD -- .",
                  f"--quiet {head} || echo changed", "--exit-code HEAD"]:
         assert not _checks_pre_apply_tree(f"git diff {args}", head)
+
+
+@pytest.mark.parametrize("kind", ["prd", "auto"])
+def test_synthesis_catalog_uses_registered_writer_limits_for_task_bound_prd(assembly, kind):
+    from zf.runtime.workflow_registered_controller import check_workflow_version
+    from zf.runtime.workflow_synthesis_support import admission_catalog, admission_contract
+
+    base = assembly[0]
+    config = load_config(base)
+    light = "zaofu-prd-light-v5-2-production-codex"
+    standard = "zaofu-prd-v5-2-production-codex"
+
+    def offered(count, *, bound=True):
+        requirement = {
+            "kind": kind, "confirmed": True,
+            "task_input_binding": {"task_id": "TASK-1"} if bound else {},
+            "acceptance": [f"AC-{i:02}: condition {i}" for i in range(1, count + 1)],
+            "scope": ["desk/due.py", "tests/test_due.py"],
+        }
+        catalog = admission_catalog(config, base.parent, requirement=requirement)
+        return admission_contract(catalog)["registered_controllers"]
+
+    assert light in offered(8)
+    assert light in offered(17, bound=False)
+    eligible = offered(17)
+    assert light not in eligible and standard in eligible
+    assert any(v["flow_family"] == "IssueFlow" for v in eligible.values())
+    with pytest.raises(ValueError, match="requires PRD Light"):
+        check_workflow_version({"constraints": ["Workflow version: PRD Light 5.2"]},
+                               "PrdFlow", eligible[standard]["version"], eligible[standard]["topology"])

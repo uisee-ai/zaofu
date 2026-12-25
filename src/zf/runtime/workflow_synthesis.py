@@ -546,7 +546,7 @@ def _prepare_synthesis_operation(
                        else "select-flow"),
         operation_type=WORKFLOW_SYNTHESIS_OPERATION_TYPE,
     )
-    catalog = _admission_catalog(config, project_root)
+    catalog = _admission_catalog(config, project_root, requirement=requirement)
     if (operation_context or {}).get("author_program") is True:
         from zf.runtime.workflow_program_proposal import program_policy
         catalog["run_program"] = program_policy(catalog, config)

@@ -95,7 +95,9 @@ def project_delivery_policies(base_path: Path) -> dict[str, str]:
     return result
 
 
-def controller_catalog(*, project_path: Path | None = None) -> dict[str, dict[str, Any]]:
+def controller_catalog(
+    *, project_path: Path | None = None, requirement: Mapping[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Expose only explicitly opted-in, loadable controller packages."""
     result = {}
     policies = project_delivery_policies(project_path) if project_path else {}
@@ -110,6 +112,16 @@ def controller_catalog(*, project_path: Path | None = None) -> dict[str, dict[st
             raise ValueError("registered controller requires exactly one Flow")
         config = load_config(path)
         flow = flows[0]
+        if (requirement and requirement.get("kind") in ("prd", "auto") and requirement.get("confirmed") is True
+                and requirement.get("task_input_binding") and flow["kind"] == "PrdFlow"):
+            # Do not offer a single-task controller that its own writer would reject.
+            # Explicit topology/version requests still go through check_workflow_version.
+            from zf.runtime.light_prd_admission import light_prd_conflict, light_prd_limits
+
+            if light_prd_conflict(
+                light_prd_limits(config), requirement.get("acceptance") or [], requirement.get("scope") or [],
+            ):
+                continue
         from zf.runtime.workflow_proposal_projection import completion_profile
         from zf.core.config.stage_teams import authorized_judges
         completion = completion_profile({}, {"effective_flow_metadata": config.workflow.flow_metadata})
