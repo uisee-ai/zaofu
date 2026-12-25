@@ -122,7 +122,8 @@ test("a board shares only its goal and confirms the exact writer check", async (
   expect(errors).toEqual([]);
 });
 
-test("Main Agent replays a reviewed board without dispatch and previews a scoped Workflow", async ({page})=>{
+for (const inline of [false, true]) test(inline ? "inline Swarm citations resolve only current board evidence"
+  : "Main Agent replays a reviewed board without dispatch and previews a scoped Workflow", async ({page})=>{
   const {errors,writes}=await installUiFixture(page);
   const id=(name:string)=>page.getByTestId(name);
   const link={id:"bound",parent:"parent",channel:"ch-review",topic:"main",archived:"",label:"Review",roster:["PM","Dev","QA"]};
@@ -132,7 +133,10 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
       state:"completed",answer:"Private answer",message:"Private question",interactions:[]}],
   }));
   const proof = "artifact://artifact-version-" + "a".repeat(32);
-  const summary = "Reject duplicate refunds. [Combined test](" + proof + ") [Unknown](artifact://unknown)";
+  const retired = "artifact://artifact-version-" + "c".repeat(32);
+  const citation = inline ? "`" + proof + "` `" + retired + "` `artifact://artifact-version-missing`"
+    : "[Combined test](" + proof + ")";
+  const summary = "Reject duplicate refunds. " + citation + " [Unknown](artifact://unknown)";
   const board={id:"board-run",phase:"reviewed",mode:"ask",goal:"Order safety",coordinator:"PM",verifier:"QA",
     names:{PM:"PM",Dev:"Dev",QA:"QA"},summary,reason:"",
     posts:[{number:1,sender:"Dev",target:"PM",stage:"coordinate",state:"answered",body:"Retry?",answer:"Check the ledger",
@@ -146,7 +150,8 @@ test("Main Agent replays a reviewed board without dispatch and previews a scoped
         body:"Check",answer:"Verified",verdict:"pass",turn_id:"final-turn"}],
     final_review:{draft:5,review:6,reviewer:"QA",verdict:"pass",versions:{Dev:"fixed"}},
     review_history:[
-      {number:2,check_status:"failed",tree:"old-tree",verdict:"revise",owner:"Dev"},
+      {number:2,check_status:"failed",tree:"old-tree",verdict:"revise",owner:"Dev",
+        superseded:true,artifact_ref:retired,digest:"sha256:"+"c".repeat(64)},
       {number:3,review:2,found_at:"team_verify"},
       {number:4,stage:"team_verify",check_status:"passed",tree:"new-tree",verdict:"pass",retest_of:2,
         artifact_ref:proof,digest:"sha256:"+"b".repeat(64)}],

@@ -13,15 +13,17 @@ export function SwarmEvidenceSummary({board}: {board: Board}) {
     }
   }
   const cited = new Map<string, {row: RecordRow; label: string}>();
-  // Only replace links with matching board evidence. Keep the handoff source
-  // intact and let the standard Markdown policy handle every other URL.
+  // Coordinators cite evidence as Markdown links or inline code. Resolve
+  // only this board's current records, without rewriting the handoff source.
   const text = board.summary.replace(
-    /(?<!!)\[([^\[\]\n]+)\]\((artifact:\/\/artifact-version-[a-zA-Z0-9_-]+)\)/g,
-    (link: string, label: string, ref: string) => {
+    /(?<!!)\[([^\[\]\n]+)\]\((artifact:\/\/artifact-version-[a-zA-Z0-9_-]+)\)|(?<!`)`(artifact:\/\/artifact-version-[a-zA-Z0-9_-]+)`(?!`)/g,
+    (link: string, label: string | undefined, url: string | undefined, code: string) => {
+      const ref = url ?? code;
       const row = records.get(ref);
       if (!row) return link;
-      cited.set(ref, {row, label});
-      return label + " (`#" + row.number + "`)";
+      const check = row.stage === "team_verify" ? l("组合测试", "Combined test") : l("独立测试", "Independent test");
+      if (label || !cited.has(ref)) cited.set(ref, {row, label: label ?? check});
+      return label ? label + " (`#" + row.number + "`)" : "`#" + row.number + "`";
     },
   );
   return <>
