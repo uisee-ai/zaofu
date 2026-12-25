@@ -195,3 +195,17 @@ def test_task_reader_cap_through_runtime_keeps_run_and_other_tasks_live(tmp_path
     assert not any(event.type in {"run.goal.blocked", "run.manager.autoresearch.requested"}
                    for event in output)
     assert all(store.get(task_id).status == "in_progress" for task_id in ("PDD", "B"))
+
+
+def test_discovery_replan_includes_gap_contract_errors_with_original_findings():
+    events = chain()
+    error = "TASK-08-R1.acceptance is required"
+    finding = {"severity": "high", "message": "Duplicate metric samples"}
+    events[-1].payload.update(findings=[finding], gap_task_contract_errors=[error, error, None, " "])
+    retry, reason = plan_reader_stage_replan(config(), events, events[-1])
+    assert retry is not None, reason
+    feedback = retry.payload["rework_feedback"]
+    assert feedback[0]["category"] == "gap_task_contract"
+    assert error in feedback[0]["message"]
+    assert feedback[1:] == [finding]
+    assert events[-1].payload["findings"] == [finding]

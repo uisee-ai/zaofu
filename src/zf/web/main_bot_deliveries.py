@@ -154,16 +154,26 @@ def _replaced_readers(events: list[ZfEvent], operations: dict[str, dict]) -> set
     """Match a dispatched repair to the failed reader in this Run's history."""
     failures = {}
     dispatched = {}
+    discovery_retries = {}
     replaced = set()
     for event in events:
-        if event.origin != "kernel" or not (event.type == "fanout.child.dispatched" or event.type.endswith(".failed")):
+        if event.origin != "kernel":
             continue
         data = event.payload
+        if event.type == "flow.discovery.requested":
+            failure = failures.get(str(event.causation_id or ""))
+            if (failure and failure.type == "flow.discovery.failed"
+                    and data.get("rework_of") == failure.id
+                    and type(data.get("rework_attempt")) is int and data["rework_attempt"] > 0):
+                discovery_retries[event.id] = (event, failure)
+            continue
+        if event.type != "fanout.child.dispatched" and not event.type.endswith(".failed"):
+            continue
         stage, fanout = data.get("stage_id"), data.get("fanout_id")
         if not all(isinstance(s, str) and s for s in (stage, fanout)):
             continue
         if event.type.endswith(".failed") and event.type != "fanout.child.failed":
-            failures[event.id] = (stage, fanout)
+            failures[event.id] = event
         if event.type != "fanout.child.dispatched":
             continue
         slot = tuple(data.get(k) for k in ("task_id", "role_instance", "child_id"))
@@ -174,14 +184,38 @@ def _replaced_readers(events: list[ZfEvent], operations: dict[str, dict]) -> set
         if (not op or op["operation_type"] != "fanout_reader_child"
                 or (op["task_id"], op["role_instance"], op["parent_stage_id"]) != (*slot[:2], stage)):
             continue
-        dispatched[stage, fanout, slot] = operation
+        dispatched[stage, fanout, slot] = event
         source = failures.get(str(data.get("stage_replan_generation_source_event_id") or ""))
-        if not source or source[0] != stage or not data.get("stage_replan_generation"):
+        retry = discovery_retries.get(str(event.causation_id or ""))
+        if retry:
+            source = retry[1]
+        elif not data.get("stage_replan_generation"):
             continue
-        old = dispatched.get((*source, slot))
+        if not source or source.payload["stage_id"] != stage:
+            continue
+        prior = dispatched.get((stage, source.payload["fanout_id"], slot))
+        if not prior or (retry and not _same_discovery_retry(prior, source, retry[0], event, op)):
+            continue
+        old = prior.payload["operation_id"]
         if old and old != operation:
             replaced.add(old)
     return replaced
+
+
+def _same_discovery_retry(prior: ZfEvent, failure: ZfEvent, request: ZfEvent, current: ZfEvent, op: dict) -> bool:
+    """Require a dispatched retry of the same frozen candidate and reader slot."""
+    data = current.payload
+    commit, generation = data.get("target_commit"), data.get("task_map_generation")
+    return bool(
+        commit and generation and data.get("fanout_id") != prior.payload.get("fanout_id")
+        and data.get("rework_of") == failure.id
+        and data.get("rework_attempt") == request.payload["rework_attempt"]
+        and prior.payload.get("target_commit") == commit
+        and failure.payload.get("candidate_head_commit") == request.payload.get("candidate_head_commit") == commit
+        and all(e.payload.get("task_map_generation") == generation for e in (prior, failure, request))
+        and op.get("task_map_generation") == generation and op.get("started_event_id")
+        and op.get("active_attempt_id") and op["active_attempt_id"] == data.get("attempt_id")
+    )
 
 
 def _reworked_reviews(events: list[ZfEvent], operations: dict[str, dict], indexes: dict[str, int]) -> set[str]:

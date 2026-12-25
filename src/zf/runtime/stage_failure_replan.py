@@ -752,6 +752,15 @@ def plan_reader_stage_replan(
         for item in failure_payload.get("findings", []) or []
         if isinstance(item, dict)
     ]
+    if failure_event.type == "flow.discovery.failed":
+        from zf.runtime.module_gap_task_declarations import discovery_gap_feedback
+
+        messages = discovery_gap_feedback(failure_payload.get("gap_task_contract_errors"))
+        findings[:0] = [
+            {"severity": "high", "category": "gap_task_contract", "message": message}
+            for message in messages
+            if not any(item.get("message") == message for item in findings)
+        ]
     # A new replan must name this rejection's adjudications, not an older
     # generation's inherited assessment. Failed packets never authorize approval.
     origin_payload.pop("plan_review_disposition_ref", None)

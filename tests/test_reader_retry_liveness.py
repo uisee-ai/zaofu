@@ -130,3 +130,52 @@ def test_only_the_reader_replaced_by_an_authorized_repair_stops_blocking_chat(tm
     assert any(step["state"] == "failed" for step in row["history"])
     emit("workflow.operation.failed", **reader("independent"))
     assert feed(web)["items"][0]["status"] == "blocked"
+
+
+@pytest.mark.parametrize("case", ["matching", "unrelated", "other_commit", "other_generation",
+                                  "other_attempt", "untrusted", "missing_request", "other_slot"])
+def test_discovery_replan_clears_only_the_bound_reader_in_delivery(tmp_path, case):
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    web = app(state)
+    stage = "prd-post-verify-discovery"
+
+    def emit(kind, *, origin="kernel", cause=None, **data):
+        event = ZfEvent(type=kind, origin=origin, causation_id=cause, task_id="T1",
+                        payload={"workflow_run_id": "run", "task_map_generation": "revision", **data})
+        log.append(event)
+        return event
+
+    def operation(key):
+        fields = dict(operation_id=key, task_id="T1", operation_type="fanout_reader_child",
+                      parent_stage_id=stage, role_instance="flow-discovery",
+                      request_hash="hash-" + key, active_attempt_id="attempt-" + key)
+        for phase in ("requested", "started"):
+            emit("workflow.operation." + phase, **fields)
+        return fields
+
+    emit("workflow.invoke.accepted", origin_binding=_binding("orders"))
+    old = operation("first")
+    emit("fanout.child.dispatched", fanout_id="first-group", stage_id=stage, child_id="flow",
+         attempt_id="attempt-first", target_commit="abc", **old)
+    emit("workflow.operation.failed", reason="invalid discovery gap task", **old)
+    failed = emit("flow.discovery.failed", stage_id=stage, fanout_id="first-group", candidate_head_commit="abc")
+    retry = emit("flow.discovery.requested", cause=failed.id, rework_of=failed.id, rework_attempt=1,
+                 candidate_head_commit="abc", origin="" if case == "untrusted" else "kernel")
+    assert feed(web)["items"][0]["status"] == "blocked"
+    new = operation("next")
+    emit("fanout.child.dispatched", fanout_id="second-group", stage_id=stage, rework_attempt=1,
+         cause=None if case == "missing_request" else retry.id,
+         rework_of="another" if case == "unrelated" else failed.id,
+         target_commit="def" if case == "other_commit" else "abc",
+         task_map_generation="other" if case == "other_generation" else "revision",
+         attempt_id="other" if case == "other_attempt" else "attempt-next",
+         child_id="different" if case == "other_slot" else "flow", **new)
+    row, = feed(web)["items"]
+    if case == "matching":
+        assert row["status"] == "running" and row["operation_id"] == "next"
+        assert any(step["state"] == "failed" for step in row["history"])
+    else:
+        assert row["status"] == "blocked" and row["operation_id"] == "first"

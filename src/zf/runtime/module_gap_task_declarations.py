@@ -30,6 +30,25 @@ def preserve_gap_task_declarations(item: dict[str, Any], raw: Mapping[str, Any])
         item["base_commit"] = base_commit
 
 
+def discovery_gap_feedback(errors: object) -> list[str]:
+    """Keep aggregate diagnostics actionable in draft validation and reader replans."""
+    if not isinstance(errors, list):
+        return []
+    messages = []
+    for error in errors:
+        if not isinstance(error, str) or not error.strip():
+            continue
+        message = error.strip()
+        if message.endswith(".acceptance is required"):
+            message += (
+                ". Supply explicit criterion statements. For summary-only criteria, use a unique "
+                "id per criterion, matching acceptance_id if present, and verification_command_ids. "
+                "Keep the parent PRD acceptance IDs in covers_ac."
+            )
+        messages.append(message)
+    return list(dict.fromkeys(messages))
+
+
 def _acceptance(raw: dict[str, Any]) -> list[str]:
     values = raw.get("acceptance") or raw.get("acceptance_criteria")
     if not isinstance(values, list):
