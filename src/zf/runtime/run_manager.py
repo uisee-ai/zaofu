@@ -1208,7 +1208,8 @@ def build_run_manager_projection(
     workflow_actions = [
         action for action in workflow_actions
         if (
-            str(action.get("task_id") or "") not in triage_owned_tasks
+            str(action.get("source_event_id") or "") not in candidate_review_failures
+            and str(action.get("task_id") or "") not in triage_owned_tasks
             and str(action.get("fanout_id") or "") not in triage_owned_fanouts
             and not (
                 set(_string_list(action.get("failed_children")))

@@ -189,6 +189,33 @@ def event_run_id(event: ZfEvent, *, aliases: dict[str, str]) -> str:
     return ""
 
 
+def _dismissal_run(
+    receipt: ZfEvent, previous: dict[str, tuple[int, ZfEvent]], aliases: dict[str, str],
+) -> str:
+    """Recover a missing run ID only from the kernel's exact review disposition."""
+    body = _payload(receipt)
+    if (receipt.origin != "kernel" or receipt.actor != "run-manager" or body.get("decision") != "dismissed"
+            or not receipt.causation_id or receipt.causation_id != body.get("source_event_id")):
+        return ""
+    escalation = previous.get(str(body.get("source_escalation_event_id") or ""))
+    ack = previous.get(receipt.causation_id)
+    if not escalation or not ack or escalation[0] >= ack[0]:
+        return ""
+    source, answer = escalation[1], ack[1]
+    token = body.get("decision_token")
+    if (source.type != "human.escalate" or source.origin != "kernel"
+            or answer.type != "human.escalation.acknowledged" or _payload(answer).get("decision") != "dismissed"
+            or not token or any(_payload(row).get("decision_token") != token for row in (source, answer))):
+        return ""
+    run = event_run_id(source, aliases=aliases)
+    for row in (answer, receipt):
+        p = _payload(row)
+        if any(value and aliases.get(str(value)) != run for value in
+               (p.get("run_id"), p.get("workflow_run_id"), p.get("trace_id"), row.correlation_id)):
+            return ""
+    return run
+
+
 def events_for_run(
     events: Iterable[ZfEvent],
     *,
@@ -205,8 +232,13 @@ def events_for_run(
         return []
     singleton = len(set(aliases.values())) == 1
     scoped: list[ZfEvent] = []
-    for event in rows:
+    reviews: dict[str, tuple[int, ZfEvent]] = {}
+    for index, event in enumerate(rows):
         event_run = event_run_id(event, aliases=aliases)
+        if event.type in {"human.escalate", "human.escalation.acknowledged"}:
+            reviews[event.id] = (index, event)
+        elif not event_run and event.type == "run.manager.human_decision.applied":
+            event_run = _dismissal_run(event, reviews, aliases)
         if event_run == canonical:
             scoped.append(event)
         elif not event_run and include_legacy_single_run and singleton:
