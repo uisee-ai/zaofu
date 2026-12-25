@@ -35,6 +35,14 @@ def _frozen_map(state: Path, freeze: Mapping[str, Any]) -> dict:
     return frozen_map
 
 
+def _dropped_plan_statement(row: dict) -> bool:
+    """Only recover the single statement aliases omitted by historical writers."""
+    aliases = {"criteria", "summary"}.intersection(row)
+    if len(aliases) != 1 or not criterion_text(row):
+        return False
+    return not criterion_text({k: v for k, v in row.items() if k not in aliases})
+
+
 def recover_candidate_criteria(
     state: Path, freeze: Mapping[str, Any], spec: dict, snapshots: list[dict],
 ) -> list[dict]:
@@ -69,13 +77,8 @@ def recover_candidate_criteria(
         if any(snapshot.get(k) != freeze.get(k) for k in identity):
             raise ValueError("Candidate recovery cannot mix task and plan identities")
         raw = tasks[task_id].get("acceptance_criteria")
-        # Historical writers dropped only rows whose sole text field was 'criteria'.
-        if not raw or not all(
-            isinstance(row.get("criteria"), str) and row["criteria"].strip()
-            and not criterion_text({k: v for k, v in row.items() if k != "criteria"})
-            for row in raw
-        ):
-            raise ValueError("Candidate recovery requires original criteria-only plan rows")
+        if not raw or not all(_dropped_plan_statement(row) for row in raw):
+            raise ValueError("Candidate recovery requires a single original criteria or bound summary field")
         restored = normalize_acceptance_criteria(
             raw, task_id=task_id, contract_revision=snapshot["contract_revision"],
         )

@@ -1,4 +1,4 @@
-"""Regression for scoped readers of a frozen plan using the criteria field."""
+"""Regression for scoped readers of frozen plans with legacy AC fields."""
 import hashlib
 import json
 from copy import deepcopy
@@ -29,6 +29,32 @@ def _plan():
             {"id": "AC-2", "criteria": "Clear the filter", "verification_command_ids": ["cmd-extra"]},
         ],
     }]}
+
+
+def _summary_plan():
+    plan = _plan()
+    for row in plan["tasks"][0]["acceptance_criteria"]:
+        row.update(acceptance_id=row["id"], summary=row.pop("criteria"),
+                   verification_owner="candidate_verify", verification_tier="e2e")
+    return plan
+
+
+def test_bound_summary_survives_both_writer_entry_points():
+    plan = _summary_plan()
+    rows = plan["tasks"][0]["acceptance_criteria"]
+    assert writer_task_items(plan)[0]["acceptance_criteria"] == rows
+    assert WriterFanoutDataMixin._writer_acceptance_criteria(rows) == rows
+    normalized = normalize_acceptance_criteria(rows, task_id="TASK-1", contract_revision="r1")
+    assert [row["statement"] for row in normalized] == ["Filter by owner", "Clear the filter"]
+    assert normalized[0]["verification_command_ids"] == ["cmd-1"]
+    assert normalized[0]["verification_owner"] == "candidate_verify"
+    assert criterion_text({**rows[0], "statement": "full"}) == "full"
+    assert not criterion_text({"summary": "unbound"})
+    assert not criterion_text({"id": "TASK-1", "summary": "not an AC"})
+    assert not criterion_text({"summary": "unbound", "verification_command_ids": ["cmd-1"]})
+    assert not criterion_text({**rows[0], "acceptance_id": "AC-9"})
+    assert not criterion_text({**rows[0], "verification_command_ids": [None]})
+    assert not criterion_text({**rows[0], "summary": ["invalid"]})
 
 
 def test_writer_admits_structured_criteria_without_losing_bindings():
@@ -81,8 +107,9 @@ def _prepare(runtime, role):
 
 
 @pytest.mark.parametrize("reencode", [False, True])
-def test_legacy_freeze_requires_new_scoped_evidence_without_changing_verified_tasks(tmp_path, reencode):
-    runtime = _frozen(tmp_path, _plan(), reencode=reencode)
+@pytest.mark.parametrize("plan_factory", [_plan, _summary_plan])
+def test_legacy_freeze_requires_new_scoped_evidence_without_changing_verified_tasks(tmp_path, reencode, plan_factory):
+    runtime = _frozen(tmp_path, plan_factory(), reencode=reencode)
     original = deepcopy(runtime.event_log.read_all())
     for role, ac, text in [("reader-a", "AC-1", "Filter by owner"), ("reader-b", "AC-2", "Clear the filter")]:
         contract = _prepare(runtime, role)
@@ -94,6 +121,19 @@ def test_legacy_freeze_requires_new_scoped_evidence_without_changing_verified_ta
         assert command["reusable"] is False
         assert _prepare(runtime, role) == contract
     assert runtime.event_log.read_all() == original
+
+
+@pytest.mark.parametrize("fields", [
+    {"summary": ""}, {"summary": ["invalid"]}, {"statement": "new obligation"},
+    {"criteria": "another alias"}, {"verification_command_ids": []},
+    {"acceptance_id": "AC-9"}, {"verification_command_ids": ["cmd-extra"]},
+])
+def test_summary_recovery_rejects_ambiguous_or_unbound_rows(tmp_path, fields):
+    plan = _summary_plan()
+    plan["tasks"][0]["acceptance_criteria"][0].update(fields)
+    runtime = _frozen(tmp_path, plan)
+    with pytest.raises(ValueError):
+        _prepare(runtime, "reader-a")
 
 
 @pytest.mark.parametrize("defect", ["unknown_id", "blank", "other_command", "stale_digest", "not_legacy", "different"])

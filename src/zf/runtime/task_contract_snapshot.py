@@ -91,6 +91,20 @@ def acceptance_contract_errors(
     return errors
 
 
+def _bound_criterion_summary(row: Mapping[str, Any]) -> str:
+    """Accept a plan summary only when it identifies an AC and its checks."""
+    summary = row.get("summary")
+    if not isinstance(summary, str):
+        return ""
+    identity = row.get("id", row.get("acceptance_id"))
+    if not isinstance(identity, str) or not identity.strip() or row.get("acceptance_id", identity) != identity:
+        return ""
+    refs = row.get("verification_command_ids") or row.get("command_ids") or row.get("verification_commands")
+    if not isinstance(refs, list) or not refs or not all(isinstance(ref, str) and ref.strip() for ref in refs):
+        return ""
+    return summary
+
+
 def criterion_text(value: Any) -> str:
     if isinstance(value, Mapping):
         return str(
@@ -100,7 +114,7 @@ def criterion_text(value: Any) -> str:
             or value.get("description")
             or value.get("acceptance")
             or (value.get("criteria") if isinstance(value.get("criteria"), str) else "")
-            or ""
+            or _bound_criterion_summary(value)
         ).strip()
     return str(value or "").strip()
 
