@@ -13,6 +13,7 @@ from zf.runtime.channel_synthesis_reactor import react_channel_question_dedup_re
 
 def resume_unstarted_question_dedup(
     runtime: Any, events: list[ZfEvent], *, now: datetime | None = None,
+    completed_thread: tuple[str, str] | None = None,
 ) -> int:
     """Replay the same request after a grace period; never mint another generation.
 
@@ -25,10 +26,16 @@ def resume_unstarted_question_dedup(
     channels = {str(event.payload.get("channel_id") or "") for event in requests.values()}
     resumed = 0
     for channel_id in sorted(channels - {""}):
+        if completed_thread and completed_thread[0] != channel_id:
+            continue
         channel = project_channel(runtime.state_dir, channel_id) or {}
+        if channel.get("status") in {"closed", "archived", "deleted"}:
+            continue
         latest = {str(item.get("thread_id") or "main"): item
                   for item in channel.get("question_dedup_requests") or []}
         for thread_id, request in latest.items():
+            if completed_thread and completed_thread != (channel_id, thread_id):
+                continue
             if resumed >= 8:
                 return resumed
             session = (channel.get("discussions") or {}).get(thread_id) or {}
@@ -40,7 +47,7 @@ def resume_unstarted_question_dedup(
                 continue
             try:
                 requested_at = datetime.fromisoformat(event.ts.replace("Z", "+00:00"))
-                if (now - requested_at).total_seconds() < 60:
+                if not completed_thread and (now - requested_at).total_seconds() < 60:
                     continue
             except (TypeError, ValueError):
                 continue

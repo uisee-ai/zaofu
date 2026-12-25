@@ -71,3 +71,124 @@ def test_recovery_does_not_restart_ineligible_consolidation(tmp_path, monkeypatc
             "request_id": "new-request", "target_member_id": "synth", "generation": 2})
     assert resume_unstarted_question_dedup(runtime, runtime.event_log.read_all()) == 0
     assert not project_channel(runtime.state_dir, "ch-recovery")["reply_requests"]
+
+
+def test_web_reply_drains_only_the_current_consolidation_once(tmp_path, monkeypatch):
+    from zf.runtime import channel_message_ingress as ingress
+    from zf.runtime.channel_dispatch_claim import ChannelDispatchResult
+
+    dispatch = ingress.dispatch_channel_replies_background
+    runtime = _runtime(tmp_path, monkeypatch, age=0)
+    common = {"channel_id": "ch-recovery", "thread_id": "main", "source": "web",
+              "target_member_id": "synth", "message_id": "msg-fact", "request_id": "reply-fact"}
+    for kind in ("requested", "completed"):
+        runtime.event_writer.emit("channel.agent.reply." + kind, actor="web", payload=common)
+    monkeypatch.setattr(ingress, "dispatch_pending_replies",
+                        lambda **kwargs: ChannelDispatchResult(completed=["reply-fact"]))
+    monkeypatch.setattr(ingress.threading.Thread, "start", lambda thread: thread.run())
+    for _ in range(2):
+        dispatch(state_dir=runtime.state_dir, channel_id="ch-recovery", actor="web", source="web",
+                 project_root=tmp_path, config=runtime.config, openclaw_client=None, max_dispatch=1)
+    events = runtime.event_log.read_all()
+    assert len([e for e in events if e.type == "channel.agent.reply.requested"
+                and e.payload.get("message_id") == "msg-dedup-lost"]) == 1
+    assert not any(e.type == "channel.question.resolved" for e in events)
+
+
+def test_directed_reply_link_needs_exact_turn_question_thread_and_member():
+    from zf.runtime.channel_fact_replies import fact_reply_refs
+
+    question = dict(thread_id="one", question_id="q-123", status="open", kind="fact",
+                    target_member_id="dev", ts="01")
+    prompt = dict(role="user", thread_id="one", message_id="m", mentions=["dev"], text="@dev q-123", ts="02")
+    answer = dict(role="assistant", thread_id="one", member_id="dev", message_id="a",
+                  refs={"request_id": "r", "run_id": "run"})
+    reply = dict(thread_id="one", request_id="r", message_id="m", target_member_id="dev",
+                 run_id="run", status="completed")
+    assert fact_reply_refs([question], [prompt, answer], [reply])[0]["message_id"] == "a"
+    for obj, key, value in [(question, "kind", "owner_decision"), (question, "ts", "03"),
+                            (prompt, "text", "@dev q-1234"), (prompt, "mentions", []),
+                            (answer, "member_id", "qa"), (answer, "thread_id", "two"),
+                            (reply, "status", "started"), (reply, "run_id", "old")]:
+        old = obj[key]
+        obj[key] = value
+        assert not fact_reply_refs([question], [prompt, answer], [reply])
+        obj[key] = old
+
+
+def test_web_applied_consolidation_dispatches_only_its_cross_reviews(tmp_path, monkeypatch):
+    from zf.runtime.channel_web_reviews import continue_question_reviews
+
+    runtime = _runtime(tmp_path, monkeypatch)
+    assert resume_unstarted_question_dedup(runtime, runtime.event_log.read_all()) == 1
+    channel = project_channel(runtime.state_dir, "ch-recovery")
+    request, = channel["reply_requests"]
+    common = {"channel_id": "ch-recovery", "thread_id": "main"}
+    writer = runtime.event_writer
+    writer.emit("channel.agent.reply.completed", actor="web", payload={
+        **common, "request_id": request["request_id"], "message_id": request["message_id"],
+        "target_member_id": "synth",
+    })
+    for dedup in ("older", "dedup-lost"):
+        writer.emit("channel.cross_review.requested", actor="synth", payload={
+            **common, "request_id": "review-" + dedup, "question_id": "q1",
+            "dedup_request_id": dedup, "target_member_id": "synth", "prompt": "Check the boundary",
+        })
+
+    def resume():
+        continue_question_reviews(
+            state_dir=runtime.state_dir, writer=writer, channel_id="ch-recovery",
+            completed=[request["request_id"]], source="runtime", project_root=tmp_path,
+            config=runtime.config, openclaw_client=None,
+        )
+
+    resume()
+    assert len(project_channel(runtime.state_dir, "ch-recovery")["reply_requests"]) == 1
+    writer.emit("channel.question.dedup.applied", actor="synth", payload={**common, "request_id": "dedup-lost"})
+    resume()
+    resume()
+    projected = project_channel(runtime.state_dir, "ch-recovery")
+    assert [item["message_id"] for item in projected["reply_requests"]] == [
+        "msg-dedup-lost", "msg-review-dedup-lost",
+    ]
+    assert projected["open_questions"][0]["status"] == "open"
+
+
+def test_last_frozen_web_turn_starts_consolidation_without_a_nudge(tmp_path, monkeypatch):
+    from zf.runtime.channel_web_reviews import continue_question_reviews
+
+    monkeypatch.setattr("zf.runtime.channel_message_ingress.dispatch_channel_replies_background", lambda **kw: None)
+    state = tmp_path / "state"
+    state.mkdir()
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    common = {"channel_id": "ch-question", "thread_id": "main", "source": "web"}
+    turn = {**common, "request_id": "reply-1", "message_id": "brief", "target_member_id": "synth"}
+    for kind, payload in [
+        ("channel.created", {"name": "Review"}),
+        ("channel.member.added", {"member_id": "synth", "member_type": "provider_agent",
+            "provider": "fake", "backend": "fake", "permissions": ["read", "message", "summarize"]}),
+        ("channel.discussion.started", {"roster": ["synth"], "synthesizer": "synth",
+                                       "requirement_message_id": "brief"}),
+        ("channel.agent.reply.requested", turn),
+        ("channel.question.opened", {"question_id": "q-1", "question": "Which scope?", "category": "scope",
+                                    "asked_by": "synth"}),
+    ]:
+        writer.emit(kind, actor="web", payload={**common, **payload})
+    finished = writer.emit("channel.agent.reply.completed", actor="web", payload=turn)
+
+    def resume():
+        continue_question_reviews(state_dir=state, writer=writer, channel_id="ch-question",
+            completed=["reply-1"], source="web", project_root=tmp_path, config=None, openclaw_client=None)
+
+    resume()
+    assert not project_channel(state, "ch-question")["question_dedup_requests"]
+    writer.emit("channel.finding.recorded", actor="synth", payload={
+        **turn, "member_id": "synth", "contract_status": "structured", "artifact_ref": "ref",
+        "artifact_digest": "digest", "source_reply_event_id": finished.id, "questions_frozen": True,
+    })
+    resume()
+    resume()
+    channel = project_channel(state, "ch-question")
+    assert channel["discussions"]["main"]["state"] == "phase2_relay"
+    assert len(channel["question_dedup_requests"]) == 1
+    assert len(channel["reply_requests"]) == 2

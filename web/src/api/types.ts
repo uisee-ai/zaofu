@@ -3172,6 +3172,8 @@ export interface WorkspaceProjectsPage {
 }
 
 export interface ChannelDetail extends ChannelSummary {
+  fact_reply_refs?: Array<{ thread_id: string; question_id: string; member_id: string;
+    request_id: string; run_id: string; message_id: string }>;
   member_invitation_proposals?: Array<Record<string, unknown>>;
   empty?: boolean;
   schema_version?: string;

@@ -553,6 +553,8 @@ export function ChannelPage({
         sourceThreadId: String(item.thread_id || "main"),
         kind: String(item.kind || ""),
         text: String(item.question || ""),
+        reply: detail?.fact_reply_refs?.find(ref => ref.thread_id === String(item.thread_id || "main")
+          && ref.question_id === item.question_id),
         category: String(item.category || ""),
         askedBy: String(item.asked_by || ""),
       }))

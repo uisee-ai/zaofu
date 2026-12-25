@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from zf.runtime.channel_fact_replies import fact_reply_refs
 from zf.runtime.channel_member_proposals import apply_member_proposal_event
 from zf.runtime.channel_synthesis_lock import mark_exhausted_synthesis, retire_reconciled_synthesis
 from zf.runtime.channel_synthesis_routing import mark_rejected_synthesis
@@ -2942,6 +2943,9 @@ def _public_channel(
         "discussion": channel["discussion"],
         "discussions": channel["discussions"],
         "discussion_attention": discussion_attention,
+        "fact_reply_refs": fact_reply_refs(
+            channel["open_questions"].values(), messages, reply_requests,
+        ) if include_messages else [],
         "evaluation_summary": evaluation_summary,
         "open_questions": sorted(
             channel["open_questions"].values(),

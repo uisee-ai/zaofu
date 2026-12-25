@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 
 from zf.core.events import ZfEvent
+from zf.core.state.locks import locked_path
+from zf.runtime.channel_route_lock import channel_route_lock_path
 from zf.runtime.channel_adaptive_round_reactor import (
     react_channel_synthesis_next_round_proposed,
 )
@@ -181,10 +183,24 @@ def react_channel_synthesis_repair_requested(
     _route_runtime_message(host, event, message)
 
 
+def _intent_lock(host, event: ZfEvent):
+    # The watcher and Web completion handler can observe the same durable intent.
+    return channel_route_lock_path(
+        host.state_dir, channel_id=str(event.payload.get("channel_id") or event.correlation_id or ""),
+        thread_id=str(event.payload.get("thread_id") or "main"),
+        message_id="intent:" + str(event.payload.get("request_id") or event.id),
+    )
+
+
 def react_channel_question_dedup_requested(
     host,
     event: ZfEvent,
 ) -> None:
+    with locked_path(_intent_lock(host, event)):
+        _route_question_dedup(host, event)
+
+
+def _route_question_dedup(host, event: ZfEvent) -> None:
     payload = event.payload if isinstance(event.payload, dict) else {}
     channel_id = str(
         payload.get("channel_id") or event.correlation_id or ""
@@ -277,6 +293,11 @@ def react_channel_cross_review_requested(
     host,
     event: ZfEvent,
 ) -> None:
+    with locked_path(_intent_lock(host, event)):
+        _route_cross_review(host, event)
+
+
+def _route_cross_review(host, event: ZfEvent) -> None:
     payload = event.payload if isinstance(event.payload, dict) else {}
     channel_id = str(
         payload.get("channel_id") or event.correlation_id or ""
