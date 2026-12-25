@@ -226,6 +226,7 @@ function WorkflowProposalWorkbench({
     || ["submitted", "running", "paused", "completed", "failed", "cancelled"].includes(phase));
   const ready = current?.status === "proposed" || (current?.status === "ready" && !!detail?.proposal.approval_status);
   const section = view ?? (receipt === receiptKey ? "plan" : phase === "completed" ? "artifacts" : ready ? "plan"
+    : phase === "failed" && detail?.links.run_id ? "activity"
     : ["failed", "cancelled"].includes(phase) ? "plan" : "graph");
   // A background transition must not replace the section the operator is reading.
   useEffect(() => {
@@ -264,7 +265,7 @@ function WorkflowProposalWorkbench({
   const boundTask = textValue(current?.task_id);
   const sourceTask = new URLSearchParams(location.search).get("task") || "";
   const runId = textValue(detail?.links.run_id || current?.run_id);
-  const loopUrl = new URLSearchParams({ project: projectId, page: "behavior-loop", request: selectedId,
+  const loopUrl = new URLSearchParams({ project: projectId, page: "behavior-loop", request: selectedId, workflow_section: section,
     ...(boundTask ? { task: boundTask } : {}), ...(runId ? { expected_run: runId } : {}) });
 
   function selectRequest(id: string, run = "") {
@@ -305,7 +306,7 @@ function WorkflowProposalWorkbench({
       {(requests.length > 1 || (requests.length > 0 && error)) && <label className="workflow-selector">
         <select aria-label={uiText("Select workflow")} value={error && !detail ? "" : selectedId} disabled={Boolean(busyAction)} onChange={e => selectRequest(e.target.value)}>
           {error && !detail && <option value="" disabled>{uiText("Choose a workflow")}</option>}
-          {requests.map(item => <option key={textValue(item.request_id)} value={textValue(item.request_id)}>{textValue(item.request_id)} · {textValue(item.selected_flow_family) || textValue(item.kind).toUpperCase()} · {uiText(textValue(item.status))} · R{textValue(item.revision)}</option>)}
+          {requests.map(item => <option key={textValue(item.request_id)} value={textValue(item.request_id)}>{textValue(item.request_id)} · {textValue(item.selected_flow_family) || textValue(item.kind).toUpperCase()} · {statusInfo(textValue(item.status), t).label} · R{textValue(item.revision)}</option>)}
         </select>
       </label>}
       {needsAnswers && <button className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{uiText("Answer Questions")}</button>}
@@ -333,7 +334,7 @@ function WorkflowProposalWorkbench({
       <div className="workflow-goal-meta">
         {runId && <span>{uiText("Run ·")} {runId}</span>}
         {acceptance.length > 0 && <details><summary>{uiText("Acceptance criteria ·")} {acceptance.length}</summary><ul>{acceptance.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
-        {runId && <a href={`/?${loopUrl}`}>{t("查看循环时间线", "View loop timeline")}</a>}</div>
+        {runId && <a href={`/?${loopUrl}`}>{t("查看循环时间线", "View loop timeline")} ↗</a>}</div>
     </section>}
     {runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} onStatus={setReviewStatus} />}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}

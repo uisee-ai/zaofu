@@ -1,5 +1,8 @@
 import type { LoopViewProjection, TraceSummary } from "../src/api/types.js";
-import { layerWindow, replayEdges, replayIndex, replayPoints } from "../src/components/delivery-trace/loopReplayModel.js";
+import { loopClock } from "../src/components/delivery-trace/loopClock.js";
+import { normalizePreferences } from "../src/lib/uiPreferences.js";
+import { traceFromLoop, loopReturn, workflowReturn } from "../src/lib/monitoringLinks.js";
+import { layerWindow, replayIdentity, savedFrameIndex, replayEdges, replayIndex, replayPoints } from "../src/components/delivery-trace/loopReplayModel.js";
 import { defaultTraceFilters, traceIndex } from "../src/components/traces/traceModel.js";
 
 function check(value: unknown, reason: string) {
@@ -63,3 +66,30 @@ check(byDuration.visible.map(r => r.trace_id).join() === "A,B,C" && byDuration.m
 const failed = traceIndex(rows, { ...defaults, query: "T2", role: "dev", backend: "remote", status: "failed" }, "time");
 check(failed.visible.length === 1 && failed.counts.completed === 1 && failed.counts.all === 2, "Facets keep all filters except status");
 check(traceIndex(rows, { ...defaults, query: "missing" }, "time").counts.all === 0, "Empty filters show zero results");
+
+const prefix = { ...trace, trace_id: "T1", task_ids: ["T10"] };
+check(traceIndex([prefix], { ...defaults, query: "T1" }, "time").visible.length === 1, "Keep fuzzy search");
+check(traceIndex([prefix, trace], { ...defaults, task: "T1" }, "time").visible.map(r => r.trace_id).join() === "A",
+  "Linked task matches only an exact task reference, not prefixes or trace IDs");
+check(traceIndex(rows, defaults, "duration", true).visible.map(r => r.trace_id).join() === "B,A,C",
+  "Ascending keeps unknown durations last");
+const from = new URLSearchParams({ expected_run: "run-1", request: "req&2", workflow_node: "operation:42", workflow_graph: "modules",
+  task: "origin", return_url: "https://invalid.example" });
+const replay = replayIdentity(frames[2]);
+check(replay !== replayIdentity({ ...frames[2], attemptId: "a2" }), "Attempt identity distinguishes retries");
+check(!replay.includes("events") && savedFrameIndex(frames, replay) === 2, "Restore a unique attempt without source paths");
+check(savedFrameIndex([...frames, frames[2]], replay) === null && savedFrameIndex([], replay) === null,
+  "Never guess between ambiguous or missing attempts");
+const traced = new URLSearchParams(traceFromLoop("demo", "run-1", from, "T1", replay));
+check(traced.get("obs_task") === "T1" && !traced.has("trace_id"), "Task search cannot invent a trace binding");
+const returned = new URLSearchParams(loopReturn("demo", traced));
+check(returned.get("replay") === replay && returned.get("expected_run") === "run-1", "Recover the same run and frame");
+check(!loopReturn("other", traced) && !returned.has("return_url"), "Do not cross projects or accept redirects");
+const request = new URLSearchParams(workflowReturn("demo", returned));
+check(request.get("graph") === "modules" && request.get("node") === "operation:42" && request.get("task") === "origin"
+  && request.get("expected_run") === "run-1" && request.get("request") === "req&2", "Restore the original workflow, task and graph");
+const unrelated = new URLSearchParams(traceFromLoop("demo", "other", from));
+check(!unrelated.has("from_request") && !unrelated.has("obs_task"), "Project traces cannot inherit another run");
+const clock = loopClock(normalizePreferences({ timeZone: "Asia/Tokyo", language: "zh-CN", hourCycle: "h23" }));
+check(clock.reading(start) === "19:00:00" && clock.day(Date.parse("2026-08-20T16:00:00Z")) === "2026-08-21"
+  && !clock.reading("invalid"), "Use the workspace zone across midnight without inventing times");

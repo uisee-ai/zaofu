@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpDown, ChevronRight, GitBranch, Layers, MessageSquarePlus, RefreshCw, Search, X } from "lucide-react";
+import { ArrowUpDown, ChevronRight, GitBranch, CircleCheck, CircleAlert, CircleDashed, CirclePause, CircleX, LoaderCircle, MessageSquarePlus, RefreshCw, Search, X } from "lucide-react";
 import { getBoardSnapshot } from "../../api/client";
 import type { Snapshot } from "../../api/types";
 import { WorkItemTabs } from "../integrations/WorkItemTabs";
@@ -21,6 +21,10 @@ interface Props {
   onOpenPage: (page: "issues" | "features" | "workflows" | "chat") => void;
   onSelectTask: (id: string) => void;
 }
+
+const statusIcons = {
+  running: LoaderCircle, completed: CircleCheck, attention: CircleAlert, failed: CircleX, paused: CirclePause,
+};
 
 export default function WorkflowIndex({ requests, snapshot, project, loading, error, query, update, open,
   refresh, onOpenPage, onSelectTask }: Props) {
@@ -57,8 +61,9 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
   ];
   const order = query.order as "recent" | "agents" | "elapsed" | "tokens";
   const needle = query.search.toLowerCase().trim();
-  const matching = rows.filter(row => (query.filter === "all" || query.filter === row.group)
-    && [row.request, row.run, row.title, row.source, row.task, row.stage].some(s => s.toLowerCase().includes(needle)))
+  const searched = needle ? rows.filter(row =>
+    [row.request, row.run, row.title, row.source, row.task, row.stage].some(s => s.toLowerCase().includes(needle))) : rows;
+  const matching = searched.filter(row => query.filter === "all" || query.filter === row.group)
     .sort((a, b) => (b[order] ?? -1) - (a[order] ?? -1));
   const set = (patch: Partial<typeof query>) => update({ ...query, ...patch, scroll: 0 });
   const search = t("搜索目标、任务或 ID", "Search goal, task or ID");
@@ -67,18 +72,17 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
   const tokensHint = t("仅统计已归属本次运行的用量回执", "Only usage receipts attributed to this run");
   return <div className="projection-scroll ix ix-work wfi" data-testid="workflow-index">
     <header className="wi-head ix-row">
-      <Layers size={21} /><h2>{t("工作项", "Work items")}</h2>
+      <WorkItemTabs active="workflows" counts={loading || error ? {} : { workflows: rows.length }} onOpenPage={onOpenPage} />
       <div className="ix-row ix-end">
         <button aria-label={t("刷新工作流", "Refresh workflows")} onClick={refresh}><RefreshCw size={15} /></button>
-        <button className="ix-primary" onClick={() => onOpenPage("chat")}>
-          <MessageSquarePlus size={16} />{t("在对话中新建", "New in chat")}
+        <button className="ix-primary" onClick={() => onOpenPage("chat")} aria-label={t("在对话中新建", "New in chat")}>
+          <MessageSquarePlus size={16} /><span>{t("在对话中新建", "New in chat")}</span>
         </button>
       </div>
     </header>
-    <WorkItemTabs active="workflows" counts={loading || error ? {} : { workflows: rows.length }} onOpenPage={onOpenPage} />
     <div className="wfi-tools">
       <div className="wi-quick">{filters.map(([key, label]) => {
-        const count = key === "all" ? rows.length : rows.filter(row => row.group === key).length;
+        const count = key === "all" ? searched.length : searched.filter(row => row.group === key).length;
         if (key === "other" && !count && query.filter !== key) return null;
         return <button key={key} aria-pressed={key === query.filter} onClick={() => set({ filter: key })}>
           {label} <span>{count}</span></button>;
@@ -105,6 +109,7 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
         <span>{t("最近阶段", "Latest stage")}</span><span>{agents}</span><span>{elapsed}</span><span title={tokensHint}>Tokens</span>
       </div>}
       {matching.map(row => {
+        const StatusIcon = statusIcons[row.tone as keyof typeof statusIcons] ?? CircleDashed;
         const link = new URLSearchParams({ project, page: "workflows", request: row.request });
         if (row.run) link.set("expected_run", row.run);
         const meta = [row.request || row.run, row.source, row.task].filter(Boolean).join("  ·  ");
@@ -118,10 +123,9 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
             update({ ...query, scroll: list.current?.scrollTop ?? 0 });
             open(row.request, row.run);
           }}>{title}</a> : <button className="wfi-link" onClick={() => onSelectTask(row.task)}>{title}</button>}
-          <span className="wfi-state"><i />{row.label}</span>
-          <span className="wfi-stage" title={row.stages.join(" · ")}>
+          <span className="wfi-state"><StatusIcon size={14} aria-hidden="true"/>{row.label}</span>
+          <span className="wfi-stage" data-empty={!row.stage} title={[row.stage, ...row.stages.filter(stage => stage !== row.stage)].filter(Boolean).join(" · ")}>
             {row.stage || "—"}
-            <span aria-hidden="true">{row.stages.map(stage => <i key={stage} data-last={stage === row.stage} />)}</span>
           </span>
           <span className="wfi-value" data-label={agents}>{row.agents ?? "—"}</span>
           <span className="wfi-value" data-label={elapsed}>{duration(row.elapsed)}</span>

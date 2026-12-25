@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.use({ timezoneId: "UTC" });
+
 function loopViewWithAttempts(attemptCount: number) {
   const attempts = Array.from({ length: attemptCount }, (_, index) => {
     const startedAt = new Date(Date.UTC(2026, 7, 20, 0, index));
@@ -294,6 +296,7 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
   await expect(drawer).toBeVisible();
   await expect(drawer.getByTestId("loop-attempt-count")).toHaveText("Showing 100 of 875 records");
   await expect(drawer.getByTestId("loop-attempt-row")).toHaveCount(100);
+  await expect(drawer.getByTestId("loop-attempt-row").first()).toContainText("00:00:00–00:00:30");
   expect(await drawer.locator("*").count()).toBeLessThan(600);
 
   await drawer.getByTestId("loop-attempt-load-more").click();
@@ -452,7 +455,8 @@ test("identity-bound attempts, unpaired events and admitted plan remain distinct
     } } };
   await page.route("**/api/projects/*/loop-view", route => route.fulfill({ json: view }));
   await page.goto("/?page=behavior-loop&project=loop-browser-test&request=req-1&expected_run=wrong-run&task=TASK-HIGH-CHURN");
-  await expect(page.getByRole("alert")).toContainText("不一致");
+  await expect(page.getByRole("alert")).toContainText("Run mismatch");
+  await expect(page.getByTestId("loop-rail")).toHaveCount(0);
   await expect(page.getByTestId("loop-attempt-drawer")).toHaveCount(0);
   await page.goto("/?page=behavior-loop&project=loop-browser-test&request=req-1&expected_run=run-loop-browser-test&task=TASK-HIGH-CHURN");
   const timeline = page.getByTestId("loop-timeline");
@@ -465,7 +469,7 @@ test("identity-bound attempts, unpaired events and admitted plan remain distinct
   await expect(comparison).toContainText("No attempts observed");
   await expect(comparison).toContainText("ETA and cost forecasts are omitted");
   await expect(page.getByTestId("loop-attempt-drawer")).toContainText("web.action.completed");
-  await expect(page.getByRole("link", { name: "返回 Workflow" })).toHaveAttribute("href", /request=req-1/);
+  await expect(page.getByRole("link", { name: "Back to workflow" })).toHaveAttribute("href", /request=req-1&expected_run=run-loop-browser-test/);
   await timeline.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("identity-timeline.png") });
 });

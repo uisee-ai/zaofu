@@ -1,4 +1,5 @@
 import { useUiPreferences } from "../../app/UiPreferences";
+import { loopReturn } from "../../lib/monitoringLinks";
 import { ArrowLeft } from "lucide-react";
 
 import type {
@@ -70,7 +71,9 @@ export function TraceViewer({
   traceId: string;
   projectId: string;
 }) {
-  const { t: uiText } = useUiPreferences();
+  const { t: uiText, language } = useUiPreferences();
+  const zh = language === "zh-CN";
+  const back = loopReturn(projectId, new URLSearchParams(window.location.search));
   const detail = resources.detail.data;
   const route = detail?.execution_route;
   const displayStatus = route && !route.empty ? route.status : detail?.status ?? "observed";
@@ -88,7 +91,7 @@ export function TraceViewer({
           <span className="trace-context">
             <a href={"?" + new URLSearchParams({ page: "issues", project: projectId })}>{uiText("Work items")}</a>
             <span aria-hidden="true">/</span>
-            <a href={"?" + new URLSearchParams({ page: "behavior-loop", project: projectId })}>{uiText("Loop")}</a>
+            <a href={back || "?" + new URLSearchParams({ page: "behavior-loop", project: projectId })}>{uiText("Loop")}</a>
             <span aria-hidden="true">/</span>{uiText("Trace")}
           </span>
           <h3 className="mono">{traceId}</h3>
@@ -96,15 +99,15 @@ export function TraceViewer({
         <div className="trace-viewer-summary" aria-label={uiText("Trace summary")}>
           <span className={`trace-status trace-status-${status}`}>{uiText(displayStatus)}</span>
           <span>{formatDuration(detail?.duration_seconds)}</span>
-          <span>{detail ? `${detail.event_count} events` : uiText("Loading events…")}</span>
+          <span>{detail ? `${detail.event_count} ${zh ? "个事件" : "events"}` : uiText("Loading events…")}</span>
           {detail?.tasks.length ? <span>{detail.tasks.length}{detail.tasks_truncated ? "+" : ""} {uiText("tasks")}</span> : null}
         </div>
       </header>
 
       <nav aria-label={uiText("Trace views")} className="trace-viewer-tabs" role="tablist">
-        <ViewerTab active={mode === "spans"} label={`Spans${resources.spans.loading ? " · …" : ` · ${spanCount}`}`} mode="spans" onSelect={actions.selectMode} />
-        <ViewerTab active={mode === "execution"} label={`Execution${route?.linear.length ? ` · ${route.linear.length}` : ""}`} mode="execution" onSelect={actions.selectMode} />
-        <ViewerTab active={mode === "events"} label={`Events${detail ? ` · ${detail.event_count}` : ""}`} mode="events" onSelect={actions.selectMode} />
+        <ViewerTab active={mode === "spans"} label={`${zh ? "调用" : "Spans"}${resources.spans.loading ? " · …" : ` · ${spanCount}`}`} mode="spans" onSelect={actions.selectMode} />
+        <ViewerTab active={mode === "execution"} label={`${zh ? "执行路径" : "Execution"}${route?.linear.length ? ` · ${route.linear.length}` : ""}`} mode="execution" onSelect={actions.selectMode} />
+        <ViewerTab active={mode === "events"} label={`${zh ? "事件" : "Events"}${detail ? ` · ${detail.event_count}` : ""}`} mode="events" onSelect={actions.selectMode} />
       </nav>
 
       <div className="trace-viewer-body">
@@ -209,7 +212,7 @@ function SpanWorkspace({
                 type="button"
                 onClick={() => actions.selectSpanView(view)}
               >
-                {view === "tree" ? uiText("Tree") : uiText("Waterfall")}
+                {view === "tree" ? uiText("Span tree") : uiText("Waterfall")}
               </button>
             ))}
           </div>

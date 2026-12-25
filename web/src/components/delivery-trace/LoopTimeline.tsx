@@ -4,14 +4,18 @@ import { useMemo, useState } from "react";
 import { Activity, ChevronDown, ChevronRight, Clock3, Layers3 } from "lucide-react";
 
 import type { LoopViewProjection } from "../../api/types";
+import { loopClock } from "./loopClock";
 import { LoopAttemptDrawer } from "./LoopAttemptDrawer";
 import { LoopPlanComparison } from "./LoopPlanComparison";
 import { attemptRange, durationLabel, selectedAttemptIndices, timelineAttemptKey, timelineModel, timelineSegments, timelineTaskKey } from "./loopTimelineModel";
 
-export function LoopTimeline({ view, openTask, onOpenTask }: {
+export function LoopTimeline({ view, cursor, openTask, onOpenTask }: {
+  cursor?: number;
   view: LoopViewProjection; openTask: string | null; onOpenTask: (key: string | null) => void;
 }) {
-  const zh = useUiPreferences().language === "zh-CN";
+  const { language, preferences } = useUiPreferences();
+  const zh = language === "zh-CN";
+  const local = useMemo(() => loopClock(preferences), [preferences]);
   const [compressed, setCompressed] = useState(false);
   const [selection, setSelection] = useState<{ task: string; keys: string[] } | null>(null);
   const tasks = useMemo(() => (view.timeline?.tasks ?? view.tasks).map((task) => ({
@@ -28,12 +32,13 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
   const attempts = view.timeline?.attempt_count ?? view.tasks.reduce((count, task) => count + task.attempts.length, 0);
   const failures = view.timeline?.failed_attempt_count ?? view.tasks.reduce((count, task) => count + task.fails, 0);
   const timestamp = (value: number) => new Date(value).toISOString();
-  const clock = (value: number) => timestamp(value).slice(11, 16);
+  const position = model && cursor != null && cursor >= model.start && cursor <= model.observed
+    ? model.at(cursor) : undefined;
 
   return <section className="loop-timeline" aria-label="Loop timeline" data-testid="loop-timeline">
     <header className="loop-timeline-header">
       <div className="loop-timeline-title"><Activity size={17} aria-hidden="true" /><div>
-        <h3>{zh ? "任务时间线" : "Loop timeline"}</h3><p>{zh ? "实际执行" : "Actual execution"}{view.run.run_id ? <span title={view.run.run_id}> · {view.run.run_id}</span> : null}</p>
+        <h3>{zh ? "任务时间线" : "Loop timeline"}</h3><p>{zh ? "实际执行" : "Actual execution"} · {local.zone}</p>
       </div></div>
       <div className="loop-timeline-stats">
         {model ? <span title="Time between the earliest displayed record and the last observed activity"><Clock3 size={14} />{zh ? "观测时长" : "Observed span"} <strong>{durationLabel(model.observed - model.start)}</strong></span> : null}
@@ -45,7 +50,7 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
     <LoopPlanComparison view={view} />
     {model ? <>
       <div className="loop-timeline-toolbar">
-        <span>{timestamp(model.start).slice(0, 10)}{timestamp(model.observed).slice(0, 10) !== timestamp(model.start).slice(0, 10) ? ` – ${timestamp(model.observed).slice(0, 10)}` : ""} · UTC</span>
+        <span>{local.day(model.start)}{local.day(model.observed) !== local.day(model.start) ? ` – ${local.day(model.observed)}` : ""}</span>
         <div className="loop-timeline-mode" role="group" aria-label="Time scale">
           <button type="button" aria-pressed={!compressed} onClick={() => setCompressed(false)}>{zh ? "实际时间" : "Real time"}</button>
           <button type="button" aria-pressed={compressed} onClick={() => setCompressed(true)}>{zh ? "压缩间隔" : "Compress gaps"}</button>
@@ -56,9 +61,10 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
           <div className="loop-timeline-axis-row">
             <div className="loop-timeline-column-heading">{zh ? "任务 / 尝试" : "Task / attempts"}</div>
             <div className="loop-v2-timeline-axis" data-testid="loop-time-axis">
+              {position != null && <i className="loop-cursor-head" style={{ left: `${position}%` }} aria-hidden="true" />}
               {model.ticks.map((tick) => <span key={tick.x} style={{ left: `${tick.x}%` }}
                 data-edge={tick.x < 1 ? "start" : tick.x > 95 ? "end" : undefined} title={timestamp(tick.time)}>
-                {model.end - model.start > 86400000 ? `${timestamp(tick.time).slice(8, 10)} ` : ""}{clock(tick.time)}
+                {model.end - model.start > 86400000 ? `${local.day(tick.time).slice(8, 10)} ` : ""}{local.short(tick.time)}
               </span>)}
             </div>
           </div>
@@ -82,6 +88,7 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
                 {model.ticks.map((tick) => <span key={tick.x} className="loop-timeline-gridline" style={{ left: `${tick.x}%` }} />)}
                 {model.gaps.map((gap) => <span key={gap.left} className="loop-timeline-gap"
                   style={{ left: `${gap.left}%`, width: `${gap.width}%` }} title={`${durationLabel(gap.duration)} gap compressed`} />)}
+                {position != null && <i className="loop-cursor" style={{ left: `${position}%` }} aria-hidden="true" />}
                 <span className="loop-timeline-observed" style={{ left: `${model.at(model.observed)}%` }} aria-hidden="true" />
                 {row.segments.map((segment) => {
                   const first = task.attempts[segment.indices[0]];
@@ -105,7 +112,7 @@ export function LoopTimeline({ view, openTask, onOpenTask }: {
             </div>;
           })}
           <div className="loop-timeline-end-row"><span>{compressed ? (zh ? "压缩时间" : "Compressed scale") : (zh ? "实际时间" : "Linear time scale")}</span>
-            <span>{view.run.latched ? (zh ? "结束" : "End") : (zh ? "最后观测" : "Last observed")} · {clock(model.observed)} UTC</span>
+            <span>{view.run.latched ? (zh ? "结束" : "End") : (zh ? "最后观测" : "Last observed")} · {local.short(model.observed)} · {local.zone}</span>
           </div>
         </div>
       </div>

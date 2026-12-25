@@ -117,7 +117,7 @@
 .wf-review-scroll:focus-visible { outline-offset: -3px; }
 @container (max-width: 740px) {
   .wf-plan { grid-template-columns: 1fr; gap: 12px; padding: 12px; }
-  .wf-plan-impact { grid-row: 1; }
+  .wf-plan-impact { grid-row: auto; }
   .wf-plan-impact, .wf-plan-delta { padding: 13px 15px; }
   .wf-plan-step summary { padding: 13px; }
   .wf-plan-step dl { margin-left: 16px; }

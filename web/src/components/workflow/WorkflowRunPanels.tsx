@@ -1,4 +1,5 @@
 import { Check, Copy, FileText, GitCommitHorizontal, History } from "lucide-react";
+import { formatDateTime } from "../../lib/uiPreferences";
 import { useState } from "react";
 import type { WorkflowRequestDetail } from "../../api/types";
 import { asRecord, asRecordArray, textValue } from "../../app/shared";
@@ -43,8 +44,8 @@ export function WorkflowRunPanels({ detail, activity, onRaw, onOpenRun }: {
       const type = textValue(event.type);
       const stamp = textValue(event.ts);
       const label = types[type] || type;
-      return <article key={textValue(event.id)} className="wfr-event">
-        <time dateTime={stamp}>{Date.parse(stamp) ? new Date(stamp).toLocaleString(t("zh-CN", "en-US")) : stamp}</time>
+      return <article key={textValue(event.id)} className="wfr-event" data-failed={type.endsWith(".failed")}>
+        <time dateTime={stamp} title={stamp}>{formatDateTime(stamp)}</time>
         <div><strong>{label}</strong>
           <small>{[event.stage, event.operation, event.task, label !== type ? type : ""].filter(Boolean).join(" · ")}</small>
         </div>

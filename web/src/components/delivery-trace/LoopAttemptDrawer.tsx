@@ -1,5 +1,6 @@
 import { useUiPreferences } from "../../app/UiPreferences";
-import { useState } from "react";
+import { loopClock } from "./loopClock";
+import { useMemo, useState } from "react";
 
 import type { LoopViewTask } from "../../api/types";
 import { attemptRange, durationLabel } from "./loopTimelineModel";
@@ -14,12 +15,12 @@ const TONE = {
   muted: "var(--muted-foreground, #667)",
 };
 
-const hhmm = (iso: string) => (iso ? iso.slice(11, 16) : "");
-
 export function LoopAttemptDrawer({ task, indices, observed, onShowAll }: {
   task: LoopViewTask; indices?: number[]; observed: number; onShowAll: () => void;
 }) {
-  const zh = useUiPreferences().language === "zh-CN";
+  const { preferences, language } = useUiPreferences();
+  const zh = language === "zh-CN";
+  const local = useMemo(() => loopClock(preferences), [preferences]);
   const [visibleCount, setVisibleCount] = useState(ATTEMPT_BATCH_SIZE);
   const entries = (indices ?? task.attempts.map((_, index) => index)).map((index) => ({ attempt: task.attempts[index], index }));
   const attempts = entries.slice(0, visibleCount);
@@ -61,9 +62,9 @@ export function LoopAttemptDrawer({ task, indices, observed, onShowAll }: {
               {attempt.record_kind === "signal" ? (zh ? "事件" : "Event") : `#${index + 1}${attempt.counted ? "" : (zh ? " · 已替代" : " · superseded")}${attempt.orphan ? (zh ? " · 开始时间未知" : " · unknown start") : ""}`}
             </span>
             <span style={{ color: TONE.muted }}>{attempt.role || "—"}</span>
-            <span style={{ color: fail ? TONE.err : attempt.open ? TONE.accent : "var(--text)" }}>
-              {attempt.record_kind === "signal" ? `${hhmm(attempt.terminal?.ts || attempt.started_ts)} UTC · ${attempt.terminal?.type || "Event"}` : <>
-                {attempt.orphan ? (zh ? "开始时间未知" : "Start unknown") : hhmm(attempt.started_ts) || (zh ? "开始时间未知" : "Start unknown")}{attempt.terminal ? `–${hhmm(attempt.terminal.ts)} UTC · ${attempt.terminal.type}` : (zh ? " UTC · 未观测到终态" : " UTC · OPEN at last observation")}
+            <span title={[attempt.started_ts, attempt.terminal?.ts].filter(Boolean).join(" → ")} style={{ color: fail ? TONE.err : attempt.open ? TONE.accent : "var(--text)" }}>
+              {attempt.record_kind === "signal" ? `${local.reading(attempt.terminal?.ts || attempt.started_ts)} · ${attempt.terminal?.type || "Event"}` : <>
+                {attempt.orphan ? (zh ? "开始时间未知" : "Start unknown") : local.reading(attempt.started_ts) || (zh ? "开始时间未知" : "Start unknown")}{attempt.terminal ? `–${local.reading(attempt.terminal.ts)} · ${attempt.terminal.type}` : (zh ? " · 未观测到终态" : " · OPEN at last observation")}
                 <span className="loop-attempt-duration">{range.known ? durationLabel(range.end - range.start) : zh ? "时长未知" : "Duration unknown"}</span>
               </>}
               {attempt.terminal?.reason ? <span style={{ color: TONE.muted }}> · {attempt.terminal.reason}</span> : null}

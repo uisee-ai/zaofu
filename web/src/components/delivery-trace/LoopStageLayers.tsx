@@ -64,12 +64,13 @@ function Thumbnail({ stages, current }: { stages: Stages; current?: string }) {
   </div>;
 }
 
-export function LoopStageLayers({ stages, current, expanded, zh, focus }: {
+export function LoopStageLayers({ stages, current, expanded, zh, focus, formatTime }: {
   stages: Stages;
   current?: string;
   expanded: boolean;
   zh: boolean;
   focus: (id: string) => void;
+  formatTime: (value: string) => string;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const activeNode = useRef<HTMLButtonElement>(null);
@@ -95,8 +96,6 @@ export function LoopStageLayers({ stages, current, expanded, zh, focus }: {
       {stages.map((s, i) => {
         const active = s.id === current;
         const { label } = phase(s.id, zh);
-        const date = new Date(s.last_ts);
-        const clock = Number.isFinite(date.getTime()) ? date.toISOString().slice(11, 19) : "—";
         const rounds = s.rounds + (zh ? " 轮" : "×");
         return <button key={s.id} ref={active ? activeNode : null} className={`lp-node${s.warn ? " warn" : ""}`}
           data-testid="loop-stage" aria-pressed={active} onClick={() => focus(s.id)}
@@ -110,7 +109,7 @@ export function LoopStageLayers({ stages, current, expanded, zh, focus }: {
             {expanded && <>
               <span className="lp-rounds">{rounds}</span>
               {s.last_status && <span className="lp-status">{s.last_status}</span>}
-              <span className="lp-stage-time">{clock}</span>
+              <span className="lp-stage-time" title={s.last_ts}>{formatTime(s.last_ts) || "—"}</span>
             </>}
           </span>
         </button>;

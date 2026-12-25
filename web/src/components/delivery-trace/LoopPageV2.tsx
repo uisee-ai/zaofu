@@ -2,12 +2,14 @@
 // Design lineage: doc130 (stage-loop contract), doc131 §3.3/§8 (promise,
 // spine), 2026-07 five-run dry-run (mock v12 + gen3 reference prototypes).
 // Canonical Loop product view. Legacy BehaviorLoopPage was retired by design 150.
+import { formatDateTime } from "../../lib/uiPreferences";
+import { workflowReturn } from "../../lib/monitoringLinks";
 import { useEffect, useRef, useState } from "react";
 
 import type { LoopViewLoop, RecentEvent } from "../../api/types";
 import type { LiveState } from "../../app/sharedTypes";
 import "../../styles/20-loop-v2.css";
-import { ChartNoAxesColumn, GitFork, Radio, SquareCheckBig } from "lucide-react";
+import { ArrowLeft, ChartNoAxesColumn, GitFork, Radio, SquareCheckBig } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { LoopPlayback } from "./LoopPlayback";
 import { LoopTimeline } from "./LoopTimeline";
@@ -142,7 +144,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
   const expectedRun = params.get("expected_run") || "";
   const linkedRequest = params.get("request") || "";
   const linkedTask = params.get("task") || "";
-  const linkedNode = params.get("workflow_node") || "";
+  const [cursor, setCursor] = useState<number | undefined>();
   const wrongRun = Boolean(expectedRun && view && view.run.run_id !== expectedRun);
 
   const jumpToTask = (taskId: string, identity?: string) => {
@@ -152,7 +154,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
     const key = timelineTaskKey(tasks[index]);
     setSection("timeline");
     setOpenTask(key);
-    requestAnimationFrame(() => document.getElementById(`loop-row-${encodeURIComponent(key)}`)?.scrollIntoView({ block: "center", behavior: "instant" }));
+    requestAnimationFrame(() => document.getElementById(`loop-row-${encodeURIComponent(key)}`)?.scrollIntoView({ block: "center", inline: "start", behavior: "instant" }));
   };
   useEffect(() => {
     setSection("timeline");
@@ -164,7 +166,8 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
     if (!view || wrongRun || !linkedTask) return;
     const scope = `${projectId}:${view.run.run_id}:${linkedTask}`;
     if (focusedLink.current === scope) return;
-    const task = (view.timeline?.tasks ?? view.tasks).find(item => item.id === linkedTask);
+    const matches = (view.timeline?.tasks ?? view.tasks).filter(item => item.id === linkedTask);
+    const task = matches.length === 1 ? matches[0] : undefined;
     if (task) { setSection("timeline"); focusedLink.current = scope; setOpenTask(timelineTaskKey(task)); }
   }, [view, wrongRun, linkedTask, projectId]);
 
@@ -213,14 +216,20 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
       data-live-event-type={liveEvents[0]?.type ?? ""}
       data-testid="loop-page-v2"
     >
-      {linkedRequest && <div className="loop-context" role={wrongRun ? "alert" : undefined}>
-        {wrongRun ? `所选 Workflow 的 Run ${expectedRun} 与当前 Loop 的 ${run.run_id || "未知 Run"} 不一致；以下数据不代表所选 Run。` :
-          `Workflow：${linkedRequest}${linkedTask ? ` · Task：${linkedTask}` : ""}`}
-        <a href={`/?${new URLSearchParams({ project: projectId || "", page: "workflows", request: linkedRequest, ...(linkedTask ? { task: linkedTask } : {}), ...(linkedNode ? { node: linkedNode } : {}) })}`}>返回 Workflow</a>
+      {(linkedRequest || wrongRun) && <div className="loop-context" role={wrongRun ? "alert" : undefined}>
+        {linkedRequest && <a href={workflowReturn(projectId || view.project_id, params)}>
+          <ArrowLeft size={14}/>{zh ? "返回工作流" : "Back to workflow"}
+        </a>}
+        <span>{wrongRun
+          ? zh ? `运行不一致。请求的运行 ${expectedRun} 已不在当前循环中。` : `Run mismatch. The requested run ${expectedRun} is not the current loop.`
+          : [linkedRequest, linkedTask].filter(Boolean).join(" · ")}</span>
+        {wrongRun && <a href={"?" + new URLSearchParams({ page: "behavior-loop", project: view.project_id })}>
+          {zh ? "查看当前循环" : "Open current loop"} ↗
+        </a>}
       </div>}
-
+      {!wrongRun && <>
       <LoopPlayback key={JSON.stringify([projectId, run.run_id, run.first_ts])} view={view}
-        jump={jumpToTask} conditions={() => setSection("conditions")} />
+        jump={jumpToTask} onCursor={setCursor} conditions={() => setSection("conditions")} />
       <nav className="lp-tabs" aria-label={zh ? "循环详情" : "Loop details"}>
         {sections.map(([id, label, count, Icon]) => (
           <button type="button" key={id} aria-pressed={section === id} onClick={() => setSection(id)}>
@@ -235,7 +244,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
             <b>{item.satisfied ? "✓" : "○"}</b>
             <code>{item.event}</code>
             <span>{item.seq !== undefined ? "#" + item.seq : item.satisfied ? (zh ? "满足" : "Met") : (zh ? "待满足" : "Pending")}</span>
-            {item.ts && <time title={item.ts}>{item.ts}</time>}
+            {item.ts && <time dateTime={item.ts} title={item.ts}>{formatDateTime(item.ts)}</time>}
           </div>
         ))}
       </div>
@@ -351,7 +360,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
 
       </div>
       <div hidden={section !== "timeline"}>
-        <LoopTimeline key={`${projectId}:${run.run_id ?? run.first_ts}`} view={view} openTask={openTask} onOpenTask={setOpenTask} />
+        <LoopTimeline key={`${projectId}:${run.run_id ?? run.first_ts}`} view={view} cursor={cursor} openTask={openTask} onOpenTask={setOpenTask} />
       </div>
       <div hidden={section !== "subscribers"} className="lp-subs" data-testid="loop-subscriber">
         <strong>{zh ? "事件 → 订阅者 → 结果" : "Event → Subscriber → Result"}</strong>
@@ -387,6 +396,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
           ) : null}
         </div>
       ) : null}
+      </>}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { useBoardBootstrap } from "./useBoardBootstrap";
 import { ReadProjectionNotice } from "../components/shared/ReadProjectionNotice";
 import { ProjectInitOnboarding } from "../components/workspace/ProjectInitOnboarding";
 import { projectEntryText } from "../components/workspace/projectEntryText";
+import { traceOriginKeys } from "../lib/monitoringLinks";
 import { useUiPreferences } from "./UiPreferences";
 import type { CSSProperties, PointerEvent, ReactNode, UIEvent as ReactUIEvent } from "react";
 import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -220,7 +221,7 @@ import type { OverviewControls } from "../components/overview/OverviewDashboard"
 import type { AddAgentDraft, ChannelPermissionProfile, LiveState, OrchestratorContext, OverviewTab, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
 import { KeyValuePanel, PreBlock, actionFailed, actionFailureReason, allBoardTasks, asRecord, asRecordArray, asStringArray, automationShortRunId, automationStatusTone, channelIdOf, channelNameOf, csvList, emptyAddAgentDraft, formatAge, isObservabilityPage, projectLabelFromId, recordString, recordValue, stringify, textValue } from "./shared";
 
-const BEHAVIOR_LOOP_QUERY_KEYS = new Set(["layout", "lens", "loop_id", "stage", "node_id", "v", "request", "expected_run", "workflow_node"]);
+const BEHAVIOR_LOOP_QUERY_KEYS = new Set(["layout", "lens", "loop_id", "stage", "node_id", "v", "request", "expected_run", "workflow_node", "workflow_section", "workflow_graph", "replay"]);
 const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   project: new Set(["agent", "agent_thread", "agent_request"]),
   chat: new Set(focusKeys),
@@ -234,7 +235,7 @@ const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   delivery: new Set(["feature"]),
   "delivery-trace": new Set(["feature"]),
   "delivery-graph": new Set(["feature"]),
-  traces: new Set(["trace_id", "span_id", "obs_q", "obs_status", "obs_duration", "obs_role", "obs_backend"]),
+  traces: new Set([...traceOriginKeys, "trace_id", "span_id", "obs_task", "obs_q", "obs_status", "obs_duration", "obs_role", "obs_backend"]),
   events: new Set(["task"]),
   runs: new Set(["run_id"]),
   fanouts: new Set(["fanout_id"]),

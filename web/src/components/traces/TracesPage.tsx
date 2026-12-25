@@ -1,5 +1,6 @@
 import { useUiPreferences } from "../../app/UiPreferences";
-import { Activity, ArrowDown, ArrowUpDown, Search, X } from "lucide-react";
+import { loopReturn } from "../../lib/monitoringLinks";
+import { Activity, ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, RefreshCw, Search, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { getProjectTraces, getTraceDetail, getTraceEventRaw, getTraceSpans } from "../../api/client";
@@ -56,6 +57,8 @@ export function TracesPage({
   const { t: uiText, language } = useUiPreferences();
   const zh = language === "zh-CN";
   const [sort, setSort] = useState<TraceSort>("time");
+  const [ascending, setAscending] = useState(false);
+  const back = loopReturn(projectId, new URLSearchParams(window.location.search));
   const [filters, setFilters] = useState<TraceFilters>(readInitialTraceFilters);
   const [rows, setRows] = useState<TraceSummary[]>([]);
   const [listLoading, setListLoading] = useState(true);
@@ -86,9 +89,13 @@ export function TracesPage({
   const [sourceSeq, setSourceSeq] = useState(0);
   const revision = useTraceRefresh(projectId, recentEvents, liveState,
     listLoading || detailLoading || spanLoading || loadingMore || earlierLoading || earlierSpansLoading, sourceSeq);
+  // Preserve older pages as one snapshot without freezing an open trace's live detail.
+  const [history, setHistory] = useState<{ project: string; revision: number } | null>(null);
+  const browsing = history?.project === projectId;
+  const listRevision = browsing ? history.revision : revision;
   const listScopeRef = useRef(projectId);
   const detailScopeRef = useRef(`${projectId}::${selectedTraceId}`);
-  listScopeRef.current = `${projectId}::${revision}`;
+  listScopeRef.current = `${projectId}::${listRevision}`;
   detailScopeRef.current = `${projectId}::${selectedTraceId}::${revision}`;
   const loadedProject = useRef("");
   const loadedDetail = useRef("");
@@ -96,7 +103,8 @@ export function TracesPage({
 
   useEffect(() => {
     let cancelled = false;
-    if (loadedProject.current !== projectId) { setRows([]); setSourceSeq(0); }
+    if (browsing) return;
+    if (loadedProject.current !== projectId) { setRows([]); setSourceSeq(0); setHistory(null); }
     loadedProject.current = projectId;
     setListLoading(true);
     setListError("");
@@ -121,7 +129,7 @@ export function TracesPage({
     return () => {
       cancelled = true;
     };
-  }, [projectId, revision]);
+  }, [projectId, listRevision, browsing]);
 
   useEffect(() => {
     if (!selectedTraceId || !projectId) {
@@ -266,7 +274,7 @@ export function TracesPage({
   const roles = useMemo(() => uniqueValues(rows.flatMap((row) => row.actors ?? [])), [rows]);
   const backends = useMemo(() => uniqueValues(rows.flatMap((row) => row.backends ?? [])), [rows]);
   const { visible: visibleRows, counts, maxDuration } = useMemo(
-    () => traceIndex(rows, filters, sort), [rows, filters, sort],
+    () => traceIndex(rows, filters, sort, ascending), [rows, filters, sort, ascending],
   );
   const defaults = defaultTraceFilters();
   const filtered = (Object.keys(defaults) as (keyof TraceFilters)[]).some(k => filters[k] !== defaults[k]);
@@ -325,7 +333,7 @@ export function TracesPage({
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) return;
-    const requestScope = `${projectId}::${revision}`;
+    const requestScope = `${projectId}::${listRevision}`;
     setLoadingMore(true);
     setListError("");
     try {
@@ -334,6 +342,7 @@ export function TracesPage({
         limit: TRACE_LIST_LIMIT,
       });
       if (listScopeRef.current !== requestScope) return;
+      setHistory({ project: projectId, revision: listRevision });
       setRows((current) => mergeTraceRows(current, page.items));
       setHasMore(page.has_more);
       setNextCursor(page.next_cursor);
@@ -424,6 +433,7 @@ export function TracesPage({
         aria-hidden={selectedTraceId ? true : undefined}
         className={`trace-index-context${selectedTraceId ? " trace-index-context-hidden" : ""}`}
       >
+        {back && <a className="trace-return" href={back}><ArrowLeft size={14}/>{zh ? "返回循环" : "Back to loop"}</a>}
         <header className="traces-heading">
           <div>
             <h2>{zh ? "执行追踪" : "Execution traces"}</h2>
@@ -439,6 +449,10 @@ export function TracesPage({
           </div>
         ) : null}
 
+        {browsing && <div className="trace-history" role="status">
+          <span>{zh ? "正在查看历史快照，列表已暂停刷新" : "Browsing history · list updates paused"}</span>
+          <button type="button" onClick={() => setHistory(null)}><RefreshCw size={13}/>{zh ? "回到最新" : "Return to latest"}</button>
+        </div>}
         <div className="trace-facets" role="group" aria-label={zh ? "按状态筛选" : "Filter by status"}>
           {(Object.keys(counts) as TraceStatusFilter[]).map(status =>
             (counts[status] > 0 || filters.status === status || status === "all") &&
@@ -463,10 +477,14 @@ export function TracesPage({
           {listLoading && !rows.length ? (
             <p className="trace-table-state muted">{uiText("Loading traces...")}</p>
           ) : visibleRows.length ? (
-            <TraceTable sort={sort} setSort={setSort} maxDuration={maxDuration} rows={visibleRows} selectedTraceId={selectedTraceId} onOpen={openTrace} />
+            <TraceTable sort={sort} ascending={ascending} setSort={value => {
+              setAscending(value === sort && !ascending);
+              setSort(value);
+            }} maxDuration={maxDuration} rows={visibleRows} selectedTraceId={selectedTraceId} onOpen={openTrace} />
           ) : (
             <p className="trace-table-state muted">
-              {rows.length ? uiText("No traces match the current filters.") : uiText("No traces recorded yet.")}
+              {hasMore ? (zh ? "已加载记录中没有匹配项，可继续加载更早的追踪。" : "No matches in loaded records. Load earlier traces to continue.")
+                : rows.length ? uiText("No traces match the current filters.") : uiText("No traces recorded yet.")}
             </p>
           )}
           {hasMore && nextCursor ? (
@@ -519,10 +537,16 @@ function TraceToolbar({
   onChange: (filters: TraceFilters) => void;
   roles: string[];
 }) {
-  const { t: uiText } = useUiPreferences();
+  const { t: uiText, language } = useUiPreferences();
+  const zh = language === "zh-CN";
   const moreActive = Boolean(filters.role || filters.backend);
   return (
     <div className="trace-toolbar" aria-label={uiText("Trace filters")}>
+      {filters.task && <button className="trace-task-filter" type="button"
+        aria-label={zh ? "移除任务筛选" : "Remove task filter"} title={filters.task}
+        onClick={() => onChange({ ...filters, task: "" })}>
+        {zh ? "任务" : "Task"}<code>{filters.task}</code><X size={13}/>
+      </button>}
       <label className="trace-search-field">
         <Search aria-hidden="true" size={15} />
         <span className="sr-only">{uiText("Search traces")}</span>
@@ -533,21 +557,6 @@ function TraceToolbar({
           value={filters.query}
           onChange={(event) => onChange({ ...filters, query: event.target.value })}
         />
-      </label>
-      <label className="trace-filter-field">
-        <span>{uiText("Status")}</span>
-        <select
-          aria-label={uiText("Trace status")}
-          value={filters.status}
-          onChange={(event) => onChange({ ...filters, status: event.target.value as TraceStatusFilter })}
-        >
-          <option value="all">{uiText("All")}</option>
-          <option value="running">{uiText("Running")}</option>
-          <option value="completed">{uiText("Completed")}</option>
-          <option value="failed">{uiText("Failed")}</option>
-          <option value="blocked">{uiText("Blocked")}</option>
-          <option value="observed">{uiText("Observed")}</option>
-        </select>
       </label>
       <label className="trace-filter-field">
         <span>{uiText("Duration")}</span>
@@ -597,7 +606,7 @@ function TraceToolbar({
 }
 
 function TraceTable({
-  sort, setSort, maxDuration,
+  sort, ascending, setSort, maxDuration,
   onOpen,
   rows,
   selectedTraceId,
@@ -606,15 +615,16 @@ function TraceTable({
   rows: TraceSummary[];
   selectedTraceId: string;
   sort: TraceSort;
+  ascending: boolean;
   setSort: (sort: TraceSort) => void;
   maxDuration: number;
 }) {
   const { t: uiText, language } = useUiPreferences();
   const zh = language === "zh-CN";
   const sortHeader = (value: TraceSort, label: string) => (
-    <th aria-sort={sort === value ? "descending" : "none"}>
+    <th aria-sort={sort === value ? ascending ? "ascending" : "descending" : "none"}>
       <button type="button" onClick={() => setSort(value)}>
-        {label}{sort === value ? <ArrowDown size={13}/> : <ArrowUpDown size={13}/>}
+        {label}{sort === value ? ascending ? <ArrowUp size={13}/> : <ArrowDown size={13}/> : <ArrowUpDown size={13}/>}
       </button>
     </th>
   );
@@ -647,13 +657,13 @@ function TraceTable({
                   <button className="trace-id-link mono" title={row.trace_id} type="button" onClick={() => onOpen(row.trace_id)}>
                     {row.trace_id}
                   </button>
-                  <span className="trace-task-label mono">{row.task_ids?.length ? list(row.task_ids, row.task_ids_truncated) : uiText("No task")}</span>
+                  <span className="trace-task-label mono" title={row.task_ids?.join(", ")}>{row.task_ids?.length ? list(row.task_ids, row.task_ids_truncated) : uiText("No task")}</span>
                 </td>
                 <td>
-                  <span>{list(row.actors, row.actors_truncated)}</span>
-                  <span className="trace-task-label">{list(row.backends, row.backends_truncated)}</span>
+                  <span title={row.actors?.join(", ")}>{list(row.actors, row.actors_truncated)}</span>
+                  <span className="trace-task-label" title={row.backends?.join(", ")}>{list(row.backends, row.backends_truncated)}</span>
                 </td>
-                <td><time dateTime={row.first_ts}>{formatTimestamp(row.first_ts)}</time></td>
+                <td><time dateTime={row.first_ts} title={row.first_ts}>{formatTimestamp(row.first_ts)}</time></td>
                 <td>
                   {seconds === null ? uiText("Unknown") : formatDuration(seconds)}
                   {seconds !== null && maxDuration > 0 && <div className="trace-duration-bar" aria-hidden="true">

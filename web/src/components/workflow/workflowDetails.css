@@ -1,5 +1,5 @@
 .workflow-graph-page .workflow-proposal-toolbar {
-  padding:12px 18px; display:flex; align-items:center; gap:10px;
+  padding:8px 20px; display:flex; align-items:center; gap:10px;
 }
 .workflow-proposal-toolbar code {
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-secondary);
@@ -19,7 +19,7 @@
 .workflow-goal-context .wfr-summary { gap:9px; }
 .wfr-heading, .wfr-meta, .wfr-meta > * { display:flex; align-items:center; flex-wrap:wrap; }
 .wfr-heading { gap:8px 12px; }
-.wfr-heading h2 { margin:0; font-size:var(--text-20); letter-spacing:var(--tracking-tight); line-height:1.4; overflow-wrap:anywhere; }
+.wfr-heading h2 { margin:0; font-size:var(--text-18); letter-spacing:var(--tracking-tight); line-height:1.4; overflow-wrap:anywhere; }
 .wfr-heading span {
   font-size:var(--text-12); font-weight:550; border-radius:6px; padding:3px 8px;
   color:var(--brand-strong); background:var(--brand-subtle);
@@ -39,6 +39,18 @@
   flex:none; white-space:nowrap; scrollbar-width:thin;
 }
 .wfr-nav button { flex:none; }
+.workflow-graph-page .workflow-goal-meta a {
+  display:inline-flex; align-items:center; padding:5px 8px; border-radius:6px;
+  font-size:var(--text-12); font-weight:500; text-decoration:none; color:var(--brand-strong);
+  background:var(--brand-subtle);
+}
+.workflow-graph-page .workflow-goal-meta a:hover { text-decoration:underline; }
+.workflow-graph-page .wfr-nav button:nth-child(-n+4)[aria-pressed=true] { color:var(--text); }
+.workflow-graph-page .wfr-nav button:nth-child(n+5) { font-size:var(--text-12); color:var(--text-secondary); }
+.wfr .wfr-event[data-failed=true] div { border-color:var(--err); }
+.wfr .wfr-event[data-failed=true] strong { color:var(--err); }
+.workflow-graph-page .wfr-event { padding-block:12px; }
+
 .wfr-nav button:nth-child(5) { margin-left:auto; }
 .wfr { max-width:1000px; margin:20px auto; padding-inline:20px; color:var(--text); font-size:var(--text-13); }
 .wfr header, .wfr article {
@@ -62,7 +74,10 @@
   .workflow-graph-page .workflow-goal-meta { max-width:100%; flex-flow:row wrap; justify-content:flex-start; text-align:left; gap:6px 10px; }
   .wfr-heading h2 { font-size:var(--text-16); }
   .workflow-graph-page .workflow-selector select { max-width:100%; min-width:0; }
-  .wf-plan-nav.wfr-nav { gap:14px; padding-inline:12px; }
+  .wf-plan-nav.wfr-nav { gap:2px 14px; padding-inline:12px; flex-wrap:wrap; }
+  .wf-plan-nav.wfr-nav button { padding:7px 0; }
+  .wf-plan-nav.wfr-nav button:nth-child(n+5) { margin-left:0; }
+
   .wfr-nav button svg { display:none; }
   .wfr { margin-block:10px; padding-inline:10px; }
   .wfr header, .wfr article { padding:12px; gap:8px; }

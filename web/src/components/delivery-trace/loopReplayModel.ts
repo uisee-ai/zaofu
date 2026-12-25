@@ -6,6 +6,7 @@ export type ReplayPoint = {
   stage?: string;
   task?: string;
   taskKey?: string;
+  attemptId?: string;
   status: string;
   role?: string;
   seq?: number;
@@ -34,13 +35,30 @@ export function replayPoints(view: LoopViewProjection): ReplayPoint[] {
       const terminal = attempt.terminal;
       const time = Date.parse(terminal?.ts ?? attempt.started_ts);
       if (!Number.isFinite(Date.parse(attempt.started_ts)) || time < Date.parse(attempt.started_ts)) continue;
-      points.push({ kind: "attempt", time, task: task.id, taskKey: timelineTaskKey(task),
+      points.push({ kind: "attempt", time, attemptId: attempt.attempt_id, task: task.id, taskKey: timelineTaskKey(task),
         role: attempt.role, stage: task.stage_id, status: terminal?.type ?? "task.started",
         seq: terminal?.seq, warning: attemptState(attempt) === "fail" });
     }
   }
   return points.filter(p => Number.isFinite(p.time))
     .sort((a, b) => a.time - b.time || (a.seq ?? 0) - (b.seq ?? 0));
+}
+
+// A frame number can change on refresh. Restore only a proven record in the same run.
+export function replayIdentity(point?: ReplayPoint) {
+  if (!point) return "";
+  if (point.kind === "attempt") return JSON.stringify([point.kind, point.task, point.stage, point.attemptId]);
+  return JSON.stringify([point.kind, point.stage, point.seq, point.time, point.status]);
+}
+
+export function savedFrameIndex(points: ReplayPoint[], saved: string) {
+  let match: number | null = null;
+  for (let i = 0; i < points.length; i++) {
+    if (replayIdentity(points[i]) !== saved) continue;
+    if (match !== null) return null;
+    match = i;
+  }
+  return match;
 }
 
 export function replayEdges(view: LoopViewProjection) {

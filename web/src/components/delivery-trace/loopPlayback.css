@@ -270,11 +270,16 @@
 .lp-range input::-moz-range-thumb { background: var(--signal); border: 2px solid var(--field); }
 .lp-verdict { justify-content: space-between; padding: 12px 0 4px; flex-wrap: wrap; }
 .lp-verdict > div { flex-wrap: wrap; overflow-wrap: anywhere; }
+.lp-verdict > div:first-child { margin-right: auto; }
+.lp-verdict button { max-width: 100%; white-space: normal; }
+.lp-verdict :is(.lp-failed-point, .lp-show-history) { border: none; background: transparent; padding-inline: 0; }
+.lp-verdict .lp-failed-point time, .lp-verdict .warn { color: var(--err); font-variant-numeric: tabular-nums; }
+.lp-verdict button:hover, .lp-verdict button[aria-expanded=true] { color: var(--lp-violet); text-decoration: underline; }
 .lp-verdict .lp-history { width: 100%; }
 .lp-rest { display: grid; justify-items: center; gap: 14px; padding: 56px 16px 36px; text-align: center; margin-bottom: 18px; }
 .lp-rest > svg { color: var(--lp-violet); box-shadow: 0 0 0 10px var(--lp-halo), 0 0 0 22px var(--lp-halo); border-radius: 100%; margin: 0 0 18px; }
 .lp-rest p { margin: 0; color: var(--text-secondary); }
-.lp-tabs { gap: 22px; border-bottom: 1px solid var(--line); margin: 8px 0 14px; overflow-x: auto; scrollbar-width: thin; }
+.lp-tabs { gap: 22px; border-bottom: 1px solid var(--line); margin: 7px 0 12px; overflow-x: auto; scrollbar-width: thin; }
 .lp-tabs button { padding: 9px 0 11px; border-bottom: 2px solid transparent; border-radius: 0; font-size: var(--text-13); color: var(--text-secondary); white-space: nowrap; }
 .lp-tabs button[aria-pressed="true"] { color: var(--text); border-color: var(--lp-violet); font-weight: 570; }
 .lp-tabs button[aria-pressed="true"] svg { color: var(--lp-violet); }
@@ -371,5 +376,16 @@
 }
 
 .board-panel[data-page="behavior-loop"] .loop-v2-page .lp-header h2 { text-transform: none; }
-.loop-v2-page .loop-timeline { border-radius: 12px; }
-.lp-verdict .lp-history button { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.lp-meta code { font-size:var(--text-12); letter-spacing:-.02em; }
+.lp-meta span, .lp-controls { font-variant-numeric:tabular-nums; }
+.lp-slot > .lp-canvas {
+  border-radius:10px;
+  background:radial-gradient(ellipse 30% 135% at 9% 50%,var(--lp-halo),transparent),
+    color-mix(in srgb,var(--field) 64%,var(--panel));
+}
+.lp-slot .lp-point a:hover, .lp-slot .lp-expand:hover { background:var(--lp-halo); color:var(--signal); }
+@container (max-width:520px) {
+  .lp .lp-point time { font-size:var(--text-11); }
+  .lp dialog .lp-point time span { display:none; }
+  .lp .lp-header { column-gap:4px; }
+}

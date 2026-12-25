@@ -1,0 +1,48 @@
+// Navigation hints only. Never turn a user-supplied return URL into a link.
+const loopKeys = ["request", "expected_run", "task", "workflow_node", "workflow_section", "workflow_graph", "replay"] as const;
+export const traceOriginKeys = loopKeys.map(key => "from_" + key);
+
+export function workflowReturn(project: string, from: URLSearchParams) {
+  const next = new URLSearchParams({ project, page: "workflows" });
+  if (!from.get("request")) return "?" + next;
+  for (const key of ["request", "expected_run", "task"]) {
+    const value = from.get(key);
+    if (value) next.set(key, value);
+  }
+  const section = from.get("workflow_section");
+  const graph = from.get("workflow_graph");
+  const node = from.get("workflow_node");
+  if (node || section === "graph") {
+    next.set("graph", graph === "modules" || graph === "timeline" ? graph : "workflow");
+    if (node) next.set("node", node);
+  } else if (section === "activity" || section === "artifacts" || section === "plan") {
+    next.set("section", section);
+  }
+  return "?" + next;
+}
+
+export function traceFromLoop(project: string, run: string | undefined, from: URLSearchParams,
+  task?: string, replay?: string) {
+  const next = new URLSearchParams({ project, page: "traces" });
+  if (task) next.set("obs_task", task);
+  if (!run) return "?" + next;
+  next.set("from_expected_run", run);
+  if (replay) next.set("from_replay", replay);
+  if (from.get("request") && from.get("expected_run") === run) {
+    for (const key of loopKeys) {
+      const value = from.get(key);
+      if (value && key !== "replay") next.set("from_" + key, value);
+    }
+  }
+  return "?" + next;
+}
+
+export function loopReturn(project: string, from: URLSearchParams) {
+  if (!from.get("from_expected_run") || from.get("project") !== project) return "";
+  const next = new URLSearchParams({ page: "behavior-loop", project });
+  for (const key of loopKeys) {
+    const value = from.get("from_" + key);
+    if (value) next.set(key, value);
+  }
+  return "?" + next;
+}

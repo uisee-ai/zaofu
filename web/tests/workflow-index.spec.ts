@@ -59,6 +59,7 @@ test("work items list preserves filters and pins evidence to the chosen run", as
   await list.getByRole("combobox").selectOption("tokens");
   await expect(list.locator(".wfi-row").first()).toContainText(request);
   await list.getByRole("searchbox").fill(run);
+  await expect(list.getByRole("button", { name: /全部\s*1$/ })).toBeVisible();
   await expect(list.locator(".wfi-row")).toHaveCount(1);
   await list.locator(".wfi-link").click();
   await expect(page).toHaveURL(/expected_run=RUN-308/);

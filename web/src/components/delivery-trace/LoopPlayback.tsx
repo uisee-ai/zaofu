@@ -4,22 +4,33 @@ import { LoopStageLayers, phase } from "./LoopStageLayers";
 import type { LoopViewProjection } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { durationLabel } from "./loopTimelineModel";
-import { replayEdges, replayIndex, replayPoints } from "./loopReplayModel";
+import { loopClock } from "./loopClock";
+import { traceFromLoop } from "../../lib/monitoringLinks";
+import { replayEdges, replayIdentity, replayIndex, replayPoints, savedFrameIndex } from "./loopReplayModel";
 import "./loopPlayback.css";
 
 type Props = {
   view: LoopViewProjection;
   jump: (taskId: string, key?: string) => void;
   conditions: () => void;
+  onCursor: (time?: number) => void;
 };
 
-export function LoopPlayback({ view, jump, conditions }: Props) {
-  const zh = useUiPreferences().language === "zh-CN";
+export function LoopPlayback({ view, jump, conditions, onCursor }: Props) {
+  const { language, preferences } = useUiPreferences();
+  const zh = language === "zh-CN";
+  const local = useMemo(() => loopClock(preferences), [preferences]);
   const { stages, run, project_id: project } = view;
   const points = useMemo(() => replayPoints(view), [view]);
   const edges = useMemo(() => replayEdges(view), [view]);
-  const [position, setPosition] = useState<number | null>(null);
+  const origin = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+  const [position, setPosition] = useState<number | null>(() => {
+    const saved = origin.get("replay");
+    if (!saved || !run.run_id || origin.get("expected_run") !== run.run_id) return null;
+    return savedFrameIndex(points, saved);
+  });
   const [playing, play] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [reservedHeight, setReservedHeight] = useState(0);
   const expanded = reservedHeight > 0;
@@ -37,9 +48,10 @@ export function LoopPlayback({ view, jump, conditions }: Props) {
   const failure = failed[failed.length - 1];
   const attempts = failure ? points.filter(p => p.taskKey === failure.taskKey) : [];
   const elapsed = Date.parse(run.last_ts) - Date.parse(run.first_ts);
-  const nav = (page: string, task?: string) => "?" + new URLSearchParams({
-    project, page, ...(task ? { obs_q: task } : {}),
-  });
+  const taskFilter = selected ? undefined : point?.task;
+  const traceLabel = taskFilter ? zh ? "任务追踪" : "Task traces" : zh ? "项目追踪" : "Project traces";
+  const traces = (task?: string, frame = point) =>
+    traceFromLoop(project, run.run_id, origin, task, selected && frame === point ? "" : replayIdentity(frame));
   const seek = (n: number) => {
     play(false);
     select("");
@@ -72,6 +84,9 @@ export function LoopPlayback({ view, jump, conditions }: Props) {
   const heading = selectedStage ? phase(selectedStage, zh).label : point?.task || (zh ? "完成条件" : "Condition");
   const title = recovery ? zh ? "项目恢复" : "Project recovery" : zh ? "执行循环" : "Execution loop";
   const clock = Number.isFinite(timestamp) ? new Date(timestamp!).toISOString() : "";
+  useEffect(() => {
+    onCursor(Number.isFinite(timestamp) ? timestamp : undefined);
+  }, [timestamp, onCursor]);
   const status = selected ? stage?.last_status : point?.status;
   const frame = String(index + 1).padStart(String(points.length).length, "0");
   const closure = (inDialog: boolean) => <button type="button" data-testid={inDialog === expanded ? "loop-close-node" : undefined}
@@ -89,7 +104,7 @@ export function LoopPlayback({ view, jump, conditions }: Props) {
       {elapsed >= 0 && <span className="lp-total"><Clock3 size={14} />{durationLabel(elapsed)}</span>}
     </header>}
     <div className={`lp-body${!stages.length ? " no-stages" : ""}`}>
-      {stages.length > 0 && <LoopStageLayers stages={stages} current={current} expanded={expanded} zh={zh} focus={focus} />}
+      {stages.length > 0 && <LoopStageLayers stages={stages} current={current} expanded={expanded} zh={zh} focus={focus} formatTime={local.reading} />}
       <div className="lp-point">
         {point || selected ? <>
           <div className="lp-record" title={[heading, selectedStage, status, !selected && point?.role, !selected && point?.seq].filter(Boolean).join(" · ")}>
@@ -101,10 +116,10 @@ export function LoopPlayback({ view, jump, conditions }: Props) {
             {!selected && point?.seq != null && <code className="lp-seq">#{point.seq}</code>}
             {point?.role && !selected && <span className="lp-extra">{point.role}</span>}
           </div>
-          {clock && <time dateTime={clock} title={clock}><span>{clock.slice(0,10)} </span>{clock.slice(11,19)} UTC</time>}
+          {clock && <time dateTime={clock} title={clock}><span>{local.day(timestamp!)} </span>{local.full(timestamp!)} <span>{local.zone}</span></time>}
         </> : <span>{zh ? "暂无带时间戳的记录" : "No timestamped observations"}</span>}
-        <a href={nav("traces", selected ? undefined : point?.task)} aria-label={zh ? "查看追踪" : "View traces"}
-          title={zh ? "查看追踪" : "View traces"}><span>{zh ? "查看追踪" : "View traces"}</span><ArrowUpRight size={15}/></a>
+        <a href={traces(taskFilter)} aria-label={traceLabel} title={traceLabel}>
+          <span>{traceLabel}</span><ArrowUpRight size={15}/></a>
         <button ref={toggle} className="lp-expand" aria-expanded={expanded}
           aria-label={expanded ? zh ? "退出大图" : "Exit expanded view" : zh ? "展开大图" : "Expand topology"}
           onClick={() => expanded ? close() : setReservedHeight(slot.current!.getBoundingClientRect().height)}>
@@ -152,8 +167,8 @@ export function LoopPlayback({ view, jump, conditions }: Props) {
           </span>}
         </div>
       </div>
-      <a className="lp-link" href={nav(recovery ? "issues" : "delivery")}>
-        {recovery ? zh ? "工作项" : "Work items" : zh ? "全部交付" : "All deliveries"} <ArrowUpRight size={14}/>
+      <a className="lp-link" href={"?" + new URLSearchParams({ project, page: recovery ? "issues" : "workflows" })}>
+        {recovery ? zh ? "工作项" : "Work items" : zh ? "全部工作流" : "Workflows"} <ArrowUpRight size={14}/>
       </a>
     </div>
     {recovery || (!stages.length && !points.length) ?
@@ -161,21 +176,28 @@ export function LoopPlayback({ view, jump, conditions }: Props) {
         <Activity size={27}/>
         <strong>{recovery ? zh ? "当前没有业务运行" : "No active delivery run" : zh ? "暂无可回放的记录" : "No observations to replay"}</strong>
         <p>{recovery ? zh ? "下方保留项目恢复与操作记录。" : "Recovery and operator activity remain available below." : view.scope.reason}</p>
-        <a className="lp-link" href={nav("traces")}>{zh ? "查看追踪" : "View traces"} <ArrowUpRight size={14}/></a>
+        <a className="lp-link" href={traces()}>{zh ? "查看追踪" : "View traces"} <ArrowUpRight size={14}/></a>
       </div> : <div className="lp-slot" ref={slot} style={{ height: reservedHeight || undefined }}>
         {expanded ? <dialog ref={modal} aria-label={title} onClose={close}
           onClick={e => { if (e.target === e.currentTarget) close(); }}>{panel}</dialog> : panel}
       </div>}
     {!recovery && failure && <div className="lp-verdict">
       <div>
-        <button onClick={() => jump(failure.task!, failure.taskKey)}><Focus size={15}/>{failure.task}</button>
-        <b>{zh ? "最近一次失败" : "Latest failure"}</b>
-        <span>{failure.status}</span>
+        <button aria-label={zh ? `定位失败任务 ${failure.task}` : `Locate failed task ${failure.task}`}
+          onClick={() => jump(failure.task!, failure.taskKey)}><Focus size={15}/>{failure.task}</button>
+        <button className="lp-failed-point" title={failure.status} onClick={() => seek(points.indexOf(failure))}>
+          <b>{zh ? "最近一次失败" : "Latest failure"}</b>
+          <time>{local.full(failure.time)}</time>
+        </button>
       </div>
-      <a href={nav("traces", failure.task)}>{zh ? "相关追踪" : "Related traces"} <ArrowUpRight size={13}/></a>
-      {attempts.length > 1 && <div className="lp-history">
+      {attempts.length > 1 && <button className="lp-show-history" aria-expanded={showHistory}
+        onClick={() => setShowHistory(!showHistory)}>
+        {showHistory ? zh ? "收起记录" : "Hide history" : zh ? "最近尝试" : "Recent attempts"}
+      </button>}
+      <a href={traces(failure.task, failure)}>{zh ? "相关追踪" : "Related traces"} <ArrowUpRight size={13}/></a>
+      {showHistory && attempts.length > 1 && <div className="lp-history">
         {attempts.slice(-4).map((p,i) => <button key={i} className={p.warning ? "warn" : ""}
-          onClick={() => seek(points.indexOf(p))}>{p.status} · {new Date(p.time).toISOString().slice(11,19)}</button>)}
+          onClick={() => seek(points.indexOf(p))}>{p.status} · {local.full(p.time)}</button>)}
       </div>}
     </div>}
   </div>;
