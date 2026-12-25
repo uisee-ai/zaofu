@@ -167,3 +167,36 @@ def test_reportless_transport_resume_rejects_mixed_aggregate(tmp_path, monkeypat
     monkeypatch.setattr(runtime.event_log, "read_all", lambda: events)
     with pytest.raises(ValueError, match="terminal aggregate"):
         reopen_reader_restart_checkpoint(runtime, role, failure.id, approval)
+
+
+@pytest.mark.parametrize("fault", [
+    "other_failed_child", "wrong_publication", "foreign_trace", "missing_publication",
+    "mismatched_cause", "new_dispatch", "duplicate_failure",
+])
+def test_direct_aggregate_requires_one_consistent_transport_chain(tmp_path, monkeypatch, fault):
+    from dataclasses import replace
+    from zf.runtime.reader_restart_checkpoint import inspect_reader_restart_checkpoint
+
+    _, log, _, runtime, role, _, _, _, failure, approval = failed_reader(tmp_path, legacy=True)
+    events = log.read_all()
+    aggregate = next(e for e in events if e.type == "fanout.aggregate.completed")
+    publication = next(e for e in events if e.type == "prd.plan.failed")
+    child = next(e for e in events if e.id == failure.id)
+    if fault == "other_failed_child":
+        child.payload["child_id"] = "different-reader"
+    elif fault == "wrong_publication":
+        aggregate.payload["failure_event"] = "unrelated.failed"
+    elif fault == "foreign_trace":
+        publication.payload["trace_id"] = "different-trace"
+    elif fault == "missing_publication":
+        events.remove(publication)
+    elif fault == "mismatched_cause":
+        events[events.index(publication)] = replace(publication, causation_id=child.id)
+    elif fault == "new_dispatch":
+        dispatch = next(e for e in events if e.type == "fanout.child.dispatched")
+        events.append(replace(dispatch, id="later-dispatch"))
+    else:
+        events.insert(events.index(child), replace(child, id="duplicate-failure"))
+    monkeypatch.setattr(runtime.event_log, "read_all", lambda: events)
+    with pytest.raises(ValueError, match="terminal aggregate|newer dispatch"):
+        inspect_reader_restart_checkpoint(runtime, role, failure.id, approval)

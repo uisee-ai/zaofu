@@ -69,6 +69,7 @@ def test_light_preview_blocks_before_approval_and_revises_in_place(tmp_path, mon
     service, request, proposal = _preview(tmp_path, monkeypatch)
     assert proposal["approval_status"] == "blocked", proposal["blockers"]
     blocker, = [b for b in proposal["blockers"] if b["kind"] == "light_verification_scope"]
+    assert not any(b["kind"] == "verification_path_out_of_scope" for b in proposal["blockers"])
     assert "app/tests/package.test.mjs" in blocker["message"]
     assert request["status"] == "ready"
     assert not request.get("proposal_digest")
