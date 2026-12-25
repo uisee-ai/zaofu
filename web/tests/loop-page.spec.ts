@@ -252,12 +252,24 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
   expect(loopViewRequests).toBe(1);
 
   await page.getByRole("button", { name: /Business loops/ }).click();
+  const rail = loopPage.getByTestId("loop-rail");
+  const plates = loopPage.getByTestId("loop-layer");
+  await expect(plates).toHaveCount(3);
+  await expect(plates.last()).toHaveAttribute("data-active", "true");
+  expect(await loopPage.locator(".lp-body").evaluate(node => node.clientHeight)).toBeLessThanOrEqual(164);
   await expect(page.getByTestId("loop-backflow")).toContainText("rework");
   await page.getByTestId("loop-backflow").click();
   await expect(page.getByTestId("loop-stage").nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(plates.nth(1)).toHaveAttribute("data-active", "true");
+  const tabsTop = () => loopPage.locator(".lp-tabs").evaluate(node => node.offsetTop);
+  const before = await tabsTop();
   await page.getByRole("button", { name: "Expand topology" }).click();
   const replay = page.getByRole("dialog");
   await expect(replay).toBeVisible();
+  expect(await tabsTop()).toBe(before);
+  await expect(rail.getByTestId("loop-layer")).toHaveCount(3);
+  await expect(rail.getByTestId("loop-stage").nth(1)).toContainText("14:34:30");
+  await expect(rail.getByTestId("loop-stage").nth(1)).toContainText("875×");
   const scrubber = replay.getByRole("slider", { name: "Observation" });
   await expect(scrubber).toHaveAttribute("aria-valuetext", "2 / 3");
   await expect(replay.getByText("implementation", { exact: true })).toBeVisible();
@@ -269,6 +281,10 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
   await expect(lastStage).toBeInViewport({ ratio: .95 });
   await expect(replay.getByRole("button", { name: "Next step" })).toBeDisabled();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Expand topology" })).toBeFocused();
+  await expect(plates.last()).toHaveAttribute("data-active", "true");
+  await expect(loopPage.getByRole("slider", { name: "Observation" })).toHaveAttribute("aria-valuetext", "3 / 3");
+  expect(await tabsTop()).toBe(before);
   await expect(loopPage.getByRole("button", { name: "Change replay speed" })).toHaveText("2×");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByTestId("loop-chip-delivery").click();

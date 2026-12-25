@@ -57,3 +57,11 @@ export function replayIndex(points: ReplayPoint[], stage: string) {
   }
   return -1;
 }
+
+// The thumbnail has space for seven distinct plates. Keep the current stage in
+// view without assigning an unrelated observation to the nearest stage.
+export function layerWindow(stages: LoopViewProjection["stages"], current?: string) {
+  const active = stages.findIndex(stage => stage.id === current);
+  const start = Math.max(0, Math.min(active - 3, stages.length - 7));
+  return { start, visible: stages.slice(start, start + 7) };
+}

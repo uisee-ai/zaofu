@@ -1,5 +1,5 @@
 import type { LoopViewProjection, TraceSummary } from "../src/api/types.js";
-import { replayEdges, replayIndex, replayPoints } from "../src/components/delivery-trace/loopReplayModel.js";
+import { layerWindow, replayEdges, replayIndex, replayPoints } from "../src/components/delivery-trace/loopReplayModel.js";
 import { defaultTraceFilters, traceIndex } from "../src/components/traces/traceModel.js";
 
 function check(value: unknown, reason: string) {
@@ -38,6 +38,17 @@ const edges = replayEdges(view);
 check(edges.length === 1 && edges[0].from === 1 && edges[0].to === 0 && edges[0].count === 2, "Preserve paired direction and multiplicity");
 check(!replayPoints({ ...view, scope: { ...view.scope, kind: "project_recovery" } }).length, "Recovery must not replay business data");
 check(replayPoints({ ...view, timeline: undefined }).length === 2, "Legacy tasks cannot imply attributed attempts");
+
+const stages = Array.from({ length: 12 }, (_, i) => ({ ...view.stages[0], id: String(i) }));
+check(!layerWindow([]).visible.length, "Missing stages must not create a thumbnail");
+check(layerWindow(view.stages, "review").visible[1] === view.stages[1], "Undated stages retain projection order");
+check(layerWindow(stages, "unknown").start === 0, "Unattributed observations keep the initial window");
+for (const stage of stages) {
+  const window = layerWindow(stages, stage.id);
+  check(window.visible.length === 7 && window.visible.includes(stage), "The current layer must remain visible");
+  check(window.visible.every((s,i) => s === stages[i + window.start]), "Do not reorder or substitute stages");
+}
+check(layerWindow(stages, "6").start === 3 && layerWindow(stages, "11").start === 5, "Center and clamp the thumbnail");
 
 const trace = { trace_id: "A", first_ts: start, last_ts: end, first_seq: 1, duration_seconds: 180, status: "completed",
   actors: ["reviewer", "dev"], backends: ["local", "remote"], task_ids: ["T1", "T2"], last_type: "task.done",
