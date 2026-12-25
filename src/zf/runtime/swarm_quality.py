@@ -78,3 +78,32 @@ def inspect(run: dict, row: dict, response: dict) -> str:
                 raise ValueError("Each probe requires input, expected, observed and a valid status.")
         row["probes"] = [{k: redact_text(p[k].strip()) for k in keys} for p in probes]
     return redact_text(question.strip())
+
+
+def review_history(run: dict) -> list[dict]:
+    """Project check results separately from the QA decisions on the same versions."""
+    rows = []
+    checks: dict[str, int] = {}
+    for post in run["posts"]:
+        stage, number = post["stage"], post["number"]
+        if stage == "revise":
+            rows.append(dict(stage=stage, number=number, review=post["ref"], owner=post["target"],
+                             state=post["state"], version=post.get("delivery", "")))
+            continue
+        if stage not in {"verify", "team_verify", "design_review"}:
+            continue
+        proof = post.get("evidence") or {}
+        check = post.get("check") or {}
+        row = dict(stage=stage, number=number, version=post.get("version", ""), reviewer=post["target"],
+                   state=post["state"], verdict=post.get("verdict", "") if post["state"] == "answered" else "",
+                   owner=post.get("owner") or (post["sender"] if stage == "verify" else ""),
+                   superseded=bool(post.get("superseded")))
+        if proof.get("artifact_ref") and proof.get("digest"):
+            row.update(check_id=proof.get("id"), check_status=proof.get("status"), tree=check.get("tree"),
+                       artifact_ref=proof["artifact_ref"], digest=proof["digest"])
+            if stage == "team_verify" and proof.get("previous_failure_id") in checks:
+                row["retest_of"] = checks[proof["previous_failure_id"]]
+            if stage == "team_verify" and proof.get("status") == "failed" and proof.get("id"):
+                checks[proof["id"]] = number
+        rows.append(row)
+    return rows

@@ -144,11 +144,33 @@ def _scope(project: str, run: dict) -> dict:
     return dict(project_id=project, thread_id=run["id"], checkout_id=run["id"])
 
 
+def _previous_failure(ctx: Any, project: str, run: dict, post: dict) -> str:
+    """Bind the retest to a verified failure of the same board and regression."""
+    for prior in reversed(run["posts"][:post["number"] - 1]):
+        if prior.get("stage") != "team_verify" or prior.get("superseded"):
+            continue
+        check = prior.get("check") or {}
+        if (prior.get("state") != "answered" or prior.get("verdict") != "revise"
+                or any(check.get(k) != post["check"].get(k) for k in ("head", "path", "blob", "command"))):
+            return ""
+        evidence = prior.get("evidence") or {}
+        if evidence.get("status") != "failed":
+            return ""
+        result = run.get("candidate_results", {}).get(check.get("request_id"), {})
+        proof = verified_check(AgentArtifactStore(ctx.state_dir), _scope(project, run), result)
+        if (proof.get("status") != "failed" or any(result.get(k) != v for k, v in check.items())
+                or any(proof.get(k) != evidence.get(k) for k in ("id", "digest", "artifact_ref"))):
+            raise ValueError("The preceding failed combination no longer has matching evidence.")
+        return proof["id"]
+    return ""
+
+
 def run_combined_check(ctx: Any, project: str, run: dict, post: dict) -> dict:
     """Called only after the operator confirms the exact candidate and command."""
     check = post["check"]
     b = run["binding"][next(iter(run["scopes"]))]
     cwd = resolve_checkout(ctx.project_root, b["checkout"], expected_head=b["head"])
+    previous = _previous_failure(ctx, project, run, post)
     files = _entries(cwd, check["tree"])
     ident = uuid.uuid4().hex
     git_output(cwd, "update-ref", f"refs/zf-review-checks/{ident}", check["tree"], "")
@@ -163,7 +185,7 @@ def run_combined_check(ctx: Any, project: str, run: dict, post: dict) -> dict:
             status = "changed"
     scope = _scope(project, run)
     result = dict(**check, id=ident, status=status, exit_code=code, created_at=utc_now(),
-                  environment=environment, previous_failure_id="")
+                  environment=environment, previous_failure_id=previous)
     artifact, _ = AgentArtifactStore(ctx.state_dir).capture_bytes(
         project_id=project, logical_name=f"review/{ident}.json",
         data=dumps({**scope, **result, "output": log}).encode(), media_type="application/json",
@@ -178,7 +200,10 @@ def combined_evidence(ctx: Any, project: str, run: dict, post: dict) -> dict:
     proof = verified_check(AgentArtifactStore(ctx.state_dir), _scope(project, run), result)
     if (proof.get("status") not in ("passed", "failed")
             or any(result.get(k) != v for k, v in check.items())
+            or (proof.get("previous_failure_id")
+                and proof["previous_failure_id"] != _previous_failure(ctx, project, run, post))
             or post["versions"] != run["verified"]):
         raise ValueError("The combined check changed, was inconclusive or lacks verified evidence.")
     return {**{k: proof[k] for k in ("id", "path", "status", "artifact_ref", "digest")},
+            **({"previous_failure_id": proof["previous_failure_id"]} if proof.get("previous_failure_id") else {}),
             "excerpt": redact_text(proof["output"][-400:])}

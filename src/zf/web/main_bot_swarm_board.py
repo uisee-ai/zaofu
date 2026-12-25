@@ -64,7 +64,10 @@ def _save(state: Path, run: dict, *, roster: list[str] | None = None) -> None:
 
 def public_board(run: dict) -> dict:
     view = {k: v for k, v in run.items() if k not in {"binding", "digest", "briefs", "candidate_results", "commands"}}
+    from zf.runtime.swarm_quality import review_history
+
     view["progress"] = progress(run)
+    view["review_history"] = review_history(run)
     return view
 
 
