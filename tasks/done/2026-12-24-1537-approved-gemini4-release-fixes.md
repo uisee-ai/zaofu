@@ -81,6 +81,20 @@
    - 派发 `fix-lane-0` 后硬杀 `zf start`（SIGKILL）并摧毁私有 tmux，不放 `.keep` 直接二次重启：`tmux_tmpdir_preserved_without_keep: true`、`loop_started_count: 2`、`invoke_count: 1`；
    - 自动执行 `zf_start_boot_reconcile` 重跑 `fix-lane-0 → verify-lane-0 → judge-issue` 至 **`run.goal.completed` + `judge.passed` + `test.passed`**，候选分支 `candidate/workflow-c26337988b13bcc0` 独立黑盒 **`BLACKBOX_PASSED: OK`**，`cost.usage.blackout == 0`。
 
+### 第二轮：真实多模块生产级项目端到端验证（100% Gemini 4，隔离 `/tmp/zf-realcase-g4-20261224`，已安全清理）
+1. **Real Case A2 — `TaskHub` Analytics `/stats` + Structured Export CLI（`zf-prd-v5.2.yaml`，双 lane Task Pipeline v4 + 停机断点恢复 + `ship_candidate`）**（`40m 17s` + 断点恢复 `8m 13s`）：
+   - 4/4 任务（`T1-PRIORITY-SCHEMA` → Wave 2 并行 `T2-EXPORT-CLI || T3-STATS-API` → `T4-PRODUCT-ASSEMBLY`）全量完成 `dev.build.done → task.handoff.prepared → verify → integrated → task.done → candidate.ready`（`waiting_for_worker_exit == 0`），随后双路 `prd-lanes-verify` 全通过（`verify.child.completed: 2` → `test.passed: 1`）；
+   - 在 `flow-discovery` 阶段优雅停机后重新拉起 `zf start`，内核自动检出 `fanout.child.dispatch_lost` 重派 `flow-discovery` → `judge-prd` → **`ship.completed` + `run.delivery.settled` + `judge.passed` + `run.goal.completed`**，自动落盘至 `dev`（`0ffdbef`）+ tag `pdd/PRD-WORKFLOW-3E909D73B40BE4D7-final`（15 files, `+1811/-14`）；
+   - 落地 `dev` 独立黑盒（stdlib AST 审计、全量 pytest、SQLite `priority` 兼容迁移、含逗号/引号 CSV & JSONL 导出、CLI `--output`/`--status`、真实 loopback HTTP `/health` & `/stats`）**`BLACKBOX_PASSED: OK`**；`.env.local` 完好保留，`cost.usage.blackout == 0`、`schema_violation == 0`。
+2. **Real Case A1 — `TaskHub` Webhook Outbox + HMAC-SHA256 + 死信重试（`zf-prd-v5.2.yaml`，5 任务 4 Wave + 墙钟预算熔断）**（`40m 25s`）：
+   - 5/5 任务（Wave 3 并行 `TASK-HTTP-API || TASK-CLI-WEBHOOKS`）全部交付集成至 `candidate.ready`（每次 `impl → verify` 交接仅 `6.5–7.6s`，0 死锁；全程 816 条事件跨 UTC 午夜轮转零错误），产物分支 `candidate/PRD-WORKFLOW-02458BFB428D3585` 独立黑盒（loopback Webhook + HMAC-SHA256 验签 + 500 重试死信 + secret 脱敏 + CLI + 38 pytest）**`BLACKBOX_PASSED: OK`**；
+   - 第 `2400.491s` 验证显式配置的墙钟预算精准熔断（`workflow.budget.exceeded → workflow.operation.cancelled x2 → run.goal.blocked → fanout.cancelled → owner.visible_message.requested`）。
+3. **Real Case B — `Ledger` SQLite 复式记账并发透支 / 幂等键 / Decimal 精度修复（`zf-issue-v5.2.yaml` + `ship_candidate`）**（`10m 27s`）：
+   - `fix-lane-0 → verify-lane-0 → judge-issue → ship_candidate` 一次通关达 **`run.goal.completed` + `judge.passed` + `ship.completed` + `run.delivery.settled`**，自动落盘至 `dev`（`122e403`）+ tag `pdd/workflow-9d45797bf7b8f1c0-final`（4 files, `+464/-33`）；
+   - 落地 `dev` 独立黑盒压测（16 线程并发转账零透支、8 线程幂等键并发仅扣一次、冲突载荷拒绝、`100 × 0.10` 精确 `Decimal` 试算平衡）**`BLACKBOX_PASSED: OK`**；`.env.local` 完好保留，`cost.usage.blackout == 0`。
+4. **Real Case C — Web API + Main Agent + 权限降级防护 + Preview + HTTP Channel**（`1m 10s`）：
+   - `REAL_WEB_MAIN_AGENT_CHANNEL_PASSED: OK`：`bad_tok -> 403`、独立 `read_only=True -> 403`；Main Agent Turn 1 真实修改 `src/tax.py` 与 `public/report.html`（`27.5s`）、Turn 2 原生 resume（`resumed=True`，`9.1s`）、Turn 3 `workspace_writer -> read_only` 触发 `permission_drift=warning` 隔离新会话（`12.3s`）；`PreviewFiles` `css_inlined=True`；HTTP Channel `@arch` 真实 Gemini 4 回复（`17.9s`）；`create-task -> 201`。
+
 ### 明确未覆盖项（与用户范围及宿主环境一致）
 - 按用户明确要求，跳过已废弃/待废弃的 `refactor` / `general` / `research` 真实运行（对应修复仍由确定性单测覆盖）；
 - 宿主机无 `/usr/bin/bwrap` 与 `herdr`，沙箱隔离与 `herdr` 传输未做真实宿主运行。
