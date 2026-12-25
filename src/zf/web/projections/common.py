@@ -582,11 +582,9 @@ def normalize_proposed_task_contract(
             if isinstance(existing, (list, tuple))
             else []
         )
-        merged_criteria = list(existing_criteria)
-        for criterion in criteria:
-            if criterion not in merged_criteria:
-                merged_criteria.append(criterion)
-        contract["acceptance_criteria"] = merged_criteria
+        from zf.runtime.task_contract_snapshot import merge_acceptance_summaries
+
+        contract["acceptance_criteria"] = merge_acceptance_summaries(existing_criteria, criteria)
         contract["acceptance"] = "\n".join(criteria)
     elif isinstance(acceptance, dict):
         contract["acceptance"] = _contract_text(acceptance)

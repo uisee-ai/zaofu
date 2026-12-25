@@ -536,3 +536,22 @@ def test_version_aliases_keep_specific_topology_and_reject_conflicts(quote, expe
         assert "Workflow version: " + expected in proposal["payload"]["contract"]["constraints"]
     else:
         assert not proposal["valid"] and "Multiple workflow versions" in proposal["validation_error"]
+
+
+def test_numbered_acceptance_summary_does_not_duplicate_typed_signoff():
+    from zf.web.projections.common import normalize_proposed_task_contract
+
+    typed = [
+        {"id": "AC-01", "text": "Return the exact label at the deadline"},
+        {"id": "AC-02", "text": "A named owner reviews the labels after delivery",
+         "verification_owner": "human", "evidence_stage": "post_delivery"},
+    ]
+    summary = ["AC-01 Label boundary", "AC-02 Confirm labels"]
+    payload = {"contract": {"acceptance_criteria": typed, "acceptance": summary, "verification": "pytest"}}
+    contract = normalize_proposed_task_contract(payload)["contract"]
+    assert contract["acceptance_criteria"] == typed
+    assert contract["acceptance"] == "\n".join(summary)
+    assert payload["contract"]["acceptance"] == summary
+    for extra in ["AC-03 Separate check", "AC-01 Reused ID", "Unnumbered check"]:
+        amended = {"contract": {"acceptance_criteria": typed, "acceptance": [summary[0], extra]}}
+        assert extra in normalize_proposed_task_contract(amended)["contract"]["acceptance_criteria"]
