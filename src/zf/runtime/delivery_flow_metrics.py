@@ -130,6 +130,41 @@ def _task_metrics(evts: list[ZfEvent]) -> dict[str, Any]:
     }
 
 
+def _review_waits(events: list[ZfEvent]) -> list[dict[str, Any]]:
+    """Separate scheduler delay from provider startup using only observed events."""
+    starts, deferred, active = {}, {}, {}
+    reviews = []
+    for event in events:
+        p = event.payload or {}
+        fanout = p.get("fanout_id")
+        role = p.get("role_instance")
+        key = (fanout, p.get("child_id"), role)
+        if event.type == "fanout.started" and fanout:
+            starts[fanout] = event.ts
+        elif event.type == "fanout.child.dispatch_deferred" and fanout and role:
+            deferred[key] = deferred.get(key, 0) + 1
+        elif event.type == "fanout.child.dispatched" and role:
+            active.pop(role, None)
+            request = p.get("payload")
+            if not isinstance(request, dict) or request.get("output_profile_id") != "thin-judge-goal-closure":
+                continue
+            row = {"task_id": event.task_id or p.get("task_id"), "role": role, "deferred": deferred.pop(key, 0),
+                   "dispatch_seconds": _seconds_between(starts.get(fanout), event.ts),
+                   "session_seconds": None, "first_action_seconds": None}
+            reviews.append(row)
+            active[role] = event.ts, row
+        elif event.type in {"fanout.child.completed", "fanout.child.failed", "task.dispatched"}:
+            active.pop(role or p.get("assignee"), None)
+        elif event.actor in active:
+            start, row = active[event.actor]
+            if event.type == "codex.hook.session_start" and row["session_seconds"] is None:
+                row["session_seconds"] = _seconds_between(start, event.ts)
+            if event.type in {"codex.hook.pre_tool_use", "agent.text"}:
+                row["first_action_seconds"] = _seconds_between(start, event.ts)
+                active.pop(event.actor)
+    return reviews
+
+
 def build_delivery_flow_metrics(
     events: Iterable[ZfEvent | tuple[int, ZfEvent]],
 ) -> dict[str, Any]:
@@ -142,5 +177,6 @@ def build_delivery_flow_metrics(
             by_task.setdefault(event.task_id, []).append(event)
     return {
         "workflow_archetype": derive_workflow_archetype(ordered),
+        "final_reviews": _review_waits(ordered),
         "tasks": {tid: _task_metrics(evts) for tid, evts in by_task.items()},
     }

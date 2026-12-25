@@ -7,7 +7,7 @@ from zf.runtime.goal_evidence_recovery import GoalEvidenceRecovery
 from zf.runtime.sidecar_refs import write_sidecar_json
 
 
-def _held(tmp_path, monkeypatch, task_gap=None):
+def _held(tmp_path, monkeypatch, task_gap=None, *, light=False):
     log = EventLog(tmp_path / "events.jsonl")
     service = GoalEvidenceRecovery(
         SimpleNamespace(config=None, project_root=tmp_path, state_dir=tmp_path),
@@ -32,7 +32,12 @@ def _held(tmp_path, monkeypatch, task_gap=None):
         "plan_artifact_package_digest": "package",
     }
     supplement = task_gap in {"old-discovery", "current-discovery", "stale-discovery"}
-    plan = emit("task_map.ready", **scope)
+    if light:
+        plan = emit("task_map.ready", source="light_flow_kernel", flow_kind="issue")
+        emit("plan.artifact_package.admitted", package_slot="execution_plan", package_digest="package",
+             task_map_generation="revision", source_event_id=plan.id)
+    else:
+        plan = emit("task_map.ready", **scope)
     pin = {}
     if supplement:
         emit("plan.artifact_package.admitted", package_slot="execution_plan",
@@ -44,7 +49,8 @@ def _held(tmp_path, monkeypatch, task_gap=None):
         candidate_ref="refs/heads/candidate/parent",
         **scope,
         candidate_head_commit="candidate",
-        schema_version="candidate-freeze-receipt.v1",
+        **({"status": "completed", "commit": "candidate", "flow_kind": "issue"} if light
+           else {"schema_version": "candidate-freeze-receipt.v1"}),
     )
     source = emit("flow.discovery.completed", **scope,
                   candidate_head_commit="stale" if task_gap == "stale-discovery" else "candidate",
@@ -72,10 +78,10 @@ def _held(tmp_path, monkeypatch, task_gap=None):
         "flow.goal.closed",
         source.id,
         **scope,
-        flow_kind="prd",
+        flow_kind="issue" if light else "prd",
         closure_identity="original",
         candidate_ref="refs/heads/candidate/parent",
-        judge_batch_admissions={"candidate_event_id": frozen.id, "readers": []},
+        judge_batch_admissions={"candidate_event_id": frozen.id, "readers": ["verify"] if light else []},
         candidate_head_commit="candidate",
         **pin,
         closure_fact_ref=fact["ref"],
@@ -85,7 +91,7 @@ def _held(tmp_path, monkeypatch, task_gap=None):
     extra = {}
     if task_gap:
         extra = _dispatch_evidence_hold(
-            tmp_path, monkeypatch, emit, task_gap, scope, receipt, fact, frozen.id
+            tmp_path, monkeypatch, emit, task_gap, scope, receipt, fact, frozen.id, light=light
         )
     judge = emit(
         "goal.closure.synthesized",
@@ -209,7 +215,7 @@ def test_recover_cli_rejects_an_unknown_hold_without_writing_events(
 
 
 def _dispatch_evidence_hold(
-    state, monkeypatch, emit, case, scope, receipt, fact, freeze_id
+    state, monkeypatch, emit, case, scope, receipt, fact, freeze_id, *, light=False
 ):
     def artifact(name, body):
         return write_sidecar_json(
@@ -222,7 +228,7 @@ def _dispatch_evidence_hold(
         )
 
     gap = "artifacts/verify.json"
-    gaps = [gap, "artifacts/other.json"] if case == "mixed" else [gap]
+    gaps = [] if light else [gap, "artifacts/other.json"] if case == "mixed" else [gap]
     control = artifact(
         "judge",
         {
@@ -412,3 +418,17 @@ def test_web_recovery_cannot_use_historical_body_without_the_original_grant(tmp_
     service, blocked, _ = _held(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="admission is unavailable"):
         service.review(blocked.id, apply=True, operator_evidence="review")
+
+
+@pytest.mark.parametrize("case", ["missing", "moved_ref", "pinned", "already_granted", "wrong_freeze", "new_plan"])
+def test_light_hold_without_gap_paths_needs_new_exact_reader_results(tmp_path, monkeypatch, case):
+    service, blocked, emit = _held(tmp_path, monkeypatch, case, light=True)
+    if case == "new_plan":
+        emit("task_map.ready", source="light_flow_kernel", flow_kind="issue")
+    count = len(service.event_log.read_all())
+    if case == "missing":
+        assert service.review(blocked.id, apply=False)["task_verify_results"] == ["verify"]
+    else:
+        with pytest.raises(ValueError):
+            service.review(blocked.id, apply=False)
+    assert len(service.event_log.read_all()) == count

@@ -429,6 +429,16 @@ def revise_workflow_request(
             spec.get("clarification_answers"),
             clarification_answers,
         )
+        # Only canonical missing-field prompts can fill an unset path. A typed field wins.
+        for row in normalize_clarification_answers(clarification_answers):
+            question = row["question"]
+            for field in ("target_root", "source_root"):
+                if (updates[field] is None and not spec.get(field)
+                        and question in {f"Please provide {field} for {kind}."
+                                         for kind in ("prd", "issue", "refactor", "workflow")}
+                        and (row["answer"] == "." or Path(row["answer"]).is_absolute())
+                        and not any(c in row["answer"] for c in ("\0", "\n", "\r"))):
+                    spec[field] = row["answer"]
     if confirm:
         spec["confirmed"] = True
         spec["confirmed_at"] = _now_iso()

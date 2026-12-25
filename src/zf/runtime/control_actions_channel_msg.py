@@ -673,10 +673,13 @@ class ChannelMessageActionsMixin:
         payload: dict,
     ) -> dict:
         channel_id = _normal_channel_id(_required_text(payload, "channel_id"))
-        if payload.get("reconcile_request_id"):
-            from zf.runtime.channel_reply_reconcile import reconcile_channel_reply
+        if payload.get("reconcile_request_id") or "cancel_request_id" in payload:
+            from zf.runtime.channel_reply_reconcile import cancel_pending_reply, reconcile_channel_reply
             try:
-                recovery = reconcile_channel_reply(self, requested=requested, payload=payload)
+                if "cancel_request_id" in payload and payload.get("reconcile_request_id"):
+                    raise ValueError("Choose either withdrawal or reconciliation")
+                recover = cancel_pending_reply if "cancel_request_id" in payload else reconcile_channel_reply
+                recovery = recover(self, requested=requested, payload={**payload, "channel_id": channel_id})
             except (ValueError, TimeoutError) as exc:
                 return self._failed(requested=requested, action=action, requested_action=requested_action,
                     task_id=None, reason=str(exc), status_code=409, status="recovery_blocked")

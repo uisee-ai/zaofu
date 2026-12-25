@@ -521,3 +521,37 @@ def test_v52_reselection_keeps_existing_plan_gate(assembly, enabled):
     assert load_config(base).workflow.plan_approval_enabled is enabled
     _, _, path = _candidate(assembly)
     assert load_config(path).workflow.plan_approval_enabled is enabled
+
+
+@pytest.mark.parametrize("assembly", [("issue", "zaofu-issue-v5-2-production-codex")], indirect=True)
+def test_project_issue_policy_survives_registered_preview(assembly):
+    from zf.runtime.workflow_synthesis_support import admission_catalog
+    base, state, _, selection, _ = assembly
+    base.write_text(base.read_text().replace("  issueRef:", "  deliveryPolicy: ship_candidate\n  issueRef:"))
+    catalog = admission_catalog(load_config(base), base.parent)
+    entry = catalog["registered_controllers"][selection["short_flow_spec"]["parameters"]["controller_id"]]
+    assert entry["completion_profile"]["delivery_policy"] == "ship_candidate"
+    selection["completion_profile"] = entry["completion_profile"]
+    _, _, candidate = _candidate(assembly)
+    assert load_config(candidate).workflow.flow_metadata["delivery_policy"] == "ship_candidate"
+
+
+def test_registered_prd_version_cannot_drift(assembly):
+    from zf.runtime.workflow_registered_controller import assemble_controller
+    base, _, _, result, _ = assembly
+    with pytest.raises(ValueError, match="5.2"):
+        assemble_controller(base_path=base, short_spec=result["short_flow_spec"],
+                            requirement={"source_ref": "prd.md", "target_root": ".",
+                                         "constraints": ["Workflow version: PRD 5.2"]})
+
+
+def test_version_preserves_explicit_topology_and_rejects_cross_family_selection():
+    from zf.runtime.workflow_registered_controller import check_workflow_version, workflow_version_quotes
+
+    assert workflow_version_quotes("Python 3.11. Use Issue Light 5.2.") == ["Issue Light 5.2"]
+    requirement = {"constraints": ["Workflow version: Issue Light 5.2"]}
+    check_workflow_version(requirement, "IssueFlow", "5.2.0", "light")
+    for family, version, topology in [("PrdFlow", "5.2.0", "light"), ("IssueFlow", "5.2.0", "fanout"),
+                                      ("IssueFlow", "5.20.0", "light")]:
+        with pytest.raises(ValueError, match="requires"):
+            check_workflow_version(requirement, family, version, topology)

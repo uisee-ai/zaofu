@@ -763,4 +763,49 @@ __all__ = [
     "execute_thread_clear",
     "execute_thread_compact",
     "resolve_thread_native_sessions",
+    "restore_local_transcripts",
 ]
+
+
+def restore_local_transcripts(state_dir: Path, *, source: str, target: str, apply: bool) -> dict[str, Any]:
+    """Copy visible project chat text inside one restored database. Never import provider or action identities."""
+    from zf.web.agent_runtime_db import database_path
+
+    if not source or not target or source == target or not database_path(state_dir).is_file():
+        raise ValueError("Expected distinct projects and a restored local chat database")
+    meta = MainBotThreadMetaStore(state_dir)
+    store = AgentConversationStore(state_dir)
+    summary = {"source": source, "target": target, "apply": apply, "threads": 0, "visible_messages": 0, "imported": 0}
+    for thread in meta.list_threads(project_id=source, include_archived=False):
+        conversation = thread["conversation_id"]
+        if thread["scope_kind"] != "project" or conversation not in {f"kanban-agent:{source}", f"kanban:{source}"}:
+            continue
+        scope = {"project_id": source, "conversation_id": conversation, "thread_id": thread["thread_id"]}
+        pages = []
+        before = ""
+        while True:
+            page = store.list_messages(**scope, before=before, limit=500)
+            pages.append(page["items"])
+            if not page["has_more"]:
+                break
+            before = page["next_before"]
+        visible = [item for page in reversed(pages) for item in page if item["role"] in {"user", "assistant"}]
+        if not visible:
+            continue
+        summary["threads"] += 1
+        summary["visible_messages"] += len(visible)
+        if not apply:
+            continue
+        restored = {"project_id": target, "conversation_id": f"kanban-agent:{target}",
+                    "thread_id": "restored-" + digest_json([target, scope]).split(":")[-1][:32]}
+        meta.ensure_thread(**restored, title="Restored · " + str(thread.get("title") or thread["thread_id"]))
+        for item in visible:
+            mid = "restored-" + digest_json([restored, item["message_id"]]).split(":")[-1]
+            message, added = store.add_message(**restored, message_id=mid, origin="restored",
+                                               content=item["content"], role=item["role"])
+            if not message.get("hidden"):
+                meta.index_message(**restored, message_id=mid, content=message["content"], role=message["role"])
+            summary["imported"] += int(added)
+    if not summary["threads"]:
+        raise ValueError("No visible local conversations for that original project root")
+    return summary

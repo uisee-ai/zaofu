@@ -267,3 +267,12 @@ def test_local_login_does_not_replace_privileged_action_token(launch, action):
         response = client.post(f"/api/actions/{action}", json={"payload": {}}, headers=ORIGIN)
         assert response.status_code == 403
         assert response.json()["reason"] == f"{action} requires the explicit operator action token"
+
+
+def test_redirected_launch_never_exports_the_action_link(launch, monkeypatch, capsys):
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "local-test-link-only")
+    launch()
+    out, err = capsys.readouterr()
+    assert "http://127.0.0.1:8002/" in out
+    assert "local-test-link-only" not in out + err
+    assert "zf-action-token=" not in out + err

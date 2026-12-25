@@ -1281,6 +1281,14 @@ export interface DeliveryFlowTaskMetrics {
 }
 
 export interface DeliveryFlowMetrics {
+  final_reviews?: Array<{
+    task_id?: string;
+    role: string;
+    deferred: number;
+    dispatch_seconds: number | null;
+    session_seconds: number | null;
+    first_action_seconds: number | null;
+  }>;
   workflow_archetype?: DeliveryWorkflowArchetype | string;
   tasks?: Record<string, DeliveryFlowTaskMetrics>;
 }

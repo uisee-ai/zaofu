@@ -82,3 +82,21 @@ def test_flow_metrics_rides_delivery_trace_payload():
     )
     assert trace["workflow_archetype"] == "feature"
     assert "T1" in trace["flow_metrics"]["tasks"]
+
+
+def test_final_review_waits_separate_dispatch_session_and_first_action():
+    events = [
+        ZfEvent(type="fanout.started", task_id="T", ts=_ts(0), payload={"fanout_id": "review"}),
+        ZfEvent(type="fanout.child.dispatch_deferred", task_id="T", ts=_ts(0.2),
+                payload={"fanout_id": "review", "role_instance": "judge", "child_id": "j"}),
+        ZfEvent(type="fanout.child.dispatched", task_id="T", ts=_ts(1), payload={
+            "fanout_id": "review", "role_instance": "judge", "child_id": "j",
+            "payload": {"output_profile_id": "thin-judge-goal-closure"}}),
+        ZfEvent(type="agent.text", actor="dev", ts=_ts(1.1)),
+        ZfEvent(type="codex.hook.session_start", actor="judge", ts=_ts(1.5)),
+        ZfEvent(type="codex.hook.pre_tool_use", actor="judge", ts=_ts(3)),
+    ]
+    actual = build_delivery_flow_metrics(events)["final_reviews"]
+    assert actual == [{"task_id": "T", "role": "judge", "deferred": 1, "dispatch_seconds": 60,
+                       "session_seconds": 30, "first_action_seconds": 120}]
+    assert build_delivery_flow_metrics(events[:-1])["final_reviews"][0]["first_action_seconds"] is None

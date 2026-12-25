@@ -74,6 +74,8 @@ def default_validate_payload(action: str, payload: dict[str, Any]) -> str:
             return "prepare_workflow must be a boolean"
         if payload.get("prepare_workflow") and payload.get("execution_mode") != "workflow":
             return "prepare_workflow requires execution_mode workflow"
+        if payload.get("prepare_workflow") and payload.get("workflow_plan") is not None:
+            return "choose prepare_workflow or a legacy workflow_plan, not both"
         execution_mode = str(payload.get("execution_mode") or "").strip()
         if execution_mode and execution_mode not in {"direct", "workflow"}:
             return "execution_mode must be direct or workflow"
@@ -476,11 +478,31 @@ def normalize_action_proposal(
             payload[key] = value
     if action in {"create-task", "update-task", "idea-to-product"}:
         payload = normalize_proposed_task_contract(payload, partial_update=action == "update-task")
+    conflict = ""
+    if action == "create-task":
+        if payload.get("execution_mode") == "direct" and re.search(
+            r"仅登记|只登记|不分派|不派发|禁止分派|禁止派发|\b(?:track(?:ing)?[ -]only|register only|do not (?:dispatch|assign))\b",
+            user_message, re.I,
+        ):
+            conflict = "direct permits automatic dispatch. For tracking only, select workflow without preparation."
+        contract = payload.get("contract")
+        if payload.get("execution_mode") == "workflow" and isinstance(contract, dict):
+            from zf.runtime.workflow_registered_controller import workflow_version_quotes
+            versions = workflow_version_quotes(user_message)
+            if len(versions) > 1:
+                conflict = "Multiple workflow versions were mentioned. Confirm one version before creating the task."
+            elif versions:
+                # Keep the exact owner quote visible on the card and covered by the task digest.
+                pin = "Workflow version: " + versions[0]
+                constraints = contract.get("constraints", [])
+                if isinstance(constraints, list) and pin not in constraints:
+                    payload["contract"] = {**contract, "constraints": [*constraints, pin]}
     validator = validate_payload or default_validate_payload
     validation_errors = [
         error
         for error in (
             intent_error,
+            conflict,
             validator(action, payload),
         )
         if error

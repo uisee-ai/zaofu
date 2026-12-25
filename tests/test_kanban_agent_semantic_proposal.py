@@ -499,3 +499,22 @@ def test_update_task_proposal_preserves_partial_contract_fields(fields: dict) ->
     }}), user_message=message)
     assert proposal is not None and proposal["valid"]
     assert proposal["payload"]["contract"] == fields
+
+
+@pytest.mark.parametrize("version", ["PRD 5.2", "Issue Light v5.2"])
+def test_prepare_card_keeps_explicit_controller_version(version):
+    data = json.loads(_create_task_answer(source_quote="create task"))
+    data["action_proposal"]["payload"].update(prepare_workflow=True)
+    proposal = extract_action_proposal(json.dumps(data), user_message=f"create task with {version} Workflow",
+                                       proposal_context={"causation_id": "evt-user"})
+    assert proposal["valid"]
+    assert any(version in c for c in proposal["payload"]["contract"]["constraints"])
+
+
+@pytest.mark.parametrize("intent", ["仅登记", "不分派", "禁止派发", "tracking-only", "do not dispatch"])
+def test_direct_card_cannot_promise_tracking_only(intent):
+    data = json.loads(_create_task_answer(source_quote=intent))
+    data["action_proposal"]["payload"]["execution_mode"] = "direct"
+    proposal = extract_action_proposal(json.dumps(data), user_message=f"{intent}，execution_mode=direct",
+                                       proposal_context={"causation_id": "evt-user"})
+    assert not proposal["valid"] and "direct" in proposal["validation_error"]

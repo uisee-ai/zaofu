@@ -408,3 +408,15 @@ def test_replaced_user_links_are_preserved_on_uninstall(checkout):
     assert run(checkout, "remove", "--yes").returncode == 0
     assert all(os.readlink(link) == str(home / "another-checkout") for link in (unit, command))
     assert not (units / "default.target.wants" / unit.name).is_symlink()
+
+
+def test_cold_install_prefers_local_python_and_respects_explicit_choice(checkout):
+    root, _ = checkout
+    (root / ".venv/bin/python").unlink()
+    result = run(checkout, "--yes", SYNC_DEPS_FAIL="7")
+    assert result.returncode == 7
+    assert "--python /" in calls(checkout)
+    Path(checkout[1]["CALLS"]).write_text("")
+    result = run(checkout, "--yes", SYNC_DEPS_FAIL="7", UV_PYTHON="3.12")
+    assert result.returncode == 7
+    assert "--python" not in calls(checkout)

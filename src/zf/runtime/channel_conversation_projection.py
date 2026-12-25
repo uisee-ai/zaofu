@@ -266,8 +266,11 @@ def _attach_recipients(messages: list[dict], detail: dict, requests: list[dict],
     for item in requests:
         target = item.get("target_member_id")
         if target:
+            status = item.get("status")
+            if status == "failed" and item.get("failure_status") == "cancelled":
+                status = "cancelled"
             actual.setdefault(item.get("message_id", ""), {})[target] = {
-                "target": target, "status": item.get("status"), "request_id": item.get("request_id"),
+                "target": target, "status": status, "request_id": item.get("request_id"),
                 "reason": item.get("reason", "") if item.get("status") != "completed" else "",
             }
     blocked = {row.get("message_id"): row["reason"] for row in [*routes, *detail.get("relay_events", [])]

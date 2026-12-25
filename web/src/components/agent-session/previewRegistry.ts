@@ -70,6 +70,25 @@ export function taskUpdateFields(payload: Record<string, unknown>): Array<[strin
   return rows.concat(Object.entries(recordValue(payload.contract) ?? {}));
 }
 
+export function taskCreationImpact(payload: Record<string, unknown>) {
+  const constraints = recordValue(payload.contract)?.constraints;
+  const prefix = "Workflow version: ";
+  const version = Array.isArray(constraints)
+    ? constraints.find(row => typeof row === "string" && row.startsWith(prefix))?.slice(prefix.length) : "";
+  if (payload.execution_mode === "direct") {
+    return { version, description: "Direct · eligible for automatic dispatch", confirm: "Allow automatic dispatch" };
+  }
+  if (payload.execution_mode === "workflow") {
+    if (payload.prepare_workflow === true) {
+      return { version, description: "Prepare a preview · approval required to start", confirm: "Create and prepare preview" };
+    }
+    if (!payload.workflow_plan && !payload.request_id) {
+      return { version, description: "Track only · no automatic dispatch", confirm: "Register task only" };
+    }
+  }
+  return { version, description: "", confirm: "Create task" };
+}
+
 export function actionImpactRows(action: string, payload: Record<string, unknown>): Array<{ label: string; value: string }> {
   const rows: Array<{ label: string; value: string }> = [];
   const push = (label: string, value: unknown) => {
@@ -81,6 +100,9 @@ export function actionImpactRows(action: string, payload: Record<string, unknown
     push("title", payload.title);
     push("assignee", payload.assigned_to || payload.assignee_id);
     push("verification", recordValue(payload.contract)?.verification);
+    const impact = taskCreationImpact(payload);
+    push("Execution mode", impact.description);
+    push("Workflow version", impact.version);
     if (payload.prepare_workflow === true) {
       push("next", "Prepare Workflow, answer questions, then review YAML before starting");
     }

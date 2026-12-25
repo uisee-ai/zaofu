@@ -337,3 +337,20 @@ def test_strict_contract_preflight_blocks_bad_backlog_task(tmp_path: Path) -> No
     assert any(event.type == "task.contract.invalid" for event in events)
     assert sum(event.type == "task.contract.invalid" for event in events) == 1
     assert sum(event.type == "orchestrator.dispatch_skipped" for event in events) == 1
+
+
+def test_unowned_code_change_does_not_occupy_light_reviewers(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = _config(tmp_path)
+    cfg.roles = [
+        RoleConfig(name="judge-issue", backend="mock", role_kind="reader"),
+        RoleConfig(name="fix-lane-0", backend="mock", role_kind="writer"),
+    ]
+    task = Task(id="T1", title="Export", status="backlog", contract=TaskContract(
+        behavior="Export tickets", verification="pytest", scope=["desk/export.py", "tests/test_export.py"]))
+    TaskStore(tmp_path / "kanban.json").add(task)
+    EventLog(tmp_path / "events.jsonl").append(ZfEvent(type="session.started", actor="zf-cli"))
+    transport = _StubTransport()
+    orch = Orchestrator(tmp_path, cfg, transport)
+    orch._dispatch_ready()
+    assert transport.sends == ["fix-lane-0"]
