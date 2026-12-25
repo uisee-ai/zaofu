@@ -10,6 +10,8 @@ type Signal =
   | "unplanned"
   | "approve"
   | "submitted"
+  | "starting"
+  | "startFailed"
   | "changed"
   | "blocked"
   | "waiting"
@@ -133,6 +135,10 @@ function issueDelivery(item: RemoteItem, tasks: Task[], run: Task[]): Delivery {
         if (phase.stage === "design") return phase;
       }
     }
+    const start = item.link.runtime_start;
+    if (start?.status === "failed")
+      return { stage: "ready", signal: "startFailed", reason: start.failure_class || start.reason, attention: true };
+    if (start?.status === "starting") return { stage: "ready", signal: "starting" };
     return { stage: "ready", signal: "submitted" };
   }
   if (item.link.task_id) return { stage: "ready", signal: "unknown" };
@@ -161,6 +167,7 @@ function goalDelivery(goal: Feature, tasks: Task[], children: WorkRow[]): Delive
   if (current) return current;
   const planning = children.find((c) => c.delivery.stage === "design");
   if (planning) return planning.delivery;
+  if (children.some((c) => c.delivery.signal === "starting")) return { stage: "ready", signal: "starting" };
   if (children.some((c) => c.delivery.signal === "submitted")) return { stage: "ready", signal: "submitted" };
   return goal.status === "planning" ? { stage: "design", signal: "planning" } : { stage: "ready", signal: "unknown" };
 }

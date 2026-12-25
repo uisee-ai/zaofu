@@ -116,9 +116,9 @@ export function useIntegrations(project: string, allowed = true, boardSeq?: numb
       }
     }
   }, [allowed, project]);
-  const loading = data?.bindings.some(
-    (b) => b.enabled && (!b.next_sync || ["refreshing", "loading"].includes(b.status)),
-  );
+  const loading =
+    data?.bindings.some((b) => b.enabled && (!b.next_sync || ["refreshing", "loading"].includes(b.status))) ||
+    data?.items.some((item) => item.link.runtime_start?.status === "starting");
   useEffect(() => {
     void reload();
     window.addEventListener("focus", reload);

@@ -992,6 +992,9 @@ def test_workflow_submit_releases_only_its_idle_codex_process(tmp_path, monkeypa
 
     try:
         idle, busy, other = acquire("one", project), acquire("two", project), acquire("three", tmp_path)
+        bound = acquire("thread-bound", project)
+        pool.bind_thread("turn", bound)
+        bound.release_handle()
         idle.release_handle()
         other.release_handle()
         seen = []
@@ -1000,13 +1003,13 @@ def test_workflow_submit_releases_only_its_idle_codex_process(tmp_path, monkeypa
             seen.append(kwargs["action"])
             assert not idle.is_alive() and other.is_alive()
             if busy.active_handles:
-                assert busy.is_alive()
+                assert busy.is_alive() and bound.is_alive()
                 with pytest.raises(TimeoutError, match="resource in use"):
                     with environment_mutation(project):
                         pass
             else:
                 with environment_mutation(project):
-                    assert not busy.is_alive()
+                    assert not busy.is_alive() and not bound.is_alive()
             return {"ok": True}
 
         monkeypatch.setattr(ControlledActionService, "execute", launch)
@@ -1018,6 +1021,7 @@ def test_workflow_submit_releases_only_its_idle_codex_process(tmp_path, monkeypa
         for name in ("active", "idle"):
             result = client.post(url, headers=headers, json=_action_body(name, body))
             assert result.is_success, result.text
+            pool.unbind_thread("turn", bound)
             busy.release_handle()
         assert seen == ["workflow-submit"] * 2
     finally:

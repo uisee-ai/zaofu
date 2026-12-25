@@ -37,6 +37,12 @@ export type RemoteItem = {
     agent_id?: string;
     request_id?: string;
     run_id?: string;
+    runtime_start?: {
+      status: "failed" | "starting";
+      failure_class?: "environment_resource_busy" | "runtime_start_failed";
+      reason?: string;
+      failure_event_id?: string;
+    };
     accepted?: string;
     closure_confirmed?: boolean;
     delivery_reviewed?: boolean;

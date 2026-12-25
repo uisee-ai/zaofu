@@ -34,7 +34,8 @@ def registered_holders(plan: dict) -> list[dict]:
                 if fields[0] == 'Z' or fields[19] != body['start_ticks']:
                     receipt.unlink(missing_ok=True)
                     continue
-                holders[pid] = {**body, 'reason': 'registered_provider'}
+                holders[pid] = {**body, 'reason': 'registered_provider',
+                                'resource': plan.get('lock_targets', {}).get(lock, plan.get('workspace', ''))}
             except FileNotFoundError:
                 receipt.unlink(missing_ok=True)
             except (OSError, ValueError, KeyError, IndexError):
@@ -58,10 +59,12 @@ def resource_holders(plan: dict) -> list[dict]:
     proc = Path('/proc')
     if not (proc / 'self' / 'stat').exists():
         raise OSError('environment holder inspection requires Linux procfs')
-    resources = json.loads(resource_environment(plan)[RESOURCE_ENV])
-    def intersects(value: str) -> bool:
+    resources = sorted(json.loads(resource_environment(plan)[RESOURCE_ENV]), key=len, reverse=True)
+
+    def matching_root(value: str) -> str:
         value = value.removesuffix(' (deleted)')
-        return any(value == root or value.startswith(root.rstrip('/') + '/') for root in resources)
+        return next((root for root in resources
+                     if value == root or value.startswith(root.rstrip('/') + '/')), '')
 
     ancestors = set()
     pid = os.getpid()
@@ -85,7 +88,9 @@ def resource_holders(plan: dict) -> list[dict]:
             declarations = [part[len(marker):] for part in (entry / 'environ').read_bytes().split(b'\0')
                             if part.startswith(marker)]
             declared = json.loads(declarations[0]) if declarations else []
-            reason = 'declared_resource' if any(isinstance(root, str) and intersects(root) for root in declared) else ''
+            resource = next((m for root in declared if isinstance(root, str)
+                             and (m := matching_root(root))), '')
+            reason = 'declared_resource' if resource else ''
             if not reason and int(entry.name) in ancestors:
                 continue  # Interactive operators are not workspace holders merely by cwd.
             if not reason:
@@ -95,18 +100,19 @@ def resource_holders(plan: dict) -> list[dict]:
                         target = os.readlink(link)
                     except FileNotFoundError:
                         continue
-                    if intersects(target):
+                    if resource := matching_root(target):
                         reason = 'open_resource'
                         break
             if not reason:
                 with (entry / 'maps').open() as handle:
                     for line in handle:
                         parts = line.split(maxsplit=5)
-                        if len(parts) == 6 and intersects(parts[5].strip()):
+                        if len(parts) == 6 and (resource := matching_root(parts[5].strip())):
                             reason = 'mapped_resource'
                             break
             if reason:
-                holders.append({'pid': int(entry.name), 'start_ticks': fields[19], 'reason': reason})
+                holders.append({'pid': int(entry.name), 'start_ticks': fields[19], 'reason': reason,
+                                'resource': resource})
         except (FileNotFoundError, ProcessLookupError):
             continue  # Process exited during this snapshot.
         except (PermissionError, ValueError, IndexError):
@@ -137,8 +143,49 @@ def validate_bindings(plan: dict) -> None:
         raise OSError('environment resource declaration changed; prepare again')
 
 
+class ResourceConflict(BlockingIOError):
+    """Only disclose declared paths, never process arguments or open file names."""
+
+    def __init__(self, plan: dict, holders: list[dict], lock: str = '') -> None:
+        targets = plan.get('lock_targets', {})
+        paths = {h['resource'] for h in holders if h.get('resource')}
+        if lock or not paths:
+            paths.add(targets.get(lock, plan['workspace']))
+        pids = sorted({h['pid'] for h in holders if isinstance(h.get('pid'), int)})
+        reasons = sorted({h['reason'] for h in holders}) or ['advisory_lock']
+        self.diagnostics = {
+            'resource_paths': sorted(paths)[:8], 'holder_pids': pids[:16],
+            'holder_reasons': reasons, 'lock_path': lock,
+        }
+        super().__init__('environment resource has live or unknown process holders: '
+                         + (','.join(map(str, pids[:16])) or 'unknown'))
+
+
+def _lock_owners(plan: dict, lock: str, descriptor: int) -> list[dict]:
+    """Use kernel flock records when a conflicting writer has no provider receipt."""
+    holders = registered_holders({**plan, 'locks': [lock]})
+    stat = os.fstat(descriptor)
+    try:
+        with open('/proc/locks') as records:
+            for line in records:
+                parts = line.split()
+                if len(parts) < 6 or parts[1] != 'FLOCK':
+                    continue
+                major, minor, inode = parts[5].split(':')
+                if (int(major, 16), int(minor, 16), int(inode)) == (
+                    os.major(stat.st_dev), os.minor(stat.st_dev), stat.st_ino
+                ) and int(parts[4]) > 0:
+                    holders.append({'pid': int(parts[4]), 'reason': 'advisory_lock'})
+    except (OSError, ValueError):
+        pass  # Missing diagnostics never permit taking a busy lock.
+    return holders
+
+
 @contextmanager
-def resource_locks(plan: dict, mode: int):
+def resource_locks(plan: dict, mode: int, *, shared_locks: frozenset[str] = frozenset()):
+    if shared_locks and (mode != fcntl.LOCK_EX or plan['locks'][0] in shared_locks
+                         or not shared_locks.issubset(plan.get('lock_targets', {}))):
+        raise ValueError('only declared dependency locks may be shared')
     descriptors = []
     try:
         for name in plan['locks']:
@@ -146,13 +193,23 @@ def resource_locks(plan: dict, mode: int):
             path.parent.mkdir(parents=True, exist_ok=True)
             descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
             descriptors.append(descriptor)
-            fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+            requested = fcntl.LOCK_SH if name in shared_locks else mode
+            try:
+                fcntl.flock(descriptor, requested | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ResourceConflict(plan, _lock_owners(plan, name, descriptor), name) from exc
         validate_bindings(plan)
         if mode == fcntl.LOCK_EX:
-            holders = resource_holders(plan)
+            # Validate the entire plan above. Only writers require a holder-free target.
+            exclusive = plan
+            if shared_locks:
+                shared = {plan['lock_targets'][name] for name in shared_locks}
+                exclusive = {**plan,
+                             'locks': [name for name in plan['locks'] if name not in shared_locks],
+                             'bindings': {k: v for k, v in plan['bindings'].items() if v not in shared}}
+            holders = resource_holders(exclusive)
             if holders:
-                raise BlockingIOError('environment resource has live or unknown process holders: '
-                                      + ','.join(str(row['pid']) for row in holders))
+                raise ResourceConflict(plan, holders)
         yield descriptors
     finally:
         for descriptor in reversed(descriptors):

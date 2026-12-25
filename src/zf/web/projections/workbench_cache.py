@@ -14,6 +14,8 @@ lossless rebuild on the next query. Never mutate canonical business state here.
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 import hashlib
 import json
@@ -272,11 +274,12 @@ class WorkbenchProjectionCache:
             parts.append(f"{arc.parent.name}/{arc.name}:{st.st_size}:{st.st_mtime_ns}")
         return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        return conn
+        with closing(sqlite3.connect(str(self.db_path))) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            yield conn
 
     def _init_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(

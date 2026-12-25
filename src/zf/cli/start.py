@@ -1099,8 +1099,8 @@ def run(args: argparse.Namespace) -> int:
         # Declare source resources before tmux creates a shell whose cwd is
         # the project. That shell is correctly treated as a live holder later.
         if config.runtime.workdirs.enabled and not dry_run:
-            from zf.runtime.environment_resources import register_environment_resources
-            register_environment_resources(project_root, config.runtime.workdirs.provision_paths)
+            from zf.runtime.environment_resources import register_environment_resources, source_resource_paths
+            register_environment_resources(project_root, source_resource_paths(config.runtime.workdirs))
 
         # 6. Initialize transport (creates tmux session today)
         transport = make_transport(config, dry_run=dry_run)

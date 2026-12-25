@@ -41,7 +41,7 @@ function issue(n: number, link: Record<string, unknown> = {}) {
 const task = (id: string, status: string, phase = "") => ({ ...uiTasks[1], id, status, workflow_phase: phase });
 type Snapshot = { tasks: unknown[]; features: unknown[]; items: unknown[] };
 
-async function install(page: Page, state: Snapshot) {
+async function install(page: Page, state: Snapshot, detail: object = {}) {
   const { errors } = await installUiFixture(page, { snapshot: state });
   await page.route("**/ui-review/deliveries?**", (route) =>
     route.fulfill({ json: { project_id: "ui-review", items: [], has_more: false } }),
@@ -60,7 +60,7 @@ async function install(page: Page, state: Snapshot) {
             rules: [],
             audit: [],
           }
-        : { description: "Calendar change", comments: [], changes: [], routes: [] },
+        : { description: "Calendar change", comments: [], changes: [], routes: [], ...detail },
     });
   });
   return errors;
@@ -201,6 +201,100 @@ for (const view of ["issues", "features"]) {
     expect(errors).toEqual([]);
   });
 }
+
+const approvedDetail = {
+  dirty: false,
+  routes: [{ id: "standard", kind: "issue" }],
+  reviewed: { objective: "Calendar change", route: "standard", scope: ["app"], acceptance: ["Select date"] },
+};
+
+test("a failed runtime start keeps the approval and retries only the displayed failure", async ({ page }) => {
+  const request = "external-approval";
+  const item = {
+    ...issue(1, { accepted: "v1", request_id: request }),
+    freshness: "current",
+  };
+  const errors = await install(page, { items: [item], tasks: [], features: [] }, approvedDetail);
+  const writes: unknown[] = [];
+  const failed = { status: "failed", failure_event_id: "evt-busy", failure_class: "environment_resource_busy" };
+  await page.route(/\/projects\/ui-review\/integrations$/, async (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    const body = route.request().postDataJSON();
+    if (body.operation === "detail") return route.fallback();
+    writes.push(body);
+    const runtime_start = writes.length === 1 ? failed : { status: "starting" };
+    Object.assign(item.link, { run_id: request, task_ids: [], runtime_start });
+    return route.fulfill({
+      json: { run_id: request, status: writes.length === 1 ? "runtime_start_failed" : "starting", runtime_start },
+    });
+  });
+  await page.goto(path + "issues");
+  const row = page.locator(".ix-work-row");
+  const detail = page.locator(".ix-detail");
+  const retry = detail.getByRole("button", { name: "Retry original request" });
+  await row.click();
+  await detail.getByText("Prepare workflow", { exact: true }).click();
+  page.once("dialog", (d) => d.accept());
+  await detail.getByRole("button", { name: "Approve saved request" }).click();
+  await expect(row).toContainText("Runtime failed to start");
+  await expect(page.locator(".wi-quick button").nth(1)).toHaveText("Needs attention1");
+  await expect(detail).toContainText("Environment resource in use");
+  await expect(detail).not.toContainText("runtime_start_failed");
+  await page.reload();
+  await row.click();
+  await expect(detail).toContainText("Environment resource in use");
+  await expect(detail.getByRole("button", { name: "Approve saved request" })).toHaveCount(0);
+  page.once("dialog", (d) => d.dismiss());
+  await retry.click();
+  expect(writes).toHaveLength(1);
+  page.once("dialog", (d) => d.accept());
+  await retry.click();
+  await expect(row).toContainText("Runtime starting");
+  await expect(retry).toHaveCount(0);
+  await expect(detail).not.toContainText("Environment resource in use");
+  const review = { operation: "review", key: item.key, digest: "v1", request_id: request, confirmed: true };
+  expect(writes).toEqual([review, { ...review, retry_start: failed.failure_event_id }]);
+  item.link.runtime_start = { status: "failed", reason: "Retry unavailable" };
+  await expect(detail).toContainText("Retry unavailable");
+  await expect(retry).toHaveCount(0);
+  item.link.runtime_start = failed;
+  item.digest = "v2";
+  await page.reload();
+  await expect(row).toContainText("Review changes");
+  await row.click();
+  await expect(detail.getByText("Prepare workflow", { exact: true })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(writes).toHaveLength(2);
+  expect(errors).toEqual([]);
+});
+
+test("a blocked startup on a stale source shows Chinese guidance without a retry action", async ({ page }) => {
+  const request = "external-00112233445566778899aabbccdd";
+  const item = {
+    ...issue(1, {
+      accepted: "v1",
+      request_id: request,
+      run_id: request,
+      task_ids: [],
+      runtime_start: { status: "failed", failure_class: "environment_resource_busy", failure_event_id: "evt-busy" },
+    }),
+    freshness: "stale",
+  };
+  const errors = await install(page, { items: [item], tasks: [], features: [] }, approvedDetail);
+  await page.addInitScript(() => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({ language: "zh-CN" })));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(path + "issues");
+  const row = page.locator(".ix-work-row");
+  await expect(row).toContainText("运行环境启动失败");
+  await row.click();
+  const detail = page.locator(".ix-detail");
+  await expect(detail).toContainText("请等占用结束后重试");
+  await expect(detail).toContainText("审批已保留");
+  await expect(detail.getByText("准备工作流", { exact: true })).toBeVisible();
+  await expect(detail.getByRole("button", { name: "重试原请求" })).toHaveCount(0);
+  expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(errors).toEqual([]);
+});
 
 test("reviewing a GitLab delivery updates Closed without dispatching or writing to GitLab", async ({ page }) => {
   const linked = {

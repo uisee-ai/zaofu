@@ -19,7 +19,8 @@
 }
 .wf-start-failure svg { margin-top: 2px; }
 .wf-start-failure strong { font-size: var(--text-13); }
-.wf-start-failure span { grid-column: 2; color: var(--text-secondary); }
+.wf-start-failure span { grid-column: 2; overflow-wrap: anywhere; color: var(--text-secondary); }
+.wf-start-failure button { grid-column: 2; justify-self: start; margin-top: 6px; }
 .workflow-goal-meta a,.loop-context a { color:var(--brand); }
 .sdlc-summary-note { margin:4px 0 8px; color:var(--text-secondary); font-size:var(--text-12); }
 .sdlc-summary-note button { margin-left:8px; }

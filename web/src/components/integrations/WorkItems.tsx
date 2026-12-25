@@ -17,7 +17,7 @@ import { providers, settingsUrl, useIntegrations, useTr, type Binding, type Remo
 import { useDeliveryLinks } from "./useDeliveryLinks";
 import { WorkDetail } from "./ExternalWork";
 import { GoalDetail } from "./WorkEvidence";
-import { Counts, kindName, NextStep, StageLabel, stageName } from "./WorkProgress";
+import { Counts, deliveryReason, kindName, NextStep, StageLabel, stageName } from "./WorkProgress";
 import { deliveryFeatureId, initialFilters, matchesWork, stages, workModel, type Filters, type WorkRow } from "./workItemsModel";
 import "./workItems.css";
 
@@ -510,7 +510,7 @@ function Rows({
           {group || row.children.length > 0 ? (
             <Counts row={row} />
           ) : delivery.reason ? (
-            <small>{delivery.reason}</small>
+            <small>{deliveryReason(delivery, t)}</small>
           ) : (
             item?.link.route && <small>{item.link.route}</small>
           )}

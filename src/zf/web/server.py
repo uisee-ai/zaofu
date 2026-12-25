@@ -707,7 +707,7 @@ def create_app(
     state_dir = Path(state_dir).resolve()
     project_root = _resolve_project_root_for_state(state_dir, project_root)
     app.state.kanban_agent_recovery = reconcile_kanban_startup(state_dir, config=config)
-    app.state.webchat_recovery_scheduled = schedule_durable_webchat_recovery(
+    app.state.webchat_recovery_scheduled = 0 if read_only else schedule_durable_webchat_recovery(
         state_dir=state_dir,
         project_root=project_root,
         config=config,
@@ -6363,8 +6363,8 @@ def _web_action(
         "create-task", "kanban-proposal-dismiss",
     ):
         if project_root and canonical_action in {"workflow-submit", "workflow-start", "task-workflow-start"}:
-            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
-            CODEX_APP_SERVER_POOL.reap_idle(project_root=project_root)
+            from zf.web.chat_environment import handoff_chat_environment
+            handoff_chat_environment(project_root, config)
         response = ControlledActionService(
             state_dir,
             writer,

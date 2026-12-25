@@ -4,18 +4,22 @@ from datetime import datetime, timezone
 from typing import Any
 
 from zf.core.config.schema import RoleConfig
-
 from zf.core.events.model import ZfEvent
+
+_UNDELIVERED_FAILURES = (
+    "reader_environment_wait_exhausted", "reader_pin_timeout",
+    "environment_install_failed", "environment_not_ready",
+)
 
 
 def reconcile_undelivered_wait_failures(runtime: Any, events: list[ZfEvent]) -> bool:
-    """Close only a failed wait's exact request when no provider ever received it."""
+    """Close only the exact failed preparation that no provider ever received."""
     from zf.runtime.call_result_runtime import workflow_operation_service
     from zf.runtime.sidecar_refs import hydrate_sidecar_ref
     from zf.runtime.workflow_operation import reduce_workflow_operations
 
     failures = [e for e in events if e.type == 'fanout.child.failed' and e.origin == 'kernel'
-                and e.payload.get('failure_class') == 'reader_environment_wait_exhausted']
+                and e.payload.get('failure_class') in _UNDELIVERED_FAILURES]
     if not failures:
         return False
     positions = {e.id: i for i, e in enumerate(events)}
@@ -50,18 +54,51 @@ def reconcile_undelivered_wait_failures(runtime: Any, events: list[ZfEvent]) -> 
             workflow_operation_service(runtime).fail(
                 operation_id=op['operation_id'], request_hash=op['request_hash'],
                 workflow_run_id=op['workflow_run_id'], task_id=op.get('task_id', ''),
-                reason=p.get('reason') or 'reader environment wait exhausted before delivery',
+                reason=p.get('reason') or 'reader environment preparation failed before delivery',
                 causation_id=failed.id, correlation_id=op['workflow_run_id'],
                 details={'failure_class': p['failure_class'], 'fanout_id': p['fanout_id'],
-                         'child_id': p['child_id']},
+                         'child_id': p['child_id'], **_contention_fields(p),
+                         **{key: p[key] for key in ("resource_path", "receipt_ref") if p.get(key)}},
             )
             return True
     return False
 
 
+def _contention_fields(source: dict[str, Any]) -> dict[str, Any]:
+    """Only carry public lock evidence, never exception text or worker output."""
+    return {key: source[key] for key in
+            ("resource_paths", "holder_pids", "holder_reasons", "lock_path") if key in source}
+
+
+def defer_busy_reader(
+    runtime: Any, *, role: RoleConfig, context: Any, child: Any, run_id: str,
+    target_ref: str, causation_id: str, diagnostics: dict[str, Any],
+) -> None:
+    """Bound each attempt from its first wait, including failed idle-owner rechecks."""
+    if exhaust_reader_wait(
+        runtime, role=role, context=context, child=child, run_id=run_id,
+        target_ref=target_ref, causation_id=causation_id, diagnostics=diagnostics,
+    ):
+        return
+    try:
+        alive = runtime.transport.is_alive(role.instance_id)
+    except Exception:
+        alive = None
+    runtime._emit_fanout_dispatch_deferred_once(
+        fanout_id=context.fanout_id, trace_id=context.trace_id,
+        stage_id=context.stage_id, child_id=child.child_id, run_id=run_id,
+        role_instance=role.instance_id, prompt_kind="reader",
+        reason="reader_environment_busy", state="waiting_environment",
+        alive=alive, dispatchable=False, causation_id=causation_id,
+        environment={"workflow_run_id": context.trace_id, "target_ref": target_ref,
+                     **_contention_fields(diagnostics)},
+    )
+
+
 def exhaust_reader_wait(
     runtime: Any, *, role: RoleConfig, context: Any, child: Any,
     run_id: str, target_ref: str, causation_id: str,
+    diagnostics: dict[str, Any] | None = None,
 ) -> bool:
     events = runtime.event_log.read_all()
     waits = [event for event in events
@@ -69,6 +106,9 @@ def exhaust_reader_wait(
              and event.payload.get("fanout_id") == context.fanout_id
              and event.payload.get("child_id") == child.child_id
              and event.payload.get("run_id") == run_id
+             and event.payload.get("workflow_run_id", context.trace_id) == context.trace_id
+             and event.payload.get("role_instance", role.instance_id) == role.instance_id
+             and event.payload.get("target_ref", target_ref) == target_ref
              and event.payload.get("reason") == "reader_environment_busy"]
     if not waits:
         return False
@@ -97,7 +137,8 @@ def exhaust_reader_wait(
                  "reason": "reader environment wait exceeded its recovery deadline",
                  "failure_class": "reader_environment_wait_exhausted", "failure_kind": "infra",
                  "first_wait_event_id": waits[0].id, "wait_seconds": age,
-                 "timeout_seconds": timeout},
+                 "timeout_seconds": timeout,
+                 **_contention_fields(diagnostics or waits[-1].payload)},
     ))
     return True
 
@@ -127,6 +168,7 @@ def pending_reader_wait_diagnoses(events: list[ZfEvent]) -> list[dict[str, Any]]
             "checkpoint_id": f"reader-wait:{event.id}", "request_id": f"reader-wait:{event.id}",
             "workflow_run_id": p.get("workflow_run_id") or event.correlation_id or "",
             **{key: p[key] for key in ("fanout_id", "child_id", "stage_id", "target_ref") if key in p},
+            **_contention_fields(p),
             "source_event_id": event.id, "source_event_type": event.type,
             "source_event_ids": [event.id], "failure_event_ids": [event.id],
             "fingerprint": event.id, "failure_class": p["failure_class"],

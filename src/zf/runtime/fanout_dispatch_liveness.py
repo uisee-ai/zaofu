@@ -495,6 +495,7 @@ class FanoutDispatchLivenessMixin:
         child_id: str,
         role_instance: str,
         reason: str = "",
+        run_id: str = "",
         window_s: float = 60.0,
     ) -> bool:
         try:
@@ -512,6 +513,8 @@ class FanoutDispatchLivenessMixin:
                 or str(payload.get("child_id") or "") != child_id
                 or str(payload.get("role_instance") or "") != role_instance
             ):
+                continue
+            if run_id and payload.get("run_id") != run_id:
                 continue
             if reason and str(payload.get("reason") or "") != reason:
                 continue
@@ -913,18 +916,21 @@ class FanoutDispatchLivenessMixin:
         alive: bool | None,
         dispatchable: bool,
         causation_id: str | None,
+        environment: dict[str, object] | None = None,
     ) -> None:
         if self._fanout_dispatch_deferred_recently(
             fanout_id=fanout_id,
             child_id=child_id,
             role_instance=role_instance,
             reason=reason,
+            run_id=run_id if environment is not None else "",
         ):
             return
         self.event_writer.append(ZfEvent(
             type="fanout.child.dispatch_deferred",
             actor="zf-cli",
             payload={
+                **(environment or {}),
                 "fanout_id": fanout_id,
                 "trace_id": trace_id,
                 "stage_id": stage_id,
