@@ -134,8 +134,8 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
         lines.append(
             "Preserve each original AC and its source. For a mixed AC split the evidence by stage. "
             "Task and candidate checks cover implementation, tests and constraints including no unauthorized push. "
-            "Record future delivery to the target and final push count as kernel delivery policy, checked "
-            "against ship.completed after approval. Never require that receipt in a candidate journey. "
+            "After approval, verify the target via ship.completed. Final push counts require separate Git evidence. "
+            "Never require future delivery receipts in a candidate journey. "
             "Reserve evidence_stage=post_delivery for explicitly required human acceptance."
         )
         lines.append(

@@ -182,7 +182,11 @@ def test_plan_guidance_scopes_browser_host_evidence_to_delivery_flows(kind):
     from zf.runtime.plan_port_briefing import plan_port_contract_lines
 
     guidance = " ".join(plan_port_contract_lines(flow_kind=kind))
-    assert ("For mandatory browser journeys" in guidance) == (kind in {"prd", "issue"})
+    delivery = kind in {"prd", "issue"}
+    assert ("For mandatory browser journeys" in guidance) == delivery
+    assert ("split the evidence by stage" in guidance) == delivery
+    assert ("target via ship.completed" in guidance) == delivery
+    assert ("push counts require separate Git evidence" in guidance) == delivery
 
 
 @pytest.mark.parametrize("override,expected", [({}, 1), ({"traceability": []}, 0), ({"rows": []}, 0)])
