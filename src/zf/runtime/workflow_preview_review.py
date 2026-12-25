@@ -192,7 +192,8 @@ class WorkflowPreviewReview:
                 "invalid_config_candidate", "Preview config candidate digest mismatch"
             )
         config_text = candidate_path.read_text()
-        compiled_config = load_config(candidate_path)
+        # A private candidate stores YAML bytes. Relative profiles belong to the target project.
+        compiled_config = load_config(self.config_path, source_text=config_text)
         from zf.runtime.workflow_review_roles import role_review_fields, role_review_inputs
         role_inputs_by_name = role_review_inputs(compiled_config)
         docs = list(yaml.safe_load_all(config_text))
@@ -218,7 +219,7 @@ class WorkflowPreviewReview:
             if str(doc["kind"]).lower().removesuffix("flow") != family:
                 continue
             spec = doc.get("spec") or {}
-            role_inputs = flow_input_roles(docs, index, family, config_path=candidate_path)
+            role_inputs = flow_input_roles(docs, index, family, config_path=self.config_path)
             fields.update(config_review_fields(index, spec, role_names=list(role_inputs),
                 family=family, inherited_skills=role_inputs))
         return {
@@ -318,6 +319,8 @@ class WorkflowPreviewReview:
             )
         result = agent.run_turn(
             backend=str(payload.get("backend") or "codex-headless"),
+            model=str(payload.get("model") or "").strip(),
+            thinking_level=str(payload.get("thinking_level") or "").strip(),
             message=prompt,
             scope="project",
             thread_key=f"preview:{ctx['request']['request_id']}:{ctx['request']['revision']}",
