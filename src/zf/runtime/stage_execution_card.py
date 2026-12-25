@@ -12,6 +12,15 @@ from typing import Any, Mapping
 from zf.core.state.atomic_io import atomic_write_text
 
 
+BOOLEAN_AUTHORIZATION_GUIDANCE = (
+    "For a Boolean authorization gate, check the caller and the declared trust boundary. "
+    "Require explicit true before accessing protected data. Cover false, missing values, "
+    "truthy numbers and strings with tests that detect any premature read. "
+    "Preserve explicit alternate contract semantics. Record unspecified input risks separately "
+    "from mandatory acceptance results."
+)
+
+
 _CONTEXT_KEYS = (
     "workflow_run_id",
     "goal_id",
@@ -318,6 +327,8 @@ def prepare_fanout_result_guidance(
         f"the enum value, and put rationale in `{result_prefix}summary` or "
         f"`{result_prefix}findings`.",
     ]
+    if child_payload.get("output_profile_id") in {"task-verify", "candidate-verify"}:
+        guidance.append(BOOLEAN_AUTHORIZATION_GUIDANCE)
     if semantic_submit and str(child_payload.get("output_profile_id") or "") == "plan-synth":
         guidance.extend([
             "Plan Synth status fields are intentionally distinct: top-level "
@@ -805,6 +816,8 @@ def prepare_writer_execution_card(
         "`event:<id>` can cite short output. Read truncated command previews in full.",
         "",
     ]
+    if not is_task_impl:
+        lines.append(BOOLEAN_AUTHORIZATION_GUIDANCE)
     return command, command, display, lines
 
 

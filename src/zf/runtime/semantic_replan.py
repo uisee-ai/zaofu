@@ -161,15 +161,18 @@ def enrich_semantic_replan_action(
     )
     if route is None or not anchor.get("task_map_ref") or not anchor.get("pdd_id"):
         reason = "semantic replan requires a declared gap-planning stage and current task-map anchor"
-        if (action.get("recommended_action") == "replan"
+        # Legacy task triage can run before a Workflow exists. Its owner still
+        # has a chance to supply a plan and must not receive a Workflow gate.
+        run = action.get("workflow_run_id") or next((
+            event.payload.get("workflow_run_id") for event in reversed(events)
+            if event.id == action.get("source_event_id")
+        ), "")
+        if (run and action.get("recommended_action") == "replan"
                 and not config.runtime.autoresearch_resident.enabled
                 and not config.runtime.run_manager.resident_agent.enabled):
-            trigger = next((event for event in reversed(events)
-                            if event.id == action.get("source_event_id")), None)
-            run = (trigger.payload.get("workflow_run_id") if trigger else "")
             return {
                 **action,
-                "workflow_run_id": action.get("workflow_run_id") or run or action.get("run_id", ""),
+                "workflow_run_id": run,
                 "action": "diagnose-attention",
                 "safe_resume_action": "blocked_external_gate",
                 "failure_class": "semantic_replan_route_unavailable",
