@@ -76,6 +76,8 @@ export interface TaskCardProjection {
 }
 
 export interface Task {
+  work_item_kind?: "feat" | "issue";
+  parent_task_id?: string;
   id: string;
   title: string;
   status: string;

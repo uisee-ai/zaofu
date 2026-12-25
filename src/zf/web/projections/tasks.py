@@ -1598,6 +1598,7 @@ def _kanban(state_dir: Path, config: ZfConfig | None = None, *, include_detail_b
             "workflow_badges": workflow["badges"],
             "workflow_projection": workflow,
             "source": source,
+            **_local_work_item(t, task_events),
             "priority": getattr(t, "priority", 3),
             "assigned_to": t.assigned_to or "",
             "retry_count": t.retry_count,
@@ -1740,6 +1741,28 @@ def _kanban_column(
     separate read-only display column.
     """
     return kanban_column_projection(task, phase=phase, ready=ready).column
+
+
+def _local_work_item(task: Task, events: list[tuple[int, ZfEvent]]) -> dict[str, str]:
+    """Recover only the exact legacy contract marker from a confirmed Main Agent proposal."""
+    kind = task.contract.work_item_kind
+    if not kind:
+        for _, event in events:
+            if event.type != "task.created" or event.task_id != task.id:
+                continue
+            request = event.payload.get("request")
+            if (not isinstance(request, dict) or request.get("source") != "main-bot-proposal"
+                    or not request.get("proposal_event_id")
+                    or request["proposal_event_id"] != event.payload.get("proposal_event_id")):
+                break
+            markers = {s for s in str(request.get("notes") or "").splitlines()
+                       if s.startswith("contract.task_type(unmapped): ")}
+            if len(markers) == 1:
+                kind = markers.pop().removeprefix("contract.task_type(unmapped): ").strip().lower()
+            break
+    if kind not in ("feat", "issue"):
+        return {}
+    return {"work_item_kind": kind, "parent_task_id": task.contract.parent_task_id}
 
 
 def _task_source_from_events(task_events: list[tuple[int, ZfEvent]]) -> str:

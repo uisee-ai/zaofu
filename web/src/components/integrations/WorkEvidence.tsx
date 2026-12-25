@@ -46,6 +46,9 @@ export function DetailHeader({
           <MessageSquare size={14} />
           {t("与 AI 讨论", "Discuss with AI")}
         </button>
+        {row.parentId && openGoal && <button onClick={openGoal}>
+          {t("所属功能", "Feature")} · {row.parentId} <ArrowUpRight size={13} />
+        </button>}
         {item?.link.feature_id &&
           (openGoal ? (
             <button onClick={openGoal}>

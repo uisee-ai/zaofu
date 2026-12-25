@@ -360,3 +360,16 @@ check(pendingPlan.workflows.length === 2 && pendingPlan.standalone[0].id === "st
 check(pendingPlan.workflows[0].requestId === "prepared" && pendingPlan.workflows[0].delivery.signal === "approve",
   "an approved source task can have a request without a board execution binding");
 check(pendingPlan.workflows[1].requestId === "request-prd", "a pending proposal never replaces the pinned run");
+
+{
+  const parent = task("P", "backlog", { work_item_kind: "feat", source: "main-bot-proposal" });
+  const child = task("I", "backlog", { work_item_kind: "issue", parent_task_id: "P" });
+  const ordinary = task("T", "backlog", { title: "[Feat] title alone" });
+  const sub = task("S", "backlog", { parent_task_id: "P" });
+  const model = workModel([], [], [parent, child, ordinary, sub], [parent]);
+  check(model.features.length === 1 && model.features[0].tasks.length === 2, "feature and typed child");
+  check(model.issues.length === 1 && model.issues[0].id === "I", "local issue is visible");
+  check(deliveryFeatureId(model.issues[0]) === "P" && !model.issues[0].item, "local link without a remote");
+  check(model.standalone.length === 1 && model.standalone[0].id === "T", "do not guess from titles or lineage");
+  check(matchesWork(model.issues[0], { ...initialFilters, source: "local", query: "P" }), "find parent");
+}

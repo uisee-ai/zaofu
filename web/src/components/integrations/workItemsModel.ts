@@ -30,6 +30,8 @@ export type WorkRow = {
   title: string;
   type: "issue" | "goal" | "candidate" | "project" | "task";
   item?: RemoteItem;
+  localKind?: "feat" | "issue";
+  parentId?: string;
   goal?: Feature;
   children: RemoteItem[];
   directTasks?: Task[];
@@ -44,6 +46,7 @@ export type WorkRow = {
 export function deliveryFeatureId(row?: WorkRow) {
   if (!row) return undefined;
   if (row.goal) return row.goal.id;
+  if (row.localKind === "issue" && row.parentId) return row.parentId;
   if (row.item?.link.feature_id) return row.item.link.feature_id;
   if (row.type !== "task") return undefined;
   const feature = row.tasks.find(task => task.id === row.id)?.contract?.feature_id;
@@ -308,7 +311,10 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
   const workflows: WorkRow[] = [];
   const active = new Set(tasks.map(t => t.id));
   for (const task of allTasks) {
-    if (linked.has(task.id) || task.contract?.parent_task_id || task.fanout?.child_id) continue;
+    const kind = task.work_item_kind ?? task.contract?.work_item_kind;
+    const localKind = kind === "feat" || kind === "issue" ? kind : undefined;
+    const parent = task.parent_task_id || task.contract?.parent_task_id;
+    if (linked.has(task.id) || (parent && localKind !== "issue") || task.fanout?.child_id) continue;
     const execution = task.task_card?.execution;
     const runId = execution?.workflow_run_id;
     let requestId = execution?.request_id;
@@ -326,8 +332,18 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
     }
     const row: WorkRow = { key: "task:" + task.id, id: task.id, title: task.title, type: "task",
       children: [], tasks: [task], delivery, runId, requestId };
+    if (localKind) {
+      row.localKind = localKind;
+      if (typeof parent === "string" && parent) row.parentId = parent;
+      (localKind === "feat" ? features : issues).push(row);
+    }
     if (runId || requestId) workflows.push(row);
-    else if (active.has(task.id) && !task.contract?.feature_id) standalone.push(row);
+    else if (!localKind && active.has(task.id) && !task.contract?.feature_id) standalone.push(row);
+  }
+  const localChildren = indexBy(issues, (row) => row.localKind === "issue" ? row.parentId : "");
+  for (const row of features) {
+    if (row.localKind !== "feat") continue;
+    row.tasks.push(...(localChildren.get(row.id) ?? []).flatMap(child => child.tasks));
   }
   return { issues, features, candidates, standalone, workflows, allTasks };
 }
@@ -343,7 +359,7 @@ export function matchesWork(row: WorkRow, f: Filters) {
   if (f.quick === "closed" && stage !== "closed") return false;
   if (f.stage && stage !== f.stage) return false;
   const query = f.query.trim().toLowerCase();
-  const localHit = [row.id, row.title, row.runId, row.requestId,
+  const localHit = [row.id, row.title, row.parentId, row.runId, row.requestId,
     ...row.tasks.flatMap((t) => [t.id, t.title])]
     .join(" ")
     .toLowerCase()
@@ -353,7 +369,7 @@ export function matchesWork(row: WorkRow, f: Filters) {
   if (!items.length) {
     return (
       localHit &&
-      !f.kind &&
+      (!f.kind || f.kind === row.localKind) &&
       !f.tag &&
       (!f.source || f.source === "local") &&
       (!f.status || (f.status === "closed") === (stage === "closed")) &&

@@ -616,6 +616,13 @@ def normalize_proposed_task_contract(
         contract["scope"] = paths
         if prose:
             _append_note(payload, "scope(non-path): " + "; ".join(prose))
+    for key in ("work_item_kind", "task_type"):
+        kind = str(contract.get(key) or payload.get(key) or "").strip().lower()
+        if kind in {"feat", "feature", "issue"}:
+            contract.pop(key, None)
+            payload.pop(key, None)
+            contract["work_item_kind"] = "issue" if kind == "issue" else "feat"
+            break
     known = _task_contract_field_names()
     for key in [k for k in contract if k not in known]:
         text = _contract_text(contract.pop(key))
