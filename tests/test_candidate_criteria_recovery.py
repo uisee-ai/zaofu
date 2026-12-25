@@ -168,3 +168,34 @@ def test_explicitly_assigned_exit_check_is_not_rewritten(tmp_path):
     ]}]}
     freeze = {"task_map_ref": "unused", "task_map_digest": "unused"}
     assert recover_candidate_criteria(tmp_path, freeze, spec, snapshots) is snapshots
+
+
+@pytest.mark.parametrize("fault", ["", "run", "digest", "missing", "generation", "task"])
+def test_retained_legacy_criteria_require_the_previously_proved_plan_binding(tmp_path, fault):
+    from zf.runtime.candidate_criteria_recovery import recover_candidate_criteria
+    from zf.runtime.candidate_reader_assignments import assigned_spec
+    from zf.runtime.task_contract_snapshot import descriptor_from_payload
+
+    runtime = _frozen(tmp_path, _summary_plan())
+    events = runtime.event_log.read_all()
+    freeze = next(e.payload for e in events if e.type == "candidate.ready")
+    verify = next(e.payload for e in events if e.type == "task.pipeline.verify.completed")
+    snapshot = hydrate_task_contract_snapshot(runtime.state_dir, descriptor_from_payload(verify))
+    prior = {"task_map_generation": "original", "plan_artifact_package_ref": "original-plan",
+             "plan_artifact_package_digest": "b" * 64}
+    snapshot.update(prior)
+    if fault == "run":
+        snapshot["workflow_run_id"] = "foreign"
+    if fault == "digest":
+        snapshot["plan_artifact_package_digest"] = "c" * 64
+    if fault == "generation":
+        snapshot["task_map_generation"] = freeze["task_map_generation"]
+    retained = {} if fault == "missing" else {"other" if fault == "task" else "TASK-1": prior}
+    spec = assigned_spec(runtime.state_dir, freeze)
+    if fault:
+        with pytest.raises(ValueError, match="mix task and plan"):
+            recover_candidate_criteria(runtime.state_dir, freeze, spec, [snapshot], retained_plans=retained)
+    else:
+        restored, = recover_candidate_criteria(runtime.state_dir, freeze, spec, [snapshot], retained_plans=retained)
+        assert [row["acceptance_id"] for row in restored["acceptance_criteria"]] == ["AC-1", "AC-2"]
+        assert snapshot["acceptance_criteria"][0]["statement"] == "exit_code=0"

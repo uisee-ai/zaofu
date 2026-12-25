@@ -18,6 +18,8 @@ def verified_predecessors(
     candidate: ZfEvent,
     history: list[ZfEvent],
     children: list[dict],
+    *,
+    generation_events: list[ZfEvent] | None = None,
 ) -> set[str]:
     """Require the pinned Plan, a prior freeze, and all current replacement Verifies."""
     frozen = candidate.payload
@@ -82,6 +84,7 @@ def verified_predecessors(
             ).update(prior.get("completed_task_ids") or [])
 
     verified = {}
+    verify_ids = {child["task_id"]: child.get("verification_event_id") for child in children}
     for child in children:
         task_id = child["task_id"]
         verified[task_id] = hydrate_task_contract_snapshot(
@@ -114,11 +117,12 @@ def verified_predecessors(
         successor = verified.get(task_id, {})
         base = task_map_successor_base_commit(row)
         if (
-            successor.get("base_commit") != base
-            or not base
+            not base
             or successor.get("plan_artifact_package_digest")
             != frozen["plan_artifact_package_digest"]
             or successor_base_errors(row, task_id=task_id)
+            or (successor.get("base_commit") != base and not _integrated_dependency_base(
+                state_dir, candidate, generation_events, row, successor, verify_ids.get(task_id)))
         ):
             unresolved.update(predecessors)
             continue
@@ -126,3 +130,48 @@ def verified_predecessors(
         replaced.update(predecessors & base_tasks)
         unresolved.update(predecessors - base_tasks)
     return replaced - current_ids - unresolved
+
+
+def _integrated_dependency_base(state, admission, events, row, snapshot, verify_id):
+    """Prove a composed dispatch base using the ordered, independently verified integrations."""
+    from zf.runtime.candidate_continuation import _json
+    from zf.runtime.candidate_verification_authority import _latest_task_verification
+    from zf.runtime.plan_completion_reuse import _native_proof
+
+    if (not events or events[0].id != admission.id or admission.type != "task.pipeline.generation.admitted"
+            or not verify_id or not isinstance(row.get("blocked_by"), list)):
+        return False
+    plan = admission.payload
+    run, generation = plan["workflow_run_id"], plan["task_map_generation"]
+    child = snapshot["task_id"]
+    head = task_map_successor_base_commit(row)
+    pending = set(row["blocked_by"]) & set(plan["task_ids"])
+    if (not pending or child in pending or child not in plan["task_ids"]
+            or (plan.get("task_dispatch_base_commits") or {}).get(child) != head):
+        return False
+    for index, event in enumerate(events):
+        p = event.payload
+        if event.id == verify_id:
+            return (not pending and event.type == "task.pipeline.verify.completed"
+                    and event.task_id == child and p.get("base_commit") == head == snapshot["base_commit"])
+        if (event.type != "task.done" or event.origin != "kernel"
+                or p.get("workflow_run_id") != run or p.get("task_map_generation") != generation):
+            continue
+        if event.task_id not in pending:
+            return False
+        receipt = _json(state, p.get("integration_receipt_ref") or {})
+        if (receipt.get("schema_version") != "task-integration-receipt.v1"
+                or "refs/heads/" + str(receipt.get("candidate_branch")) != plan["candidate_ref"]
+                or any(receipt.get(k) != head for k in (
+                    "expected_candidate_head", "previous_candidate_head", "integration_base_head"))
+                or not receipt.get("new_candidate_head")):
+            return False
+        prior = events[:index]
+        verify = _latest_task_verification(prior, workflow_run_id=run, task_id=event.task_id,
+            task_map_generation=generation, target_commit=receipt.get("task_commit"))
+        if not verify or verify.payload.get("plan_artifact_package_digest") != plan["plan_artifact_package_digest"]:
+            return False
+        _native_proof(state, prior, event, verify)
+        head = receipt["new_candidate_head"]
+        pending.remove(event.task_id)
+    return False

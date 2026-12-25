@@ -1,6 +1,8 @@
 """A previously completed task can leave the frozen roster only through verified successors."""
 from copy import deepcopy
 from dataclasses import replace
+import hashlib
+import json
 
 import pytest
 
@@ -12,7 +14,7 @@ from zf.runtime.plan_artifact_package import write_plan_artifact_package
 from zf.runtime.task_contract_snapshot import write_task_contract_snapshot
 
 
-def replacement_case(state, fault=""):
+def replacement_case(state, fault="", *, composed=False):
     events = []
     previous = {}
 
@@ -32,6 +34,8 @@ def replacement_case(state, fault=""):
         generation_id = "g" + str(index)
         rows = [{"task_id": tid, "supersedes_task_ids": predecessors, "base_commit": base,
                  "source_refs": ["git:" + base]} for tid in ids]
+        if composed and index == 2:
+            rows[1]["blocked_by"] = [] if fault == "undeclared_dependency" else ["X"]
         amended = ({"supersedes_task_map_ref": previous["task_map_ref"],
                     "superseded_task_ids": [] if fault == "undeclared" and index == 2 else predecessors}
                    if predecessors else {})
@@ -48,10 +52,13 @@ def replacement_case(state, fault=""):
             "plan_artifact_package_digest": pd["sha256"], "task_map_ref": task_map["ref"],
             "task_map_digest": task_map["sha256"], "candidate_ref": "refs/heads/candidate/product"}
         event("task.pipeline.generation.admitted", {**binding, "task_ids": ids,
+              "task_dispatch_base_commits": {tid: base for tid in ids},
               "schema_version": "task-pipeline-generation.v1"})
         for tid in ids:
+            start = "b" * 40 if composed and tid == "Y" else base
+            integrated_head = "b" * 40 if composed and tid == "X" else head
             snap = write_task_contract_snapshot(state, {**binding, "schema_version": "task-contract-snapshot.v1",
-                "task_id": tid, "task_ref": "task/" + tid, "base_commit": base, "contract_revision": "r",
+                "task_id": tid, "task_ref": "task/" + tid, "base_commit": start, "contract_revision": "r",
                 "acceptance_criteria": [{"statement":"checked", "acceptance_id":"a", "verification_tier":"task_non_smoke",
                                         "verification_owner":"task_verify"}], "verification_commands": []})
             result = sidecar({"verdict": "passed"})
@@ -59,13 +66,16 @@ def replacement_case(state, fault=""):
             admission = event("workflow.call.result.admitted", {**call, "semantic_verdict": "passed"})
             if not (tid == "Y" and fault == "unverified_cosuccessor"):
                 event("task.pipeline.verify.completed", {**binding, **call, "contract_revision":"r",
-                    "target_commit":head, "semantic_submit_admission_event_id":admission.id,
+                    "base_commit":start, "target_commit":head, "semantic_submit_admission_event_id":admission.id,
                     "call_result_envelope_ref": sidecar({"schema_version":"call-result-envelope.v1"}),
                     "contract_snapshot_ref":snap["ref"],"contract_snapshot_digest":snap["sha256"]}, tid)
             receipt = sidecar({**binding, "schema_version":"task-integration-receipt.v1", "task_id":tid,
-                               "task_commit":head, "contract_revision":"r", "new_candidate_head":head,
+                               "task_commit":head, "contract_revision":"r", "new_candidate_head":integrated_head,
+                               "previous_candidate_head":start, "expected_candidate_head":start,
+                               "integration_base_head":"c" * 40 if fault == "gap" and tid == "X" else start,
+                               "candidate_branch":"other" if fault == "foreign_branch" else "candidate/product",
                                "status":"integrated"})
-            event("task.done", {**binding, "candidate_head":head, "integration_receipt_ref":receipt}, tid)
+            event("task.done", {**binding, "candidate_head":integrated_head, "integration_receipt_ref":receipt}, tid)
         native = {**binding, "schema_version":"candidate-freeze-receipt.v1","status":"frozen",
                   "freeze_id":"freeze-" + generation_id,"candidate_head_commit":head,
                   "completed_task_ids":ids}
@@ -78,6 +88,45 @@ def replacement_case(state, fault=""):
     generation(2, ["X", "Y"], ["OLD"])
     latest = generation(3, ["FINAL"], ["X", "Y"])
     return latest, events
+
+
+@pytest.mark.parametrize("fault", ["", "content", "digest", "untrusted"])
+def test_original_task_map_can_have_an_independently_pinned_serialization(tmp_path, fault):
+    latest, events = replacement_case(tmp_path)
+    source = events[0]
+    original = json.loads((tmp_path / source.payload["task_map_ref"]).read_bytes())
+    if fault == "content":
+        original["tasks"][0]["title"] = "changed"
+    transport = tmp_path / "artifacts" / "fanouts" / "plan" / "task_map.json"
+    transport.parent.mkdir(parents=True)
+    transport.write_text(json.dumps(original, indent=4))
+    digest = hashlib.sha256(transport.read_bytes()).hexdigest()
+    assert digest != source.payload["task_map_digest"]
+    events[0] = replace(source, origin="agent" if fault == "untrusted" else "kernel",
+        payload={**source.payload, "task_map_ref": str(transport.relative_to(tmp_path)),
+                 "task_map_digest": "a" * 64 if fault == "digest" else digest})
+    if fault:
+        with pytest.raises(ValueError):
+            completed_task_replacements(tmp_path, events, latest, {"OLD", "X", "Y", "FINAL"})
+    else:
+        assert "OLD" in completed_task_replacements(tmp_path, events, latest, {"OLD", "X", "Y", "FINAL"})
+
+
+@pytest.mark.parametrize("fault", ["", "gap", "foreign_branch", "undeclared_dependency", "late", "foreign_run"])
+def test_successor_snapshot_base_requires_integrated_dependencies_on_the_same_freeze(tmp_path, fault):
+    latest, events = replacement_case(tmp_path, fault, composed=True)
+    completion = next(e for e in events if e.task_id == "X" and e.type == "task.done")
+    if fault == "late":
+        events.remove(completion)
+        events.append(completion)
+    if fault == "foreign_run":
+        completion.payload["workflow_run_id"] = "another"
+    if fault:
+        with pytest.raises(ValueError):
+            completed_task_replacements(tmp_path, events, latest, {"OLD", "X", "Y", "FINAL"})
+    else:
+        proofs = completed_task_replacements(tmp_path, events, latest, {"OLD", "X", "Y", "FINAL"})
+        assert proofs["OLD"][0]["edges"] == {"OLD": ["X", "Y"]}
 
 
 def test_split_merge_replacement_keeps_all_historical_edges(tmp_path):

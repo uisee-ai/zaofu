@@ -45,6 +45,7 @@ def _dropped_plan_statement(row: dict) -> bool:
 
 def recover_candidate_criteria(
     state: Path, freeze: Mapping[str, Any], spec: dict, snapshots: list[dict],
+    *, retained_plans: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[dict]:
     """Derive new AC obligations without changing task receipts or inheriting verdicts."""
     if not spec or not freeze.get("task_map_ref") or not freeze.get("task_map_digest"):
@@ -72,9 +73,12 @@ def recover_candidate_criteria(
         if task_id not in affected:
             result.append(snapshot)
             continue
-        identity = ("workflow_run_id", "task_map_generation", "plan_artifact_package_ref",
-                    "plan_artifact_package_digest")
-        if any(snapshot.get(k) != freeze.get(k) for k in identity):
+        binding = freeze
+        if snapshot.get("task_map_generation") != freeze.get("task_map_generation"):
+            binding = (retained_plans or {}).get(task_id, {})
+        identity = ("task_map_generation", "plan_artifact_package_ref", "plan_artifact_package_digest")
+        if (snapshot.get("workflow_run_id") != freeze.get("workflow_run_id")
+                or any(not binding.get(k) or snapshot.get(k) != binding[k] for k in identity)):
             raise ValueError("Candidate recovery cannot mix task and plan identities")
         raw = tasks[task_id].get("acceptance_criteria")
         if not raw or not all(_dropped_plan_statement(row) for row in raw):
