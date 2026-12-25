@@ -1008,6 +1008,8 @@ test("Delivery views bound live refreshes and Overview accepts task-only SSE", a
   await page.getByTestId("dt-mode-tabs").getByRole("button", { name: "Overview" }).click();
   await expect(page.getByTestId("delivery-trace-page").getByRole("heading", { name: "Delivery", exact: true })).toBeVisible();
   await expect.poll(() => requests.deliveryTraceRequestCount()).toBe(5);
+  // The request counter increments before the Overview response supplies its task scope.
+  await expect(page.getByRole("heading", { name: "Task Progress", exact: true })).toBeVisible();
   await emit({ type: "task.updated", task_id: "TASK-REPLAY", payload: {} });
   await expect.poll(() => requests.deliveryTraceRequestCount()).toBe(6);
   expect(maxActiveRequests).toBe(1);
