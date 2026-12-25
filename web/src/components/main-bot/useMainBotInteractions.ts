@@ -44,7 +44,7 @@ export interface MainBotActionReceipt {
   requestId?: string;
   runId?: string;
   channelId?: string;
-  targetPage?: "workflows" | "delivery" | "board" | "channels";
+  targetPage?: "workflows" | "board" | "channels";
   ts: string;
 }
 
@@ -550,7 +550,7 @@ export function useMainBotInteractions({
             taskId,
             requestId,
             runId,
-            targetPage: requestId ? "workflows" : "delivery",
+            targetPage: "workflows",
             ts: new Date().toISOString(),
           });
           onFlashStatus(refLabel ? `Workflow start requested · ${refLabel}` : "Workflow start requested");

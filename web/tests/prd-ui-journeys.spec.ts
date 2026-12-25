@@ -284,7 +284,9 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
   const task = await waitEvent(request, project, "task.created");
   await capture(page, "04-task-created");
   // Open the prepared request from the actual Workflow navigation.
-  await page.getByRole("button", { name: "Workflows", exact: true }).click();
+  await page.getByRole("button", { name: "Work items", exact: true }).click();
+  await page.locator(".wi-tabs").getByRole("button", { name: /Workflows/ }).click();
+  await page.locator(".wfi-link").filter({ hasText: task.task_id }).first().click({ timeout: turnTimeout });
   await capture(page, "04-workflow-open");
   await expect(page.getByTestId("workflow-proposal-page")).toBeVisible({ timeout: turnTimeout });
   await page.getByRole("button", { name: "Raw", exact: true }).click();

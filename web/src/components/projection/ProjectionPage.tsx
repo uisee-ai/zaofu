@@ -94,6 +94,7 @@ export function ProjectionPage({
   if (page === "workflows") {
     return (
       <WorkflowProposalPage
+        onOpenPage={onOpenPage} onSelectTask={onSelectTask} snapshot={snapshot}
         recentEvents={recentEvents}
         liveState={liveState}
         actionReady={actionReady}

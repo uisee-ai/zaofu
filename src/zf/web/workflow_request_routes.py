@@ -529,7 +529,7 @@ def build_workflow_request_router(
         return body if as_mapping else JSONResponse(body)
 
     @router.get("/api/projects/{project_id}/workflow-requests")
-    def project_workflow_requests(project_id: str) -> JSONResponse:
+    def project_workflow_requests(project_id: str, observations: bool = False) -> JSONResponse:
         context = resolve(project_id)
         root = context.state_dir / "workflow-requests"
         events = event_log_from_project(
@@ -590,6 +590,13 @@ def build_workflow_request_router(
                         else []
                     ),
                 })
+        if observations:
+            from zf.web.projections.workflow_index import workflow_observations
+
+            runs = {item["run_id"] for item in items if item["run_id"]}
+            observed = workflow_observations(context.state_dir, events, runs)
+            for item in items:
+                item["observations"] = observed.get(item["run_id"], {})
         items.sort(
             key=lambda item: str(
                 item.get("updated_at") or item.get("created_at") or ""
@@ -812,6 +819,7 @@ def _workflow_request_lifecycle(
     run_id: str,
 ) -> dict[str, Any]:
     from zf.runtime.run_admission import request_admission_view
+    from zf.web.projections.workflow_index import workflow_activity
 
     refs: dict[str, Any] = {}
     matched: list[Any] = []
@@ -857,6 +865,11 @@ def _workflow_request_lifecycle(
         )
         if not belongs:
             continue
+        # A retry can share the Request and proposal with a prior Run. Never
+        # import that Run's terminal state or artifact pointers into this one.
+        if (effective_run_id and event_run_id and event_run_id != effective_run_id
+                and not event_run_id.startswith("workflow-request:")):
+            continue
         if event.type == "workflow.invoke.requested" and (
             not effective_run_id or event_run_id == effective_run_id
         ):
@@ -896,6 +909,7 @@ def _workflow_request_lifecycle(
         "shipped": shipped_commit(matched, terminal, effective_run_id),
         "run_id": effective_run_id,
         "event_count": len(matched),
+        "activity": workflow_activity(matched, request_id, effective_run_id),
         "refs": refs,
         "admission": admission,
     }

@@ -1,0 +1,71 @@
+.wfi .wfi-tools, .wfi-order, .wfi-state, .wfi-stage span { display:flex; align-items:center; }
+.wfi-tools { flex-wrap:wrap; gap:10px; }
+.wfi .wi-quick { margin-right:auto; }
+.wfi .wi-quick span { opacity:.78; font-variant-numeric:tabular-nums; }
+.wfi .wfi-tools .ix-search { flex:0 1 235px; min-width:160px; }
+.wfi .ix-search kbd { margin-right:8px; padding:0 5px; border-radius:4px; border:1px solid var(--line); }
+.wfi .ix-search input[type=search]:focus { outline:none; box-shadow:none; }
+.wfi-order { position:relative; }
+.wfi-order svg { position:absolute; left:10px; color:var(--text-tertiary); pointer-events:none; }
+.wfi .wfi-order select { padding-left:30px; }
+.wfi-list {
+  overflow:auto; min-height:0; flex:0 1 auto; border:1px solid var(--line); border-radius:12px;
+  background:var(--panel); scrollbar-gutter:stable;
+}
+.wfi-grid {
+  display:grid; align-items:center; column-gap:16px; padding:0 20px;
+  grid-template-columns:minmax(200px, 3.4fr) minmax(108px,1fr) minmax(100px,1.4fr) .68fr .8fr .9fr 18px;
+}
+.wfi-columns {
+  position:sticky; top:0; z-index:2; height:40px; background:var(--surface);
+  font-size:var(--text-12); font-weight:550; color:var(--text-secondary);
+}
+.wfi-row { --tone:var(--text-secondary); position:relative; min-height:77px; padding-block:13px; border-top:1px solid var(--line); }
+.wfi-row[data-tone=running] { --tone:var(--brand-strong); }
+.wfi-row[data-tone=completed] { --tone:var(--ok); }
+.wfi-row[data-tone=failed] { --tone:var(--err); }
+.wfi-row[data-tone=attention] { --tone:var(--warn); }
+.wfi-row:is(:hover,:focus-within) { background:color-mix(in srgb,var(--brand) 5%,var(--panel)); }
+.wfi .wfi-row .wfi-link { min-width:0; color:var(--text); text-decoration:none; padding:0; background:none; border:none; text-align:left; }
+.wfi-link::after { content:""; position:absolute; inset:0; }
+.wfi-link:focus-visible::after { outline:2px solid var(--brand); outline-offset:-2px; }
+.wfi .wfi-title { display:grid; min-width:0; gap:4px; }
+.wfi-title > *, .wfi-stage { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.wfi-title strong { font-weight:600; font-size:var(--text-14); }
+.wfi-row:hover strong { color:var(--brand-strong); }
+.wfi .wfi-title small { font-weight:400; color:var(--text-tertiary); }
+.wfi-state {
+  font-size:var(--text-12); font-weight:550; color:var(--tone); gap:6px;
+  background:color-mix(in srgb,var(--tone) 9%,transparent); padding:3px 9px;
+  border-radius:20px; width:fit-content; line-height:1.45;
+}
+.wfi-state i, .wfi-stage i { width:6px; height:6px; flex:none; border-radius:50%; background:currentColor; }
+.wfi-stage { color:var(--text-secondary); font-size:var(--text-12); }
+.wfi-stage span:not(:empty) { margin-top:6px; gap:3px; color:var(--tone); }
+.wfi-stage i { width:12px; height:4px; border-radius:2px; opacity:.32; }
+.wfi-stage i[data-last=true] { opacity:1; }
+.wfi-row > svg { color:var(--text-tertiary); }
+.wfi-row .wfi-task { position:relative; justify-self:end; font-size:var(--text-12); white-space:nowrap; }
+.wfi-row:has(.wfi-task) .wfi-value:nth-child(6) { visibility:hidden; }
+.wfi-columns span:nth-child(n+4), .wfi-value { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.wfi-empty { text-align:center; color:var(--text-secondary); padding:72px 14px; }
+.wfi-empty svg { color:var(--brand-strong); }
+.wfi-empty h3 { margin:10px 0; }
+@container (max-width:960px) {
+  .wfi-grid { column-gap:10px; padding-inline:14px; grid-template-columns:minmax(160px,3fr) 112px 68px 74px 78px 14px; }
+  .wfi-stage,.wfi-columns span:nth-child(3) { display:none; }
+}
+@container (max-width:655px) {
+  .wfi-columns { display:none; }
+  .wfi .wi-head .ix-end { width:auto; margin-inline-start:auto; }
+  .wfi .ix-search kbd { display:none; }
+  .wfi .wfi-tools .ix-search { flex:1 1 140px; }
+  .wfi-row { grid-template-columns:repeat(3,minmax(0,1fr)); row-gap:12px; }
+  .wfi-link { grid-column:1/3; }
+  .wfi-state { justify-self:end; }
+  .wfi-value { text-align:left; font-size:var(--text-12); }
+  .wfi-value::before { content:attr(data-label); display:block; color:var(--text-tertiary); }
+  .wfi-row > svg { display:none; }
+  .wfi-row .wfi-task { grid-column:3; grid-row:2; }
+  .wfi-row:first-child { border-top:0; }
+}

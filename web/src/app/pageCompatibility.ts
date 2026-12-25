@@ -165,9 +165,9 @@ export function projectionSelectionForPage(
 
 /** Keep delivery URLs stable while giving every mode one parent in the rail. */
 export function workItemParent(page: PageId): PageId {
-  return ["features", "delivery", "delivery-trace", "delivery-graph"].includes(page) ? "issues" : page;
+  return ["features", "workflows", "delivery", "delivery-trace", "delivery-graph"].includes(page) ? "issues" : page;
 }
 
-export function workDeliveryHref(project: string, feature: string): string {
-  return "?" + new URLSearchParams({ project, page: "delivery", feature });
+export function workFeatureHref(project: string, feature: string): string {
+  return "?" + new URLSearchParams({ project, page: "features", work: "goal:" + feature });
 }

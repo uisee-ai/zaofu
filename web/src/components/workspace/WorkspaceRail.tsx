@@ -152,7 +152,6 @@ export function WorkspaceRail({
     { id: "inbox", icon: Inbox, label: "Inbox", badge: inboxPendingCount === null ? "?" : inboxPendingCount },
     { id: "board", icon: ListTodo, label: "Tasks" },
     { id: "issues", icon: Layers, label: "Work items" },
-    { id: "workflows", icon: GitFork, label: "Workflows" },
     { id: "automations", icon: Zap, label: "Automations" },
   ];
   const monitoringNav: RailNavItem[] = [

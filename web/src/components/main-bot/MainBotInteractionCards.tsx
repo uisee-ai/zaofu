@@ -497,11 +497,9 @@ export function MainBotInteractionCards({
             >
               {lastReceipt.targetPage === "workflows"
                 ? t("View Workflows")
-                : lastReceipt.targetPage === "delivery"
-                  ? "View Delivery"
-                  : lastReceipt.targetPage === "board"
-                    ? (createdTask ? t("View task") : "View Tasks")
-                    : "View Channels"}
+                : lastReceipt.targetPage === "board"
+                  ? (createdTask ? t("View task") : "View Tasks")
+                  : "View Channels"}
               <ArrowUpRight size={12} />
             </button>
           )}

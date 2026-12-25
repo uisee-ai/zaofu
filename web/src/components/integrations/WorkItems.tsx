@@ -1,17 +1,13 @@
-import { workDeliveryHref } from "../../app/pageCompatibility";
+import { WorkItemTabs } from "./WorkItemTabs";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
-  Boxes,
-  CircleDot,
   Columns3,
-  GitBranch,
   Layers,
   List,
   ListFilter,
   MessageSquarePlus,
   RefreshCw,
-  Route,
   Search,
   Settings2,
   X,
@@ -40,7 +36,7 @@ type Props = {
   view: View;
   snapshot: Snapshot | null;
   writable: boolean;
-  onOpenPage: (page: View | "chat" | "delivery") => void;
+  onOpenPage: (page: View | "chat" | "workflows") => void;
   onSelectTask: (id: string) => void;
   onDiscuss: (context: string) => void;
 };
@@ -60,15 +56,13 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
   const [views, setViews] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const key = params.get("work");
-    const initial = { issues: initialView, features: initialView, workflows: initialView };
+    const initial = { issues: initialView, features: initialView };
     if (key && params.get("project") === project && params.get("page") === view) {
       initial[view] = { ...initialView, selected: [key], extra: false };
     }
     return initial;
   });
-  const [showWorkflows, setShowWorkflows] = useState(false);
-  const workflows = showWorkflows && view === "issues";
-  const scope = workflows ? "workflows" : view;
+  const scope = view;
   const current = views[scope];
   function update(patch: Partial<ViewState>) {
     setViews((prev) => ({ ...prev, [scope]: { ...prev[scope], ...(patch.selected && { tab: "summary" }), ...patch } }));
@@ -79,7 +73,7 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
   const { filters, board, selected, expanded } = current;
   const goals = view === "features";
   const primary = model[scope];
-  const secondary = workflows ? [] : goals ? model.candidates : model.standalone;
+  const secondary = goals ? model.candidates : model.standalone;
   const extra = current.extra ?? (!primary.length && secondary.length > 0 && Boolean(state.data || !writable));
   const pool = extra ? secondary : primary;
   const rows = pool.filter((row) => matchesWork(row, filters));
@@ -98,8 +92,8 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
     if (!selected.includes(key)) update({ selected: [...selected, key] });
   }
   const featureId = deliveryFeatureId(detail);
-  const linkedGoal = detail?.item?.link.feature_id
-    ? model.features.find((r) => r.id === detail?.item?.link.feature_id)
+  const linkedGoal = featureId
+    ? model.features.find((r) => r.id === featureId)
     : undefined;
   function openGoal() {
     if (!linkedGoal) return;
@@ -118,10 +112,9 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
   const activeFilters = Object.entries(filters).filter(([k, v]) => !["query", "quick"].includes(k) && v).length;
   const attentionCount = primary.filter((r) => r.delivery.attention).length;
   const extraLabel = goals ? t("待纳入功能", "Feature candidates") : t("独立任务", "Standalone tasks");
-  const workflowLabel = t("本地工作流", "Local workflows");
-  const viewLabel = workflows ? workflowLabel : goals ? t("功能", "Features") : t("工单", "Issues");
-  const loading = !workflows && writable && !state.data && !state.error;
-  const setup = !workflows && !loading && writable && !state.error && !bindings.length;
+  const viewLabel = goals ? t("功能", "Features") : t("工单", "Issues");
+  const loading = writable && !state.data && !state.error;
+  const setup = !loading && writable && !state.error && !bindings.length;
   const connect = (
     <a className="wi-connect" href={settingsUrl(project)}>
       <Settings2 size={15} />
@@ -162,23 +155,8 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
           {newWork}
         </div>
       </header>
-      <div className="wi-tabs">
-        <button aria-pressed={!goals && !workflows} onClick={() => { setShowWorkflows(false); onOpenPage("issues"); }}>
-          <CircleDot size={15} />
-          {t("工单", "Issues")} <span>{model.issues.length}</span>
-        </button>
-        <button aria-pressed={goals} onClick={() => { setShowWorkflows(false); onOpenPage("features"); }}>
-          <Boxes size={16} />
-          {t("功能", "Features")} <span>{model.features.length}</span>
-        </button>
-        <button aria-pressed={workflows} onClick={() => { setShowWorkflows(true); if (goals) onOpenPage("issues"); }}>
-          <GitBranch size={15} />
-          {workflowLabel} <span>{model.workflows.length}</span>
-        </button>
-        <button onClick={() => onOpenPage("delivery")}>
-          <Route size={15} />{t("全部交付", "All deliveries")}
-        </button>
-      </div>
+      <WorkItemTabs active={view} counts={{ issues: model.issues.length, features: model.features.length }}
+        onOpenPage={onOpenPage} />
       {state.error && (
         <p role="alert">
           {state.error} <button onClick={() => void state.reload()}>{t("重试", "Retry")}</button>
@@ -287,15 +265,11 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
           filter={filter}
           bindings={bindings}
           items={items}
-          local={workflows || (extra && !goals)}
+          local={extra && !goals}
           goals={goals}
           pool={pool}
         />
       )}
-      {workflows && <small className="wi-hint">
-        {t("包含当前项目未关联工单或功能的工作流主任务，含归档记录。",
-          "Active and archived workflow tasks in this project without an issue or feature link.")}
-      </small>}
       {setup && pool.length > 0 && (
         <small className="wi-hint">
           {t("在设置中绑定工单来源后，这里会自动更新。", "Bind a source in Settings for automatic updates.")}
@@ -322,14 +296,13 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
                 <h3>
                   {pool.length
                     ? t("没有匹配的记录", "No matching items")
-                    : workflows ? t("暂无本地工作流任务", "No local workflow tasks yet")
                     : goals
                       ? t("暂无功能", "No features yet")
                       : t("暂无工单", "No issues yet")}
                 </h3>
-                {!pool.length && !goals && !workflows && !extra && <p>
-                  {t("工单仅统计外部来源。可在「本地工作流」查看项目内发起的任务。",
-                    "Issues count external records only. Find project tasks under Local workflows.")}
+                {!pool.length && !goals && !extra && <p>
+                  {t("工单仅统计外部来源。可在「工作流」查看项目内发起的任务。",
+                    "Issues count external records only. Find project tasks under Workflows.")}
                 </p>}
                 {pool.length ? (
                   <button onClick={() => filter(initialFilters)}>{t("清除筛选", "Reset filters")}</button>
@@ -364,12 +337,6 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
                 <ArrowLeft size={15} />
                 {t("返回上一级", "Back to parent")}
               </button>
-            )}
-            {featureId && (
-              <a className="wi-delivery-link" href={workDeliveryHref(project, featureId)}>
-                <Route size={15} />{t("交付详情", "Delivery details")}
-                <span>{featureId}</span>
-              </a>
             )}
             {detail.item ? (
               <WorkDetail

@@ -43,8 +43,9 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
     listFlight.current = controller;
     const ticket = listGate.current.issue();
     try {
-      const page = await getWorkflowRequests(projectId, controller.signal);
+      const page = await getWorkflowRequests(projectId, controller.signal, true);
       if (!listGate.current.isCurrent(ticket) || controller.signal.aborted) return;
+      if (!Array.isArray(page.items)) throw new Error("Workflow list unavailable");
       setRequests(page.items);
       if (!page.items.some((item) => textValue(item.request_id) === selection.current)) {
         const query = new URLSearchParams(window.location.search);
@@ -54,7 +55,7 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
         }
         const taskId = query.get("task") || "";
         const matches = taskId ? page.items.filter(item => textValue(item.task_id) === taskId) : [];
-        const chosen = matches.find(item => ["running", "submitted"].includes(textValue(item.status))) ?? matches[0] ?? page.items[0];
+        const chosen = matches.find(item => ["running", "submitted"].includes(textValue(item.status))) ?? matches[0] ?? (!taskId && (query.has("graph") || query.has("node")) ? page.items[0] : undefined);
         setSelectedId(textValue(chosen?.request_id));
       }
       setListError("");

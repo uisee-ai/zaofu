@@ -28,7 +28,8 @@ test("Inbox reads and Plan decisions reach the real backend", async ({ page, req
   await expect(plan.locator(".operator-inbox-unread-dot")).toHaveCount(0);
   await expect(otherPlan.locator(".operator-inbox-unread-dot")).toHaveCount(1);
   await expect(badge).toHaveText("3");
-  await page.getByRole("button", { name: "Workflows", exact: true }).click();
+  await page.getByRole("button", { name: "Work items", exact: true }).click();
+  await page.locator(".wi-tabs").getByRole("button", { name: /Workflows/ }).click();
   await expect(badge).toHaveText("3");
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   await plan.click();

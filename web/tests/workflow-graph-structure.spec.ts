@@ -95,15 +95,15 @@ for (const [language, context, expand, selection, toggle] of [
   await open(page);
   const goal = page.getByLabel(context);
   await expect(goal.getByRole("button", { name: expand })).toHaveAttribute("aria-expanded", "false");
-  await expect(goal.locator("strong")).not.toHaveText(longGoal);
+  await expect(goal.getByRole("heading")).not.toHaveText(longGoal);
   await goal.getByRole("button", { name: expand }).click();
-  await expect(goal.locator("strong")).toHaveText(longGoal);
+  await expect(goal.getByRole("heading")).toHaveText(longGoal);
   await page.getByLabel(selection).selectOption("B");
-  await expect(goal.locator("strong")).toHaveText("短目标");
+  await expect(goal.getByRole("heading")).toHaveText("短目标");
   await expect(goal.getByRole("button", { name: toggle })).toHaveCount(0);
   await page.getByLabel(selection).selectOption("A");
   await expect(goal.getByRole("button", { name: expand })).toBeVisible();
-  await expect(goal.locator("strong")).not.toHaveText(longGoal);
+  await expect(goal.getByRole("heading")).not.toHaveText(longGoal);
 });
 
 test("stage graph folds declared paths and opens observed execution details", async ({ page }, testInfo) => {
@@ -305,7 +305,7 @@ test("large task graphs preserve declared dependencies without arbitrary truncat
 
 test("task context selects an exact bound request and explicit request takes precedence", async ({ page }) => {
   await setup(page);
-  await page.route("**/api/projects/*/workflow-requests", route => route.fulfill({ json: { items: [
+  await page.route("**/api/projects/*/workflow-requests*", route => route.fulfill({ json: { items: [
     { ...request("A"), task_id: "other" }, { ...request("B"), task_id: "TASK-1", status: "running" },
   ] } }));
   await page.route("**/workflow-requests/B/graph/structure?*", route => route.fulfill({ json: structure("B") }));

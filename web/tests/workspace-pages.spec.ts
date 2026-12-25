@@ -49,7 +49,7 @@ test("Overview prioritizes actionable work and preserves pulse-first loading", a
   await expect(page.getByRole("heading", { name: "ZaoFu Studio", exact: true })).toBeVisible();
   await expect(page.locator(".overview-heading h2")).toHaveCSS("font-size", "24px");
   await expect(page.locator(".overview-metrics .workspace-stat strong")).toHaveText(["5", "17%", "1", "—", "0"]);
-  await expect(page.locator(".overview-metrics .workspace-stat > span")).toHaveText(["Work Queue", "Delivery", "Features", "Cost", "Attention"]);
+  await expect(page.locator(".overview-metrics .workspace-stat > span")).toHaveText(["Work Queue", "Completed tasks", "Features", "Cost", "Attention"]);
   const main = await page.locator(".overview-main").boundingBox(), aside = await page.locator(".overview-aside").boundingBox();
   expect(main!.width).toBeGreaterThan(aside!.width); expect(main!.x + main!.width).toBeLessThan(aside!.x);
   await expect(page.locator(".overview-columns > :first-child")).toHaveClass(/overview-flow/);
@@ -103,10 +103,11 @@ test("Agents filters and opens a keyboard-safe worker drawer", async ({ page }, 
 
 test("Delivery, Workflows and monitoring retain their main views in both themes and widths", async ({ page }, info) => {
   const { writes, errors } = await installWorkspacePages(page);
-  for (const [route, selector] of [["delivery", ".delivery-overview"], ["workflows", ".workflow-goal-context"], ["traces", ".trace-index-panel"], ["behavior-loop", ".loop-v2-page"]]) {
+  for (const [route, selector] of [["delivery", ".delivery-overview"], ["workflows", ".wfi-list"], ["traces", ".trace-index-panel"], ["behavior-loop", ".loop-v2-page"]]) {
     await page.setViewportSize({ width: 1440, height: 1000 }); await open(page, route);
     await expect(page.locator(selector)).toBeVisible();
     if (route === "workflows") {
+      await page.locator(".wfi-link").filter({hasText: "REQ-UI"}).click();
       await expect(page.getByRole("region", { name: "Goal context" })).toContainText("Align the workspace");
       await expect(page.getByRole("button", { name: "Approve and start" })).toBeEnabled();
       await page.getByRole("button", { name: "Details", exact: true }).click();
@@ -153,6 +154,7 @@ test("locked worker and workflow controls remain unavailable", async ({ page }) 
   await expect(drawer.getByRole("button", { name: "Drain", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");
   await open(page, "workflows");
+  await page.locator(".wfi-link").filter({hasText: "REQ-UI"}).click();
   await expect(page.getByRole("button", { name: "Approve and start" })).toBeDisabled();
   await page.getByRole("button", { name: "Details", exact: true }).click();
   await expect(page.getByTestId("workflow-readiness")).toBeVisible();

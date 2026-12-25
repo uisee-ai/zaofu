@@ -225,7 +225,7 @@ const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   project: new Set(["agent", "agent_thread", "agent_request"]),
   chat: new Set(focusKeys),
   channels: new Set(["member", "thread", "question", "preview", "reader", "review", "swarm"]),
-  workflows: new Set(["request", "graph", "node", "expected_run"]),
+  workflows: new Set(["request", "graph", "node", "expected_run", "section"]),
   inbox: new Set(["plan"]),
   automations: new Set(["occurrence"]),
   settings: new Set(["settings"]),
@@ -2636,10 +2636,10 @@ function ProjectHomePage({
   liveState: string;
   onOpenTask: (taskId: string) => void;
 }) {
-  const { t } = useUiPreferences();
+  const { t, text } = useUiPreferences();
   function openAttention(domain?: string) {
     if (domain === "runtime") onOpenPage("observability");
-    else if (domain === "delivery") onOpenPage("delivery");
+    else if (domain === "delivery") onOpenPage("workflows");
     else overview.setView("agents");
   }
   const doneSummary = (done: number, total: number) => t("{done} done / {total} total")
@@ -2688,19 +2688,19 @@ function ProjectHomePage({
       onClick: () => onOpenPage("board"),
     },
     {
-      label: "Delivery",
+      label: text("overview.done"),
       value: taskFlowStats ? t("{count} done in 24h").replace("{count}", String(taskFlowStats.done_24h)) : `${Math.round(completionRate * 100)}%`,
       detail: deliveryDetail,
       tone: taskFlowStats && taskFlowStats.done_24h === 0 && inProgressCount > 0 ? "warn" : "info",
       zero: (taskFlowStats?.done_24h ?? doneCount) === 0,
       meter: completionRate,
-      onClick: () => onOpenPage("delivery"),
+      onClick: () => onOpenPage("workflows"),
     },
     {
       label: "Features",
       value: String(activeFeatureCount),
       detail: doneSummary(doneFeatureCount, allFeatures.length),
-      onClick: () => onOpenPage("delivery"),
+      onClick: () => onOpenPage("features"),
     },
     {
       label: "Cost",

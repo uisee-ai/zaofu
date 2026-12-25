@@ -1305,9 +1305,9 @@ export function getPrdAdmission(projectId: string, taskId: string, signal: Abort
   );
 }
 
-export function getWorkflowRequests(projectId?: string, signal?: AbortSignal): Promise<WorkflowRequestsPage> {
+export function getWorkflowRequests(projectId?: string, signal?: AbortSignal, observations = false): Promise<WorkflowRequestsPage> {
   return requestJson<WorkflowRequestsPage>(
-    `${projectPrefix(projectId)}/workflow-requests`,
+    `${projectPrefix(projectId)}/workflow-requests${observations ? "?observations=true" : ""}`,
     { signal },
   );
 }
