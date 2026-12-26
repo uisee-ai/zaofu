@@ -1,7 +1,25 @@
 """Reopen a failed reader projection only for its admitted fresh dispatch."""
+from zf.core.events.model import ZfEvent
 
 
-def project_reader_retry(manifest: dict, child: dict, payload: dict, event_id: str) -> None:
+def _first_delivery(manifest: dict, child: dict, event: ZfEvent, incoming: dict) -> bool:
+    """A pre-preparation wait has a failed attempt but no parent operation."""
+    payload = event.payload
+    if (event.origin != "kernel" or not event.causation_id or event.causation_id != child.get("last_event_id")
+            or child.get("failure_class") != "reader_environment_wait_exhausted"
+            or incoming.get("retry_of_operation_id") or not incoming.get("request_hash")
+            or incoming.get("attempt_id") != payload.get("run_id")):
+        return False
+    return all(value and payload.get(key) == value and incoming.get(key) == value for key, value in (
+        ("fanout_id", manifest.get("fanout_id")), ("workflow_run_id", manifest.get("trace_id")),
+        ("stage_id", manifest.get("stage_id")), ("child_id", child.get("child_id")),
+        ("role_instance", child.get("role_instance")), ("target_ref", child.get("target_ref")),
+        ("retry_of_run_id", child.get("run_id")), ("operation_id", payload.get("operation_id")),
+    ))
+
+
+def project_reader_retry(manifest: dict, child: dict, event: ZfEvent) -> None:
+    payload = event.payload
     aggregate = manifest.get("aggregate") or {}
     incoming = payload.get("payload")
     incoming = incoming if isinstance(incoming, dict) else {}
@@ -13,23 +31,30 @@ def project_reader_retry(manifest: dict, child: dict, payload: dict, event_id: s
         manifest.get("topology") == "fanout_reader"
         and aggregate.get("status") in {"failed", "timed_out"}
         and child.get("status") == "failed"
-        and old_operation and new_operation and new_operation != old_operation
+        and new_operation and new_operation != old_operation
         and child.get("run_id") and payload.get("run_id")
-        and incoming.get("retry_of_operation_id") == old_operation
         and payload.get("retry_of_run_id") == child.get("run_id")
         and payload.get("run_id") != child.get("run_id")
     ):
+        return
+    if old_operation:
+        if incoming.get("retry_of_operation_id") != old_operation:
+            return
+    elif not _first_delivery(manifest, child, event, incoming):
         return
     # The Kernel-controlled retry already passed run/currentness/identity gates.
     # Its dispatch is durable evidence of new work; the old aggregate remains
     # in the ledger and cannot hide this attempt from recovery or the barrier.
     manifest["status"] = "started"
     manifest["aggregate"] = {
-        "status": "pending", "last_event_id": event_id,
+        "status": "pending", "last_event_id": event.id,
         "recovered_from_event_id": aggregate.get("last_event_id", ""),
         "recovered_from_aggregate_status": aggregate["status"],
     }
     child.update(reason="", evidence={})
+    if not old_operation:
+        child.pop("failure_class", None)
+        child.pop("failure_kind", None)
 
 
 def reader_result_dispatch_id(child: dict, payload: dict) -> str | None:

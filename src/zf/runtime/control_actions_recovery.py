@@ -171,7 +171,8 @@ class RecoveryActionsMixin:
                 correlation_id=payload["workflow_run_id"], causation_id=requested.id,
                 payload={**{k: payload[k] for k in (
                     "fanout_id", "fanout_child_id", "workflow_run_id",
-                    "target_operation_id", "active_attempt_id", "source_event_id", "reader_method_digest") if k in payload},
+                    "target_operation_id", "first_wait_event_id", "active_attempt_id", "source_event_id",
+                    "reader_method_digest") if k in payload},
                     "action_id": action_id, "kind": "rerun_fanout_child",
                     "recovery_action": action,
                     "idempotency_key": key,

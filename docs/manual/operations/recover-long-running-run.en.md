@@ -55,8 +55,15 @@ active call, conflicting lock, untrusted input or declared environment setup
 keeps the normal wait in place.
 
 After a pre-delivery timeout, inspect the current failure and its original
-wait before requesting a controlled child rebuild. Check for a new dispatch
-bound to the failed attempt. Leave provider processes and lock files intact.
+wait before requesting a controlled child rebuild. The Web `child-rebuild`
+action requires an explicit operator token, an idempotency key, a reason,
+`workflow_run_id`, `fanout_id`, `fanout_child_id`, `active_attempt_id` and
+`source_event_id` from the current failure. Specify exactly one additional ID.
+Use `target_operation_id` for a prepared call. Use `first_wait_event_id` only
+when the Reader exhausted its environment wait before any call was prepared.
+The kernel checks the original wait on admission and again before execution.
+Check for a new dispatch bound to the failed attempt. Leave provider processes
+and lock files intact.
 
 ## Diagnose Before Retrying
 
