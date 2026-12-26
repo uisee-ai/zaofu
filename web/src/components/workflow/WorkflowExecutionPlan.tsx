@@ -156,6 +156,8 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
         : limited ? t("不修改 zf.yaml","No changes to zf.yaml") : t("未提供配置影响","Configuration impact unavailable")}</p>
       <dl>
         <dt>{labels.delivery_policy}</dt><dd>{policy === "report_only" ? t("仅报告","Report only")
+          : profile.delivery_approval === "before_delivery" ? t("验收后需在 Web 批准本地合并", "Web approval required after verification and before local merge")
+          : profile.delivery_approval === "automatic" ? t("自动合并到本地目标分支", "Automatic merge to the local target branch")
           : policy === "ship_candidate" ? t("交付候选版本","Deliver candidate") : policy || unknown}</dd>
         <dt>{labels.permissions}</dt>
         <dd>{permissions.length > 3 ? <details><summary>{permissions.length} {t("个角色","roles")}</summary>
@@ -205,6 +207,8 @@ export function WorkflowPlanActions({ detail, disabled, busy, onStart, onAdjust,
     <div>{onAdjust && ["IssueFlow", "PrdFlow"].includes(textValue(detail.proposal.flow_family))
         && asRecord(detail.proposal.completion_profile).delivery_policy === "report_only" &&
         <strong data-testid="workflow-report-only">{t("仅报告，不交付到目标分支", "Report only. No delivery to the target branch.")} · </strong>}
+      {asRecord(detail.proposal.completion_profile).delivery_approval === "before_delivery" &&
+        <strong>{t("启动后，合并还需另行批准", "Merge requires separate approval after startup")} · </strong>}
       <strong>{t("版本","Revision")} {String(detail.result.revision || "—")}</strong>
       <small>{detail.prd_blocker || (modified
         ? applied ? t("配置已提交，工作流未提交","Config committed, workflow not submitted")

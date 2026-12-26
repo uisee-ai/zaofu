@@ -330,6 +330,14 @@ class SurgeryActionsMixin:
                 409,
             )
         latest_delivery = delivery_events[-1] if delivery_events else None
+        from zf.runtime.delivery_phase import approval_hold
+        if approval_hold(events, claim_id) and (
+            not latest_delivery or latest_delivery.type not in {"run.delivery.failed", "run.delivery.blocked"}
+            or any(e.type == "run.goal.completion.rejected" and e.origin == "kernel"
+                   and e.payload.get("claim_id") == claim_id for e in events)
+        ):
+            return self._surgery_failed(requested, action, requested_action,
+                                        "ship-retry requires a failed approved delivery", 409)
         latest_payload = (
             latest_delivery.payload
             if latest_delivery is not None and isinstance(latest_delivery.payload, dict)

@@ -245,3 +245,41 @@ test("a report-only preview offers an explicit delivery draft without applying o
   expect(writes).toHaveLength(0);
   expect(errors).toEqual([]);
 });
+
+test("starting a Light workflow and approving its verified candidate are separate actions", async ({ page }) => {
+  const { detail, errors } = await setupReview(page);
+  detail.proposal.flow_family = "PrdFlow";
+  detail.proposal.change_mode = "run_parameters_only";
+  Object.assign(detail.proposal.completion_profile, { delivery_policy: "ship_candidate", delivery_approval: "before_delivery" });
+  await page.reload();
+  await expect(page.getByTestId("workflow-execution-plan")).toContainText("验收后需在 Web 批准本地合并");
+  await expect(page.getByTestId("workflow-start")).toContainText("批准并启动");
+  detail.result.status = "running";
+  detail.links = { run_id: "REQ-UI" };
+  detail.lifecycle = { submitted: true, run_started: true };
+  const calls: unknown[] = [];
+  const checkpoint = { run_id: "REQ-UI", event_id: "hold-5", phase: "run.goal.completion.blocked", branch: "sample",
+    reason: "pre_delivery_human_approval", target_commit: "a".repeat(40), action: "approve_delivery" };
+  await page.route("**/workflow-delivery-review*", route => {
+    if (route.request().method() === "POST") {
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, status: "approved" } });
+    }
+    return route.fulfill({ json: calls.length ? {} : checkpoint });
+  });
+  await page.reload();
+  const panel = page.getByLabel("验收通过，待批准合并");
+  const confirm = panel.getByRole("button", { name: "批准本地合并" });
+  await expect(panel).toContainText("sample");
+  await expect(confirm).toBeDisabled();
+  await panel.getByRole("textbox").fill("AC-05 审批");
+  await expect(confirm).toBeDisabled();
+  await panel.getByRole("checkbox").check();
+  expect(calls).toEqual([]);
+  await confirm.click();
+  await expect(panel).toHaveCount(0);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({ action: "approve_delivery", branch: "sample", event_id: "hold-5", run_id: "REQ-UI",
+    target_commit: checkpoint.target_commit, acknowledged: true, evidence: "AC-05 审批" });
+  expect(errors).toEqual([]);
+});

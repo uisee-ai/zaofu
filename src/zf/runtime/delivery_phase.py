@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from zf.core.events.model import ZfEvent
 from zf.runtime.goal_judge_admissions import JudgeAdmissionError
@@ -122,6 +122,131 @@ def receipt_issue(delivery: ZfEvent, claim: dict) -> str:
             or ship.get("source_commit") != target or ship.get("final_commit") != target):
         return "delivery_commit_mismatch"
     return ""
+
+
+def delivery_requires_ship(policy: str) -> bool:
+    return str(policy or "").strip().lower() in {
+        "ship", "ship_candidate", "candidate_ship", "code_merge", "merge",
+    }
+
+
+def delivery_approval_fields(config: Any, metadata: Mapping, inputs: Mapping) -> dict:
+    """Bind the same Light delivery decision in the proposal and the launch contract."""
+    if not inputs.get("task_input_binding") or metadata.get("topology") != "light":
+        return {}
+    if not delivery_requires_ship(metadata.get("delivery_policy") or ""):
+        return {"delivery_approval": "disabled"}
+    git = config.runtime.git
+    auto = git.auto_ship_on_judge_passed or git.auto_ship_on_candidate_complete
+    return {"delivery_approval": "automatic" if auto else "before_delivery"}
+
+
+APPROVAL_FIELDS = ("run_id", "claim_id", "claim_event_id", "task_map_generation", "candidate_ref",
+                   "target_commit", "branch")
+
+
+def approval_hold(events: list[ZfEvent], claim_id: str) -> ZfEvent | None:
+    return next((e for e in reversed(events) if e.origin == "kernel" and e.type == "run.goal.completion.blocked"
+                 and e.payload.get("claim_id") == claim_id
+                 and e.payload.get("blockers") == ["pre_delivery_human_approval"]), None)
+
+
+def pre_delivery_gate(events: list[ZfEvent], contract: Mapping, shared: dict) -> str:
+    """An existing hold survives a restart even if its contract is unavailable."""
+    protocol = (contract.get("protocols") or {}).get("goal_closure") or {}
+    hold = approval_hold(events, shared["claim_id"])
+    if protocol.get("delivery_approval") != "before_delivery":
+        return "pre_delivery_human_approval" if hold else ""
+    shared["branch"] = protocol.get("target_ref")
+    approved = ""
+    if hold:
+        for event in events:
+            if event.origin != "kernel" or event.payload.get("claim_id") != shared["claim_id"]:
+                continue
+            if event.type == "run.goal.completion.blocked":
+                approved = ""
+            elif (event.type == "run.delivery.approved" and event.actor == "web"
+                    and event.causation_id == hold.id and event.payload.get("evidence")
+                    and all(shared.get(k) and shared[k] == hold.payload.get(k) == event.payload.get(k)
+                            for k in APPROVAL_FIELDS)):
+                approved = event.id
+            elif (approved and event.type == "run.delivery.requested"
+                  and event.payload.get("delivery_approval_event_id") == approved
+                  and event.causation_id == shared["claim_event_id"]
+                  and all(event.payload.get(k) == shared[k] for k in APPROVAL_FIELDS)):
+                # Once consumed, the same operation can recover its receipt after a restart.
+                break
+    if approved:
+        shared["delivery_approval_event_id"] = approved
+        return ""
+    return "pre_delivery_human_approval"
+
+
+def approved_delivery_matches(events: list[ZfEvent], shared: dict, receipt: str) -> bool:
+    """Match the authorization, kernel operation and local Git receipt."""
+    request = next((e for e in reversed(events) if e.origin == "kernel" and e.type == "run.delivery.requested"
+                    and e.payload.get("claim_id") == shared["claim_id"]), None)
+    settled = next((e for e in events if e.id == receipt and e.origin == "kernel" and e.type == "run.delivery.settled"), None)
+    if not request or not settled:
+        return False
+    p = settled.payload
+    ship = p.get("ship_result") or {}
+    return (request.causation_id == shared["claim_event_id"]
+            and request.payload.get("delivery_approval_event_id") == shared["delivery_approval_event_id"]
+            and all(request.payload.get(k) == shared[k] for k in APPROVAL_FIELDS)
+            and all(p.get(k) == request.payload.get(k) for k in
+                    ("delivery_operation_id", "claim_id", "target_commit", "candidate_ref", "run_id"))
+            and p.get("ship_event_type") == "ship.completed" and ship.get("target_branch") == shared["branch"]
+            and ship.get("source_commit") == shared["target_commit"] and bool(ship.get("final_commit")))
+
+
+def delivery_approval_error(state: Path, log: Any, run: str, branch: str, target: str, commit: str) -> str:
+    """Guard retries and direct ship calls under the same lock as the Git mutation."""
+    from zf.runtime.run_contract import load_run_contract
+
+    contract = load_run_contract(state) or {}
+    protocol = (contract.get("protocols") or {}).get("goal_closure") or {}
+    if protocol.get("delivery_approval") == "disabled":
+        return "Report-only delivery does not permit a local merge"
+    events = log.read_all()
+    hold = next((e for e in reversed(events) if e.origin == "kernel" and e.type == "run.goal.completion.blocked"
+                 and e.payload.get("blockers") == ["pre_delivery_human_approval"]
+                 and (e.payload.get("run_id") == run or (not run and e.payload.get("candidate_ref") == target))), None)
+    if not hold and protocol.get("delivery_approval") != "before_delivery":
+        return ""
+    if not hold or protocol.get("delivery_approval") != "before_delivery":
+        return "Local delivery requires the approved candidate and its active run contract"
+    from zf.runtime.run_admission import fold_terminal_run_scope
+    aliases, terminal = fold_terminal_run_scope(events)
+    if aliases.get(run, run) in terminal or any(
+        e.origin == "kernel" and e.payload.get("claim_id") == hold.payload["claim_id"]
+        and (e.type in {"run.delivery.settled", "run.goal.completion.rejected"}
+             or (e.type == "run.delivery.blocked" and e.payload.get("effect_state") == "unknown"))
+        for e in events
+    ):
+        return "Local delivery approval is no longer active"
+    request = next((e for e in reversed(events) if e.origin == "kernel" and e.type == "run.delivery.requested"
+                    and e.payload.get("claim_id") == hold.payload["claim_id"]), None)
+    if (request and run and commit and branch and run == request.payload.get("run_id")
+            and branch == request.payload.get("branch") == protocol.get("target_ref")
+            and commit == request.payload.get("target_commit") and target == request.payload.get("candidate_ref")):
+        from zf.runtime.run_manager import run_goal_completion_gate_event
+
+        claim = next((e for e in events if e.id == request.causation_id and e.origin == "kernel"
+                      and e.type == "run.goal.completion.claimed"), None)
+        # Retry can clear the previous failure only. New blockers or a superseding
+        # candidate must still invalidate this operation before Git is touched.
+        current = [e for e in events if not (e.type in {"run.delivery.failed", "run.delivery.blocked"}
+                                             and e.payload.get("claim_id") == hold.payload["claim_id"])]
+        operation = contract["protocols"].get("workflow_operation") or {}
+        outcome = claim and run_goal_completion_gate_event(
+            current, claim=claim, redrive_request_id=request.id, state_dir=state,
+            run_contract=contract, delivery_policy=protocol["delivery_policy"],
+            required_operation_ids=operation.get("required_operation_ids") or [])
+        if (outcome and outcome.type == "run.delivery.requested" and request.payload.get("delivery_approval_event_id")
+                and outcome.payload.get("delivery_approval_event_id") == request.payload["delivery_approval_event_id"]):
+            return ""
+    return "Local delivery must match the Web-approved run, branch and candidate"
 
 
 def post_delivery_gate(events: list[ZfEvent], claim: dict, delivery_status: str, delivery_id: str,

@@ -46,7 +46,7 @@ _GATE_TRUTH_DELTAS = frozenset({
     "ship.failed",
     "ship.blocked",
     "ship.conflict",
-    "run.delivery.reviewed",
+    "run.delivery.reviewed", "run.delivery.approved",
     "run.delivery.settled",
     "run.delivery.failed",
     "run.delivery.blocked",
@@ -187,14 +187,17 @@ def _evaluate_locked_claims(runtime: Any, events: list[ZfEvent], *, recheck_reje
             or metadata.get("delivery_policy")
             or "report_only"
         )
+        if metadata.get("topology") == "light" and not goal_protocol and delivery_policy != "report_only":
+            # Missing launch policy must not turn a reviewed delivery into an automatic one.
+            continue
         from zf.runtime.goal_delivery_recovery import pending_delivery_request
 
         pending = pending_delivery_request(events, str((claim.payload or {}).get("claim_id") or claim.id))
         # Re-evaluate all current blockers before redriving a durable request.
         # Exclude only that request from the gate's delivery-status projection.
-        gate_events = [e for e in events if e.id != pending.id] if pending else events
         outcome = run_goal_completion_gate_event(
-            gate_events,
+            events,
+            redrive_request_id=pending.id if pending else "",
             claim=claim,
             required_operation_ids=required_operation_ids,
             delivery_policy=delivery_policy,

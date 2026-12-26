@@ -705,7 +705,9 @@ def _codex_failure_status(error: str) -> str:
 
 
 def _codex_sandbox_error_with_hint(error: str) -> str:
-    hint = "Run zf doctor provider --backend codex and check the host sandbox prerequisites."
+    from zf.web.project_sandbox import HOST_CHECK
+
+    hint = f"Run zf doctor provider --backend codex. {HOST_CHECK}"
     if hint in error:
         return error
     return f"{error}\n{hint}"

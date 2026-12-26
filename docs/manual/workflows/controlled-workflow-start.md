@@ -92,6 +92,19 @@ existing Task
 Plan 不等于 Approve。`Continue` 或选中 route 只生成 exact proposal；执行外部副作用仍
 需要独立授权。
 
+### 验收通过后批准本地合并
+
+从 Task 发起 Issue Light 或 PRD Light 时，先查看预览中的产出方式。采用
+`ship_candidate` 且两个 Git 自动交付开关都关闭时，“批准并启动”只授权运行。
+Verify 和 Judge 通过后，从收件箱待办或工作流页面核对本地目标分支与候选提交，
+填写审批依据、勾选确认，再点“批准本地合并”。审批前候选保持独立。
+如决定暂不交付，可以保留待审批状态或取消运行。候选或审批记录变化后，请重新打开当前待办。
+
+候选交付启用了 `runtime.git.auto_ship_on_judge_passed` 或
+`runtime.git.auto_ship_on_candidate_complete` 时，预览会显示自动合并。
+如需在合并前单独批准，请关闭这两个开关。`report_only` 保留候选，不合并。
+标为 `post_delivery` 的检查仍须在交付后另行核验。
+
 ## 动态 Workflow 的当前边界
 
 当前已支持：
@@ -113,6 +126,10 @@ Plan 不等于 Approve。`Continue` 或选中 route 只生成 exact proposal；�
 identity、准入、currentness、权限、replay 和副作用。
 
 ## 观察与故障
+
+HTTP 202 表示请求已提交。运行进程仍可能在启动检查期间退出。页面显示“运行环境启动失败”时，
+先看项目启动日志并修复报错，再点击“重试原请求”复用已审批的请求。
+已运行或已结束的请求无法通过此操作重复启动。
 
 ```bash
 zf workflow inspect

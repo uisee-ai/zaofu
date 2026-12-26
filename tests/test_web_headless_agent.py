@@ -1307,6 +1307,7 @@ def test_codex_headless_fails_fast_when_explicit_sandbox_is_unsupported(
     assert "before model inference" in result.error
     assert result.usage == {}
     assert "Failed RTM_NEWADDR" in result.error
+    assert "scripts/setup-codex-sandbox.sh --check" in result.error
 
 
 def test_codex_headless_starts_when_native_read_only_probe_succeeds(tmp_path, monkeypatch):

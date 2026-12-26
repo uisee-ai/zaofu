@@ -252,3 +252,122 @@ def test_light_receipt_requires_a_kernel_causal_chain(tmp_path):
         assert detect_completion_without_gate(rows, state_dir=tmp_path)
     rows = _light_settlement()
     assert detect_completion_without_gate(rows[:4] + rows[4:][::-1], state_dir=tmp_path)
+
+
+def _fanout_parent():
+    """Model the PRD path where Goal admission precedes its compatibility projection."""
+    accepted, verify, judge, goal, doc, done = _parent_settlement()
+    run, target = accepted.correlation_id, verify.payload["target_commit"]
+    parent = "PRD-" + run.upper()
+    accepted.task_id = doc.task_id = done.task_id = parent
+    accepted.payload.update(task_id=parent, topology="fanout_reader", run_contract_digest="contract")
+    candidate = dict(workflow_run_id=run, task_map_generation="gen", candidate_head_commit=target)
+    verify.payload.update(**candidate, run_contract_digest="contract")
+    closure = ZfEvent(type="goal.closure.synthesized", origin="kernel", correlation_id=run,
+                      payload={**candidate, "goal_id": run, "status": "completed"})
+    claim = ZfEvent(type="run.goal.completion.claimed", origin="kernel", correlation_id=run,
+                    causation_id=closure.id, payload={
+                        "workflow_run_id": run, "goal_id": run, "task_map_generation": "gen",
+                        "target_commit": target, "claim_id": "claim", "source_event_id": closure.id,
+                    })
+    for row in (goal, judge, claim):
+        row.payload.update(product_acceptance_required=True, product_acceptance_verdict="passed",
+                           product_acceptance_report_digest="report", source_event_id=closure.id)
+    for row in (goal, judge):
+        row.payload.update(candidate)
+    goal.causation_id = claim.id
+    goal.payload.update(verification_batch_event_id=verify.id, run_contract_digest="contract",
+                        claim_event_id=claim.id, claim_id="claim")
+    judge.payload.update(authority="compat_projection")
+    judge.causation_id = closure.id
+    return [accepted, verify, closure, claim, goal, judge, doc, done]
+
+
+def test_fanout_parent_accepts_only_its_verified_closure(tmp_path):
+    from dataclasses import replace
+
+    rows = _fanout_parent()
+    assert not detect_completion_without_gate(rows, state_dir=tmp_path)
+    replay = replace(rows[-1], id="replay")
+    assert detect_completion_without_gate([*rows, replay], state_dir=tmp_path)[0].event_ids == [replay.id]
+
+
+def test_deferred_goal_can_follow_its_compatibility_judge(tmp_path):
+    rows = _fanout_parent()
+    rows[4], rows[5] = rows[5], rows[4]
+    assert not detect_completion_without_gate(rows, state_dir=tmp_path)
+    rows[4].causation_id = "other"
+    assert detect_completion_without_gate(rows, state_dir=tmp_path)
+
+
+@pytest.mark.parametrize("index", range(8))
+def test_fanout_parent_requires_kernel_chain(tmp_path, index):
+    rows = _fanout_parent()
+    if index < len(rows) - 1:
+        assert detect_completion_without_gate(rows[:index] + rows[index + 1:], state_dir=tmp_path)
+    rows[index].origin = "worker"
+    assert detect_completion_without_gate(rows, state_dir=tmp_path)
+
+
+@pytest.mark.parametrize("index,key,value", [
+    (0, "topology", "light"), (0, "run_contract_digest", "old"),
+    (1, "candidate_head_commit", "old"), (1, "task_map_generation", "old"),
+    (2, "goal_id", "other"), (2, "workflow_run_id", "other"), (2, "status", "blocked"),
+    (2, "candidate_head_commit", "old"), (2, "task_map_generation", "old"),
+    (3, "claim_id", "other"), (3, "source_event_id", "other"), (3, "task_map_generation", "old"),
+    (3, "target_commit", "old"), (3, "product_acceptance_report_digest", "other"),
+    (4, "verification_batch_event_id", None), (4, "verification_batch_event_id", "reader"),
+    (4, "task_map_generation", "old"), (4, "candidate_head_commit", "old"),
+    (4, "source_event_id", "other"), (4, "product_acceptance_required", False),
+    (4, "product_acceptance_verdict", "failed"), (4, "verified_target_commit", "old"),
+    (4, "claim_event_id", "other"), (4, "product_acceptance_report_digest", None),
+    (5, "authority", "worker"), (5, "source_event_id", "other"), (5, "task_map_generation", "old"),
+    (5, "goal_id", "other"), (5, "target_commit", "old"), (5, "candidate_head_commit", "old"),
+    (5, "product_acceptance_required", False), (5, "product_acceptance_verdict", "rejected"),
+    (5, "product_acceptance_report_digest", "other"), (5, "status", "failed"),
+    (5, "verdict", "failed"), (6, "source_event", "other"), (7, "source", "worker"),
+])
+def test_fanout_parent_rejects_unbound_evidence(tmp_path, index, key, value):
+    rows = _fanout_parent()
+    if value is None:
+        del rows[index].payload[key]
+    else:
+        rows[index].payload[key] = value
+    assert detect_completion_without_gate(rows, state_dir=tmp_path)
+
+
+@pytest.mark.parametrize("index", [3, 4, 5, 7])
+def test_fanout_parent_rejects_unrelated_cause(tmp_path, index):
+    rows = _fanout_parent()
+    rows[index].causation_id = "other"
+    assert detect_completion_without_gate(rows, state_dir=tmp_path)
+
+
+def test_fanout_parent_needs_ordered_current_evidence(tmp_path):
+    accepted, verify, closure, claim, goal, judge, doc, done = _fanout_parent()
+    reset = ZfEvent(type="candidate.ready", origin="kernel", correlation_id=accepted.correlation_id)
+    for rows in (
+        [accepted, closure, verify, claim, goal, judge, doc, done],
+        [accepted, verify, claim, closure, goal, judge, doc, done],
+        [accepted, verify, closure, goal, claim, judge, doc, done],
+        [accepted, verify, closure, claim, goal, reset, judge, doc, done],
+        [accepted, verify, closure, claim, goal, doc, judge, done],
+        [accepted, verify, closure, claim, goal, doc, done, judge],
+    ):
+        assert detect_completion_without_gate(rows, state_dir=tmp_path)
+
+
+@pytest.mark.parametrize("kind", ["goal.closure.superseded", "goal.closure.rejected", "goal.closure.blocked"])
+def test_fanout_parent_cannot_reuse_superseded_closure(tmp_path, kind):
+    rows = _fanout_parent()
+    rows.insert(4, ZfEvent(type=kind, origin="kernel", correlation_id=rows[0].correlation_id))
+    assert detect_completion_without_gate(rows, state_dir=tmp_path)
+
+
+def test_fanout_parent_frozen_candidate_may_omit_downstream_contract(tmp_path):
+    rows = _fanout_parent()
+    for row in rows[1:]:
+        row.payload.pop("run_contract_digest", None)
+    assert not detect_completion_without_gate(rows, state_dir=tmp_path)
+    rows[5].payload["run_contract_digest"] = "other"
+    assert detect_completion_without_gate(rows, state_dir=tmp_path)

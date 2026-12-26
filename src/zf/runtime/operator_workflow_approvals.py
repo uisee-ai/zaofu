@@ -106,21 +106,33 @@ def pending_delivery_reviews(events: list) -> dict[str, dict]:
     for run, scoped in by_run.items():
         hold = scoped[-1]
         request = requests.get(run)
-        if (not request or aliases.get(run, run) in terminal or hold.type != "run.goal.completion.blocked"
-                or hold.payload.get("blockers") != ["post_delivery_human_review"]):
+        if not request or aliases.get(run, run) in terminal or hold.type != "run.goal.completion.blocked":
             continue
-        receipt, ship = delivery_checkpoint(scoped, hold)
-        if not ship:
+        if hold.payload.get("blockers") == ["pre_delivery_human_approval"]:
+            p = hold.payload
+            claim = next((e for e in reversed(scoped) if e.type == "run.goal.completion.claimed"), None)
+            if (not claim or hold.causation_id != claim.id or not p.get("branch")
+                    or not p.get("target_commit") or claim.payload.get("target_commit") != p["target_commit"]):
+                continue
+            ref = f"delivery:{run}:{hold.id}"
+            summary = " · ".join([p["branch"], p["target_commit"][:12]])
+            title, link = "验收通过，待批准合并", "审批本地合并"
+        elif hold.payload.get("blockers") == ["post_delivery_human_review"]:
+            receipt, ship = delivery_checkpoint(scoped, hold)
+            if not ship:
+                continue
+            ref = f"delivery:{run}:{receipt['delivery_event_id']}"
+            summary = " · ".join([receipt["branch"], receipt["delivered_commit"][:12], *sorted(receipt["checks"])])
+            title, link = "已交付，待人工核验", "核验交付"
+        else:
             continue
-        ref = f"delivery:{run}:{receipt['delivery_event_id']}"
-        summary = " · ".join([receipt["branch"], receipt["delivered_commit"][:12], *sorted(receipt["checks"])])
         items[hold.id] = {
             "id": f"approval:{ref}", "kind": "approval", "owner_route": "delivery_review",
             "reviewable": True, "status": "pending", "approval_ref": ref, "request_id": request,
-            "title": "已交付，待人工核验", "summary": summary,
+            "title": title, "summary": summary,
             "created_event_id": hold.id, "created_ts": hold.ts, "resolved_event_id": "", "resolved_ts": "",
             "source_role": "workflow", "source_actor": hold.actor,
             "deep_link": "?" + urlencode({"page": "workflows", "request": request, "expected_run": run}),
-            "deep_link_label": "核验交付", "actions": [],
+            "deep_link_label": link, "actions": [],
         }
     return items

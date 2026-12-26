@@ -3018,6 +3018,7 @@ def run_goal_completion_gate_event(
     delivery_policy: str = "report_only",
     run_contract: Mapping[str, Any] | None = None,
     state_dir: Path | None = None,
+    redrive_request_id: str = "",
 ) -> ZfEvent | None:
     """Evaluate one active claim against current mechanical truth.
 
@@ -3417,9 +3418,17 @@ def run_goal_completion_gate_event(
             },
         )
 
+    from zf.runtime.delivery_phase import (
+        approved_delivery_matches, delivery_requires_ship, post_delivery_gate, pre_delivery_gate,
+    )
+    review_blocker = pre_delivery_gate(scoped_events, run_contract or {}, shared)
+    if review_blocker or shared.get("delivery_approval_event_id"):
+        scoped_events = [e for e in scoped_events if not e.type.startswith("run.delivery.") or e.origin == "kernel"]
+    if redrive_request_id:
+        scoped_events = [e for e in scoped_events if e.id != redrive_request_id]
     delivery = (
         _delivery_status(scoped_events, claim_id=claim_id)
-        if _delivery_requires_ship(delivery_policy)
+        if delivery_requires_ship(delivery_policy)
         else "not_required"
     )
     delivery_event_id = _delivery_outcome_event_id(
@@ -3427,12 +3436,14 @@ def run_goal_completion_gate_event(
         claim_id=claim_id,
         status=delivery,
     )
-    from zf.runtime.delivery_phase import post_delivery_gate
-    review_blocker = post_delivery_gate(scoped_events, claim_payload, delivery, delivery_event_id, shared)
-    if _delivery_requires_ship(delivery_policy) or review_blocker:
+    if (delivery == "settled" and shared.get("delivery_approval_event_id")
+            and not approved_delivery_matches(scoped_events, shared, delivery_event_id)):
+        review_blocker = "delivery_commit_mismatch"
+    review_blocker = review_blocker or post_delivery_gate(scoped_events, claim_payload, delivery, delivery_event_id, shared)
+    if delivery_requires_ship(delivery_policy) or review_blocker:
         if delivery == "settled" and not review_blocker:
             pass
-        elif delivery == "not_requested":
+        elif delivery == "not_requested" and not review_blocker:
             operation_id = f"delivery-{claim_id}"
             return ZfEvent(
                 type="run.delivery.requested",
@@ -3451,13 +3462,9 @@ def run_goal_completion_gate_event(
             fingerprint = _completion_blocker_fingerprint(
                 claim_id, delivery_blockers, shared,
             )
-            if any(
-                event.type == RUN_GOAL_COMPLETION_BLOCKED
-                and isinstance(event.payload, dict)
-                and str(event.payload.get("claim_id") or "") == claim_id
-                and str(event.payload.get("blocker_fingerprint") or "") == fingerprint
-                for event in scoped_events
-            ):
+            latest = next((e for e in reversed(scoped_events) if e.type == RUN_GOAL_COMPLETION_BLOCKED
+                           and e.payload.get("claim_id") == claim_id), None)
+            if latest and latest.payload.get("blocker_fingerprint") == fingerprint:
                 return None
             return ZfEvent(
                 type=RUN_GOAL_COMPLETION_BLOCKED,
@@ -3894,12 +3901,6 @@ def _completion_blocker_fingerprint(
     return hashlib.sha256(
         json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-
-
-def _delivery_requires_ship(policy: str) -> bool:
-    return str(policy or "").strip().lower() in {
-        "ship", "ship_candidate", "candidate_ship", "code_merge", "merge",
-    }
 
 
 def _delivery_status(events: list[ZfEvent], *, claim_id: str) -> str:
@@ -10228,7 +10229,7 @@ def _pending_semantic_event_actions(
                 for item in event_payload.get("blockers", [])
                 if str(item).strip()
             }
-            if blockers and blockers <= {"active_attempt", "delivery_pending"}:
+            if blockers and blockers <= {"active_attempt", "delivery_pending", "pre_delivery_human_approval"}:
                 continue
             if "delivery_failed" in blockers and _matching_delivery_failure_exists(
                 events, event,

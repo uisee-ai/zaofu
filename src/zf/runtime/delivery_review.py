@@ -1,21 +1,21 @@
-"""Operator checkpoints for a held Judge and a settled, unsigned local delivery."""
+"""Operator checkpoints for a held Judge, candidate approval and delivery sign-off."""
 
 from __future__ import annotations
 
 from zf.core.config.project_context import ProjectContext
 from zf.core.events import EventLog, EventWriter, ZfEvent
 from zf.core.state.locks import locked_path
-from zf.runtime.delivery_phase import pending_checks, receipt_issue
+from zf.runtime.delivery_phase import APPROVAL_FIELDS, pending_checks, receipt_issue
 from zf.runtime.goal_evidence_recovery import GoalEvidenceRecovery
 from zf.runtime.run_admission import fold_terminal_run_scope
-from zf.runtime.run_contract import evaluate_run_contract_resume_policy, load_run_contract
+from zf.runtime.run_contract import evaluate_run_contract_resume_policy
 from zf.runtime.ship_worktree import exact_delivery_current
 
 DELIVERY_CHECKPOINTS = {
     "goal.closure.blocked", "goal.closure.rejected", "flow.goal.closed",
     "run.goal.completion.claimed", "run.goal.completion.rejected",
     "run.goal.completion.blocked", "run.delivery.failed", "run.delivery.blocked",
-    "run.delivery.requested", "run.delivery.settled", "run.delivery.reviewed",
+    "run.delivery.requested", "run.delivery.settled", "run.delivery.reviewed", "run.delivery.approved",
 }
 
 
@@ -64,9 +64,11 @@ class DeliveryReview:
                   "reason": p.get("summary") or p.get("reason"), "owner": "operator"}
         if current.type == "flow.goal.closed":
             return {**result, "owner": "judge"} if p.get("review_supplement") else {}
-        if current.type in {"run.delivery.reviewed", "run.goal.completion.claimed", "run.delivery.requested"}:
+        if current.type in {"run.delivery.reviewed", "run.delivery.approved", "run.goal.completion.claimed", "run.delivery.requested"}:
             return {}
         if current.type == "run.goal.completion.blocked":
+            if p.get("blockers") == ["pre_delivery_human_approval"]:
+                return self._candidate(scoped, current, result)
             if p.get("blockers") == ["post_delivery_human_review"]:
                 return self._delivery(scoped, current, result)
             if "delivery_failed" not in (p.get("blockers") or []):
@@ -89,6 +91,22 @@ class DeliveryReview:
                 return {**result, "unavailable": str(exc)}
             return {**result, "action": "request_review", "new_inputs": preview.get("new_inputs", {})}
         return result
+
+    def _candidate(self, scoped: list[ZfEvent], hold: ZfEvent, result: dict) -> dict:
+        from zf.runtime.ship_worktree import _run_git
+
+        claim = next((e for e in reversed(scoped) if e.type == "run.goal.completion.claimed"), None)
+        p = hold.payload
+        if (not claim or hold.causation_id != claim.id or p.get("claim_event_id") != claim.id
+                or not all(p.get(k) for k in APPROVAL_FIELDS)
+                or p["branch"] != self.context.config.runtime.git.ship_target_branch):
+            return {**result, "reason": "stale_delivery"}
+        candidate = _run_git(self.context.project_root, "rev-parse", "--verify", "--end-of-options",
+                             p["candidate_ref"] + "^{commit}")
+        if candidate.returncode or candidate.stdout.strip() != p["target_commit"]:
+            return {**result, "reason": "candidate_commit_mismatch"}
+        return {**result, **{k: p[k] for k in APPROVAL_FIELDS}, "action": "approve_delivery",
+                "reason": "pre_delivery_human_approval", "owner": "human"}
 
     def _delivery(self, scoped: list[ZfEvent], hold: ZfEvent, result: dict) -> dict:
         receipt, ship = delivery_checkpoint(scoped, hold)
@@ -118,6 +136,15 @@ class DeliveryReview:
             if view["action"] == "request_review":
                 return GoalEvidenceRecovery(ctx, self.log, writer).review(
                     view["event_id"], apply=True, operator_evidence=note.strip())
+            if view["action"] == "approve_delivery":
+                if body.get("acknowledged") is not True or body.get("branch") != view["branch"]:
+                    raise ValueError("explicit_delivery_approval_required")
+                self._verify_gate(view)
+                event = writer.append(ZfEvent(
+                    type="run.delivery.approved", actor="web", correlation_id=view["run_id"],
+                    causation_id=view["event_id"], payload={**{k: view[k] for k in APPROVAL_FIELDS},
+                                                            "workflow_run_id": view["run_id"], "evidence": note.strip()}))
+                return {"status": "approved", "approval_event_id": event.id}
             if (body.get("acknowledged") is not True or body.get("delivery_event_id") != view["delivery_event_id"]
                     or body.get("reviewed_claim_ids") != sorted(view["checks"])):
                 raise ValueError("explicit_delivery_confirmation_required")
@@ -134,11 +161,14 @@ class DeliveryReview:
 
     def _verify_gate(self, view: dict) -> None:
         """Recompute blockers under the completion lock, excluding only duplicate waiting notices."""
+        from zf.runtime.run_contract import load_run_contract
         from zf.runtime.run_manager import run_goal_completion_gate_event
 
+        before = view["action"] == "approve_delivery"
+        blocker = "pre_delivery_human_approval" if before else "post_delivery_human_review"
         events = [e for e in self.log.read_all() if not (
             e.type == "run.goal.completion.blocked" and e.payload.get("claim_id") == view["claim_id"]
-            and e.payload.get("blockers") == ["post_delivery_human_review"])]
+            and e.payload.get("blockers") == [blocker])]
         claim = next(e for e in reversed(events) if e.type == "run.goal.completion.claimed"
                      and e.payload.get("claim_id") == view["claim_id"])
         contract = load_run_contract(self.context.state_dir) or {}
@@ -148,6 +178,7 @@ class DeliveryReview:
             required_operation_ids=(protocols.get("workflow_operation") or {}).get("required_operation_ids") or [],
             run_contract=contract, state_dir=self.context.state_dir)
         if (not outcome or outcome.type != "run.goal.completion.blocked"
-                or outcome.payload.get("delivery_event_id") != view["delivery_event_id"]
-                or outcome.payload.get("blockers") != ["post_delivery_human_review"]):
+                or outcome.payload.get("blockers") != [blocker]
+                or (before and any(outcome.payload.get(k) != view[k] for k in APPROVAL_FIELDS))
+                or (not before and outcome.payload.get("delivery_event_id") != view["delivery_event_id"])):
             raise ValueError("stale_review")
