@@ -34,6 +34,22 @@ Task result remains historical. Mandatory commands run against the frozen
 Candidate. Unexplained changes, missing receipts and other Plan edits still
 require refresh. Never edit the freeze or TaskStore to force a retry.
 
+### Partial replan based on a frozen Candidate
+
+When the correction starts from that freeze, check that the successor Plan
+names the same Task IDs, including previously superseded Tasks in the frozen
+roster. Only the selected writers may revise their rows. The run contract,
+requirements, retained acceptance criteria and commands must still match.
+The execution brief can change to describe the correction.
+
+For this direct revision, each retained Task's `candidate_reverification`
+records the prior freeze, the new target and the verified writer patches
+in integration order. The kernel checks the original dependency adoption
+against the old freeze, then compares each integrated change to the patch
+verified from that baseline. It schedules fresh Candidate probes. Investigate
+any unexplained change, missing receipt, or changed retained obligation
+before retrying registration.
+
 ## Direct Plan output on a retry
 
 When a single admitted planner returns an inline Task Map after rework, check

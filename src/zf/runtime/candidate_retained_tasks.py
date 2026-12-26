@@ -173,6 +173,15 @@ def _checked_integration(runtime: Any, descriptor: dict, candidate: dict, task: 
         *task.contract.evidence_contract.get('verification_read_paths', [])]))
     if not paths:
         raise ValueError('retained Task lacks declared source/read scope: ' + task.id)
+    from zf.runtime.candidate_partial_replan import frozen_partial_replan, partial_reverification
+
+    revision = frozen_partial_replan(state, events, candidate, task.id)
+    if revision:
+        refresh = partial_reverification(runtime, rebuilder, events, candidate, commits, task,
+                                         snapshot, descriptor, receipt, paths, revision)
+        if not refresh:
+            raise ValueError('retained Task lacks verified partial replan evidence: ' + task.id)
+        return refresh
     try:
         unchanged = git_read(root, 'diff', '--quiet', receipt['new_candidate_head'],
             candidate['candidate_head_commit'], '--', *paths)
@@ -255,6 +264,12 @@ def _unchanged_plan_task(state: Path, task: Any, candidate: dict, *, replacement
 
         if events and replayed_successor(state, events, candidate, task):
             return previous
+        if events:
+            from zf.runtime.candidate_partial_replan import frozen_partial_replan
+
+            revision = frozen_partial_replan(state, events, candidate, task.id)
+            if revision and replayed_successor(state, revision.history, revision.parent.payload, task):
+                return previous
         raise ValueError('retained Task differs from the approved Plan; refresh required: ' + task.id)
     return previous
 

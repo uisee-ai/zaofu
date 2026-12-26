@@ -1,0 +1,226 @@
+"""Candidate rechecks after a bounded revision of an already frozen gap plan."""
+from copy import deepcopy
+import hashlib
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from tests.test_candidate_gap_replay import replay_case
+from tests.test_candidate_incremental import _git
+from zf.core.events import ZfEvent
+from zf.runtime.call_result_envelope import write_immutable_json_sidecar
+from zf.runtime.candidate_retained_tasks import _unchanged_plan_task
+from zf.runtime.goal_retained_task_settlement import _task_map
+from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package, write_plan_artifact_package
+
+
+def revision_case(tmp_path, fault, head="b" * 40):
+    state, task, parent, events, expected = replay_case(tmp_path, "wave_only")
+    parent.update(status="frozen", candidate_head_commit=head, candidate_branch="candidate/demo",
+                  task_integration_receipt_refs=[{"ref": "existing"}],
+                  candidate_ref="refs/heads/candidate/demo", generation_id="batch-2",
+                  task_ids=["T1", "OLD", "NEW", "ROOT"], completed_task_ids=["T1", "NEW", "ROOT"])
+
+    def store(body, kind):
+        return write_immutable_json_sidecar(state, body, root="fixtures", kind=kind,
+                                            schema_version="v1", created_by="test")
+
+    receipt = store(parent, "freeze")
+    previous = ZfEvent(type="candidate.ready", origin="agent" if fault == "external" else "kernel",
+        payload=dict(parent, freeze_receipt_ref=receipt, freeze_receipt_digest=receipt["sha256"]))
+    if fault == "tampered":
+        previous.payload["freeze_receipt_digest"] = "x"
+    package = deepcopy(hydrate_plan_artifact_package(state, {
+        "ref": parent["plan_artifact_package_ref"], "sha256": parent["plan_artifact_package_digest"]}))
+    port, data = _task_map(state, package)
+    writer = next(r for r in data["tasks"] if r["task_id"] == "ROOT")
+    writer.update(base_commit=head, source_refs=["git:" + head], allowed_paths=["root/**"])
+    if fault == "row":
+        data["tasks"][0]["title"] = "new obligations"
+    if fault == "other_row":
+        next(r for r in data["tasks"] if r["task_id"] == "NEW")["title"] = "other change"
+    if fault == "base":
+        writer["base_commit"] = "a" * 40
+    archived = store(data, "task_map")
+    port.update(ref=archived["ref"], sha256=archived["sha256"])
+    package.update(task_map_generation="g3", plan_revision="g3",
+                   supersedes_package_ref=parent["plan_artifact_package_ref"],
+                   supersedes_package_digest=parent["plan_artifact_package_digest"])
+    if fault == "link":
+        package["supersedes_package_digest"] = "0" * 64
+    if fault in {"test_matrix", "acceptance_matrix"}:
+        item = next(p for p in package["produced"] + package["inherited"] if p["logical_name"] == fault)
+        edited = store({"rows": [{"task_id": "T1", "command": "other"}]}, fault)
+        item.update(ref=edited["ref"], sha256=edited["sha256"])
+    desc = write_plan_artifact_package(state, package)
+    readable = json.dumps(data if fault != "map" else {}, indent=2).encode()
+    (state / "artifacts/human.json").write_bytes(readable)
+    candidate = dict(parent, generation_id="batch-3", task_map_generation="g3",
+                     plan_artifact_package_ref=desc["ref"], plan_artifact_package_digest=desc["sha256"],
+                     task_map_ref="artifacts/human.json", task_map_digest=hashlib.sha256(readable).hexdigest(),
+                     candidate_base_commit=head, candidate_head_commit="c" * 40)
+    generation = ZfEvent(type="task.pipeline.generation.admitted", origin="kernel",
+        payload=dict(candidate, task_ids=["ROOT"], dispatch_base_commit=head,
+                     task_dispatch_base_commits={"ROOT": head}))
+    if fault == "selection":
+        generation.payload["task_ids"] = ["NEW"]
+    if fault == "roster":
+        candidate["task_supersession_event_ids"] = ["unrelated"]
+    if fault == "run":
+        generation.payload["workflow_run_id"] = "other"
+    if fault == "history":
+        events = []
+    events.extend([previous, generation] if fault != "order" else [generation, previous])
+    return state, task, candidate, events, expected
+
+
+@pytest.mark.parametrize("fault", [
+    "", "selection", "row", "other_row", "base", "external", "tampered", "order",
+    "roster", "run", "link", "map", "history", "test_matrix", "acceptance_matrix",
+])
+def test_only_a_bound_partial_revision_retains_the_proved_gap(tmp_path, fault):
+    state, task, candidate, events, expected = revision_case(tmp_path, fault)
+
+    def check():
+        return _unchanged_plan_task(state, task, candidate, replacements={}, events=events)
+
+    if fault:
+        with pytest.raises(ValueError):
+            check()
+    else:
+        assert check() == expected
+
+@pytest.mark.parametrize("fault", [
+    "", "parallel", "outside", "extra", "different_delta", "skipped", "duplicate",
+    "wrong_source_base", "wrong_head", "wrong_order", "optional", "no_command",
+])
+def test_exact_verified_patch_chain_for_the_new_target(tmp_path, fault):
+    from zf.runtime.candidate_partial_replan import check_refresh_chain
+
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.name", "Fixture")
+    _git(tmp_path, "config", "user.email", "fixture@example.com")
+
+    def commit(name, data):
+        (tmp_path / name).write_text(data)
+        _git(tmp_path, "add", name)
+        _git(tmp_path, "commit", "-qm", name)
+        return _git(tmp_path, "rev-parse", "HEAD")
+
+    base = commit("base", "approved")
+    one = commit("first", "first patch")
+    unrelated = commit("extra", "foreign") if fault == "extra" else one
+    combined = commit("second", "combined")
+    _git(tmp_path, "checkout", "-q", "--detach", base)
+    two = commit("second", "other" if fault == "different_delta" else "combined")
+    patches = [
+        (dict(task_commit=one, integration_base_head=base, new_candidate_head=one),
+         ["outside" if fault == "outside" else "first"]),
+        (dict(task_commit=two, integration_base_head=unrelated, new_candidate_head=combined), ["second"]),
+    ]
+    if fault == "skipped":
+        patches.pop(0)
+    if fault == "duplicate":
+        patches.append(patches[0])
+    if fault == "wrong_order":
+        patches.reverse()
+    if fault == "wrong_source_base":
+        patches[1][0]["task_commit"] = combined
+    if fault == "wrong_head":
+        combined = one
+    if not fault:
+        patches = patches[:1]
+        combined = one
+    snapshot = {"acceptance_criteria": [{"mandatory": fault != "optional",
+                 "verification_command_ids": ["check"]}],
+                "verification_commands": [] if fault == "no_command" else [
+                    {"command_id": "check", "owner": "task_verify"}]}
+    if fault in {"", "parallel"}:
+        check_refresh_chain(tmp_path, base, combined, patches, snapshot)
+    else:
+        with pytest.raises(ValueError):
+            check_refresh_chain(tmp_path, base, combined, patches, snapshot)
+
+
+@pytest.mark.parametrize("fault", [
+    "", "no_proof", "missing_prior", "detached", "premature", "different_receipt", "different_scope",
+    "changed_contract", "unverified", "wrong_project", "no_probes",
+])
+def test_retained_integration_requires_new_writer_proof_and_full_delta(tmp_path, monkeypatch, fault):
+    from zf.runtime import candidate_incremental, candidate_retained_tasks, candidate_verification_authority
+    from zf.runtime import plan_completion_reuse, task_contract_snapshot
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q")
+    _git(root, "config", "user.name", "Fixture")
+    _git(root, "config", "user.email", "fixture@example.com")
+    (root / "root").mkdir()
+
+    def commit(value):
+        (root / "root/file").write_text(value)
+        _git(root, "add", "root/file")
+        _git(root, "commit", "-qm", value)
+        return _git(root, "rev-parse", "HEAD")
+
+    base = commit("old")
+    head = commit("new")
+    state, task, candidate, events, _ = revision_case(tmp_path, "", base)
+    candidate["candidate_head_commit"] = head
+    old_ref, new_ref = {"ref": "existing"}, {"ref": "new"}
+    candidate["task_integration_receipt_refs"] = [old_ref, new_ref]
+    _git(root, "update-ref", candidate["candidate_ref"], head)
+    _git(root, "update-ref", "refs/heads/task/T1", base)
+    _git(root, "update-ref", "refs/heads/task/ROOT", base if fault == "detached" else head)
+    info = dict(workflow_run_id="run-1", task_map_generation="g3")
+    check = ZfEvent(type="task.pipeline.verify.completed", origin="kernel", task_id="ROOT", payload=info)
+    integrated = ZfEvent(type="integration.queue.integrated", origin="kernel", task_id="ROOT",
+                          payload=dict(info, receipt_ref=old_ref if fault == "different_receipt" else new_ref))
+    done = ZfEvent(type="task.done", origin="kernel", task_id="ROOT", payload=dict(info, integration_receipt_ref=new_ref))
+    events.extend([integrated, check, done] if fault == "premature" else [check, integrated, done])
+    contract = dict(candidate, contract_revision="r", base_commit=base,
+                    allowed_paths=["other"] if fault == "different_scope" else ["root/**"])
+    writer = SimpleNamespace(status="done", active_dispatch_id="")
+    runtime = SimpleNamespace(state_dir=state, project_root=root,
+                              task_store=SimpleNamespace(get=lambda _: writer))
+    snapshot = {"allowed_paths": ["root/**"],
+                "acceptance_criteria": [{"mandatory": True, "verification_command_ids": ["check"]}],
+                "verification_commands": [] if fault == "no_probes" else [{"command_id": "check"}]}
+    patch = dict(status="integrated", task_commit=head, task_ref="refs/heads/task/ROOT",
+                 contract_revision="other" if fault == "changed_contract" else "r",
+                 integration_base_head=base, new_candidate_head=head,
+                 candidate_branch="other" if fault == "wrong_project" else "candidate/demo")
+
+    def hydrate(_, ref, **kw):
+        if ref == new_ref:
+            assert kw["task_id"] == "ROOT" and kw["task_map_generation"] == "g3"
+            return patch
+        return dict(task_commit=base, task_ref="refs/heads/task/T1", new_candidate_head=base)
+
+    def proof(*args):
+        if fault == "no_proof":
+            raise ValueError("no proof")
+        assert args[-2:] == (done, check)
+    monkeypatch.setattr(candidate_incremental, "hydrate_task_integration_receipt", hydrate)
+    monkeypatch.setattr(plan_completion_reuse, "_native_proof", proof)
+    monkeypatch.setattr(candidate_verification_authority, "_latest_task_verification",
+                        lambda *a, **kw: None if fault == "unverified" else check)
+    monkeypatch.setattr(task_contract_snapshot, "current_task_contract_identity", lambda _: {})
+    monkeypatch.setattr(candidate_retained_tasks, "_verify_snapshots", lambda *a: contract)
+
+    def run():
+        return candidate_retained_tasks._checked_integration(
+            runtime, {} if fault == "missing_prior" else old_ref, candidate, task, "g1", snapshot, {},
+            events=events, commits={"ROOT": head})
+
+    if fault:
+        with pytest.raises(ValueError):
+            run()
+    else:
+        result = run()
+        assert result["prior_candidate_event_id"] == events[1].id
+        assert result["target_commit"] == head and result["prior_target_commit"] == base
+        assert result["revision_patches"] == [{"task_id": "ROOT", "integration_event_id": integrated.id,
+            "verification_event_id": check.id, "completion_event_id": done.id,
+            "integration_receipt_ref": new_ref}]

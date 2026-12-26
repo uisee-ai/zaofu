@@ -78,9 +78,7 @@ def replayed_successor(state: Path, events: list, candidate: dict, task: Any) ->
     return rows[successor]
 
 
-def check_reverification(root: Path, original: str, head: str, paths: list[str], patch: dict,
-                         scope: list[str], snapshot: dict) -> None:
-    """Prove every overlapping change is inside one verified patch, with no intervening edits."""
+def require_candidate_probes(snapshot: dict) -> None:
     from zf.runtime.candidate_verification_authority import _candidate_snapshot_commands
 
     criteria = snapshot.get("acceptance_criteria") or []
@@ -90,6 +88,12 @@ def check_reverification(root: Path, original: str, head: str, paths: list[str],
             or a.get("verification_owner") == "human" or not a.get("verification_command_ids")
             or not set(a["verification_command_ids"]) <= commands for a in criteria):
         raise ValueError("changed retained Task needs mandatory Candidate verification commands")
+
+
+def check_reverification(root: Path, original: str, head: str, paths: list[str], patch: dict,
+                         scope: list[str], snapshot: dict) -> None:
+    """Prove every overlapping change is inside one verified patch, with no intervening edits."""
+    require_candidate_probes(snapshot)
     base, integrated = patch["integration_base_head"], patch["new_candidate_head"]
     if not scope or any(not p or p.startswith(":") for p in [*scope, *paths]):
         raise ValueError("ambiguous retained Task gap scope")
@@ -110,6 +114,24 @@ def check_reverification(root: Path, original: str, head: str, paths: list[str],
 def gap_reverification(runtime: Any, rebuilder: Any, events: list, candidate: dict, commits: dict,
                        task: Any, snapshot: dict, receipt: dict, paths: list[str]) -> dict | None:
     """Bind historical completion and the later writer to a mandatory fresh Reader target."""
+    row = replayed_successor(Path(runtime.state_dir), events, candidate, task)
+    if not row:
+        return None
+    verified = verified_patch(runtime, rebuilder, events, candidate, commits, row)
+    if not verified:
+        return None
+    patch, evidence = verified
+    if patch.get("integration_base_head") != task_map_successor_base_commit(row):
+        return None
+    head = candidate["candidate_head_commit"]
+    check_reverification(Path(rebuilder.project_root), receipt["new_candidate_head"], head, paths, patch,
+                         row["allowed_paths"], snapshot)
+    return {"target_commit": head, "successor_task_id": row["task_id"], **evidence}
+
+
+def verified_patch(runtime: Any, rebuilder: Any, events: list, candidate: dict,
+                   commits: dict, row: dict) -> tuple[dict, dict] | None:
+    """Bind a Plan row to its own completed Task, native Verify and frozen integration."""
     from zf.runtime.candidate_incremental import (
         CandidateIncrementalError, _resolve_commit, hydrate_task_integration_receipt,
     )
@@ -119,9 +141,6 @@ def gap_reverification(runtime: Any, rebuilder: Any, events: list, candidate: di
     from zf.runtime.task_contract_snapshot import current_task_contract_identity
 
     state = Path(runtime.state_dir)
-    row = replayed_successor(state, events, candidate, task)
-    if not row:
-        return None
     successor = row["task_id"]
     run, generation = candidate["workflow_run_id"], candidate["task_map_generation"]
     writer = runtime.task_store.get(successor)
@@ -152,14 +171,10 @@ def gap_reverification(runtime: Any, rebuilder: Any, events: list, candidate: di
             or patch["candidate_branch"] != candidate["candidate_branch"]
             or patch["contract_revision"] != contract["contract_revision"]
             or patch.get("contract_authority_revision") != contract.get("contract_authority_revision")
-            or patch.get("integration_base_head") != task_map_successor_base_commit(row)
-            or patch["integration_base_head"] != contract["base_commit"]
+            or task_map_successor_base_commit(row) != contract["base_commit"]
             or contract["allowed_paths"] != row.get("allowed_paths")
             or any(contract.get(k) != candidate[k] for k in ("plan_artifact_package_ref",
                                                              "plan_artifact_package_digest"))):
         return None
-    head = candidate["candidate_head_commit"]
-    check_reverification(root, receipt["new_candidate_head"], head, paths, patch,
-                         contract["allowed_paths"], snapshot)
-    return {"target_commit": head, "successor_task_id": successor, "verification_event_id": verified.id,
-            "completion_event_id": done.id, "integration_receipt_ref": descriptor}
+    return patch, {"verification_event_id": verified.id, "completion_event_id": done.id,
+                   "integration_receipt_ref": descriptor}
