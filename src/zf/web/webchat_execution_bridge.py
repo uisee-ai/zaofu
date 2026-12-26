@@ -636,12 +636,15 @@ def handle_headless_kanban_agent_chat(
         "durable_run": durable_run,
         "process_run_id": process_run_id,
     }
+    from zf.integrations.controller.access import request_subject, run_attributed_turn
+
+    subject = request_subject.get()
     if _headless_chat_sync(payload):
-        return run_turn(**runner_kwargs)
+        return run_attributed_turn(run_turn, subject, process_run_id, runner_kwargs)
 
     def run_background() -> None:
         bg_writer = EventWriter(event_log_from_project(state_dir, config=config))
-        run_turn(**{**runner_kwargs, "writer": bg_writer})
+        run_attributed_turn(run_turn, subject, process_run_id, {**runner_kwargs, "writer": bg_writer})
 
     threading.Thread(
         target=run_background,

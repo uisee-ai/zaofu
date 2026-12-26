@@ -249,6 +249,10 @@ class Execution:
                    'usage': usage or {}, 'usage_sample_id': self.id, 'usage_scope': 'exclusive',
                    'usage_completeness': 'complete' if usage_complete else 'partial',
                    'accounting_mode': accounting_mode}
+        from zf.integrations.controller.access import turn_subject
+        actor = turn_subject.get()
+        if actor and actor[0] == self.operation_id:
+            payload["initiator_id"] = actor[1]
         if self.grant_id:
             payload['budget_reservation_id'] = self.grant_id
         if self.body.get('budget', {}).get('guard_source'):
