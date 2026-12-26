@@ -86,6 +86,13 @@ the recovery trace separately. A task-scoped retry retains the source
 operation, the admitted plan and the candidate head. The rejected task IDs
 do not authorize access to additional plan inputs.
 
+Writer admission checks the complete task map. A rejection can park only
+tasks in the dispatch selection. A later task that depends on a replacement
+stays in the backlog until its dependencies pass. For older runs, check the
+original selection and the admitted replacement before clearing a stale
+`fanout_affinity_cancelled:task_map_policy_failed` block through `update-task`.
+Preserve the adopted dependencies and verification contract.
+
 For a current `needs_stage_replan` checkpoint, an authenticated operator
 using the Web `workflow-batch-resume` action can include `operator_feedback`
 as a list of nonempty strings alongside `checkpoint_id` and
