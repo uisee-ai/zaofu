@@ -43,6 +43,12 @@ completion receipts must match. A receipt from the old generation cannot
 clear `Evidence Missing`. For a Task rebound to another Run, inspect
 explicitly bound events in the original Run.
 
+For a failed-child retry that repeats the same map reference, digest
+and generation, check the Kernel's `prd.plan.failed` event. If it rejects
+that exact retry at admission, the graph retains the admitted execution
+and lists the rejected draft in version history. Inspect the failure
+event identified in the graph diagnostics before attempting a new plan.
+
 When the correction starts from that freeze, check that the successor Plan
 names the same Task IDs, including previously superseded Tasks in the frozen
 roster. Only the selected writers may revise their rows. The run contract,

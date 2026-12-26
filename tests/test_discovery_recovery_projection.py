@@ -109,3 +109,41 @@ def test_rejected_gap_preserves_execution_graph_and_plan_history(tmp_path, fault
     node = graph()
     assert node["status"] == ("draft" if fault else "done")
     assert node["data"]["planned"]["title"] == ("Unadmitted" if fault else "Current")
+
+
+@pytest.mark.parametrize("fault", [
+    "", "preview", "foreign", "untrusted", "wrong_cause", "wrong_trigger", "different_scope",
+    "different_stage", "different_generation", "different_ref", "different_digest", "untrusted_parent",
+])
+def test_rejected_retry_of_already_admitted_map_preserves_only_its_bound_execution(tmp_path, fault):
+    path = tmp_path / "artifacts" / "tasks.json"
+    path.parent.mkdir()
+    path.write_text('{"tasks":[{"task_id":"T1","title":"Current"}]}')
+    binder = dict(workflow_run_id="run", task_map_ref="artifacts/tasks.json",
+                  task_map_digest=hashlib.sha256(path.read_bytes()).hexdigest(), task_map_generation="base")
+    parent = ZfEvent(type="task.pipeline.generation.admitted",
+                     origin="worker" if fault == "untrusted_parent" else "kernel",
+                     payload={**binder, "schema_version": "task-pipeline-generation.v1", "task_ids": ["T1"]})
+    retry = dict(binder, stage_id="prd-plan", resume_scope="failed_children_only", rework_of="test-failure")
+    if fault == "different_generation":
+        retry["task_map_generation"] = "next"
+    if fault == "different_ref":
+        (path.parent / "new.json").write_bytes(path.read_bytes())
+        retry["task_map_ref"] = "artifacts/new.json"
+    ready = ZfEvent(type="task_map.ready", origin="kernel", payload=retry)
+    rejected = ZfEvent(type="prd.plan.failed", origin="worker" if fault == "untrusted" else "kernel",
+        causation_id="other" if fault == "wrong_cause" else ready.id, payload={
+            **retry, "stage_id": "other" if fault == "different_stage" else "prd-plan",
+            "failure_scope": "writer" if fault == "different_scope" else "plan_admission",
+            "trigger_event_id": "other" if fault == "wrong_trigger" else ready.id,
+            "workflow_run_id": "another" if fault == "foreign" else "run",
+            "task_map_digest": "wrong" if fault == "different_digest" else ""})
+    TaskStore(tmp_path / "kanban.json").add(Task(id="T1", title="Current", status="in_progress"))
+    events = [parent, ready, rejected]
+    source = read_workbench_sources(SimpleNamespace(state_dir=tmp_path, project_root=tmp_path),
+        {"result": {"request_id": "req", "run_id": "run"}}, all_events=events, as_of=2 if fault == "preview" else 0)
+    assert len(source["versions"]) == 2
+    node = next(n for n in build_sdlc_graph(source)["nodes"] if n["id"] == "task:T1")
+    assert node["status"] == ("draft" if fault else "in_progress")
+    assert node["data"]["plan_version"]["event_id"] == (ready.id if fault else parent.id)
+    assert not node["data"]["accepted_event_ids"]
