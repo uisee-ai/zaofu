@@ -377,6 +377,67 @@ def test_task_reader_cap_through_runtime_keeps_run_and_other_tasks_live(tmp_path
     assert all(store.get(task_id).status == "in_progress" for task_id in ("PDD", "B"))
 
 
+@pytest.mark.parametrize("case", ["current", "stale", "replaced", "foreign", "untrusted", "terminal"])
+def test_recover_missed_task_cap_hands_off_only_current_failure(tmp_path, monkeypatch, case):
+    from zf.core.config.schema import FanoutAggregateConfig, WorkflowStageConfig
+    from zf.core.events import EventLog, EventWriter
+    from zf.runtime.control_actions import ControlledActionService
+    from zf.runtime.workflow_resume import build_workflow_resume_checkpoints
+    from tests.test_run_manager import _config
+
+    monkeypatch.setattr("zf.integrations.controller.execution.check_project", lambda _: None)
+    log = EventLog(tmp_path / "events.jsonl")
+    cfg = _config()
+    cfg.workflow.stages = [WorkflowStageConfig(
+        id="prd-post-verify-discovery", trigger="flow.discovery.requested",
+        topology="fanout_reader", attempt_domain="task",
+        aggregate=FanoutAggregateConfig(success_event="flow.discovery.completed",
+                                        failure_event="flow.discovery.failed"),
+    )]
+    rows = _rejected_task_gap()
+    rows[2].payload["rework_attempt"] = STAGE_REPLAN_CAP
+    failure = rows[-1]
+    if case == "untrusted":
+        failure.actor = "worker"
+    if case == "foreign":
+        rows[-2].payload["workflow_run_id"] = "other"
+    if case in {"stale", "terminal", "replaced"}:
+        kind = {"stale": "task_map.ready", "terminal": "run.goal.completed",
+                "replaced": "flow.discovery.requested"}[case]
+        rows.append(ZfEvent(type=kind, payload={"workflow_run_id": "run", "task_id": "A"}))
+    for event in rows:
+        log.append(event)
+
+    def handoffs():
+        return [row for row in build_workflow_resume_checkpoints(tmp_path, cfg, events=log.read_all(), tasks=[])
+                if row.blocking_event_id == failure.id and row.safe_resume_action == "handoff_exhausted_task_replan"]
+
+    if case != "current":
+        assert not handoffs()
+        return
+    assert plan_reader_stage_replan(cfg, rows, failure) == (None, "cap_exhausted")
+    checkpoint, = handoffs()
+    assert (checkpoint.task_id, checkpoint.workflow_run_id) == ("A", "run")
+    assert not any(e.type == "human.escalate" for e in log.read_all())
+    service = ControlledActionService(tmp_path, EventWriter(log), config=cfg, actor="web")
+    name = "workflow-batch-resume"
+    body = {"checkpoint_id": checkpoint.idempotency_key, "safe_resume_action": checkpoint.safe_resume_action,
+            "workflow_run_id": "run"}
+    for _ in range(2):
+        req = ZfEvent(type="web.action.requested", actor="web", payload={"action": name, "request": body})
+        log.append(req)
+        result = service._workflow_batch_resume(requested=req, action=name, requested_action=name, payload=body)
+        assert result["ok"]
+    assert not handoffs()
+    added = log.read_all()[len(rows):]
+    cap, = (e for e in added if e.type == "human.escalate")
+    assert cap.causation_id == cap.payload["source_event_id"] == failure.id
+    assert cap.payload["failed_operation_id"] == "impl-A"
+    assert cap.payload["failure_class"] == "stage_replan_cap_exhausted"
+    assert cap.payload["blocking_scope"] == "side" and cap.task_id == "A"
+    assert not any(e.type.startswith(("run.goal.", "flow.discovery.", "task.attempt.")) for e in added)
+
+
 def test_discovery_replan_includes_gap_contract_errors_with_original_findings():
     events = chain()
     error = "TASK-08-R1.acceptance is required"

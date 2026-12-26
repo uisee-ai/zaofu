@@ -677,6 +677,9 @@ def _apply_checkpoint(
             state_dir=state_dir,
         )
 
+    if checkpoint.safe_resume_action == "handoff_exhausted_task_replan":
+        return _apply_task_cap_handoff(writer, checkpoint, emitted, config=config, state_dir=state_dir)
+
     if checkpoint.safe_resume_action == "needs_stage_replan":
         return _apply_stage_replan(
             writer,
@@ -778,6 +781,39 @@ def _apply_checkpoint(
             f"unsupported resume action {checkpoint.safe_resume_action}",
         ),
     )
+
+
+def _apply_task_cap_handoff(writer, checkpoint, emitted, *, config, state_dir):
+    """Recheck the task chain under lock before restoring a missed owner decision."""
+    from zf.core.state.locks import locked_path
+    from zf.runtime.escalation import EscalationManager
+    from zf.runtime.escalation_terminal import handoff_task_replan_cap, missing_task_cap_handoff
+    from zf.runtime.reader_replan_index import ReaderReplanIndex
+    from zf.runtime.stage_failure_replan import plan_reader_stage_replan
+
+    with locked_path(state_dir / "locks" / "reader-stage-recovery"):
+        events = writer.event_log.read_all()
+        index = ReaderReplanIndex(events)
+        failure = index.by_id.get(checkpoint.blocking_event_id)
+        scope = failure and missing_task_cap_handoff(index, failure)
+        if (not scope or scope[:2] != (checkpoint.workflow_run_id, checkpoint.task_id)
+                or plan_reader_stage_replan(config, events, failure, event_index=index,
+                                            state_dir=state_dir) != (None, "cap_exhausted")):
+            reason = "task cap handoff is no longer current"
+            return WorkflowResumeApplyResult(checkpoint, False, reason, _append_rejected(
+                writer, checkpoint, emitted, reason))
+        escalation = handoff_task_replan_cap(failure, scope, EscalationManager(state_dir, config))
+        if not escalation:
+            return WorkflowResumeApplyResult(checkpoint, False, "task cap already handed off", emitted)
+        emitted.append(escalation.id)
+        applied = writer.append(ZfEvent(
+            type=WORKFLOW_RESUME_APPLIED_EVENT, actor="zf-cli", task_id=scope[1],
+            payload={**checkpoint.to_dict(), "mode": "task_cap_handoff",
+                     "escalation_event_id": escalation.id},
+            causation_id=failure.id, correlation_id=scope[0],
+        ))
+        emitted.append(applied.id)
+        return WorkflowResumeApplyResult(checkpoint, True, "task cap handed to operator", emitted)
 
 
 def _apply_stage_replan(

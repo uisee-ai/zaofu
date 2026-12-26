@@ -93,6 +93,14 @@ as a list of nonempty strings alongside `checkpoint_id` and
 feedback to the original findings. Feedback cannot change the checkpoint,
 task scope, acceptance gates or retry budget.
 
+If the reader reached its retry limit and the task has no owner decision,
+look for `handoff_exhausted_task_replan`. Check its Run, task and failure
+event against the rejected writer admission. Apply that checkpoint through
+`workflow-batch-resume` to restore the missing operator decision. The
+kernel checks the original task operation again and leaves the candidate
+and retry count unchanged. Starting a new generation requires a separate
+`stage-replan-new-generation` approval tied to the resulting escalation.
+
 Do not blindly retry the old action when:
 
 - file, API, dependency, or environment assumptions are false;
