@@ -34,6 +34,16 @@ Task result remains historical. Mandatory commands run against the frozen
 Candidate. Unexplained changes, missing receipts and other Plan edits still
 require refresh. Never edit the freeze or TaskStore to force a retry.
 
+## Direct Plan output on a retry
+
+When a single admitted planner returns an inline Task Map after rework, check
+that the new `task_map.ready` points into that fanout's artifact directory.
+The prior package and its map are inputs to the revision. The new map, inline
+source index and Plan text get their own locations. Explicitly pinned output
+references still undergo content checks. If an earlier attempt reused its
+input references, preserve both results and examine the admitted child before
+retrying. A rejected package does not start implementation.
+
 ## Diagnose Before Retrying
 
 ```bash
