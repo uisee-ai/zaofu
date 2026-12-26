@@ -182,6 +182,65 @@ def test_operator_can_only_add_feedback_to_the_selected_stage_retry(tmp_path, mo
     assert retry.payload["supersedes_task_ids"] == ["A"]
 
 
+@pytest.mark.parametrize("case", [
+    "web", "missing", "duplicate", "wrong_run", "worker", "wrong_result",
+    "too_late", "other_failure", "unbound", "wrong_incident",
+])
+def test_task_discovery_checks_the_specific_web_resume_receipt(case):
+    rows = _rejected_task_gap()
+    trigger = rows[2]
+    trigger.origin = ""
+    trigger.actor = "zf-cli"
+    prior = ZfEvent(
+        type="flow.discovery.failed", actor="zf-cli", origin="kernel",
+        correlation_id=trigger.correlation_id, causation_id="previous-ready",
+        payload={"failure_scope": "plan_admission", "workflow_run_id": "run",
+                 "trigger_event_id": "previous-ready", "plan_admission_incident_id": "incident",
+                 "source_event_id": rows[0].id, "pdd_id": "PDD", "target_ref": "partial-A"},
+    )
+    trigger.payload.update(plan_admission_incident_id="incident", rework_of=prior.causation_id)
+    trigger.causation_id = prior.id
+    receipt = ZfEvent(
+        type="workflow.resume.applied", actor="zf-cli", causation_id=prior.id,
+        correlation_id=trigger.correlation_id,
+        payload={"workflow_run_id": "run", "mode": "stage_replan_trigger",
+                 "safe_resume_action": "needs_stage_replan", "blocking_event_id": prior.id,
+                 "replan_event_type": trigger.type, "replan_event_id": trigger.id},
+    )
+    rows.insert(2, prior)
+    if case != "missing":
+        rows.insert(5 if case == "too_late" else 4, receipt)
+    if case == "duplicate":
+        from dataclasses import replace
+        rows.insert(4, replace(receipt, id="another-receipt"))
+    if case == "wrong_run":
+        receipt.payload["workflow_run_id"] = "another"
+    if case == "worker":
+        trigger.origin = "worker"
+    if case == "wrong_result":
+        receipt.payload["mode"] = "stage_replan_noop"
+    if case == "other_failure":
+        receipt.causation_id = "different"
+    if case == "unbound":
+        prior.origin = ""
+    if case == "wrong_incident":
+        trigger.payload["plan_admission_incident_id"] = "different"
+    rows.insert(2, ZfEvent(
+        id="previous-ready", type="task_map.ready", origin="kernel", actor="zf-cli",
+        correlation_id=trigger.correlation_id, payload={
+            "source_event_id": rows[0].id, "pdd_id": "PDD", "target_ref": "partial-A",
+            "workflow_run_id": "run", "supersedes_task_map_generation": "old",
+        },
+    ))
+    result, reason = plan_reader_stage_replan(config(), rows, rows[-1])
+    if case == "web":
+        assert result, reason
+        assert result.payload["supersedes_task_ids"] == ["A"]
+        assert result.payload["task_map_ref"] == "original"
+    else:
+        assert result is None
+
+
 def test_other_task_success_cannot_reset_failed_chain():
     current = chain()
     events = current + [ZfEvent(type="flow.discovery.failed", payload=dict(current[-1].payload))]
