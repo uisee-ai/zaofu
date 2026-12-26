@@ -562,6 +562,52 @@ def test_workbench_task_pipeline_completion_requires_bound_integration(tmp_path,
     assert node["data"]["accepted_event_ids"] == ([done.id] if valid else [])
 
 
+def test_graph_etag_tracks_reopened_task_over_its_audit_archive(setup):
+    from zf.core.task.store import TaskStore
+    from tests.test_workflow_workbench_cache import submit, url
+
+    client, service, binding = setup
+    submit(service, binding)
+    events, _, _ = _pipeline_completion(service.state_dir, "stale")
+    store = TaskStore(service.state_dir / "kanban.json")
+    store.update("T1", status="done")
+    for event in events:
+        service.writer.append(event)
+    headers = {}
+    for status in ("evidence_missing", "in_progress", "evidence_missing"):
+        if status == "in_progress":
+            store.reopen(Task(id="T1", title="Fix", status=status,
+                              execution_binding=TaskExecutionBinding(workflow_run_id="run-a")))
+        elif headers:
+            store.update("T1", status="done")
+        response = client.get(url(binding), headers=headers)
+        assert response.status_code == 200
+        node = next(n for n in response.json()["nodes"] if n["id"] == "task:T1")
+        assert node["status"] == status
+        assert node["data"]["actual"]["title"] == store.get("T1").title
+        assert not node["data"]["accepted_event_ids"]
+        headers = {"If-None-Match": response.headers["etag"]}
+
+
+def test_rebound_task_preserves_explicit_history_without_adopting_unscoped_events(tmp_path):
+    from types import SimpleNamespace
+    from zf.core.task.store import TaskStore
+    from zf.web.projections.workflow_workbench_sources import read_workbench_sources
+
+    store = TaskStore(tmp_path / "kanban.json")
+    store.add(Task(id="T1", title="First", execution_binding=TaskExecutionBinding(workflow_run_id="run-a")))
+    store.update("T1", status="done")
+    store.reopen(Task(id="T1", title="Next", status="in_progress",
+                      execution_binding=TaskExecutionBinding(workflow_run_id="run-b")))
+    events = [ZfEvent(id="old", type="task.dispatched", task_id="T1", payload={"workflow_run_id": "run-a"}),
+              ZfEvent(id="current", type="task.dispatched", task_id="T1")]
+    for run_id, expected, title in [("run-a", "old", "First"), ("run-b", "current", "Next")]:
+        source = read_workbench_sources(SimpleNamespace(state_dir=tmp_path, project_root=tmp_path),
+            {"result": {"request_id": "req", "run_id": run_id}}, all_events=events)
+        assert [e.id for _, e in source["events"]] == [expected]
+        assert source["tasks"]["T1"].title == title
+
+
 def test_graph_etag_tracks_integration_receipt_damage_and_repair(setup):
     from tests.test_workflow_workbench_cache import submit, url
 

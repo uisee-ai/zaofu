@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from zf.core.events.factory import event_log_from_project
 from zf.core.events.model import ZfEvent
+from zf.core.task.schema import Task
 from zf.core.task.store import TaskStore
 from zf.runtime.candidate_result_binding import same_task_map_generation
 from zf.runtime.operator_plan_preview import build_plan_preview
@@ -114,6 +116,22 @@ def _integration_revisions(state: Path, scoped, run_id: str) -> dict[str, str]:
     return revisions
 
 
+def _task_records(store: TaskStore, run_id: str) -> tuple[list[Task], dict[str, Task]]:
+    """Scope implicit events by current ownership and preserve explicitly bound history."""
+    records = store.list_all_with_archive()
+    current = {task.id: task for task in records}
+    # Reopening preserves terminal rows for audit. Only the Store can resolve
+    # duplicates across active, daily and monthly records.
+    if len(current) != len(records):
+        for key, count in Counter(task.id for task in records).items():
+            if count > 1 and (task := store.get(key)) is not None:
+                current[key] = task
+    visible = {task.id: task for task in records if run_id and task.execution_binding.workflow_run_id == run_id}
+    visible.update({key: task for key, task in current.items()
+                    if not task.execution_binding.workflow_run_id or task.execution_binding.workflow_run_id == run_id})
+    return list(current.values()), visible
+
+
 def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=None) -> dict[str, Any]:
     request = detail["result"]
     request_id = str(request["request_id"])
@@ -122,14 +140,13 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
         all_events = event_log_from_project(context.state_dir, config=context.config).read_all()
     source_seq = min(as_of, len(all_events)) if as_of else len(all_events)
     events = all_events[:source_seq]
-    all_tasks = TaskStore(context.state_dir / "kanban.json").list_all_with_archive()
+    all_tasks, visible = _task_records(TaskStore(context.state_dir / "kanban.json"), run_id)
     generations = task_pipeline_generation_contexts(events)
     scoped = scope_events(events, request_id=request_id, run_id=run_id, tasks=all_tasks, generations=generations)
     task_ids = {str(e.task_id or e.payload.get("task_id") or "") for _, e in scoped}
     task_ids.update(key for key, value in generations.items()
                     if run_id and value.get("workflow_run_id") == run_id)
-    tasks = {t.id: t for t in all_tasks if t.id in task_ids and (
-        not t.execution_binding.workflow_run_id or t.execution_binding.workflow_run_id == run_id)}
+    tasks = {key: task for key, task in visible.items() if key in task_ids}
     diagnostics: list[str] = []
     plans, versions = [], []
     seen_plans, seen_maps = set(), set()

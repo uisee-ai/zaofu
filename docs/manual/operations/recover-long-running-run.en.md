@@ -36,6 +36,13 @@ require refresh. Never edit the freeze or TaskStore to force a retry.
 
 ### Partial replan based on a frozen Candidate
 
+When a Task reopens under the same ID, the Modules view follows the
+current TaskStore record. The archived completion remains available for
+audit. If the revised Task returns to `done`, its own admission and
+completion receipts must match. A receipt from the old generation cannot
+clear `Evidence Missing`. For a Task rebound to another Run, inspect
+explicitly bound events in the original Run.
+
 When the correction starts from that freeze, check that the successor Plan
 names the same Task IDs, including previously superseded Tasks in the frozen
 roster. Only the selected writers may revise their rows. The run contract,
