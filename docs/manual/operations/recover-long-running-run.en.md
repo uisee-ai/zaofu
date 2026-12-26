@@ -61,7 +61,7 @@ If the original row uses both `task_id` and a matching `id` alias,
 the replacement must update both to the same successor ID. Keep all
 approved scope and verification declarations intact.
 
-When the correction starts from that freeze, check that the successor Plan
+When the correction keeps the same Task IDs, check that the successor Plan
 names the same Task IDs, including previously superseded Tasks in the frozen
 roster. Only the selected writers may revise their rows. The run contract,
 requirements, retained acceptance criteria and commands must still match.
@@ -77,6 +77,16 @@ current proof cannot certify its earlier patch. The kernel requires fresh
 Candidate probes for the final target. Investigate
 any unexplained change, missing receipt, or changed retained obligation
 before retrying registration.
+
+If a later correction replaces a completed Task, inspect the new freeze's
+`completed_task_replacements` entry. A direct replacement can preserve
+earlier corrections when its single new Task copies the original contract
+and starts at the preceding frozen commit. Check that the predecessor is
+still in the historical roster and that only its successor is in the
+completed roster. The admission must match the supersession ledger and the
+new writer's Verify must match the integration proof. Only the corresponding
+dependency and matrix owner IDs may move. Changed checks, missing evidence,
+and ambiguous edges require a new review.
 
 ## Direct Plan output on a retry
 

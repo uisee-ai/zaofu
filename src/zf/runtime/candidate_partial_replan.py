@@ -35,7 +35,8 @@ def _plan(state: Path, binding: dict) -> tuple[dict, dict]:
     return package, _task_rows(body)
 
 
-def _same_obligations(state: Path, previous: dict, current: dict, changed: set[str]) -> bool:
+def _same_obligations(state: Path, previous: dict, current: dict, changed: set[str],
+                      *, rename: dict[str, str] | None = None) -> bool:
     """A new execution brief can describe the fix. Retained requirements and checks must match."""
     def ports(package):
         return {p["logical_name"]: p for p in [*package["produced"], *package["inherited"]]}
@@ -49,28 +50,82 @@ def _same_obligations(state: Path, previous: dict, current: dict, changed: set[s
     for name, field in (("acceptance_matrix", "acceptance"), ("test_matrix", "commands")):
         if not old.get(name) or not new.get(name):
             return False
-        if old[name]["sha256"] == new[name]["sha256"]:
+        if old[name]["sha256"] == new[name]["sha256"] and not rename:
             continue
         retained = []
-        for port in (old[name], new[name]):
+        for index, port in enumerate((old[name], new[name])):
             body = _json(state, port)
             rows = body.get(field)
             if not isinstance(rows, list) or any(not isinstance(r, dict) or not r.get("task_id") for r in rows):
                 return False
-            retained.append({**body, field: [r for r in rows if r["task_id"] not in changed]})
+            if rename:
+                # The replacement must keep even its own checks. Only the owner ID moves.
+                if index == 0:
+                    rows = [dict(r, task_id=rename.get(r["task_id"], r["task_id"])) for r in rows]
+            else:
+                rows = [r for r in rows if r["task_id"] not in changed]
+            retained.append({**body, field: rows})
         if retained[0] != retained[1]:
             return False
     return True
 
 
+def _direct_replacement(state: Path, old: dict, candidate: dict, admission: ZfEvent,
+                        prior_plan: tuple[dict, dict], plan: tuple[dict, dict], retained_id: str) -> bool:
+    """Replay one native completed-Task edge after the caller verified its full lineage."""
+    from zf.runtime.candidate_retained_tasks import _rebind_dependencies
+    from zf.runtime.canonical_gap_rows import canonical_gap_rows, replacement_row
+    from zf.runtime.module_gap_replacement import bind_replacement_group
+
+    previous, prior = prior_plan
+    current, rows = plan
+    replacements = candidate["completed_task_replacements"]
+    changed = set(admission.payload["task_ids"])
+    if (len(changed) != 1 or len(replacements) != 1
+            or not all(isinstance(old.get(k), list) for k in (
+                "task_ids", "superseded_task_ids", "task_supersession_event_ids"))):
+        return False
+    parent, = replacements
+    child, = changed
+    links = replacements[parent]
+    base = old["candidate_head_commit"]
+    if (len(links) != 1 or parent not in prior or parent == retained_id or child in old["task_ids"]
+            or links[0].get("edges") != {parent: [child]}
+            or links[0].get("generation_event_id") != admission.id
+            or links[0].get("package_digest") != candidate["plan_artifact_package_digest"]
+            or set(links[0].get("verification_event_ids", {})) != {child}
+            or not links[0]["verification_event_ids"][child]
+            or set(rows) != (set(prior) - {parent}) | {child}
+            or candidate.get("completed_task_ids") != sorted(rows)
+            or candidate.get("task_ids") != sorted([*old["task_ids"], child])
+            or candidate.get("superseded_task_ids") != sorted([*old["superseded_task_ids"], parent])
+            or candidate.get("task_supersession_event_ids") != [*old["task_supersession_event_ids"], admission.id]):
+        return False
+    old_port, before = _task_map(state, previous)
+    port, after = _task_map(state, current)
+    amend = after.get("amend") or {}
+    if ((port["ref"], port["sha256"]) != (candidate["task_map_ref"], candidate["task_map_digest"])
+            or amend.get("kind") not in {"goal_gap", "module_parity_gap"}
+            or amend.get("supersedes_task_map_ref") != old_port["ref"]
+            or amend.get("superseded_task_ids") != [parent] or amend.get("gap_task_ids") != [child]
+            or any(before.get(k) != after.get(k) for k in ("shared_conventions", "owner_decision_items"))
+            or task_map_supersedes_task_ids(rows[child]) != [parent]):
+        return False
+    copied = canonical_gap_rows(before, [replacement_row(prior[parent], child, base)], target_commit=base)
+    expected, = bind_replacement_group(copied, envelope_supersedes=[parent], successor_base_commit=base)
+    return (rows[child] == expected
+            and all(_rebind_dependencies(prior[k], rows, replacements) == rows[k] for k in prior if k != parent)
+            and _same_obligations(state, previous, current, changed, rename={parent: child}))
+
+
 def frozen_partial_replan(state: Path, events: list[ZfEvent], candidate: dict,
                           retained_id: str) -> PartialReplan | None:
-    """Accept one direct revision with the same roster and no undeclared row edits."""
+    """Accept one scoped revision or a proved direct replacement of a completed Task."""
     base = candidate.get("candidate_base_commit")
     run = candidate.get("workflow_run_id")
     schema = "candidate-freeze-receipt.v1"
     if (not base or not run or candidate.get("schema_version") != schema
-            or candidate.get("candidate_continuation_ref") or candidate.get("completed_task_replacements")
+            or candidate.get("candidate_continuation_ref")
             or not candidate.get("plan_artifact_package_ref")):
         return None
     scoped = [e for e in events if e.origin == "kernel" and e.payload.get("workflow_run_id") == run
@@ -88,9 +143,7 @@ def frozen_partial_replan(state: Path, events: list[ZfEvent], candidate: dict,
             or any(not new.get(k) or new[k] != candidate.get(k) for k in (
                 "generation_id", "task_map_generation", "task_map_ref", "task_map_digest",
                 "plan_artifact_package_ref", "plan_artifact_package_digest"))
-            or any(old.get(k) != candidate.get(k) for k in (
-                "candidate_branch", "candidate_ref", "completed_task_ids", "task_ids",
-                "superseded_task_ids", "task_supersession_event_ids"))):
+            or any(old.get(k) != candidate.get(k) for k in ("candidate_branch", "candidate_ref"))):
         return None
     descriptor = old["freeze_receipt_ref"]
     receipt = _json(state, descriptor)
@@ -103,7 +156,7 @@ def frozen_partial_replan(state: Path, events: list[ZfEvent], candidate: dict,
         return None
     changed = set(new.get("task_ids", []))
     completed = set(old["completed_task_ids"])
-    if (not changed or len(changed) != len(new["task_ids"]) or not changed < completed
+    if (not changed or len(changed) != len(new["task_ids"])
             or retained_id not in completed - changed
             or new.get("task_dispatch_base_commits") != dict.fromkeys(changed, base)):
         return None
@@ -112,11 +165,20 @@ def frozen_partial_replan(state: Path, events: list[ZfEvent], candidate: dict,
             or package.get("supersedes_package_digest") != old["plan_artifact_package_digest"]):
         return None
     prior_package, prior = _plan(state, old)
-    if (set(prior) != completed or set(rows) != completed
+    if (set(prior) != completed or not changed.issubset(rows)
+            or any(rows[k].get("base_commit") != base or successor_base_errors(rows[k], task_id=k)
+                   for k in changed)):
+        return None
+    if candidate.get("completed_task_replacements"):
+        if not _direct_replacement(state, old, candidate, admission, (prior_package, prior),
+                                   (package, rows), retained_id):
+            return None
+    elif (set(rows) != completed or not changed < completed
+            or any(old.get(k) != candidate.get(k) for k in (
+                "completed_task_ids", "task_ids", "superseded_task_ids", "task_supersession_event_ids"))
             or not _same_obligations(state, prior_package, package, changed)
             or any(prior[k] != rows[k] for k in completed - changed)
-            or any(rows[k].get("base_commit") != base or task_map_supersedes_task_ids(rows[k])
-                   or successor_base_errors(rows[k], task_id=k) for k in changed)):
+            or any(task_map_supersedes_task_ids(rows[k]) for k in changed)):
         return None
     return PartialReplan(parent, events[:events.index(parent)], {k: rows[k] for k in sorted(changed)}, admission)
 
@@ -230,6 +292,9 @@ def _verified_revision(runtime, rebuilder, events: list[ZfEvent], candidate: dic
         if not result:
             return None
         patch, evidence = result
+        for links in candidate.get("completed_task_replacements", {}).values():
+            if links[0]["verification_event_ids"].get(task_id) != evidence["verification_event_id"]:
+                return None
         refs = [e for e in events if e.type == "integration.queue.integrated" and e.origin == "kernel"
                 and e.task_id == task_id and e.payload.get("workflow_run_id") == candidate["workflow_run_id"]
                 and e.payload.get("task_map_generation") == candidate["task_map_generation"]

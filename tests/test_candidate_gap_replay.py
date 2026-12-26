@@ -36,10 +36,17 @@ def replay_case(tmp_path, fault="", *, extra_writer=False):
         for body in (before, after):
             body["tasks"].append({"task_id": "ROOT", "blocked_by": []})
             if extra_writer:
-                body["tasks"].append({"task_id": "NEXT", "blocked_by": []})
+                body["tasks"].append({"task_id": "NEXT", "blocked_by": [], "allowed_paths": ["next/**"]})
     after["amend"] = {"kind": "goal_gap", "gap_task_ids": ["NEW"], "superseded_task_ids": ["OLD"]}
     bindings = []
     for package, body in [(old, before), (new, after)]:
+        if extra_writer:
+            for name, field in (("test_matrix", "commands"), ("acceptance_matrix", "acceptance")):
+                matrix = next(p for p in package["produced"] + package["inherited"] if p["logical_name"] == name)
+                check = {field: [{"task_id": "NEXT", "id": name}]}
+                stored = write_immutable_json_sidecar(state, check, root="fixtures", kind=name,
+                                                       schema_version="v1", created_by="test")
+                matrix.update(ref=stored["ref"], sha256=stored["sha256"])
         if bindings:
             prev = bindings[0]
             after["amend"]["supersedes_task_map_ref"] = prev["task_map_ref"]

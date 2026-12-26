@@ -35,7 +35,7 @@ def revision_case(tmp_path, fault, head="b" * 40):
         "ref": parent["plan_artifact_package_ref"], "sha256": parent["plan_artifact_package_digest"]}))
     port, data = _task_map(state, package)
     writer = next(r for r in data["tasks"] if r["task_id"] == "ROOT")
-    writer.update(base_commit=head, source_refs=["git:" + head], allowed_paths=["root/**"])
+    writer.update(base_commit=head, source_refs=["git:" + head], allowed_paths=["root/**"], blocked_by=["NEXT"])
     if fault == "row":
         data["tasks"][0]["title"] = "new obligations"
     if fault == "other_row":
@@ -226,7 +226,7 @@ def test_retained_integration_requires_new_writer_proof_and_full_delta(tmp_path,
             "integration_receipt_ref": new_ref}]
 
 
-def _next_revision(state, parent, events, *, fault=""):
+def _next_revision(state, parent, events, *, fault="", replace_completed=False):
     def store(body, kind):
         return write_immutable_json_sidecar(state, body, root="fixtures", kind=kind,
                                             schema_version="v1", created_by="test")
@@ -243,6 +243,22 @@ def _next_revision(state, parent, events, *, fault=""):
     writer_id = "ROOT" if fault == "reused_writer" else "NEXT"
     writer = next(r for r in data["tasks"] if r["task_id"] == writer_id)
     writer.update(base_commit=head, source_refs=["git:" + head], allowed_paths=["next/**"])
+    if replace_completed:
+        writer_id = "NEXT-R1"
+        writer.update(task_id=writer_id, supersedes_task_ids=["NEXT"], payload={"supersedes_task_ids": ["NEXT"]})
+        root = next(r for r in data["tasks"] if r["task_id"] == "ROOT")
+        root["blocked_by"] = [] if fault == "drop_dependency" else [writer_id]
+        data["amend"] = dict(kind="module_parity_gap", gap_task_ids=[writer_id], superseded_task_ids=["NEXT"],
+                             supersedes_task_map_ref="other" if fault == "wrong_map" else port["ref"])
+        if fault == "scope":
+            writer["allowed_paths"] = ["**"]
+        if fault == "alias":
+            writer["id"] = "NEXT"
+        for name, field in (("test_matrix", "commands"), ("acceptance_matrix", "acceptance")):
+            matrix = next(p for p in package["produced"] + package["inherited"] if p["logical_name"] == name)
+            check = {"task_id": writer_id, "id": "changed" if name == fault else name}
+            stored = store({field: [check]}, name)
+            matrix.update(ref=stored["ref"], sha256=stored["sha256"])
     archived = store(data, "task_map")
     port.update(ref=archived["ref"], sha256=archived["sha256"])
     package.update(task_map_generation="g4", plan_revision="g4",
@@ -256,8 +272,42 @@ def _next_revision(state, parent, events, *, fault=""):
     generation = ZfEvent(type="task.pipeline.generation.admitted", origin="kernel",
         payload=dict(candidate, task_ids=[writer_id], dispatch_base_commit=head,
                      task_dispatch_base_commits={writer_id: head}))
+    if replace_completed:
+        link = dict(generation_event_id=generation.id, package_digest=desc["sha256"],
+                    edges={"NEXT": [writer_id]}, verification_event_ids={writer_id: "verify"})
+        candidate.update(task_ids=sorted(parent["task_ids"] + [writer_id]),
+                         completed_task_ids=sorted(set(parent["completed_task_ids"]) - {"NEXT"} | {writer_id}),
+                         superseded_task_ids=sorted(parent["superseded_task_ids"] + ["NEXT"]),
+                         task_supersession_event_ids=parent["task_supersession_event_ids"] + [generation.id],
+                         completed_task_replacements={"NEXT": [link]})
+        if fault == "extra_edge":
+            link["edges"]["NEXT"].append("ANOTHER")
+        if fault == "wrong_admission":
+            link["generation_event_id"] = "other"
+        if fault == "ledger":
+            candidate["task_supersession_event_ids"] = [generation.id]
+        if fault == "roster":
+            candidate["completed_task_ids"].append("NEXT")
     events.extend([previous, generation])
     return candidate
+
+
+@pytest.mark.parametrize("fault", ["", "drop_dependency", "wrong_map", "scope", "alias", "extra_edge",
+                                   "wrong_admission", "ledger", "roster", "broken_freeze",
+                                   "test_matrix", "acceptance_matrix"])
+def test_completed_replacement_preserves_earlier_gap_only_with_the_exact_rebinding(tmp_path, fault):
+    state, task, first, events, expected = revision_case(tmp_path, "")
+    candidate = _next_revision(state, first, events, fault=fault, replace_completed=True)
+
+    def check():
+        return _unchanged_plan_task(state, task, candidate, replacements=candidate["completed_task_replacements"],
+                                    events=events)
+
+    if fault:
+        with pytest.raises(ValueError):
+            check()
+    else:
+        assert check() == expected
 
 
 @pytest.mark.parametrize("fault", [
@@ -279,8 +329,10 @@ def test_gap_adoption_survives_only_a_contiguous_series_of_replans(tmp_path, fau
 
 @pytest.mark.parametrize("fault", [
     "", "missing_verification", "changed_patch", "foreign_run", "lost_receipt", "missing_base", "no_probes",
+    "wrong_verify",
 ])
-def test_each_partial_replan_proves_its_own_patch_before_next_freeze(tmp_path, monkeypatch, fault):
+@pytest.mark.parametrize("replace_completed", [False, True])
+def test_each_partial_replan_proves_its_own_patch_before_next_freeze(tmp_path, monkeypatch, fault, replace_completed):
     from zf.runtime import candidate_gap_replay, candidate_incremental, candidate_retained_tasks
 
     root = tmp_path / "repo"
@@ -315,9 +367,15 @@ def test_each_partial_replan_proves_its_own_patch_before_next_freeze(tmp_path, m
         checks[task_id] = (check, done, descriptor)
 
     integrate("ROOT", first)
-    candidate = _next_revision(state, first, events)
+    candidate = _next_revision(state, first, events, replace_completed=replace_completed)
     candidate.update(candidate_head_commit=head, task_integration_receipt_refs=[ref, {"ref": "ROOT"}])
-    integrate("NEXT", candidate)
+    successor = "NEXT-R1" if replace_completed else "NEXT"
+    integrate(successor, candidate)
+    if replace_completed:
+        link = candidate["completed_task_replacements"]["NEXT"][0]
+        link["verification_event_ids"][successor] = checks[successor][0].id
+        if fault == "wrong_verify":
+            link["verification_event_ids"][successor] = checks["ROOT"][0].id
     if fault == "missing_base":
         events.pop(1)
     _git(root, "update-ref", candidate["candidate_ref"], head)
@@ -330,9 +388,11 @@ def test_each_partial_replan_proves_its_own_patch_before_next_freeze(tmp_path, m
         key = row["task_id"]
         check, done, descriptor = checks[key]
         assert check in history and done in history
+        if fault == "wrong_verify" and not replace_completed and key == successor:
+            return None
         assert target["task_map_generation"] == check.payload["task_map_generation"]
         if key == "ROOT":
-            assert checks["NEXT"][0] not in history
+            assert checks[successor][0] not in history
             if fault == "missing_verification":
                 return None
         tip = target["candidate_head_commit"]
@@ -347,7 +407,7 @@ def test_each_partial_replan_proves_its_own_patch_before_next_freeze(tmp_path, m
     def run():
         return candidate_retained_tasks._checked_integration(
             SimpleNamespace(state_dir=state, project_root=root), ref, candidate, task, "g1", snapshot, {},
-            events=events, commits={"ROOT": mid, "NEXT": head})
+            events=events, commits={"ROOT": mid, successor: head})
 
     if fault:
         with pytest.raises(ValueError):
@@ -356,4 +416,4 @@ def test_each_partial_replan_proves_its_own_patch_before_next_freeze(tmp_path, m
         result = run()
         prior = result["prior_reverification"]
         assert [prior["target_commit"], result["target_commit"]] == [mid, head]
-        assert [step["revision_patches"][0]["task_id"] for step in (prior, result)] == ["ROOT", "NEXT"]
+        assert [step["revision_patches"][0]["task_id"] for step in (prior, result)] == ["ROOT", successor]
