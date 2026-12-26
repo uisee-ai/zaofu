@@ -2,6 +2,16 @@
 from copy import deepcopy
 
 
+def replacement_row(predecessor: dict, successor: str, target_commit: str) -> dict:
+    """Bind the successor identity without changing any declared obligations."""
+    parent = predecessor["task_id"]
+    row = deepcopy(predecessor)
+    if row.get("id") == parent:
+        row["id"] = successor
+    row.update(task_id=successor, base_commit=target_commit, supersedes_task_ids=[parent])
+    return row
+
+
 def canonical_gap_rows(base: dict, gaps: list[dict], *, target_commit: str) -> list[dict]:
     original = {row["task_id"]: row for row in base.get("tasks", [])}
     out = []
@@ -13,8 +23,7 @@ def canonical_gap_rows(base: dict, gaps: list[dict], *, target_commit: str) -> l
                 or not isinstance(gap.get("task_id"), str) or parents[0] not in original
                 or gap.get("task_id") in original or not gap.get("task_id") or not target_commit):
             raise ValueError("canonical replacement requires a new id and one bound predecessor")
-        expected = deepcopy(original[parents[0]])
-        expected.update(task_id=gap["task_id"], base_commit=target_commit, supersedes_task_ids=parents)
+        expected = replacement_row(original[parents[0]], gap["task_id"], target_commit)
         if gap != expected:
             raise ValueError("canonical replacement changed its predecessor contract")
         row = deepcopy(gap)

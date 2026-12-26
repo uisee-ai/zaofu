@@ -49,6 +49,18 @@ that exact retry at admission, the graph retains the admitted execution
 and lists the rejected draft in version history. Inspect the failure
 event identified in the graph diagnostics before attempting a new plan.
 
+When a Candidate repair reaches its two-repair limit, trace each
+`task_map.ready.rework_of` to the original failure. A retry that points
+to a rejected map needs the same Run, requirement, planning stage,
+resume scope and admission incident. The Kernel checks the preceding
+failure's cause, trigger and map reference. Unknown sources still count.
+Use `zf recover candidate-repair --decision EVENT_ID` with the original
+submitted decision to preview the frozen commit, Tasks and attempt.
+Check these values before applying with an operator approval reference.
+If the original row uses both `task_id` and a matching `id` alias,
+the replacement must update both to the same successor ID. Keep all
+approved scope and verification declarations intact.
+
 When the correction starts from that freeze, check that the successor Plan
 names the same Task IDs, including previously superseded Tasks in the frozen
 roster. Only the selected writers may revise their rows. The run contract,
