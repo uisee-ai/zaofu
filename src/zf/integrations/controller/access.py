@@ -13,6 +13,20 @@ from zf.integrations.controller.workspace_transport import WorkspaceTransport
 request_authority = ContextVar('zf_controller_request_authority', default=None)
 
 
+# Reporting context is separate from request_authority. Never copy authentication
+# credentials or a capability into an asynchronous provider thread.
+request_subject: ContextVar[str | None] = ContextVar("zf_request_subject", default=None)
+turn_subject: ContextVar[tuple[str, str] | None] = ContextVar("zf_turn_subject", default=None)
+
+
+def run_attributed_turn(run, subject: str | None, operation: str, kwargs: dict):
+    scope = turn_subject.set((operation, subject) if subject and operation else None)
+    try:
+        return run(**kwargs)
+    finally:
+        turn_subject.reset(scope)
+
+
 class AccessVerifier:
     def __init__(self, config):
         self.config = config
@@ -76,6 +90,7 @@ class ManagedAccessMiddleware:
         if scope['type'] not in {'http', 'websocket'}:
             return await self.app(scope, receive, send)
         context = request_authority.set(False)
+        subject = request_subject.set(None)
         task = None
         started = False
 
@@ -110,6 +125,8 @@ class ManagedAccessMiddleware:
                     and origins != [self.config.gateway_origin]):
                 raise ManagedDenied('managed request origin mismatch')
             request_authority.set(not self.read_only)
+            if method == "POST" and not self.read_only:
+                request_subject.set(claims.get("sub"))
             task = asyncio.create_task(self.app(scope, receive, tracked_send))
             while True:
                 done, _ = await asyncio.wait({task}, timeout=8)
@@ -131,6 +148,7 @@ class ManagedAccessMiddleware:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
             request_authority.reset(context)
+            request_subject.reset(subject)
 
 
 class _StandaloneReadOnlyMiddleware:
