@@ -125,7 +125,13 @@ Current findings include active tasks missing plan/spec/backlog provenance,
 acceptance criteria without evidence, weak acceptance language, and task or
 backlog documents that mention acceptance without an executable `verify:` or
 `-> verify` clause. This is a read-only projection over the existing contract,
-not a second task schema.
+with no additional task schema.
+
+For an in-progress task, the supervisor defers the missing evidence check
+while the kernel waits for the verifier's TaskRef after a matching build.
+The run, task, task map and operation generation must all match. The next
+operation ends the handoff. An active verification can still defer the check.
+Once verification settles, missing evidence can trigger the warning again.
 
 ## 8. Maintenance Prepare
 
