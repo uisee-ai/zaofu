@@ -55,6 +55,7 @@ def pin_reader_target_or_defer(
         from zf.runtime.reader_snapshots import SetupApprovalRequiredError
         from zf.runtime.workdirs import WorkdirManager
 
+        manager = None
         snapshot_lease = None
         use_snapshots = (
             getattr(getattr(getattr(self.config, "runtime", None), "workdirs", None), "reader_strategy", "role")
@@ -107,9 +108,15 @@ def pin_reader_target_or_defer(
             if isinstance(child.payload, dict):
                 child.payload["pending_setup_digest"] = exc.digest
             return False
-        except (EnvironmentInUse, TimeoutError):
-            released = _release_idle_owner(self, role, pending_run_id=run_id,
-                                          workflow_run_id=context.trace_id, stage_id=context.stage_id)
+        except (EnvironmentInUse, TimeoutError) as exc:
+            if (isinstance(exc, EnvironmentInUse) and manager is not None
+                    and not use_snapshots and not untrusted_source and role.lifecycle.mode == "resident"):
+                from zf.runtime.reader_resident_repin import resident_reader_target
+
+                pinned = resident_reader_target(self, manager, role, context, child.child_id, cleaned)
+            released = not pinned and _release_idle_owner(
+                self, role, pending_run_id=run_id, workflow_run_id=context.trace_id, stage_id=context.stage_id,
+            )
             if released:
                 # The controlled action is synchronous. Re-probe the actual
                 # resource once after confirmed release; never waive its lock.

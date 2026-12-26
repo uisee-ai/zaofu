@@ -44,6 +44,20 @@ references still undergo content checks. If an earlier attempt reused its
 input references, preserve both results and examine the admitted child before
 retrying. A rejected package does not start implementation.
 
+## Resident planner waiting for its own checkout
+
+A resident planner may keep a shared environment lock after its call settles.
+For automatic read-only planning, a repeat dispatch can use its managed worktree
+under a shared lock when the last admitted call belongs to the same Run, stage,
+child, role and target. The live process must be idle in that worktree. The
+detached HEAD, resolved target and recorded commit must agree. A dirty tree,
+active call, conflicting lock, untrusted input or declared environment setup
+keeps the normal wait in place.
+
+After a pre-delivery timeout, inspect the current failure and its original
+wait before requesting a controlled child rebuild. Check for a new dispatch
+bound to the failed attempt. Leave provider processes and lock files intact.
+
 ## Diagnose Before Retrying
 
 ```bash
