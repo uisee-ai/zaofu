@@ -18,6 +18,22 @@
 Agents may report findings and recommend replan. They cannot write the
 continuation projection or Run terminal directly.
 
+## Candidate registration after a gap amendment
+
+For a frozen Candidate cancelled before the first Reader dispatch, use
+`zf recover candidate-registration --failure EVENT_ID` to preview the original
+roster. A direct one-to-one replacement of a cancelled Task can raise dependency
+waves. The kernel replays the amendment against both pinned packages and checks
+the dependency adoption before the affected Task's Verify.
+
+If the replacement also changed retained inputs, registration requires a
+verified, scope-bound patch with the same tree as its integrated commit. Inspect
+`child_authorities[].retained_task_evidence.candidate_reverification` in the
+Reader contract for the successor receipt and the frozen target. The original
+Task result remains historical. Mandatory commands run against the frozen
+Candidate. Unexplained changes, missing receipts and other Plan edits still
+require refresh. Never edit the freeze or TaskStore to force a retry.
+
 ## Diagnose Before Retrying
 
 ```bash

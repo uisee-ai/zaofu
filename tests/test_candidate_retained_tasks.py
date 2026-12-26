@@ -88,7 +88,7 @@ def test_mixed_native_freeze_preserves_task_evidence_and_new_candidate_identity(
     assert [e.id for e in mixed.event_log.read_all()] == before
 
 
-def test_retained_input_changed_in_new_candidate_requires_refresh(mixed):
+def test_retained_input_changed_in_new_candidate_requires_refresh(mixed, monkeypatch):
     from tests.test_candidate_incremental import _git
     root=mixed.project_root
     candidate=next(e for e in mixed.event_log.read_all() if e.type=='candidate.ready')
@@ -107,6 +107,23 @@ def test_retained_input_changed_in_new_candidate_requires_refresh(mixed):
         payload={**body,'freeze_receipt_ref':ref,'freeze_receipt_digest':ref['sha256']}))
     with pytest.raises(ValueError,match='declared input changed'):
         prepare(mixed)
+
+    # Isolate the reader boundary. The direct gap proof has its own real Git tests.
+    from zf.runtime import candidate_gap_replay
+
+    proof = {'target_commit':head, 'successor_task_id':'TASK-B', 'verification_event_id':'verified'}
+    with monkeypatch.context() as patch:
+        patch.setattr(candidate_gap_replay, 'gap_reverification', lambda *args: proof)
+        fields = prepare(mixed)
+        assert fields['target_commit'] == head
+        contract = json.loads((mixed.state_dir / fields['contract_snapshot_ref']).read_text())
+        child = next(c for c in contract['child_authorities'] if c['task_id'] == 'TASK-A')
+        assert child['retained_task_evidence']['candidate_reverification'] == proof
+        probes = [c for c in contract['verification_commands'] if 'TASK-A' in c['source_task_ids']]
+        assert probes and all(c['owner'] == 'candidate_verify' and not c['reusable'] for c in probes)
+        assert currentness(mixed, fields) == []
+    # Losing the proof after registration must also invalidate Reader submission.
+    assert currentness(mixed, fields)
 
 
 @pytest.mark.parametrize('session', ['broken: [', '[]', 'project_root: [wrong]'])

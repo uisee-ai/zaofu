@@ -1,4 +1,4 @@
-"""Resolve unchanged Task evidence carried by a native mixed-generation freeze.
+"""Resolve original Task evidence carried by a native mixed-generation freeze.
 
 These are original Task results, never a verdict over the new Candidate target.
 The freezer already admits each integrated Task frontier independently; readers
@@ -74,7 +74,6 @@ def candidate_child_proofs(runtime: Any, events: list, candidate: Any) -> dict:
         if (context != current_contexts.get(task_id) or task is None or task.status != 'done'
                 or task.active_dispatch_id or task_id in active):
             raise ValueError('retained Task frontier changed: ' + task_id)
-        plan_row = _unchanged_plan_task(state, task, body, replacements=replacements)
         integrated = _latest_integration_event(before, task_id=task_id, context=context)
         descriptor = integrated.payload.get('receipt_ref') if integrated else None
         if (not integrated or integrated.origin != 'kernel'
@@ -92,6 +91,7 @@ def candidate_child_proofs(runtime: Any, events: list, candidate: Any) -> dict:
                 or receipt.get('task_map_generation') != child_generation):
             raise ValueError('retained Task lacks original Verify/completion: ' + task_id)
         _native_proof(state, before, done, verify)
+        plan_row = _unchanged_plan_task(state, task, body, replacements=replacements, events=before)
         proof = {'task_map_generation':child_generation,
             'verification_event_id':verify.id, 'prior_identity':current_task_contract_identity(task)}
         retained_evidence = {'generation_admitted_event_id':context['generation_admitted_event_id'],
@@ -106,7 +106,10 @@ def candidate_child_proofs(runtime: Any, events: list, candidate: Any) -> dict:
             proof.update(previous)
             retained_evidence['reviewed_candidate_event_id'] = original_candidate.id
         snapshot = _verify_snapshots(state, verify, proof['prior_identity'], run)
-        _checked_integration(runtime, descriptor, body, task, child_generation, snapshot, plan_row)
+        refresh = _checked_integration(runtime, descriptor, body, task, child_generation, snapshot,
+                                       plan_row, events=before, commits=commits)
+        if refresh:
+            retained_evidence['candidate_reverification'] = refresh
         proof['retained_task_evidence'] = retained_evidence
         if task_id in restorations:
             proof['completion_restore_ref'] = restorations[task_id]
@@ -132,7 +135,8 @@ def _verify_snapshots(state: Path, verify: Any, identity: dict, run: str) -> dic
 
 
 def _checked_integration(runtime: Any, descriptor: dict, candidate: dict, task: Any,
-                         generation: str, snapshot: dict, plan_row: dict) -> None:
+                         generation: str, snapshot: dict, plan_row: dict, *,
+                         events: list, commits: dict) -> dict | None:
     from subprocess import TimeoutExpired
     from yaml import YAMLError
     from zf.core.state.session import SessionStore, ZfNotInitialized
@@ -175,6 +179,12 @@ def _checked_integration(runtime: Any, descriptor: dict, candidate: dict, task: 
     except (TimeoutExpired, OSError) as exc:
         raise ValueError('retained Task input currentness could not be checked: ' + task.id) from exc
     if unchanged.returncode == 1:
+        from zf.runtime.candidate_gap_replay import gap_reverification
+
+        refresh = gap_reverification(runtime, rebuilder, events, candidate, commits, task,
+                                     snapshot, receipt, paths)
+        if refresh:
+            return refresh
         raise ValueError('retained Task declared input changed in Candidate: ' + task.id)
     if unchanged.returncode:
         raise ValueError('retained Task input currentness could not be checked: ' + task.id)
@@ -209,7 +219,8 @@ def _prior_reviewed_proof(runtime: Any, events: list, context: dict, task_id: st
     return proof, candidate
 
 
-def _unchanged_plan_task(state: Path, task: Any, candidate: dict, *, replacements: dict) -> dict:
+def _unchanged_plan_task(state: Path, task: Any, candidate: dict, *, replacements: dict,
+                         events: list | None = None) -> dict:
     """An out-of-scope row cannot quietly introduce a different Task contract."""
     from zf.runtime.goal_retained_task_settlement import _task_rows
     from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
@@ -240,6 +251,10 @@ def _unchanged_plan_task(state: Path, task: Any, candidate: dict, *, replacement
     previous = rows(prior)[task.id]
     current = rows(candidate)
     if previous != current[task.id] and _rebind_dependencies(previous, current, replacements) != current[task.id]:
+        from zf.runtime.candidate_gap_replay import replayed_successor
+
+        if events and replayed_successor(state, events, candidate, task):
+            return previous
         raise ValueError('retained Task differs from the approved Plan; refresh required: ' + task.id)
     return previous
 
