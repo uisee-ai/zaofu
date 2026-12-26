@@ -81,6 +81,18 @@ it requires separate rationale and audit and is not a normal retry button.
 
 ## When To Replan
 
+If a discovery amendment fails writer admission, check the original run and
+the recovery trace separately. A task-scoped retry retains the source
+operation, the admitted plan and the candidate head. The rejected task IDs
+do not authorize access to additional plan inputs.
+
+For a current `needs_stage_replan` checkpoint, an authenticated operator
+using the Web `workflow-batch-resume` action can include `operator_feedback`
+as a list of nonempty strings alongside `checkpoint_id` and
+`safe_resume_action`. The retry records the request ID and appends the
+feedback to the original findings. Feedback cannot change the checkpoint,
+task scope, acceptance gates or retry budget.
+
 Do not blindly retry the old action when:
 
 - file, API, dependency, or environment assumptions are false;

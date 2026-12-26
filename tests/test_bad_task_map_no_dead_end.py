@@ -76,6 +76,24 @@ def test_bad_task_map_emits_upstream_failure(tmp_path: Path) -> None:
     assert len(probe.event_log.read_all()) == 1
 
 
+def test_gap_admission_keeps_the_kernel_run_separate_from_the_trace(tmp_path: Path) -> None:
+    probe = _Probe(tmp_path, [_failure_stage("discovery", "flow.discovery.failed")])
+    for origin in ("kernel", "worker"):
+        ready = ZfEvent(type="task_map.ready", origin=origin, payload={
+            "workflow_run_id": "original", "gap_event_type": "flow.gap_plan.ready",
+            "resume_scope": "gap_tasks_only",
+        })
+        emit_plan_admission_cancel(
+            probe, trigger_event=ready, stage_id="impl", trace_id="recovery",
+            pdd_id="P", feature_id="P", task_map_ref="map", reason="missing input",
+        )
+        failure, cancel = probe.event_log.read_all()[-2:]
+        for event in (failure, cancel):
+            assert event.correlation_id == "recovery"
+            assert event.payload.get("workflow_run_id") == ("original" if origin == "kernel" else None)
+            assert "stage_replan_generation" not in event.payload
+
+
 def test_plan_admission_failure_emits_canonical_failure_before_raw_cancel(
     tmp_path: Path,
 ) -> None:

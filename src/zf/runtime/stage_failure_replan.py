@@ -565,6 +565,15 @@ def plan_reader_stage_replan(
         failure_payload.get("trigger_event_id") or failure_event.causation_id or ""
     ).strip()
     rejected_plan = index.by_id.get(rejected_id)
+    discovery_input = None
+    if failure_payload.get("failure_scope") == "plan_admission" and not failure_fanout_id:
+        from zf.runtime.plan_admission_rework_lineage import task_discovery_admission_input
+        try:
+            discovery_input = task_discovery_admission_input(index, failure_event, rejected_plan)
+        except (ValueError, TypeError, KeyError) as exc:
+            return None, f"unverified_discovery_admission: {exc}"
+        if discovery_input:
+            failure_run_id = index.run_id(failure_event)
     if rejected_plan is not None and (
         rejected_plan.type != "task_map.ready" or not _same_run(rejected_plan, failure_run_id)
     ):
@@ -588,7 +597,7 @@ def plan_reader_stage_replan(
             # The old writer receipt is immutable. Retry accounting uses its proved ready/approval scope.
             failure_payload = {**failure_payload, **generation_lineage}
             failure_event = replace(failure_event, payload=failure_payload)
-        origin_payload = dict(rejected_plan.payload)
+        origin_payload = discovery_input or dict(rejected_plan.payload)
         from zf.runtime.plan_team_handoff import admission_replan_entry
 
         trigger_type, retry_entry_types = admission_replan_entry(
@@ -771,6 +780,10 @@ def plan_reader_stage_replan(
     if failure_event.type == "flow.discovery.failed":
         from zf.runtime.module_gap_task_declarations import discovery_gap_feedback
 
+        if discovery_input and failure_payload.get("reason"):
+            findings.insert(0, {"severity": "high", "category": "gap_admission",
+                                "path": f"event:{failure_event.id}",
+                                "message": str(failure_payload["reason"])})
         messages = discovery_gap_feedback(failure_payload.get("gap_task_contract_errors"))
         findings[:0] = [
             {"severity": "high", "category": "gap_task_contract", "message": message}

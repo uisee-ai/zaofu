@@ -77,6 +77,7 @@ def apply_workflow_resume(
     checkpoint_id: str = "",
     override_task_map_ref: str = "",
     force_gate_dispatch: bool = False,
+    stage_feedback: tuple[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     state_dir = Path(state_dir)
     event_log = (
@@ -157,6 +158,11 @@ def apply_workflow_resume(
             checkpoint for checkpoint in operation_checkpoints
             if checkpoint.checkpoint_id == checkpoint_filter
         ]
+    if stage_feedback is not None and (
+        not checkpoint_filter or len(checkpoints) != 1 or batch_checkpoints or operation_checkpoints
+        or checkpoints[0].safe_resume_action != "needs_stage_replan"
+    ):
+        return {"applied": 0, "rejected": 1, "no_op_reason": "stage feedback requires a current reader checkpoint"}
     results: list[WorkflowResumeApplyResult] = []
     for checkpoint in checkpoints:
         if checkpoint.safe_resume_action == "no_action":
@@ -199,6 +205,7 @@ def apply_workflow_resume(
             gate_dispatcher=gate_dispatcher,
             force_gate_dispatch=force_gate_dispatch,
             events=events,
+            stage_feedback=stage_feedback,
         )
         results.append(result)
         events.extend(
@@ -638,6 +645,7 @@ def _apply_checkpoint(
     gate_dispatcher=None,
     events=None,
     force_gate_dispatch: bool = False,
+    stage_feedback: tuple[str, list[str]] | None = None,
     ) -> WorkflowResumeApplyResult:
     emitted: list[str] = []
 
@@ -677,6 +685,7 @@ def _apply_checkpoint(
             config=config,
             events=events,
             state_dir=state_dir,
+            stage_feedback=stage_feedback,
         )
 
     if checkpoint.safe_resume_action == "needs_rework_dispatch":
@@ -779,6 +788,7 @@ def _apply_stage_replan(
     config: object,
     events: list[ZfEvent] | None,
     state_dir: Path | None = None,
+    stage_feedback: tuple[str, list[str]] | None = None,
 ) -> WorkflowResumeApplyResult:
     if config is None:
         return WorkflowResumeApplyResult(
@@ -838,6 +848,11 @@ def _apply_stage_replan(
             return WorkflowResumeApplyResult(
                 checkpoint, False, reason, _append_rejected(writer, checkpoint, emitted, reason),
             )
+    if stage_feedback is not None:
+        from zf.runtime.reader_replan_feedback import bind_operator_feedback
+
+        request_id, feedback = stage_feedback
+        bind_operator_feedback(replan_event, feedback, request_id=request_id)
     replan = writer.append(replan_event)
     emitted.append(replan.id)
     if replan.type != replan_event.type:

@@ -51,6 +51,14 @@ def _plan_artifact_package_identity(payload: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _admission_run(trigger: ZfEvent) -> dict[str, str]:
+    """A recovery trace can differ from its kernel-owned workflow Run."""
+    run = trigger.payload.get("workflow_run_id")
+    if trigger.origin == "kernel" and isinstance(run, str) and run.strip():
+        return {"workflow_run_id": run.strip()}
+    return {}
+
+
 def emit_upstream_failure_for_bad_task_map(
     coordinator: Any,
     *,
@@ -147,7 +155,8 @@ def emit_upstream_failure_for_bad_task_map(
             "trace_id": trace_id,
             "pdd_id": pdd_id,
             "failure_scope": "plan_admission",
-            **({key: trigger_payload[key] for key in ("workflow_run_id", "stage_replan_generation",
+            **_admission_run(trigger_event),
+            **({key: trigger_payload[key] for key in ("stage_replan_generation",
                     "stage_replan_generation_source_event_id") if trigger_payload.get(key)}
                if trigger_event.origin == "kernel" and trigger_payload.get("stage_replan_generation") else {}),
             "plan_admission_incident_id": plan_admission_incident_id,
@@ -233,7 +242,8 @@ def emit_plan_admission_cancel(
         "trace_id": trace_id,
         "pdd_id": pdd_id,
         "feature_id": feature_id or pdd_id,
-        **({"workflow_run_id": str(trigger_payload.get("workflow_run_id") or trace_id)} if task_state_conflict else {}),
+        **({"workflow_run_id": str(trigger_payload.get("workflow_run_id") or trace_id)}
+           if task_state_conflict else _admission_run(trigger_event)),
         "source_index_ref": source_index_ref,
         "task_ids": [task_id for task_id in task_ids or [] if task_id],
         "failure_scope": "task_state_admission" if task_state_conflict else "plan_admission",

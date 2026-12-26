@@ -61,6 +61,127 @@ def test_same_causal_chain_keeps_cap_after_new_reader_attempts():
     assert retry is None and reason == "cap_exhausted"
 
 
+def _rejected_task_gap():
+    source, admission, request, discovery = chain()
+    stage = "prd-post-verify-discovery"
+    request.payload.update(source="run_manager_semantic_replan", supersedes_task_ids=["A"],
+                           task_map_ref="original", candidate_head_commit="partial-A",
+                           task_map_generation="old", recovery_context_ref="context.json")
+    start = ZfEvent(type="fanout.started", causation_id=request.id, payload={
+        "trigger_event_id": request.id, "fanout_id": "reader", "stage_id": stage,
+    })
+    discovery.payload.update(fanout_id="reader", stage_id=stage, task_map_generation="old")
+    gap = ZfEvent(type="flow.gap_plan.ready", causation_id=discovery.id,
+                  payload={"source_event_id": discovery.id, "task_map_generation": "old"})
+    ready = ZfEvent(type="task_map.ready", payload={
+        "source": "gap_plan_bridge", "source_event_id": gap.id, "gap_event_type": gap.type,
+        "resume_scope": "gap_tasks_only", "supersedes_task_map_generation": "old",
+        "task_ids": ["FIX", "R1"], "task_map_ref": "rejected", "task_map_generation": "new",
+    })
+    failure = ZfEvent(type="flow.discovery.failed", causation_id=ready.id, payload={
+        "stage_id": stage, "failure_scope": "plan_admission", "trigger_event_id": ready.id,
+        "task_map_ref": "rejected", "resume_scope": "gap_tasks_only", "gap_event_type": gap.type,
+        "reason": "partition missing",
+    })
+    for e in [request, start, discovery, gap, ready, failure]:
+        e.origin = "kernel"
+        e.actor = "run-manager" if e is request else "zf-cli"
+        e.correlation_id = "semantic-scope"
+        e.payload.update(pdd_id="PDD", trace_id=e.correlation_id, target_ref="partial-A")
+        if e is not failure:
+            e.payload["workflow_run_id"] = "run"
+    return [source, admission, request, start, discovery, gap, ready, failure]
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_writer_rejection_replays_original_task_discovery_once(legacy):
+    rows = _rejected_task_gap()
+    if not legacy:
+        rows[-1].payload["workflow_run_id"] = "run"
+    retry, reason = plan_reader_stage_replan(config(), rows, rows[-1])
+    assert retry, reason
+    assert retry.type == "flow.discovery.requested"
+    assert retry.causation_id == rows[-1].id
+    assert retry.payload["workflow_run_id"] == "run"
+    assert retry.payload["task_id"] == "A"
+    assert retry.payload["task_map_ref"] == "original"
+    assert retry.payload["task_map_generation"] == "old"
+    assert retry.payload["recovery_context_ref"] == "context.json"
+    assert retry.payload["supersedes_task_ids"] == ["A"]
+    assert retry.payload["rework_feedback"][0]["message"] == "partition missing"
+    assert "task_ids" not in retry.payload
+    assert plan_reader_stage_replan(config(), rows + [retry], rows[-1])[0] is None
+
+
+@pytest.mark.parametrize("variant", ["foreign", "actor", "no_cause", "other_head", "unadmitted", "other_map"])
+def test_writer_discovery_recovery_requires_the_same_admitted_task_chain(variant):
+    rows = _rejected_task_gap()
+    if variant == "foreign":
+        rows[-1].payload["workflow_run_id"] = "other-run"
+    if variant == "actor":
+        rows[-2].origin = "worker"
+    if variant == "no_cause":
+        rows[-1].causation_id = None
+    if variant == "other_head":
+        rows[2].payload["target_ref"] = "other"
+    if variant == "unadmitted":
+        rows.pop(1)
+    if variant == "other_map":
+        rows[-2].payload["supersedes_task_map_generation"] = "unrelated"
+    assert plan_reader_stage_replan(config(), rows, rows[-1])[0] is None
+
+
+@pytest.mark.parametrize("variant", ["web", "worker", "malformed", "changed", "wrong_action", "wrong_checkpoint"])
+def test_operator_can_only_add_feedback_to_the_selected_stage_retry(tmp_path, monkeypatch, variant):
+    from zf.core.events import EventLog, EventWriter
+    from zf.runtime.control_actions import ControlledActionService
+    from zf.runtime.workflow_resume import build_workflow_resume_checkpoints
+
+    monkeypatch.setattr("zf.integrations.controller.execution.check_project", lambda _: None)
+    log = EventLog(tmp_path / "events.jsonl")
+    rows = _rejected_task_gap()
+    for e in rows:
+        log.append(e)
+    from zf.core.config.schema import FanoutAggregateConfig, WorkflowStageConfig
+    from tests.test_run_manager import _config
+
+    cfg = _config()
+    cfg.workflow.stages = [WorkflowStageConfig(
+        id="prd-post-verify-discovery", trigger="flow.discovery.requested",
+        topology="fanout_reader", attempt_domain="task",
+        aggregate=FanoutAggregateConfig(success_event="flow.discovery.completed",
+                                        failure_event="flow.discovery.failed"),
+    )]
+    checkpoints = build_workflow_resume_checkpoints(tmp_path, cfg, events=log.read_all(), tasks=[])
+    selected = next(c for c in checkpoints if c.blocking_event_id == rows[-1].id)
+    body = {"checkpoint_id": selected.idempotency_key, "safe_resume_action": "needs_stage_replan",
+            "operator_feedback": ["Combine the fix and its independent checks."]}
+    if variant == "malformed":
+        body["operator_feedback"] = "unstructured"
+    if variant == "wrong_action":
+        body["safe_resume_action"] = "trigger_next_batch"
+    if variant == "wrong_checkpoint":
+        body["checkpoint_id"] = "missing"
+    actor = "worker" if variant == "worker" else "web"
+    name = "workflow-batch-resume"
+    req = ZfEvent(type="web.action.requested", actor=actor, payload={"action": name, "request": body})
+    log.append(req)
+    if variant == "changed":
+        body = {**body, "operator_feedback": ["Different guidance"]}
+    service = ControlledActionService(tmp_path, EventWriter(log), config=cfg, actor=actor)
+    result = service._workflow_batch_resume(requested=req, action=name, requested_action=name, payload=body)
+    retries = [e for e in log.read_all() if e.type == "flow.discovery.requested" and e.causation_id == rows[-1].id]
+    if variant != "web":
+        assert not retries
+        return
+    assert result["ok"] and len(retries) == 1
+    retry = retries[0]
+    assert retry.payload["operator_feedback"] == body["operator_feedback"]
+    assert retry.payload["rework_feedback"][0]["message"] == "partition missing"
+    assert retry.payload["rework_feedback"][-1]["source_event_id"] == req.id
+    assert retry.payload["supersedes_task_ids"] == ["A"]
+
+
 def test_other_task_success_cannot_reset_failed_chain():
     current = chain()
     events = current + [ZfEvent(type="flow.discovery.failed", payload=dict(current[-1].payload))]
