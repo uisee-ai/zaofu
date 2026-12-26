@@ -1,4 +1,5 @@
 """Trace a scoped correction back to the native freeze it was planned against."""
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -161,36 +162,67 @@ def check_refresh_chain(root: Path, base: str, head: str, patches: list[tuple[di
         raise ValueError("partial replan does not account for the frozen target")
 
 
+def replan_history(state: Path, revision: PartialReplan | None, retained_id: str) -> Iterator[PartialReplan]:
+    """Walk backwards over strictly shorter histories and distinct writer receipts."""
+    writers = set()
+    while revision:
+        if writers.intersection(revision.writers):
+            raise ValueError("cannot use current writer proof for a superseded earlier patch")
+        writers.update(revision.writers)
+        yield revision
+        revision = frozen_partial_replan(state, revision.history, revision.parent.payload, retained_id)
+
+
 def partial_reverification(runtime, rebuilder, events: list[ZfEvent], candidate: dict, commits: dict,
                            task, snapshot: dict, descriptor: dict, receipt: dict, paths: list[str],
                            revision: PartialReplan) -> dict | None:
     """Keep old verification historical and prove every edit up to the new target."""
     from subprocess import TimeoutExpired
-    from zf.runtime.candidate_gap_replay import gap_reverification, verified_patch
+    from zf.runtime.candidate_gap_replay import gap_reverification
     from zf.runtime.workflow_git_readiness import git_read
 
-    previous = revision.parent.payload
-    if (previous.get("task_integration_receipt_refs", []).count(descriptor) != 1
-            or any(not p or p.startswith(":") for p in paths)):
+    if any(not p or p.startswith(":") for p in paths):
         return None
     root = Path(rebuilder.project_root)
-    base = previous["candidate_head_commit"]
-    target = candidate["candidate_head_commit"]
+    steps = []
+    for hop in replan_history(Path(runtime.state_dir), revision, task.id):
+        previous = hop.parent.payload
+        if previous.get("task_integration_receipt_refs", []).count(descriptor) != 1:
+            return None
+        proof = _verified_revision(runtime, rebuilder, events, candidate, commits, snapshot, hop)
+        if not proof:
+            return None
+        if steps:
+            steps[-1]["prior_reverification"] = proof
+        steps.append(proof)
+        events, candidate = hop.history, previous
+
+    base = candidate["candidate_head_commit"]
     try:
         diff = git_read(root, "diff", "--quiet", receipt["new_candidate_head"], base, "--", *paths)
     except (TimeoutExpired, OSError) as exc:
         raise ValueError("cannot inspect retained Task inputs before partial replan") from exc
-    proof = {"target_commit": target, "prior_candidate_event_id": revision.parent.id,
-             "prior_target_commit": base, "generation_admitted_event_id": revision.admission.id}
     if diff.returncode:
         if diff.returncode != 1:
             raise ValueError("cannot compare retained Task inputs before partial replan")
-        prior = gap_reverification(runtime, rebuilder, revision.history, previous, commits,
-                                   task, snapshot, receipt, paths)
-        if not prior or prior["successor_task_id"] in revision.writers:
+        prior = gap_reverification(runtime, rebuilder, events, candidate, commits, task, snapshot, receipt, paths)
+        if not prior or any(p["task_id"] == prior["successor_task_id"]
+                            for step in steps for p in step["revision_patches"]):
             return None
-        proof["prior_reverification"] = prior
+        steps[-1]["prior_reverification"] = prior
+    return steps[0]
 
+
+def _verified_revision(runtime, rebuilder, events: list[ZfEvent], candidate: dict, commits: dict,
+                       snapshot: dict, revision: PartialReplan) -> dict | None:
+    """Check one generation against only the evidence available at its own freeze."""
+    from zf.runtime.candidate_gap_replay import verified_patch
+
+    root = Path(rebuilder.project_root)
+    base = revision.parent.payload["candidate_head_commit"]
+    target = candidate["candidate_head_commit"]
+    proof = {"target_commit": target, "prior_candidate_event_id": revision.parent.id,
+             "prior_target_commit": base, "generation_admitted_event_id": revision.admission.id}
     positions = {e.id: i for i, e in enumerate(events)}
     integrated = []
     for task_id, row in revision.writers.items():

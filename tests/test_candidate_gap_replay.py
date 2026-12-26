@@ -13,7 +13,7 @@ from zf.runtime.plan_artifact_package import write_plan_artifact_package
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
 
-def replay_case(tmp_path, fault=""):
+def replay_case(tmp_path, fault="", *, extra_writer=False):
     args, _, old, new = _two_packages(tmp_path)
     state = args["state_dir"]
 
@@ -35,6 +35,8 @@ def replay_case(tmp_path, fault=""):
         before["tasks"][0]["blocked_by"] = after["tasks"][0]["blocked_by"] = ["ROOT"]
         for body in (before, after):
             body["tasks"].append({"task_id": "ROOT", "blocked_by": []})
+            if extra_writer:
+                body["tasks"].append({"task_id": "NEXT", "blocked_by": []})
     after["amend"] = {"kind": "goal_gap", "gap_task_ids": ["NEW"], "superseded_task_ids": ["OLD"]}
     bindings = []
     for package, body in [(old, before), (new, after)]:

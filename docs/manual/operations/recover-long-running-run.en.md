@@ -55,11 +55,14 @@ roster. Only the selected writers may revise their rows. The run contract,
 requirements, retained acceptance criteria and commands must still match.
 The execution brief can change to describe the correction.
 
-For this direct revision, each retained Task's `candidate_reverification`
-records the prior freeze, the new target and the verified writer patches
-in integration order. The kernel checks the original dependency adoption
-against the old freeze, then compares each integrated change to the patch
-verified from that baseline. It schedules fresh Candidate probes. Investigate
+For successive corrections with distinct writers, follow each retained
+Task's `candidate_reverification` through its `prior_reverification` entries.
+Each step records its prior freeze, the new target and the verified writer
+patches in integration order. The kernel checks the original dependency
+adoption against its own freeze and compares each integrated change to the
+patch verified from that baseline. If a writer was revised again, its
+current proof cannot certify its earlier patch. The kernel requires fresh
+Candidate probes for the final target. Investigate
 any unexplained change, missing receipt, or changed retained obligation
 before retrying registration.
 

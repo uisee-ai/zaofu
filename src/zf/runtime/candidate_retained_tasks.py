@@ -265,11 +265,12 @@ def _unchanged_plan_task(state: Path, task: Any, candidate: dict, *, replacement
         if events and replayed_successor(state, events, candidate, task):
             return previous
         if events:
-            from zf.runtime.candidate_partial_replan import frozen_partial_replan
+            from zf.runtime.candidate_partial_replan import frozen_partial_replan, replan_history
 
             revision = frozen_partial_replan(state, events, candidate, task.id)
-            if revision and replayed_successor(state, revision.history, revision.parent.payload, task):
-                return previous
+            for hop in replan_history(state, revision, task.id):
+                if replayed_successor(state, hop.history, hop.parent.payload, task):
+                    return previous
         raise ValueError('retained Task differs from the approved Plan; refresh required: ' + task.id)
     return previous
 
