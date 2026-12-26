@@ -119,6 +119,8 @@ def _run_deliver(args: argparse.Namespace) -> int:
 
 
 def _run_validate(args: argparse.Namespace) -> int:
+    from zf.runtime.worker_load_receipt import record_plan_validation_load
+
     try:
         context = resolve_project_context(
             explicit_state_dir=args.state_dir,
@@ -139,6 +141,9 @@ def _run_validate(args: argparse.Namespace) -> int:
         )
         outcome = service.validate_plan_candidate(
             operation_id=str(args.operation),
+            on_plan_input=lambda operation, draft: record_plan_validation_load(
+                context.state_dir, log, operation, draft, _run_validate,
+            ),
             semantic_result=semantic_result,
             result_file=args.result_file,
             use_operation_scratch=bool(args.scratch),
