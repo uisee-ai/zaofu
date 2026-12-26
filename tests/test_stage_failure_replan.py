@@ -93,6 +93,36 @@ def test_replan_uses_failed_fanout_origin_instead_of_other_task_latest_trigger()
     assert "other_task_only" not in result.payload
 
 
+def test_plan_recovery_keeps_kernel_group_from_the_exact_task_fanout():
+    trigger = ZfEvent(type="task.fanout.requested", origin="kernel", task_id="parent",
+                      correlation_id="run", payload={"task_id": "parent", "workflow_run_id": "run"})
+    start = ZfEvent(type="fanout.started", origin="kernel", task_id="parent", correlation_id="run",
+                    causation_id=trigger.id, payload={
+                        "workflow_run_id": "run", "stage_id": "issue-triage", "fanout_id": "f",
+                        "trigger_event_id": trigger.id, "pdd_id": "parent", "feature_id": "parent",
+                    })
+    failed = ZfEvent(type="issue.triage.failed", origin="kernel", correlation_id="run",
+                     payload={"fanout_id": "f", "workflow_run_id": "run", "reason": "timeout"})
+
+    def retry():
+        event, note = plan_reader_stage_replan(_config(), [trigger, start, failed], failed,
+                                               authorized_generation="repair")
+        assert event is not None, note
+        return event.payload
+
+    assert retry()["pdd_id"] == retry()["feature_id"] == "parent"
+    assert "pdd_id" not in trigger.payload
+    start.payload["workflow_run_id"] = "other"
+    assert "pdd_id" not in retry()
+    start.payload["workflow_run_id"] = "run"
+    start.origin = "external"
+    assert "pdd_id" not in retry()
+    start.origin = "kernel"
+    trigger.payload.update(pdd_id="existing", feature_id="feature")
+    assert retry()["pdd_id"] == "existing"
+    assert retry()["feature_id"] == "feature"
+
+
 def test_replan_missing_failed_fanout_origin_does_not_borrow_another_task():
     unrelated = ZfEvent(type="issue.requested", payload={"task_id": "B"})
     failure = ZfEvent(type="issue.triage.failed", payload={"fanout_id": "missing"})

@@ -461,6 +461,18 @@ def reader_stage_lineage_payload(
         )
         if fanout_id:
             lineage = dict(trigger_payload)
+            # A task bridge can supply its group through the event envelope alone.
+            # The reader start records the resolved identity before the retry loses that envelope.
+            if (
+                trigger is not None and trigger.type == "task.fanout.requested"
+                and trigger.origin == event.origin == "kernel" and event.causation_id == trigger.id
+                and trigger.task_id and event.task_id == trigger.task_id == lineage.get("task_id")
+                and lineage.get("workflow_run_id") == payload.get("workflow_run_id")
+                and lineage.get("workflow_run_id")
+                and not (lineage.get("pdd_id") or lineage.get("feature_id"))
+                and payload.get("pdd_id") == payload.get("feature_id") == trigger.task_id
+            ):
+                lineage.update(pdd_id=trigger.task_id, feature_id=trigger.task_id)
         else:
             for key, value in trigger_payload.items():
                 if value not in (None, "", [], {}):
