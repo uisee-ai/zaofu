@@ -609,7 +609,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "run.goal.completion.claimed", "run.goal.completion.blocked",
     "run.goal.completion.rejected",
     "run.delivery.requested", "run.delivery.settled",
-    "run.delivery.failed", "run.delivery.blocked", "run.delivery.reviewed",
+    "run.delivery.failed", "run.delivery.blocked", "run.delivery.reviewed", "run.delivery.approved",
     "goal.claim_set.pinned", "goal.claim_set.pin.failed",
     "plan.artifact_package.proposed",
     "plan.artifact_package.admitted",

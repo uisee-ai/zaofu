@@ -313,6 +313,10 @@ def build_workflow_proposal(
     graph = _stage_graph(rendered)
     closure = _role_skill_profile_closure(rendered)
     completion_profile = _completion_profile(rendered, preflight_body)
+    from zf.runtime.delivery_phase import delivery_approval_fields
+
+    metadata = flow_metadata_for(config, str(requirement.get("kind") or request.get("kind") or ""))
+    completion_profile.update(delivery_approval_fields(config, metadata, requirement))
     from zf.runtime.light_flow import light_preview_scope_blockers
 
     blockers = _blocking_diagnostics(request, preflight_body)

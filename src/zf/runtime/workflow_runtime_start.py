@@ -7,20 +7,23 @@ import json
 import os
 import shlex
 import subprocess
+import threading
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from zf.core.config.loader import ConfigError, load_config
 from zf.core.config.schema import ZfConfig
-from zf.core.events import EventWriter
+from zf.core.events import EventWriter, ZfEvent
 from zf.core.events.factory import event_log_from_project
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
 from zf.runtime.cli_command import default_zf_cli_cmd
 from zf.runtime.environment_resources import register_with_recovery, source_resource_paths
 from zf.runtime.environment_usage import EnvironmentResourceBusy
+from zf.runtime.workflow_delivery_replay import workflow_invoke_visibility
 
 
 _POLL_INITIAL_SECONDS = 0.1
@@ -142,6 +145,14 @@ def mark_runtime_ready(state_dir: Path, *, config: ZfConfig | None = None) -> No
         state_dir / "processes" / "runtime-ready.json",
         json.dumps({"owner_pid": os.getpid(), "epoch": guard["epoch"], **policy}) + "\n",
     )
+    # Idle shutdown removes runtime-ready.json. Retain the successful handoff
+    # so a restarted Web process never mistakes a normal stop for a failed start.
+    path = state_dir / "processes" / "workflow-runtime-start.json"
+    with locked_path(path):
+        record = _read(path)
+        if (record.get("pid") == os.getpid() and record.get("start_event_id")
+                and record.get("process_identity") == _process_identity(os.getpid())):
+            atomic_write_text(path, json.dumps({**record, "ready": True}) + "\n")
 
 
 def _ready_owner(state_dir: Path) -> int:
@@ -171,11 +182,61 @@ def _resolve_exit_on_idle(explicit: bool | None) -> bool:
     return True
 
 
+def _awaiting_start(events: list[ZfEvent], start: ZfEvent) -> bool:
+    latest = next((event for event in reversed(events) if event.actor == "kernel"
+                   and event.causation_id == start.causation_id
+                   and event.type in {"runtime.start.requested", "runtime.start.failed"}), None)
+    return bool(latest and latest.id == start.id and workflow_invoke_visibility(
+        events, source_event_id=start.causation_id or "",
+    )["status"] == "pending_consumer")
+
+
+def orphaned_start_event_id(state_dir: Path, start: ZfEvent | None, events: list[ZfEvent]) -> str:
+    """Offer read-only recovery if Web exited before observing its child."""
+    if not start or start.type != "runtime.start.requested" or start.actor != "kernel":
+        return ""
+    record = _read(state_dir / "processes" / "workflow-runtime-start.json")
+    pid, launcher = record.get("pid"), record.get("launcher_pid")
+    if (record.get("start_event_id") != start.id or record.get("ready")
+            or type(pid) is not int or pid != start.payload.get("pid") or type(launcher) is not int
+            or not record.get("process_identity") or not record.get("launcher_identity")
+            or _process_identity(launcher) == record["launcher_identity"]
+            or _process_identity(pid) == record["process_identity"] or _runtime_owner(state_dir)):
+        return ""
+    return start.id if _awaiting_start(events, start) else ""
+
+
+def _monitor_start(child: subprocess.Popen, start: ZfEvent, state_dir: Path, config: ZfConfig | None) -> None:
+    """Continue the launcher's own readiness check after the HTTP wait budget."""
+    path = state_dir / "processes" / "workflow-runtime-start.json"
+    for delay in _poll_intervals():
+        code = child.poll()
+        if code is not None:
+            break
+        if _ready_owner(state_dir) or _read(path).get("start_event_id") != start.id:
+            return
+        time.sleep(delay)
+    # A retry of the same invocation owns a different launch. Serialize the
+    # receipt with that retry and recheck readiness after observing the exit.
+    with locked_path(path):
+        record = _read(path)
+        if record.get("start_event_id") != start.id or record.get("ready") or _runtime_owner(state_dir):
+            return
+        with closing(event_log_from_project(state_dir, config=config)) as log:
+            if not _awaiting_start(log.read_all(), start):
+                return
+            reason = f"project runtime exited before readiness (exit_code={code}); inspect {start.payload['log_ref']}"
+            EventWriter(log).emit("runtime.start.failed", actor="kernel", causation_id=start.causation_id,
+                                  payload={**start.payload, "start_event_id": start.id,
+                                           "status": "failed", "reason": reason})
+
+
 def ensure_project_runtime(
     *, project_root: Path, state_dir: Path, writer: EventWriter,
     causation_id: str = "", timeout_seconds: float = 30.0,
     exit_on_idle: bool | None = None,
     idle_exit_seconds: float | None = None,
+    config: ZfConfig | None = None,
 ) -> dict[str, Any]:
     """Reuse a live watcher or launch zf start, with bounded readiness waiting.
 
@@ -246,14 +307,14 @@ def ensure_project_runtime(
                         env=child_env,
                     )
                 pid, launched = child.pid, True
+                start = ZfEvent(type="runtime.start.requested", actor="kernel", causation_id=causation_id or None,
+                                payload={**details, "pid": pid, "project_root": str(project_root),
+                                         "log_ref": str(log_path), "exit_on_idle": auto_exit})
                 atomic_write_text(record_path, json.dumps({
-                    "pid": pid, "process_identity": _process_identity(pid),
-                    "project_root": str(project_root), "log_ref": str(log_path),
-                    "exit_on_idle": auto_exit,
+                    **start.payload, "process_identity": _process_identity(pid), "start_event_id": start.id,
+                    "launcher_pid": os.getpid(), "launcher_identity": _process_identity(os.getpid()),
                 }) + "\n")
-                writer.emit("runtime.start.requested", actor="kernel", causation_id=causation_id or None,
-                            payload={**details, "pid": pid, "project_root": str(project_root),
-                                     "log_ref": str(log_path), "exit_on_idle": auto_exit})
+                writer.append(start)
         deadline = time.monotonic() + timeout_seconds
         intervals = _poll_intervals()
         while True:
@@ -268,6 +329,9 @@ def ensure_project_runtime(
                 break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if child is not None and causation_id:
+                    threading.Thread(target=_monitor_start, args=(child, start, state_dir, config),
+                                     name=f"workflow-start-{pid}", daemon=True).start()
                 return {**details, "ok": False, "status": "starting", "pid": pid,
                         "launched": launched, "log_ref": str(log_path),
                         "reason": "project runtime is still starting; follow runtime readiness and Workflow events"}
@@ -301,6 +365,7 @@ def ensure_submitted_workflow_runtime(
     try:
         runtime_kwargs: dict[str, Any] = {
             "project_root": config_path.parent,
+            "config": config,
             "state_dir": state_dir,
             "writer": writer,
             "causation_id": str(result.get("workflow_invoke_event_id") or result.get("event_id") or ""),

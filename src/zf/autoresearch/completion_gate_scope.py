@@ -57,6 +57,10 @@ class ParentSettlement:
         self.goal_id = accepted.payload.get("goal_id")
         self.light_contract = (accepted.payload.get("run_contract_digest")
                                if accepted.payload.get("topology") == "light" else None)
+        self.fanout_contract = (accepted.payload.get("run_contract_digest")
+                                if accepted.payload.get("topology") == "fanout_reader" else None)
+        self.closure: ZfEvent | None = None
+        self.claim: ZfEvent | None = None
         self.pending: ZfEvent | None = None
         self.verify: ZfEvent | None = None
         self.judge: ZfEvent | None = None
@@ -79,20 +83,60 @@ class ParentSettlement:
             and data.get("product_acceptance_verdict") == ""
         )
 
-    def _light_judge(self, event: ZfEvent) -> bool:
-        if not self.goal or not self._light_goal(self.goal):
+    def _fanout_goal(self, event: ZfEvent) -> bool:
+        """Bind Goal admission to the current candidate, closure, and kernel claim."""
+        if not self.fanout_contract or not self.verify or not self.closure or not self.claim:
             return False
-        data, goal = event.payload, self.goal.payload
+        data, verified = event.payload, self.verify.payload
+        closure, claim = self.closure.payload, self.claim.payload
+        target, generation = data.get("target_commit"), data.get("task_map_generation")
+        return bool(
+            generation and all(row.get("task_map_generation") == generation for row in (verified, closure, claim))
+            and all(row.get("candidate_head_commit") == target for row in (verified, closure, data))
+            and all(row.get("goal_id") == self.goal_id for row in (closure, claim))
+            # Frozen candidate receipts can omit the original invocation contract.
+            and all(not row.get("run_contract_digest") or row["run_contract_digest"] == self.fanout_contract
+                    for row in (verified, closure, claim, data))
+            and closure.get("status") == "completed" and claim.get("target_commit") == target
+            and self.claim.causation_id == claim.get("source_event_id") == self.closure.id
+            and data.get("source_event_id") == self.closure.id
+            and event.causation_id == data.get("claim_event_id") == self.claim.id
+            and data.get("claim_id") and data["claim_id"] == claim.get("claim_id")
+            and data.get("verification_batch_event_id") == self.verify.id
+            and data.get("product_acceptance_required") is claim.get("product_acceptance_required") is True
+            and data.get("product_acceptance_verdict") == claim.get("product_acceptance_verdict") == "passed"
+            and data.get("product_acceptance_report_digest")
+            and data["product_acceptance_report_digest"] == claim.get("product_acceptance_report_digest")
+        )
+
+    def _compat_judge(self, event: ZfEvent, terminal: ZfEvent) -> bool:
+        data, goal = event.payload, terminal.payload
+        if not self._light_goal(terminal) and not (
+            self._fanout_goal(terminal)
+            and (not data.get("run_contract_digest") or data["run_contract_digest"] == self.fanout_contract)
+            and data.get("candidate_head_commit") == goal["candidate_head_commit"]
+            and data.get("product_acceptance_report_digest") == goal["product_acceptance_report_digest"]
+        ):
+            return False
         return (
             data.get("authority") == "compat_projection"
             and event.causation_id == data.get("source_event_id") == goal["source_event_id"]
             and data.get("task_map_generation") == goal["task_map_generation"]
-            and data.get("product_acceptance_required") is False
-            and data.get("product_acceptance_verdict") == ""
+            and data.get("product_acceptance_required") is goal["product_acceptance_required"]
+            and data.get("product_acceptance_verdict") == goal["product_acceptance_verdict"]
             and data.get("goal_id") == self.goal_id
             and data.get("target_commit") == goal["target_commit"]
             and data.get("verdict") == "passed" and data.get("status") == "completed"
         )
+
+    def _ordered_goal(self, event: ZfEvent) -> bool:
+        # The kernel may admit Goal before publishing its compatibility Judge.
+        # Neither order authorizes the task move until both records match.
+        if not self.judge:
+            return self._light_goal(event) or self._fanout_goal(event)
+        if self.fanout_contract and (self.closure or self.judge.payload.get("authority") == "compat_projection"):
+            return self._compat_judge(self.judge, event)
+        return event.payload.get("product_acceptance_verdict") == "passed"
 
     def _terminal_link(self, event: ZfEvent) -> bool:
         data = event.payload
@@ -131,14 +175,22 @@ class ParentSettlement:
                 self.pending = None
             if event.type in {"candidate.ready", "test.failed", "verify.failed", "judge.failed",
                               "run.goal.failed", "run.goal.blocked"}:
-                self.pending = self.verify = self.judge = self.goal = self.doc = None
+                self.pending = self.verify = self.closure = self.claim = self.judge = self.goal = self.doc = None
                 return False
             target = payload.get("target_commit")
             if event.type == "test.passed":
                 self.verify = event if target and payload.get("status") == "completed" else None
+                self.closure = self.claim = self.judge = self.goal = self.doc = None
+            elif self.fanout_contract and event.type in {
+                "goal.closure.synthesized", "goal.closure.superseded", "goal.closure.rejected", "goal.closure.blocked",
+            }:
+                self.closure = event if self.verify and event.type == "goal.closure.synthesized" else None
+                self.claim = self.judge = self.goal = self.doc = None
+            elif event.type == "run.goal.completion.claimed" and self.closure:
+                self.claim = event
                 self.judge = self.goal = self.doc = None
             elif event.type == "judge.passed":
-                if self._light_judge(event):
+                if self.goal and self._compat_judge(event, self.goal):
                     self.judge = event
                     return False
                 self.goal = self.doc = None
@@ -156,12 +208,11 @@ class ParentSettlement:
                     and target == payload.get("verified_target_commit") == payload.get("candidate_head_commit", target)
                     and payload.get("verification_batch_event_id", self.verify.id) == self.verify.id
                     and payload.get("goal_id") == self.goal_id
-                    and ((self.judge and payload.get("product_acceptance_verdict") == "passed")
-                         or (self.judge is None and self._light_goal(event)))
+                    and self._ordered_goal(event)
                 ) else None
             return False
 
-        if not self.goal or task_id != self.parent or payload.get("task_id", task_id) != task_id:
+        if not self.goal or not self.judge or task_id != self.parent or payload.get("task_id", task_id) != task_id:
             return False
         if event.type == "task.doc.updated":
             self.doc = event if payload.get("source_event") == self.goal.type else None
@@ -172,7 +223,7 @@ class ParentSettlement:
             self.pending = self.goal = self.doc = None
             return False
         if self._light_goal(self.goal):
-            if self.judge and self._terminal_link(event) and event.causation_id == self.goal.id:
+            if self._terminal_link(event) and event.causation_id == self.goal.id:
                 self.pending = event
             return False
         # EventWriter links the move to the preceding task-local projection,
@@ -182,4 +233,6 @@ class ParentSettlement:
             and (event.causation_id == self.goal.id or (self.doc is not None and event.causation_id == self.doc.id))
         )
         self.goal = self.doc = None
+        if self.closure:
+            self.closure = self.claim = self.judge = None
         return valid

@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import platform
 import pty
 import shutil
 import shlex
@@ -32,7 +33,13 @@ def checkout(tmp_path):
         shutil.copy(ROOT / name, root / name)
     (root / "web/dist/index.html").write_text("test")
     (root / "pyproject.toml").write_text('[project]\nname = "zaofu"\n')
-    executable(root / ".venv/bin/python", f'exec {shlex.quote(sys.executable)} "$@"')
+    executable(root / ".venv/bin/python", f"""
+if [[ "$1" == -m && "$2" == zf.web.project_sandbox ]]; then
+  echo probe >> "$CALLS"
+  exit 0
+fi
+exec {shlex.quote(sys.executable)} "$@"
+""")
     home = tmp_path / "home"
     home.mkdir()
     bin_dir = tmp_path / "bin"
@@ -40,7 +47,7 @@ def checkout(tmp_path):
     env = {"HOME": str(home), "PATH": f"{bin_dir}:{os.environ['PATH']}",
            "PYTHONPATH": str(ROOT / "src"), "CALLS": str(tmp_path / "calls"),
            "STARTED": str(tmp_path / "started"), "ENROLLED": str(tmp_path / "enrolled")}
-    for name in ("git", "tar", "node", "npm", "uv", "sleep"):
+    for name in ("git", "tar", "node", "npm", "uv", "sleep", "codex"):
         executable(bin_dir / name, f'echo "{name} $*" >> "$CALLS"\n'
                    + ('exit "${SYNC_DEPS_FAIL:-0}"' if name == "uv" else "exit 0"))
     executable(bin_dir / "curl", 'exit "${UNHEALTHY:-0}"')
@@ -282,7 +289,7 @@ def test_managed_yaml_not_rewritten_or_enrolled(checkout):
     config.write_text(yaml.safe_dump(raw))
     before = config.read_bytes()
     Path(checkout[1]["CALLS"]).unlink()
-    result = run(checkout, "--mode", "observed", "--skip-deps")
+    result = run(checkout, "--mode", "observed", "--skip-deps", "--setup-sandbox")
     assert result.returncode != 0 and config.read_bytes() == before
     assert not calls(checkout)
 
@@ -420,3 +427,114 @@ def test_cold_install_prefers_local_python_and_respects_explicit_choice(checkout
     result = run(checkout, "--yes", SYNC_DEPS_FAIL="7", UV_PYTHON="3.12")
     assert result.returncode == 7
     assert "--python" not in calls(checkout)
+
+
+@pytest.mark.parametrize("options", [(), ("--pypi-mirror", "https://mirror.example/simple")])
+def test_retry_keeps_existing_python_during_sync(checkout, options):
+    root, _ = checkout
+    (root / ".python-version").write_text("3.11\n")
+    result = run(checkout, "--yes", "--no-start", *options)
+    assert result.returncode == 0, result.stderr
+    lines = calls(checkout).splitlines()
+    sync = next(line for line in lines if line.startswith("uv sync "))
+    assert f"--python {root}/.venv/bin/python" in sync
+    assert not any(line.startswith("uv venv ") for line in lines)
+
+
+def test_retry_honors_user_python_override(checkout):
+    result = run(checkout, "--yes", "--no-start", UV_PYTHON="3.12")
+    assert result.returncode == 0, result.stderr
+    sync = next(line for line in calls(checkout).splitlines() if line.startswith("uv sync "))
+    assert "--python" not in sync
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_install_probes_project_sandbox_without_blocking_dashboard(checkout, available):
+    root, _ = checkout
+    executable(root / ".venv/bin/python", f"""
+if [[ "$1" == -m && "$2" == zf.web.project_sandbox ]]; then
+  echo probe >> "$CALLS"
+  exit {int(not available)}
+fi
+exec {shlex.quote(sys.executable)} "$@"
+""")
+    result = run(checkout, "--yes", "--skip-deps")
+    assert result.returncode == 0, result.stderr
+    assert calls(checkout).index("probe") < calls(checkout).index("launcher")
+    assert ("scripts/setup-codex-sandbox.sh --check" in result.stderr) == (not available)
+
+
+@pytest.mark.parametrize("scenario", ["ready", "repair", "still-denied", "apt-failed", "codex-failed"])
+def test_sandbox_setup_rechecks_before_start(checkout, scenario):
+    root, env = checkout
+    (root / "scripts").mkdir()
+    executable(root / "scripts/setup-codex-sandbox.sh", """
+echo "host $*" >> "$CALLS"
+[[ "$1" == --install-host && "$SCENARIO" != apt-failed ]]
+touch "$HOME/repaired"
+""")
+    executable(root / ".venv/bin/python", f"""
+if [[ "$1" == -m && "$2" == zf.web.project_sandbox ]]; then
+  echo probe >> "$CALLS"
+  [[ "$SCENARIO" == ready || "$SCENARIO" == codex-failed ||
+     ( -e "$HOME/repaired" && "$SCENARIO" != still-denied ) ]]
+  exit
+fi
+exec {shlex.quote(sys.executable)} "$@"
+""")
+    executable(Path(env["HOME"]).parent / "bin/codex", 'exit 0')
+    executable(root / ".venv/bin/zf", """
+echo "zf $*" >> "$CALLS"
+[[ "$SCENARIO" != codex-failed ]]
+""")
+    result = run(checkout, "--yes", "--skip-deps", "--setup-sandbox", SCENARIO=scenario)
+    history = calls(checkout)
+    repair = scenario in {"repair", "still-denied", "apt-failed"}
+    assert history.count("host --install-host") == int(repair)
+    assert history.count("probe") == (2 if repair and scenario != "apt-failed" else 1)
+    if scenario in {"ready", "repair"}:
+        assert result.returncode == 0, result.stderr
+        assert history.index("zf doctor provider --backend codex") < history.index("launcher")
+    else:
+        assert result.returncode != 0 and "launcher" not in history
+
+
+@pytest.mark.parametrize("mode", ["cloud", "remove"])
+def test_host_setup_requires_local_install(checkout, mode):
+    result = run(checkout, "--mode", mode, "--yes", "--setup-sandbox")
+    assert result.returncode != 0 and not calls(checkout)
+
+
+@pytest.mark.parametrize("answer", ["y", "n", ""])
+def test_interactive_host_setup_needs_consent(checkout, answer):
+    if not Path("/etc/os-release").is_file():
+        pytest.skip("Missing host distribution identity")
+    release = platform.freedesktop_os_release()
+    if release.get("ID") != "ubuntu" or release.get("VERSION_ID") != "24.04":
+        pytest.skip("Interactive host repair is only offered on Ubuntu 24.04")
+    root, env = checkout
+    (root / "scripts").mkdir()
+    executable(root / "scripts/setup-codex-sandbox.sh", """
+echo "host $*" >> "$CALLS"
+touch "$HOME/repaired"
+""")
+    executable(root / ".venv/bin/python", f"""
+if [[ "$1" == -m && "$2" == zf.web.project_sandbox ]]; then
+  [[ -e "$HOME/repaired" ]]
+  exit
+fi
+exec {shlex.quote(sys.executable)} "$@"
+""")
+    master, slave = pty.openpty()
+    try:
+        process = subprocess.Popen(["/bin/bash", str(root / "install.sh"), "--mode", "standalone",
+                                    "--skip-deps", "--no-start"], env=env,
+                                   stdin=slave, stdout=subprocess.PIPE, stderr=slave)
+        os.write(master, (answer + "\n").encode())
+        stdout, _ = process.communicate(timeout=10)
+        assert process.returncode == 0
+        assert ("host --install-host" in calls(checkout)) == (answer == "y")
+        assert (b"project command probe passed" in stdout) == (answer == "y")
+    finally:
+        os.close(master)
+        os.close(slave)

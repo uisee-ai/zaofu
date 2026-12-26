@@ -72,6 +72,12 @@ if (recovery?.idempotency_key !== "web-recover-event-1" || recovery.proposal_dig
     || recovery.prd_review_event_id !== "review/3" || workflowStartActions(blocked).length) {
   throw new Error("A saved submission must retry its exact proposal without reapplying configuration");
 }
+const orphan = { ...blocked, lifecycle: { ...blocked.lifecycle, runtime_start_failure_event_id: "",
+  runtime_start_recovery_event_id: "launch-2" } };
+if (workflowRecoveryPayload(orphan)?.idempotency_key !== "web-recover-launch-2"
+    || workflowRecoveryPayload({ ...orphan, lifecycle: { ...orphan.lifecycle, run_started: true } })) {
+  throw new Error("A lost launcher may only recover the original unconsumed submission");
+}
 for (const delta of [{ run_started: true }, { terminal: "run.failed" }, { submitted: false },
   { runtime_start_failed: false }, { runtime_start_failure_event_id: "" }]) {
   if (workflowRecoveryPayload({ ...blocked, lifecycle: { ...blocked.lifecycle, ...delta } })) {

@@ -16,6 +16,7 @@ _RUNTIME = ("/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share", "/etc/ld.so.cach
             "/etc/alternatives", "/etc/passwd", "/etc/group", "/etc/localtime")
 _SYSTEM = {"bin", "dev", "etc", "lib", "lib64", "proc", "root", "run", "sbin", "sys", "usr"}
 _LIMIT = 64 * 1024
+HOST_CHECK = "On Linux, ask the operator to check bubblewrap with bash scripts/setup-codex-sandbox.sh --check."
 
 
 def directory_id(info: os.stat_result) -> tuple[int, int]:
@@ -105,7 +106,10 @@ def launch_cli(args: list[str], cwd: Path, env: dict[str, str], tools=None) -> s
 
 def run_isolated(root: Path, fd: int, command: str, *, writable: bool, state: Path,
                  timeout: float = 120) -> tuple[bool, str]:
-    argv = sandbox_argv(root, fd, writable=writable, state=state)
+    try:
+        argv = sandbox_argv(root, fd, writable=writable, state=state)
+    except OSError:
+        return False, f"Project isolation unavailable. No command ran. {HOST_CHECK}"
     argv += ["--", "/bin/bash", "--noprofile", "--norc", "-c", command]
     env = sandbox_env()
     with tempfile.TemporaryFile() as output:
@@ -119,4 +123,26 @@ def run_isolated(root: Path, fd: int, command: str, *, writable: bool, state: Pa
     body = data[:_LIMIT].decode("utf-8", errors="replace")
     if len(data) > _LIMIT:
         body += "\n[output truncated]"
+    if result.returncode and body.startswith("bwrap:"):
+        body += f"\n{HOST_CHECK}"
     return result.returncode == 0, f"Exit {result.returncode}\n{body}"
+
+
+def check_project_sandbox() -> bool:
+    """Probe the same read-only shell as Main Agent without opening a user's project."""
+    if sys.platform != "linux":
+        return False
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            with pinned(root) as fd:
+                ok, detail = run_isolated(root, fd, "true", writable=False, state=root.parent, timeout=5)
+    except (OSError, ValueError) as exc:
+        ok, detail = False, str(exc)
+    if not ok:
+        print(detail.removesuffix(HOST_CHECK).rstrip(), file=sys.stderr)
+    return ok
+
+
+if __name__ == "__main__":
+    raise SystemExit(0 if check_project_sandbox() else 1)

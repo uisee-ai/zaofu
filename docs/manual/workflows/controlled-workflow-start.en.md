@@ -88,6 +88,24 @@ existing Task
 A Plan is not approval. `Continue` or route selection creates the exact
 proposal; external effects still require independent authorization.
 
+### Approve a local merge after verification
+
+For a Task-bound Issue Light or PRD Light proposal, check the output policy
+before starting. With `ship_candidate` and both Git auto-ship settings off,
+**Approve and start** authorizes the run. After Verify and Judge pass, open
+the pending item in Inbox or the Workflow page. Check the local target branch
+and candidate commit, enter the approval evidence, tick the confirmation and
+select **Approve local merge**. Until then, the candidate stays separate.
+Leave it unapproved or cancel the run to withhold delivery. Reopen the current
+checkpoint if the candidate or review changes.
+
+The preview shows automatic delivery when either
+`runtime.git.auto_ship_on_judge_passed` or
+`runtime.git.auto_ship_on_candidate_complete` is enabled for candidate
+delivery. For a separate merge decision, keep both settings off.
+`report_only` retains the candidate without merging. Any checks marked
+`post_delivery` still require their own sign-off after delivery.
+
 ## Current Dynamic-Workflow Boundary
 
 Currently supported:
@@ -110,6 +128,12 @@ proposal. The Kernel owns schema, identity, admission, currentness, permission,
 replay, and effects.
 
 ## Observe And Diagnose
+
+HTTP 202 records the submission. The runtime can still exit during startup.
+If the Workflow page shows **Runtime failed to start**, inspect the project
+startup log and correct the reported failure. Select **Retry original request**
+to reuse the approved submission. A running or completed request cannot be
+restarted with this action.
 
 ```bash
 zf workflow inspect

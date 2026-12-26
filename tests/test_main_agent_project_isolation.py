@@ -3,6 +3,7 @@
 import asyncio
 import os
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -211,7 +212,10 @@ def test_unavailable_namespace_never_falls_back(tmp_path, monkeypatch):
     def unavailable(*args, **kwargs):
         raise OSError("no namespace")
     monkeypatch.setattr("zf.web.project_sandbox.sandbox_argv", unavailable)
-    assert not tools.execute("project_shell", {"command": f"touch {tmp_path}/unsafe"})[0]
+    ok, detail = tools.execute("project_shell", {"command": f"touch {tmp_path}/unsafe"})
+    assert not ok
+    if sys.platform == "linux":
+        assert "scripts/setup-codex-sandbox.sh --check" in detail
     assert not (tmp_path / "unsafe").exists()
 
 
@@ -230,3 +234,20 @@ def test_local_guide_reads_only_shipped_material(tmp_path, backend):
     for args in ({"name": "../headless_actions.md"}, {"name": "Task", "path": "/etc/passwd"},
                  {"name": "other"}, {"command": "pwd"}):
         assert not call("read_guide", args)[0]
+
+
+def test_install_probe_uses_empty_read_only_project(monkeypatch, capsys):
+    from zf.web import project_sandbox
+
+    if sys.platform != "linux":
+        pytest.skip("The Main Agent shell requires Linux")
+
+    def denied(root, fd, command, *, writable, state, timeout):
+        assert not writable and not list(root.iterdir())
+        assert 0 < timeout <= 5 and command == "true"
+        assert project_sandbox.directory_id(root.stat()) == project_sandbox.directory_id(os.fstat(fd))
+        return False, "Exit 1\nbwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
+
+    monkeypatch.setattr(project_sandbox, "run_isolated", denied)
+    assert project_sandbox.check_project_sandbox() is False
+    assert "RTM_NEWADDR" in capsys.readouterr().err

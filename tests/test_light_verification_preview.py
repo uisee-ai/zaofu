@@ -175,6 +175,7 @@ def test_registered_light_delivery_change_needs_a_new_approved_preview(tmp_path,
     review = WorkflowPreviewReview(service.state_dir, tmp_path, service.writer)
     binding = dict(request_id=request["request_id"], revision=request["revision"], proposal_digest=proposal["proposal_digest"])
     assert proposal["completion_profile"]["delivery_policy"] == "report_only"
+    assert proposal["completion_profile"]["delivery_approval"] == "disabled"
     before = review.config_path.read_bytes()
     field, = [key for key in review.public_context(binding)["fields"] if key.endswith(".deliveryPolicy")]
     message = {**binding, "mode": "chat", "message": "只改为交付候选版本"}
@@ -194,6 +195,7 @@ def test_registered_light_delivery_change_needs_a_new_approved_preview(tmp_path,
     current = load_workflow_request(service.state_dir, request["request_id"])
     updated = review.context({k: current[k] for k in binding})
     assert updated["proposal"]["completion_profile"]["delivery_policy"] == "ship_candidate"
+    assert updated["proposal"]["completion_profile"]["delivery_approval"] == "before_delivery"
     assert updated["proposal"]["run_parameters"] == proposal["run_parameters"]
     assert updated["requirement"]["scope"] == SCOPE
     assert updated["fields"][field]["value"] == "ship_candidate"
@@ -208,4 +210,15 @@ def test_registered_light_delivery_change_needs_a_new_approved_preview(tmp_path,
         "approval_ref": "owner-approved", "idempotency_key": "approve-delivery",
     })
     assert approved["ok"], approved
-    assert load_config(review.config_path).workflow.flow_metadata["delivery_policy"] == "ship_candidate"
+    service.config = load_config(review.config_path)
+    assert service.config.workflow.flow_metadata["delivery_policy"] == "ship_candidate"
+    monkeypatch.setattr("zf.runtime.workflow_delivery.ensure_submitted_workflow_runtime", lambda result, **kw: result)
+    manifest = json.loads(Path(current["workflow_input_manifest_ref"]).read_text())
+    started = _execute(service, "workflow-submit", {
+        "request_id": current["request_id"], "intake_ref": manifest["intake_ref"], "kind": "issue",
+        "proposal_ref": result["proposal_ref"], "proposal_digest": result["proposal_digest"], "allow_missing_env": True,
+    })
+    assert started["ok"], started
+    from zf.runtime.run_contract import load_run_contract
+    contract = load_run_contract(service.state_dir)
+    assert contract["protocols"]["goal_closure"]["delivery_approval"] == "before_delivery"

@@ -30,6 +30,7 @@ from zf.runtime.workflow_delivery import (
 )
 from zf.runtime.workflow_intake import build_flow_intake
 from zf.runtime.workflow_paths import project_path
+from zf.runtime.workflow_runtime_start import orphaned_start_event_id
 from zf.web.projections.request_util import _request_json
 from zf.web.projections.workflow_delivery import shipped_commit
 from zf.web.projections.workflow_yaml import project_workflow_yaml
@@ -462,7 +463,7 @@ def build_workflow_request_router(
             str(result.get("workflow_input_manifest_ref") or ""),
         )
         lifecycle = _workflow_request_lifecycle(
-            events,
+            events, state_dir=context.state_dir,
             request_id=request_id,
             proposal_digest=str(result.get("proposal_digest") or ""),
             run_id=str(result.get("run_id") or ""),
@@ -834,6 +835,7 @@ def _bounded_json_body(state_dir: Path, raw_ref: str) -> dict[str, Any]:
 def _workflow_request_lifecycle(
     events: list[Any],
     *,
+    state_dir: Path,
     request_id: str,
     proposal_digest: str,
     run_id: str,
@@ -843,9 +845,7 @@ def _workflow_request_lifecycle(
 
     refs: dict[str, Any] = {}
     matched: list[Any] = []
-    admission = request_admission_view(
-        events, request_id=request_id, run_id=run_id,
-    )
+    admission = request_admission_view(events, request_id=request_id, run_id=run_id)
     # Synthesis operations have a workflow-request:* identity, not a Run.
     effective_run_id = str(admission.get("run_id") or run_id or "")
     ref_keys = (
@@ -859,13 +859,13 @@ def _workflow_request_lifecycle(
         "goal_dossier_ref",
     )
     invocation_id = ""
-    start_failure = None
+    start = None
     for event in events:
         # Runtime startup events point to their invocation by causation ID.
         # A failed launch leaves the accepted request available for recovery.
-        if (invocation_id and event.causation_id == invocation_id
+        if (invocation_id and event.causation_id == invocation_id and event.actor == "kernel"
                 and event.type in {"runtime.start.requested", "runtime.start.failed"}):
-            start_failure = event if event.type == "runtime.start.failed" else None
+            start = event
         payload = event.payload if isinstance(event.payload, dict) else {}
         event_request_id = str(payload.get("request_id") or "")
         event_run_id = str(payload.get("run_id") or payload.get("workflow_run_id") or "")
@@ -894,7 +894,7 @@ def _workflow_request_lifecycle(
             not effective_run_id or event_run_id == effective_run_id
         ):
             invocation_id = event.id
-            start_failure = None
+            start = None
         matched.append(event)
         for key in ref_keys:
             value = payload.get(key)
@@ -920,7 +920,9 @@ def _workflow_request_lifecycle(
         terminal = None
     started = "workflow.invoke.accepted" in types or "run.admission.admitted" in types
     if started or terminal or admission.get("active"):
-        start_failure = None
+        start = None
+    start_failure = start if start and start.type == "runtime.start.failed" else None
+    recovery_id = orphaned_start_event_id(state_dir, start, events)
     failure = start_failure.payload if start_failure and isinstance(start_failure.payload, dict) else {}
     paths = failure.get("resource_paths")
     pids = failure.get("holder_pids")
@@ -928,7 +930,8 @@ def _workflow_request_lifecycle(
         "config_applied": "workflow.config.change.applied" in types,
         "submitted": "workflow.submit.accepted" in types,
         "run_started": started,
-        "runtime_start_failed": start_failure is not None,
+        "runtime_start_failed": start_failure is not None or bool(recovery_id),
+        "runtime_start_recovery_event_id": recovery_id,
         "runtime_start_failure_event_id": start_failure.id if start_failure else "",
         "runtime_start_resources": [p for p in paths if isinstance(p, str)][:8] if isinstance(paths, list) else [],
         "runtime_start_holder_pids": [p for p in pids if type(p) is int and p > 0][:16] if isinstance(pids, list) else [],

@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import json
 import os
 import subprocess
+import sys
+import time
 
 import pytest
 
@@ -103,6 +105,126 @@ def test_slow_start_keeps_accepted_submission_pending(tmp_path, workflow_runtime
     assert result["runtime_start"]["status"] == "starting"
     assert not result.get("blockers")
     assert "ready" not in result["next_action"]
+
+
+@pytest.mark.parametrize("web_restart", [False, True])
+def test_web_start_exits_after_202_and_retries_only_original_approval(tmp_path, monkeypatch, web_restart):
+    from fastapi.testclient import TestClient
+    from tests.test_web_workflow_proposals import _action_body, _client
+    from zf.web.server import create_app
+
+    client, state = _client(tmp_path, monkeypatch)
+    events = EventLog(state / "events.jsonl")
+    base = "/api/projects/default/"
+    path = base + "workflow-requests/REQ-LATE"
+
+    def action(name, key, payload):
+        headers = {"x-zf-web-token": "test-token", "x-idempotency-key": key}
+        return client.post(base + "actions/" + name, headers=headers, json=_action_body(key, payload))
+
+    prepared = action("workflow-request", "prepare", {
+        "request_id": "REQ-LATE", "kind": "issue", "backend": "mock", "allow_missing_env": True,
+        "objective": "Fix checkout expiry and add a regression test",
+        "acceptance": ["Checkout remains valid for an active session."],
+    }).json()
+    approval = {k: prepared[k] for k in ("request_id", "proposal_digest", "proposal_ref", "intake_ref")}
+    approval.update(kind="issue", allow_missing_env=True)
+    # Hold the real detached process until the HTTP handler and its EventLog have closed.
+    children = []
+
+    def launch(argv, **kwargs):
+        assert argv[-1] == "start"
+        script = "import time, pathlib\nwhile not pathlib.Path('release').exists(): time.sleep(.02)\nraise SystemExit(1)"
+        child = subprocess.Popen([sys.executable, "-c", script], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(runtime, "ensure_project_runtime", ensure_project_runtime)
+    monkeypatch.setattr(runtime.subprocess, "Popen", launch)
+    if web_restart:
+        # Simulate the Web process losing its observer before the child exits.
+        monkeypatch.setattr(runtime, "threading", SimpleNamespace(Thread=Mock()))
+    try:
+        submitted = action("workflow-submit", "approve", approval)
+        assert submitted.status_code == 202, submitted.text
+        assert submitted.json()["runtime_start"]["status"] == "starting"
+        assert not client.get(path).json()["lifecycle"]["runtime_start_failed"]
+    finally:
+        (tmp_path / "release").touch()
+        for child in children:
+            assert child.wait(timeout=5) == 1
+    start, = [e for e in events.read_all() if e.type == "runtime.start.requested"]
+    assert start.causation_id == submitted.json()["workflow_invoke_event_id"]
+    if web_restart:
+        client = TestClient(create_app(state, config=runtime.load_config(tmp_path / "zf.yaml"), project_root=tmp_path))
+        assert not client.get(path).json()["lifecycle"]["runtime_start_failed"]
+        with monkeypatch.context() as lost:
+            lost.setattr(runtime, "_process_identity", lambda pid: "reused")
+            lost.setattr(runtime, "_runtime_owner", lambda _: {"owner_pid": 321})
+            assert not client.get(path).json()["lifecycle"]["runtime_start_failed"]
+        monkeypatch.setattr(runtime, "_process_identity", lambda pid: "reused")
+        recovery_id = start.id
+    else:
+        deadline = time.monotonic() + 3
+        while not any(e.type == "runtime.start.failed" for e in events.read_all()) and time.monotonic() < deadline:
+            time.sleep(.03)
+        failure, = [e for e in events.read_all() if e.type == "runtime.start.failed"]
+        assert failure.causation_id == start.causation_id
+        assert failure.payload["start_event_id"] == start.id
+        assert "exit_code=1" in failure.payload["reason"]
+        recovery_id = failure.id
+    before = events.read_all()
+    lifecycle = client.get(path).json()["lifecycle"]
+    assert lifecycle["runtime_start_failed"] and lifecycle["submitted"] and not lifecycle["run_started"]
+    assert lifecycle["runtime_start_failure_event_id"] == ("" if web_restart else recovery_id)
+    assert lifecycle["runtime_start_recovery_event_id"] == (recovery_id if web_restart else "")
+    assert before == events.read_all()
+    retry = Mock(return_value=Mock(pid=777, poll=Mock(return_value=None)))
+    monkeypatch.setattr(runtime.subprocess, "Popen", retry)
+    monkeypatch.setattr(runtime, "_ready_owner", lambda _: 777 if retry.called else 0)
+    key = "web-recover-" + recovery_id
+    restarted = action("workflow-submit", key, approval)
+    assert restarted.status_code == 202, restarted.text
+    assert restarted.json()["workflow_invoke_event_id"] == start.causation_id
+    assert not client.get(path).json()["lifecycle"]["runtime_start_failed"]
+    assert action("workflow-submit", key, approval).json()["idempotency"]["status"] == "replayed"
+    retry.assert_called_once()
+    kinds = [e.type for e in events.read_all()]
+    assert kinds.count("workflow.request.approved") == kinds.count("workflow.invoke.requested") == 1
+    assert kinds.count("runtime.start.requested") == 2
+    assert kinds.count("runtime.start.failed") == int(not web_restart)
+
+
+@pytest.mark.parametrize("outcome", ["ready_then_idle", "replaced", "consumed"])
+def test_late_observer_does_not_fail_a_resolved_launch(tmp_path, monkeypatch, outcome):
+    root, state, writer = _context(tmp_path)
+    monitor = Mock()
+    monkeypatch.setattr(runtime, "threading", SimpleNamespace(Thread=monitor))
+    child = Mock(pid=os.getpid(), poll=Mock(return_value=None))
+    monkeypatch.setattr(runtime.subprocess, "Popen", Mock(return_value=child))
+    args = dict(project_root=root, state_dir=state, writer=writer, timeout_seconds=0, causation_id="invoke")
+    assert ensure_project_runtime(**args)["status"] == "starting"
+    start, = writer.event_log.read_all()
+    captured = monitor.call_args.kwargs
+    child.poll.return_value = 1
+    if outcome == "ready_then_idle":
+        processes = state / "processes"
+        guard = {"owner_pid": child.pid, "epoch": "current"}
+        (processes / "watcher.pid.json").write_text(json.dumps(guard))
+        runtime.mark_runtime_ready(state)
+        (processes / "runtime-ready.json").unlink()
+        monkeypatch.setattr(runtime, "_process_identity", lambda _: "")
+        assert not runtime.orphaned_start_event_id(state, start, writer.event_log.read_all())
+    elif outcome == "replaced":
+        monkeypatch.setattr(runtime, "_process_identity", lambda _: "new-process")
+        child.poll.return_value = None
+        assert ensure_project_runtime(**args)["launched"]
+        child.poll.return_value = 1
+        assert not runtime.orphaned_start_event_id(state, start, writer.event_log.read_all())
+    else:
+        writer.emit("workflow.invoke.accepted", actor="kernel", payload={"source_event_id": "invoke"})
+    captured["target"](*captured["args"])
+    assert not any(e.type == "runtime.start.failed" for e in writer.event_log.read_all())
 
 
 def test_concurrent_requests_share_one_launcher(tmp_path, monkeypatch):

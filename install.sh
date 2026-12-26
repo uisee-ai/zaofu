@@ -27,9 +27,11 @@ Usage: ./install.sh [options]
   --autostart                  Enable standalone loopback startup at Linux user login
   --no-start                   Install/configure/enroll without starting background processes
   --skip-deps                  Skip installation/build; still verify the existing Herdr protocol
+  --setup-sandbox              Repair Linux isolation on Ubuntu 24.04 with sudo if needed
   -h, --help                   Show this help
 
-Installs missing uv, Node.js 22 and Herdr 0.9.5 in your user directory; no sudo or system services.
+Installs missing uv, Node.js 22 and Herdr 0.9.5 in your user directory.
+Only --setup-sandbox or interactive confirmation permits host package/profile changes.
 Requires bash, curl, git, tmux, tar and python3. Sign in to your provider CLI separately.
 Managed installations cannot be downgraded here; use the Controller lifecycle.
 Removal preserves source code, projects, workspace data, credentials and shared tools.
@@ -38,6 +40,33 @@ EOF
 fail() { printf 'Operation failed: %s\n' "$*" >&2; exit 1; }
 step() { printf '\n[ZaoFu] %s\n' "$*"; }
 fetch() { python3 "$root/tools/install_fetch.py" "$@"; }
+check_sandbox() {
+  local answer
+  if ! "$root/.venv/bin/python" -m zf.web.project_sandbox; then
+    if [[ "$setup_sandbox" == 0 && "$yes" == 0 && -t 0 && -t 2 && -f /etc/os-release ]] &&
+        ( . /etc/os-release; [[ "${ID:-}" == ubuntu && "${VERSION_ID:-}" == 24.04 ]] ); then
+      read -r -p 'Use sudo to install bubblewrap and AppArmor packages and load the Ubuntu bwrap profile for this host? [y/N] ' answer || answer=n
+      case "$answer" in y|Y|yes|YES) setup_sandbox=1 ;; esac
+    fi
+    if [[ "$setup_sandbox" == 0 ]]; then
+      printf '%s\n' '[ZaoFu] Warning: Main Agent project commands unavailable. Dashboard setup can continue.' \
+        'On Ubuntu 24.04 retry with --setup-sandbox. For Codex run bash scripts/setup-codex-sandbox.sh --check.' >&2
+      return
+    fi
+    step 'Installing Ubuntu sandbox prerequisites with sudo'
+    bash scripts/setup-codex-sandbox.sh --install-host
+    "$root/.venv/bin/python" -m zf.web.project_sandbox || fail 'Project isolation still unavailable after host setup'
+  fi
+  step 'Main Agent project command probe passed'
+  if ! command -v codex >/dev/null; then
+    step 'Codex CLI missing. Team Codex sandbox not checked'
+  elif "$root/.venv/bin/zf" doctor provider --backend codex --json >/dev/null; then
+    step 'Codex sandbox startup probe passed'
+  else
+    printf '%s\n' '[ZaoFu] Codex sandbox check failed. Run bash scripts/setup-codex-sandbox.sh --check for details.' >&2
+    [[ "$setup_sandbox" == 0 ]] || fail 'Codex sandbox unavailable'
+  fi
+}
 configure_user() {
   local args=()
   if [[ "$autostart" == 1 ]]; then args+=(--autostart); fi
@@ -52,7 +81,7 @@ mark_service() {
   tmux set-option -t "$service_id" @zf_workspace_home "$workspace_home"
 }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-mode='' yes=0 start=1 deps=1 autostart=0 mirror=''
+mode='' yes=0 start=1 deps=1 autostart=0 mirror='' setup_sandbox=0
 workspace_home="${ZF_WORKSPACE_HOME:-$HOME/.zaofu}"
 config='' endpoint='' issuer='' workspace_id='' code_file=''
 model_mode='' host=127.0.0.1 port=8001
@@ -76,6 +105,7 @@ while (($#)); do
     --yes) yes=1; shift ;;
     --no-start) start=0; shift ;;
     --skip-deps) deps=0; shift ;;
+    --setup-sandbox) setup_sandbox=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "Unknown option; run ./install.sh --help" ;;
   esac
@@ -95,6 +125,9 @@ if [[ -z "$mode" ]]; then
   fi
 fi
 case "$mode" in standalone|observed|cloud|remove) ;; *) fail 'Invalid mode' ;; esac
+if [[ "$setup_sandbox" == 1 && ( "$mode" == remove || "$mode" == cloud ) ]]; then
+  fail '--setup-sandbox requires a local installation'
+fi
 if [[ "$autostart" == 1 ]]; then
   [[ "$mode" == standalone && "$host" != 0.0.0.0 ]] || fail '--autostart requires standalone mode and a loopback address'
   [[ "$(uname -s)" == Linux ]] && command -v systemctl >/dev/null || fail '--autostart requires Linux with systemd'
@@ -175,10 +208,13 @@ PY
   fi
   step 'Syncing locked Python dependencies'
   extras=(--extra web --extra stream-json --extra controller)
-  # A cold checkout can use a compatible interpreter already on PATH.
-  # Respect an explicit uv selection and leave existing environments alone.
+  # On retry uv can replace the environment to match .python-version,
+  # discarding the wheels just installed from the mirror.
   python_args=()
-  if [[ ! -x .venv/bin/python && -z "${UV_PYTHON:-}" ]]; then
+  if [[ -z "${UV_PYTHON:-}" && -x .venv/bin/python ]] &&
+      .venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    python_args=(--python "$root/.venv/bin/python")
+  elif [[ -z "${UV_PYTHON:-}" ]]; then
     for candidate in python3.11 python3; do
       if local_python="$("$candidate" -c 'import sys; sys.exit(1) if sys.version_info < (3, 11) else print(sys.executable)' 2>/dev/null)"; then
         python_args=(--python "$local_python")
@@ -225,6 +261,10 @@ if [[ "$mode" == observed ]]; then
   "$root/.venv/bin/python" tools/install_config.py --path "$config" \
     --endpoint "$endpoint" --issuer "$issuer" --workspace-id "$workspace_id" \
     --model-mode "$model_mode" "${projects[@]}"
+fi
+# Validate any Controller binding before offering host changes.
+check_sandbox
+if [[ "$mode" == observed ]]; then
   step 'Installation public key (submit it to the Controller owner for an enrollment code)'
   "${zf_cmd[@]}" controller installation-key --workspace-config "$config"
   status_json="$("${zf_cmd[@]}" controller status --workspace-config "$config")"

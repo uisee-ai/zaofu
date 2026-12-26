@@ -114,6 +114,12 @@ class ShipService:
         lock_path = self.state_dir / "locks" / "main.lock"
         try:
             with MainLock(lock_path):
+                from zf.runtime.delivery_phase import delivery_approval_error
+                error = delivery_approval_error(self.state_dir, self.event_log, correlation_id or "",
+                                                self.config.runtime.git.ship_target_branch, target, expected_source_commit)
+                if error:
+                    return self._blocked(payload_base, [error], event_writer=event_writer,
+                                         causation_id=causation_id, correlation_id=correlation_id)
                 if require_exact_head:
                     if not expected_source_commit or not target.startswith(f"{self.config.runtime.git.candidate_branch_prefix}/"):
                         return self._blocked(payload_base, ["exact delivery requires a pinned candidate"],

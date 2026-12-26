@@ -27,8 +27,31 @@ cd zaofu
 The installer downloads missing uv and Herdr into `~/.local/bin` and installs
 Node.js 22 under `~/.local/share/zaofu/node` when required. It checks the Node
 SHA256 manifest, uses the official uv bootstrap, runs `uv sync --locked` and
-`npm ci`, and builds the Dashboard. It never modifies a shell profile or
-requires sudo. Install and authenticate provider CLIs separately.
+`npm ci`, and builds the Dashboard. It preserves shell profiles. Install
+and authenticate provider CLIs separately.
+
+### Project command isolation
+
+The installer runs a read-only Main Agent command in an empty temporary
+project. When that passes and Codex is installed, it checks Codex sandbox
+startup without calling a model. A working Dashboard alone does not establish
+that projects can execute commands. Test any required workspace capabilities
+such as listening on a local port with the [provider preflight](../16-real-codex-provider-preflight.md).
+
+On Ubuntu 24.04, an interactive install offers to repair a failed project
+probe. For an unattended install use `./install.sh --yes --setup-sandbox`
+with an account authorized for sudo. For an existing build use
+`./install.sh --yes --skip-deps --no-start --setup-sandbox`. The repair
+installs missing Ubuntu bubblewrap and AppArmor packages, loads the distribution
+bwrap profile for this host and repeats the probes as the ordinary user.
+It preserves custom profiles and the global user namespace restriction.
+The installer stops before launching services if a requested repair or
+recheck fails. A missing Codex CLI is reported as unchecked.
+
+`--yes` alone never authorizes host changes. Declining repair or running
+unattended without the flag leaves the Dashboard available with a warning.
+On other platforms, configure the host separately. Main Agent project
+commands require Linux bubblewrap. Removal preserves host packages and profiles.
 
 ### Unattended downloads and recovery
 
@@ -39,6 +62,9 @@ The build, service launch and Controller enrollment are never retried by this
 mechanism. On failure, fix the cause, keep the uv and npm caches and repeat the
 same command. Keep `UV_CACHE_DIR` and `npm_config_cache` consistent across runs
 if you override them. Use `--skip-deps` only with a complete, trusted build.
+Retries keep a compatible Python 3.11+ interpreter from the checkout's
+`.venv` across mirror installation and locked synchronization. Set
+`UV_PYTHON` explicitly to choose a different interpreter.
 
 For slow PyPI routes choose a trusted HTTPS simple index explicitly, for example
 `./install.sh --yes --pypi-mirror https://mirrors.aliyun.com/pypi/simple`.
