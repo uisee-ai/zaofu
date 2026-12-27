@@ -193,3 +193,13 @@ authorization and the applied action receipt. Both failed fanouts must be
 bound and the replay must reproduce the prior request. Missing or conflicting
 records block recovery. Only the new dispatch can produce fresh evidence.
 Historical events remain unchanged.
+
+### Check a Reader receipt before declaring a timeout
+
+A worker can finish between the watcher's event snapshot and the fanout
+timeout check. The kernel checks the latest admitted call and replays the
+matching source through ordinary report validation before retrying or
+recording a timeout. A rejection remains a rejection. When only the admission
+has arrived, the wait for its source is bounded by the idle interval and the
+existing stage deadline. A missing source cannot approve a result. An already
+terminal failed aggregate still requires the controlled recovery action.

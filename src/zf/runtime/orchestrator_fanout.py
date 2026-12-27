@@ -6372,11 +6372,8 @@ class FanoutCoordinationMixin(
                     dispatch_epoch = max(self._event_epoch(last_dispatch), resume_epoch)
                     # Two independent staleness signals: the stage budget (time
                     # since dispatch) and per-child liveness (time since the
-                    # child's last sign of life). A reader that engages then
-                    # freezes — e.g. on a transient backend API error — is caught
-                    # by the tighter idle threshold instead of waiting out the
-                    # full stage timeout (R15: a frozen scan reader stranded the
-                    # fanout ~26min before the 30min budget would have fired).
+                    # child's last sign of life). A frozen reader can reach
+                    # the idle limit before the stage deadline.
                     stale_reason = ""
                     if timeout_seconds > 0 and now - dispatch_epoch >= timeout_seconds:
                         stale_reason = "timeout"
@@ -6399,7 +6396,10 @@ class FanoutCoordinationMixin(
                                     dispatch=last_dispatch,
                                 ):
                                     stale_reason = "idle"
-                    if not stale_reason:
+                    deadline = dispatch_epoch + timeout_seconds if timeout_seconds > 0 else 0.0
+                    if not stale_reason or self._reader_result_preempts_timeout(
+                        manifest, last_dispatch, deadline=deadline, now=now,
+                    ):
                         continue
                     from zf.runtime.reader_retry_budget import reader_fault_dispatch_count
 
