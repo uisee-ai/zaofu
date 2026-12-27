@@ -145,3 +145,14 @@ attempt, frozen target, measurements and references. The observations remain
 Reader reports. A matching record cannot independently attest that a tool was
 run or that a remote service told the truth. Preserve redacted tool output
 for review. Provider qualification remains a separate requirement.
+
+## Reconnecting after a single-role restart
+
+If a role still has a live process but the controller reports a missing pane,
+use `zf attach <instance>` from the project to resolve its binding. Check the
+session, role labels and process IDs before replacing a worker. A replacement
+can create a new shared window while the controller still remembers the old
+one. The pane grid reuses a surviving labelled window and preserves newer
+bindings. When rediscovering a lost binding across duplicate windows, a
+duplicate role label prevents automatic selection. Check ownership before
+retrying. Attaching a pane does not settle a dispatch or a product verdict.
