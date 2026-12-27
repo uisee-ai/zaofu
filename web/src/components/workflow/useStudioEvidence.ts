@@ -1,0 +1,161 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getEventsPage, getLoopView, getTraceEventRaw, getTraceSpans } from "../../api/client";
+import type { EventRecord, TraceLifecycleSpan } from "../../api/types";
+import type { SdlcGraph } from "./sdlcGraphModel";
+import { extraAdmission, loopAttempts, type AttemptRef, planHistory, unique, type PlanHistory } from "./studioModel";
+
+async function eventsOfType(project: string, type: string, first: number, signal: AbortSignal) {
+  const rows: EventRecord[] = [];
+  let cursor = Math.max(0, first - 1);
+  for (let i = 0; i < 12 && !signal.aborted; i++) {
+    const query = new URLSearchParams({ type, limit: "200" });
+    query.set("cursor", String(cursor));
+    const page = await getEventsPage(query, project);
+    rows.push(...page.items);
+    if (!page.next_cursor || page.next_cursor === cursor || page.items.length < 200 || page.next_cursor >= page.current_seq)
+      break;
+    cursor = page.next_cursor;
+  }
+  return rows;
+}
+
+async function readSpans(project: string, run: string, signal: AbortSignal) {
+  const spans = new Map<string, TraceLifecycleSpan>();
+  let cursor: string | undefined;
+  for (let i = 0; i < 20 && !signal.aborted; i++) {
+    const page = await getTraceSpans(run, project, { limit: 50, cursor });
+    if (page.trace_id !== run) throw Error("Trace identity mismatch");
+    for (const item of page.items) spans.set(item.span_id, item);
+    if (!page.has_more) return [...spans.values()];
+    if (!page.next_cursor || page.next_cursor === cursor) break;
+    cursor = page.next_cursor;
+  }
+  throw Error("Incomplete trace");
+}
+
+const empty: { spans: AttemptRef[]; endings: EventRecord[]; loading: boolean; limited: boolean } = {
+  spans: [],
+  endings: [],
+  loading: true,
+  limited: false,
+};
+
+// The parent is keyed by project, request, run and revision. Keep immutable
+// event reads across refreshes, never across a change of run.
+export function useStudioEvidence(project: string, root: string, graph: SdlcGraph) {
+  const [trace, setTrace] = useState(empty);
+  const [history, setHistory] = useState<PlanHistory>();
+  const [pending, setPending] = useState(true);
+  const [retry, reload] = useState(0);
+  const cache = useRef(new Map<string, EventRecord>());
+  const timeline = graph.timeline;
+  const run = graph.scope.run_id;
+  const first = timeline[0]?.seq || 0;
+  const attemptKeys = timeline.filter((e) => /^task\.attempt\.(started|succeeded|failed|cancelled|completed)$/.test(e.type));
+  const latest = attemptKeys.at(-1)?.id;
+  const childStarts = attemptKeys.filter((e) => e.task_id !== root && e.type === "task.attempt.started");
+  const terminalTypes = unique(attemptKeys.filter((e) => e.type !== "task.attempt.started").map((e) => e.type))
+    .sort()
+    .join(",");
+  useEffect(() => {
+    const controller = new AbortController(),
+      signal = controller.signal;
+    if (!latest) {
+      setTrace({ ...empty, loading: false });
+      return;
+    }
+    setTrace((prev) => ({ ...prev, loading: true }));
+    const ends = terminalTypes ? terminalTypes.split(",").map((type) => eventsOfType(project, type, first, signal)) : [];
+    async function attempts() {
+      const loop = await getLoopView(project, { signal }).catch(() => null);
+      if (signal.aborted) return [];
+      const pairs = loop ? loopAttempts(graph, loop) : [];
+      const matched = new Set(pairs.map((s) => s.source_event_ids[0]));
+
+      if (pairs.length && childStarts.length && childStarts.every((e) => matched.has(e.id))) return pairs;
+      try {
+        return [...(await readSpans(project, run, signal)), ...pairs];
+      } catch (error) {
+        if (!pairs.length) throw error;
+        return pairs;
+      }
+    }
+    void Promise.allSettled([attempts(), Promise.all(ends)] as const).then(([a, b]) => {
+      if (signal.aborted) return;
+      const spans = a.status === "fulfilled" ? a.value : [];
+      const refs = new Set(
+        spans.filter((s) => s.trace_id === run && s.kind === "task.attempt").flatMap((s) => s.source_event_ids),
+      );
+      setTrace({
+        spans,
+        endings: b.status === "fulfilled" ? b.value.flat() : [],
+        loading: false,
+        limited: a.status === "rejected" || b.status === "rejected" || childStarts.some((e) => !refs.has(e.id)),
+      });
+    });
+    return () => controller.abort();
+  }, [project, run, root, latest, terminalTypes, retry, first]);
+
+  // Graph events are headers. Fetch only creation, explicit edits and
+  // admissions, never the entire project log or unrelated task payloads.
+  const candidates = useMemo(() => {
+    const seen = new Set<string>();
+    return timeline.filter((e) => {
+      if (e.type === "task_map.admitted") return true;
+      if (!e.task_id || e.task_id === root) return false;
+      if (e.type === "task.contract.update") {
+        const repeated = seen.has(e.task_id);
+        seen.add(e.task_id);
+        return repeated;
+      }
+      return ["task.created", "task.updated", "task.superseded"].includes(e.type);
+    });
+  }, [timeline, root]);
+  const key = JSON.stringify([candidates.map((e) => e.id), graph.versions.map((v) => [v.event_id, v.admitted, v.digest])]);
+  useEffect(() => {
+    const controller = new AbortController(),
+      signal = controller.signal;
+    setPending(true);
+    async function read() {
+      let partial = false;
+      const admitted = graph.versions.filter((v) => v.admitted);
+      const ids = new Set(candidates.map((e) => e.id));
+      if (admitted.some((v) => !ids.has(v.event_id))) {
+        try {
+          const rows = await eventsOfType(project, "task_map.admitted", first, signal);
+          for (const row of rows) if (row.id && extraAdmission(row, graph, root)) ids.add(row.id);
+        } catch {
+          partial = true;
+        }
+      }
+      const queue = [...ids].filter((id) => !cache.current.has(id));
+      async function worker() {
+        while (queue.length && !signal.aborted) {
+          const id = queue.shift()!;
+          try {
+            const { event } = await getTraceEventRaw(id, project);
+            if (event.id === id && !signal.aborted) cache.current.set(id, event);
+            else partial = true;
+          } catch {
+            partial = true;
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: 4 }, worker));
+      if (signal.aborted) return;
+      const result = planHistory(
+        graph,
+        root,
+        [...ids].flatMap((id) => cache.current.get(id) || []),
+      );
+      result.incomplete ||=
+        partial ||
+        admitted.some((v) => !result.versions.some((r) => r.id === v.event_id || (r.digest && r.digest === v.digest)));
+      setHistory(result);
+      setPending(false);
+    }
+    void read();
+    return () => controller.abort();
+  }, [project, root, run, key, retry]);
+  return { trace, history, pending, retry: () => reload((n) => n + 1) };
+}

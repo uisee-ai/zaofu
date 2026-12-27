@@ -205,7 +205,14 @@ export function TracesPage({
   useEffect(() => {
     if (resolvedViewerMode !== "spans" || !spanPage?.items.length || !selectedTraceId) return;
     if (spanPage.items.some((span) => span.span_id === selectedSpanId)) return;
-    const firstSpanId = spanPage.items[0].span_id;
+    // Loop pairs carry terminal event IDs, while Trace owns the span ID.
+    // Only select a unique, same-task match from this run's loaded spans.
+    const origin = new URLSearchParams(window.location.search);
+    const event = origin.get("from_attempt_event");
+    const linked = !selectedSpanId && event && origin.get("from_expected_run") === selectedTraceId
+      ? spanPage.items.filter(span => span.trace_id === selectedTraceId && span.kind === "task.attempt"
+          && span.task_id === origin.get("from_task") && span.source_event_ids.includes(event)) : [];
+    const firstSpanId = (linked.length === 1 ? linked[0] : spanPage.items[0]).span_id;
     setSelectedSpanId(firstSpanId);
     writeTraceSelection(selectedTraceId, firstSpanId);
   }, [resolvedViewerMode, selectedSpanId, selectedTraceId, spanPage]);
