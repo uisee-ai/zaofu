@@ -276,7 +276,7 @@ def _unchanged_plan_task(state: Path, task: Any, candidate: dict, *, replacement
 
 
 def _rebind_dependencies(previous: dict, rows: dict, replacements: dict) -> dict:
-    """Replay only direct one-to-one edges proved by the native freeze."""
+    """Follow the one-to-one dependency paths proved by the native freeze."""
     from zf.runtime.task_map_successor import task_map_supersedes_task_ids
 
     dependencies = previous.get('blocked_by')
@@ -288,12 +288,18 @@ def _rebind_dependencies(previous: dict, rows: dict, replacements: dict) -> dict
         if not links:
             rebound.append(key)
             continue
-        successors = links[0]['edges'].get(key, [])
-        if len(links) != 1 or len(successors) != 1:
-            return previous
-        successor = successors[0]
-        if (successor == previous['task_id'] or successor not in links[0]['verification_event_ids']
-                or task_map_supersedes_task_ids(rows.get(successor, {})) != [key]):
+        seen = {key, previous['task_id']}
+        successor = key
+        for link in links:
+            parent = successor
+            children = link['edges'].get(parent, [])
+            if len(children) != 1 or children[0] in seen:
+                return previous
+            successor = children[0]
+            if not link.get('verification_event_ids', {}).get(successor):
+                return previous
+            seen.add(successor)
+        if task_map_supersedes_task_ids(rows.get(successor, {})) != [parent]:
             return previous
         rebound.append(successor)
     if len(set(rebound)) != len(rebound):

@@ -16,8 +16,19 @@ from zf.runtime.operator_plan_preview import build_plan_preview
 from zf.runtime.goal_claim_set import hydrate_pinned_goal_claim_set
 from zf.runtime.plan_preview_artifacts import read_preview_artifact
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+from zf.runtime.workflow_activity import project_workflow_activity
 from zf.runtime.task_pipeline_contexts import TASK_PIPELINE_GENERATION_SCHEMA, task_pipeline_generation_contexts
 from zf.web.projections.discovery_recovery import execution_version
+
+
+def execution_scope(scoped, run_id: str, *, as_of: int, detail: dict) -> dict:
+    """Both graph modes must display the same ledger prefix, including after a reload."""
+    activity, _ = project_workflow_activity([e for _, e in scoped], run_id)
+    started = (any(e.type == "workflow.submit.accepted" for _, e in scoped)
+               if as_of else bool(detail.get("lifecycle", {}).get("submitted")))
+    return {"activity": activity, "execution_started": started or activity["admission"] in {
+        "running", "paused", "blocked", "failed", "completed", "cancelled", "abandoned",
+    }}
 
 
 def scope_events(events, *, request_id: str, run_id: str, tasks, generations=None) -> list[tuple[int, ZfEvent]]:
@@ -226,8 +237,7 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
                        "revision": request.get("revision"), "run_id": run_id,
                        "proposal_digest": request.get("proposal_digest", ""),
                        "source_seq": source_seq, "head_seq": len(all_events), "historical": bool(as_of),
-                       "execution_started": any(e.type == "workflow.submit.accepted" for _, e in scoped)
-                       if as_of else bool(detail.get("lifecycle", {}).get("submitted"))},
+                       **execution_scope(scoped, run_id, as_of=as_of, detail=detail)},
             "request": request, "requirement": detail.get("requirement", {}),
             "compiled": compiled, "events": scoped, "tasks": tasks, "goal_claim_set": goal_claim_set,
             "integration_revisions": _integration_revisions(context.state_dir, scoped, run_id),

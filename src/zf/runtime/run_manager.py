@@ -373,6 +373,10 @@ def _run_manager_tick_unlocked(
 
         if publish_selected_options(state_dir, writer, events, resident=config.runtime.run_manager.resident_agent.enabled):
             events = _read_events(state_dir, event_log=event_log)
+    from zf.runtime.recovery_replay import reconcile_recovery_receipts
+
+    if auto_execute and reconcile_recovery_receipts(state_dir, writer, config, events, action_filter):
+        events = _read_events(state_dir, event_log=event_log)
     if _settle_pending_action_effects(events, writer):
         events = _read_events(state_dir, event_log=event_log)
     from zf.runtime.worker_assistance import reconcile_assistance
@@ -8102,41 +8106,9 @@ def _post_verify_action(
             "reason": failure_reason,
         },
     )
-    effect_expected = _string_list(action.get("effect_expected_events"))
-    effect_failures = _string_list(action.get("effect_failure_events"))
-    effect_sequence = action.get("effect_required_sequence")
-    effect_sequence = effect_sequence if isinstance(effect_sequence, list) else []
-    if passed and (effect_expected or effect_sequence):
-        writer.emit(
-            RUN_MANAGER_ACTION_EFFECT_PENDING,
-            actor="run-manager",
-            causation_id=verification.id,
-            correlation_id=str(
-                action.get("workflow_run_id")
-                or action.get("trace_id")
-                or ""
-            ) or None,
-            payload={
-                "schema_version": "run-manager.action.effect.v1",
-                **_action_payload(action),
-                "effect_id": _action_effect_id(action),
-                "receipt_verification_event_id": verification.id,
-                "expected_event_types": effect_expected,
-                "failure_event_types": effect_failures,
-                "required_sequence": effect_sequence,
-                "status": "pending",
-            },
-        )
-
-
-def _action_effect_id(action: Mapping[str, Any]) -> str:
-    checkpoint = str(action.get("checkpoint_id") or action.get("operation_key") or "")
-    raw = "|".join((
-        checkpoint,
-        str(action.get("fanout_id") or ""),
-        str(action.get("integration_attempt_id") or ""),
-    ))
-    return "action-effect-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+    if passed:
+        from zf.runtime.recovery_replay import record_effect
+        record_effect(writer, verification)
 
 
 def _settle_pending_action_effects(
@@ -8153,6 +8125,7 @@ def _settle_pending_action_effects(
         and isinstance(event.payload, dict)
     }
     terminal_by_id = set(terminal_events)
+    request_indexes = {e.id: i for i, e in enumerate(events) if e.origin == "kernel"}
     settled = 0
     for index, pending in enumerate(events):
         if pending.type != RUN_MANAGER_ACTION_EFFECT_PENDING:
@@ -8265,10 +8238,15 @@ def _settle_pending_action_effects(
         )
         from zf.runtime.recovery_step import triage_completion_matches
 
+        # Fast work may finish between the request and its acknowledgement,
+        # including while the Run Manager is down.
+        start = index
+        if payload.get("action") in {"worker-lifecycle-recover", "semantic-replan-request"}:
+            start = min(index, request_indexes.get(payload.get("effect_request_event_id"), index))
         late_triage = correctable_timeout and payload.get("action") == "orchestrator-rework-triage"
         observed = (
             _observe_required_effect_sequence(
-                events[index + 1:],
+                events[start + 1:],
                 payload=payload,
                 required_sequence=required_sequence,
             )
@@ -8276,7 +8254,7 @@ def _settle_pending_action_effects(
             else next(
                 (
                     candidate
-                    for candidate in events[index + 1:]
+                    for candidate in events[start + 1:]
                     if candidate.type in expected | failures
                     and _effect_event_matches_scope(candidate, payload)
                     and (payload.get("action") != "child-rebuild"
@@ -8289,7 +8267,7 @@ def _settle_pending_action_effects(
         if payload.get("action") == "worker-lifecycle-recover" and required_sequence:
             from zf.runtime.worker_recovery_effect import observe_worker_recovery_effect
             observed = observe_worker_recovery_effect(
-                events[index + 1:], payload, _effect_event_matches_scope)
+                events[start + 1:], payload, _effect_event_matches_scope)
         if payload.get("action") == "task-requeue":
             from zf.runtime.task_requeue_effect import observe_task_requeue_effect
             observed = observe_task_requeue_effect(events, payload)
@@ -8398,14 +8376,14 @@ def _effect_event_matches_scope(
         return diagnosis_reply_matches_request(event, payload)
     if payload.get("action") == "worker-lifecycle-recover":
         request_id = str(payload.get("effect_request_event_id") or "")
-        return bool(request_id) and event.causation_id == request_id and str(
+        return event.origin in {"kernel", ""} and bool(request_id) and event.causation_id == request_id and str(
             body.get("instance_id") or event.actor or ""
         ) == str(payload.get("instance_id") or payload.get("role_instance") or "")
     if payload.get("action") == "semantic-replan-request" and payload.get("effect_request_event_id"):
         # A replan request completes at its own planning output, not product
         # completion. Unrelated failures in the same run cannot settle it.
         request_id = str(payload.get("request_id") or "")
-        if not request_id or body.get("request_id") != request_id:
+        if event.origin not in {"kernel", ""} or not request_id or body.get("request_id") != request_id:
             return False
         if body.get("workflow_run_id") != payload.get("workflow_run_id"):
             return False

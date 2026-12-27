@@ -112,12 +112,14 @@ def check_reverification(root: Path, original: str, head: str, paths: list[str],
 
 
 def gap_reverification(runtime: Any, rebuilder: Any, events: list, candidate: dict, commits: dict,
-                       task: Any, snapshot: dict, receipt: dict, paths: list[str]) -> dict | None:
+                       task: Any, snapshot: dict, receipt: dict, paths: list[str], *,
+                       replaced: set[str] | None = None) -> dict | None:
     """Bind historical completion and the later writer to a mandatory fresh Reader target."""
     row = replayed_successor(Path(runtime.state_dir), events, candidate, task)
     if not row:
         return None
-    verified = verified_patch(runtime, rebuilder, events, candidate, commits, row)
+    options = {"historical": True} if replaced and row["task_id"] in replaced else {}
+    verified = verified_patch(runtime, rebuilder, events, candidate, commits, row, **options)
     if not verified:
         return None
     patch, evidence = verified
@@ -130,10 +132,10 @@ def gap_reverification(runtime: Any, rebuilder: Any, events: list, candidate: di
 
 
 def verified_patch(runtime: Any, rebuilder: Any, events: list, candidate: dict,
-                   commits: dict, row: dict) -> tuple[dict, dict] | None:
+                   commits: dict, row: dict, *, historical: bool = False) -> tuple[dict, dict] | None:
     """Bind a Plan row to its own completed Task, native Verify and frozen integration."""
     from zf.runtime.candidate_incremental import (
-        CandidateIncrementalError, _resolve_commit, hydrate_task_integration_receipt,
+        CandidateIncrementalError, _frozen_integration_receipt, _resolve_commit, hydrate_task_integration_receipt,
     )
     from zf.runtime.candidate_retained_tasks import _verify_snapshots
     from zf.runtime.candidate_verification_authority import _latest_task_verification
@@ -143,13 +145,27 @@ def verified_patch(runtime: Any, rebuilder: Any, events: list, candidate: dict,
     state = Path(runtime.state_dir)
     successor = row["task_id"]
     run, generation = candidate["workflow_run_id"], candidate["task_map_generation"]
-    writer = runtime.task_store.get(successor)
+    # A later validated revision may have moved or retired this TaskRef. Pin its
+    # original tip from the ledger prefix ending at this particular freeze.
+    ref = None
+    if historical:
+        ref = next((e for e in reversed(events) if e.type == "task.ref.updated" and e.origin == "kernel"
+                    and (e.task_id or e.payload.get("task_id")) == successor
+                    and (e.payload.get("workflow_run_id") or e.correlation_id) == run), None)
+        if not ref or not ref.payload.get("source_commit") or not ref.payload.get("task_ref"):
+            return None
+        target = ref.payload["source_commit"]
+    else:
+        writer = runtime.task_store.get(successor)
+        if not writer or writer.status != "done" or writer.active_dispatch_id:
+            return None
+        target = commits.get(successor, "")
     verified = _latest_task_verification(events, workflow_run_id=run, task_id=successor,
-                                         task_map_generation=generation, target_commit=commits.get(successor, ""))
+                                         task_map_generation=generation, target_commit=target)
     done = next((e for e in reversed(events) if e.type == "task.done" and e.origin == "kernel"
                  and e.task_id == successor and e.payload.get("workflow_run_id") == run
                  and e.payload.get("task_map_generation") == generation), None)
-    if not verified or not done or not writer or writer.status != "done" or writer.active_dispatch_id:
+    if not verified or not done or not target or verified.origin != "kernel":
         return None
     descriptor = done.payload.get("integration_receipt_ref")
     if (not descriptor or candidate["task_integration_receipt_refs"].count(descriptor) != 1
@@ -159,18 +175,24 @@ def verified_patch(runtime: Any, rebuilder: Any, events: list, candidate: dict,
                        and e.payload.get("task_map_generation") == generation for e in events)):
         return None
     _native_proof(state, events, done, verified)
-    contract = _verify_snapshots(state, verified, current_task_contract_identity(writer), run)
+    identity = ({"task_id": successor, "task_map_generation": generation,
+                 "contract_revision": verified.payload.get("contract_revision")}
+                if historical else current_task_contract_identity(writer))
+    contract = _verify_snapshots(state, verified, identity, run)
     root = Path(rebuilder.project_root)
     try:
-        patch = hydrate_task_integration_receipt(rebuilder, descriptor, task_id=successor,
+        hydrate = _frozen_integration_receipt if historical else hydrate_task_integration_receipt
+        patch = hydrate(rebuilder, descriptor, task_id=successor,
             workflow_run_id=run, task_map_generation=generation)
-        tip = _resolve_commit(root, patch["task_ref"])
+        if ref and (ref.payload["task_ref"] != patch["task_ref"] or contract.get("task_ref") != patch["task_ref"]):
+            return None
+        tip = _resolve_commit(root, target if historical else patch["task_ref"])
     except (CandidateIncrementalError, OSError) as exc:
         raise ValueError(str(exc)) from exc
-    if (patch.get("status") != "integrated" or patch["task_commit"] != tip or tip != commits[successor]
+    if (patch.get("status") != "integrated" or patch["task_commit"] != tip or tip != target
             or patch["candidate_branch"] != candidate["candidate_branch"]
             or patch["contract_revision"] != contract["contract_revision"]
-            or patch.get("contract_authority_revision") != contract.get("contract_authority_revision")
+            or patch.get("contract_authority_revision", "") != contract.get("contract_authority_revision", "")
             or task_map_successor_base_commit(row) != contract["base_commit"]
             or contract["allowed_paths"] != row.get("allowed_paths")
             or any(contract.get(k) != candidate[k] for k in ("plan_artifact_package_ref",

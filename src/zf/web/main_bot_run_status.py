@@ -19,6 +19,7 @@ from zf.runtime.task_contract_snapshot import (
     hydrate_task_contract_snapshot,
 )
 from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
+from zf.runtime.workflow_activity import operation_failed, project_workflow_activity
 from zf.runtime.thread_pipeline_retry import thread_retry, thread_runs
 from zf.runtime.workflow_operation import operation_request_hash, reduce_workflow_operations
 from zf.web.chat_checkout import resolve_checkout
@@ -71,7 +72,6 @@ def _operation(ctx, log, project_id, thread_id, events, op, costs):
         except (KeyError, OSError, ValueError):
             pass
     reason = result.get("reason") or result.get("failure_reason") or result.get("summary") or op.get("reason")
-    failed = verdict in {"failed", "blocked", "rejected", "abstained", "reject", "revise"}
     changed = result.get("changed_files")
     gaps = result.get("known_gaps") or result.get("residual_risks")
     item = {
@@ -86,9 +86,9 @@ def _operation(ctx, log, project_id, thread_id, events, op, costs):
         "commit": result.get("target_commit") or result.get("source_commit") or "",
         "evidence_ref": evidence.get("ref", "") if result else "",
         "source_event_id": evidence.get("source_event_id", ""), "cost_usd": costs.get((run_id, oid, op["task_id"])),
-        "failed": op["status"] in {"failed", "blocked", "interrupted"} or (failed and op["status"] != "superseded"),
+        "failed": operation_failed(op),
     }
-    if stage in {"impl", "verify"} and (failed or item["failed"]):
+    if stage in {"impl", "verify"} and (item["failed"] or op["status"] == "superseded"):
         try:
             item["retry"] = thread_retry(
                 ctx, log, project_id=project_id, thread_id=thread_id, operation_id=oid, snapshot=events,
@@ -218,6 +218,7 @@ def run_status(ctx: Any, log, events, project_id: str, thread_id: str, checkout_
     for run, binding in runs.items():
         entry = admission.runs.get(run)
         binding["status"] = entry.status if entry else "unknown"
+        binding["activity"], _ = project_workflow_activity(events, run, admission=admission)
     costs = _costs(ctx.state_dir, events)
     tasks = {t.id: t for t in reversed(TaskStore(ctx.state_dir / "kanban.json").list_all_with_archive())}
     contexts = task_pipeline_generation_contexts(events)

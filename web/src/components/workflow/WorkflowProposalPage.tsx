@@ -233,7 +233,7 @@ function WorkflowProposalWorkbench({
   const projected = detail ? executionState(detail) : "unknown";
   const phase = receipt === receiptKey && projected === "review" ? "submitted" : projected;
   const submitted = Boolean(detail?.lifecycle.submitted || detail?.links.run_id || current?.run_id
-    || ["submitted", "running", "paused", "completed", "failed", "cancelled"].includes(phase));
+    || ["submitted", "running", "recovering", "waiting", "paused", "completed", "failed", "cancelled"].includes(phase));
   const ready = current?.status === "proposed" || (current?.status === "ready" && !!detail?.proposal.approval_status);
   const section = view ?? (receipt === receiptKey ? "plan" : phase === "completed" ? "artifacts" : ready ? "plan"
     : phase === "failed" && detail?.links.run_id ? "activity"
@@ -247,6 +247,7 @@ function WorkflowProposalWorkbench({
   const phases: Record<string,string> = {
     submitted: t("已提交，等待运行","Submitted · waiting for run"),
     running: t("运行中","Running"), paused: t("已暂停","Paused"),
+    recovering: t("正在恢复","Recovering"), waiting: t("等待执行","Waiting for execution"),
     completed: t("已完成","Completed"), failed: t("失败","Failed"), cancelled: t("已取消","Cancelled"),
     blocked: t("已阻塞","Blocked"), preparing: t("正在准备执行方案","Preparing execution plan"),
   };
@@ -346,7 +347,8 @@ function WorkflowProposalWorkbench({
       <div className="wfr-summary">
         <div className="wfr-heading">
           <h2>{displayedObjective || t("目标尚未确认", "Goal not confirmed")}</h2>
-          <span data-phase={phase}>{reviewStatus || phases[phase] || statusInfo(textValue(current?.status), t).label}</span>
+          <span data-phase={phase}>{(["running", "recovering", "paused"].includes(phase) ? phases[phase] : reviewStatus)
+            || phases[phase] || statusInfo(textValue(current?.status), t).label}</span>
           {longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded}
             onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? uiText("Collapse goal") : uiText("Expand goal")}</button>}
         </div>

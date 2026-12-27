@@ -21,6 +21,33 @@ def _identity(payload: dict, key: str) -> Any:
     return payload.get(key) or (nested.get(key) if isinstance(nested, dict) else None)
 
 
+def _direct_transport_failure(scoped, failed, start, run_id, child_id):
+    """An infra-only aggregate can close directly without a synthesis call."""
+    aggregates = [e for e in scoped if e.type == "fanout.aggregate.completed"]
+    failure_type = (start.payload.get("aggregate") or {}).get("failure_event")
+    outcomes = [e for e in scoped if e.type == failure_type]
+    if len(aggregates) != 1 or len(outcomes) != 1:
+        raise ValueError("reader chain has no unambiguous terminal aggregate evidence")
+    aggregate, outcome = aggregates[0], outcomes[0]
+    if (not scoped.index(failed) < scoped.index(aggregate) < scoped.index(outcome)
+            or outcome.causation_id != aggregate.id or aggregate.payload.get("failure_event") != failure_type
+            or aggregate.payload.get("findings") != outcome.payload.get("findings")
+            or failed.payload.get("child_id") != child_id):
+        raise ValueError("reader transport aggregate lost its failure binding")
+    for event in (aggregate, outcome):
+        data = event.payload
+        findings = data.get("findings")
+        if (event.origin != "kernel" or event.actor != "zf-cli"
+                or data.get("workflow_run_id") != run_id or data.get("stage_id") != start.payload["stage_id"]
+                or data.get("status") != "failed" or data.get("failure_kind") != "infra"
+                or data.get("failed_children") != [child_id] or not isinstance(findings, list)
+                or len(findings) != 1 or not isinstance(findings[0], dict)
+                or findings[0].get("category") != "runtime_failure" or findings[0].get("child_id") != child_id
+                or findings[0].get("message") != _LOSS):
+            raise ValueError("reader aggregate contains findings beyond the transport failure")
+    return outcome
+
+
 def inspect_reader_restart_checkpoint(runtime: Any, role: Any, failure_id: str,
                                       approval_ref: str) -> dict:
     """Reject changed inputs, semantic outcomes, live work and unrelated failures."""
@@ -145,7 +172,8 @@ def inspect_reader_restart_checkpoint(runtime: Any, role: Any, failure_id: str,
             raise ValueError("requested failure is no longer the reader checkpoint")
         synths = [e for e in scoped if e.type == "fanout.synth.completed"]
         if not synths:
-            raise ValueError("reader chain has no terminal aggregate evidence")
+            latest_failure = _direct_transport_failure(scoped, failed, start, run_id, child_id)
+            continue
         synth = synths[-1]
         if (synth.origin != "kernel" or synth.actor != "zf-cli"
                 or synth.payload.get("status") != "failed"

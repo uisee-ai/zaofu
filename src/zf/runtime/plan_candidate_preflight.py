@@ -452,6 +452,9 @@ def _product_acceptance_spec_errors(
             },
         )
         from zf.runtime.candidate_reader_assignments import bind_reader_obligations, validate_candidate_reader_inputs
+        if ((flow_metadata or {}).get("product_acceptance") or {}).get("independent_role"):
+            from zf.runtime.product_acceptance_agent import check_policy
+            check_policy(normalized)
         teams = (flow_metadata or {}).get("stage_teams") or {}
         bind_reader_obligations(normalized, teams.get("candidate_verify") or candidate_team or {})
         if port_bodies is not None:

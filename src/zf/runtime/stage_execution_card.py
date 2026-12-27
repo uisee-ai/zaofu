@@ -536,6 +536,11 @@ def prepare_profiled_stage_result(
                     candidate_ref=str(child_payload.get("candidate_ref") or ""),
                     target_commit=str(child_payload.get("target_commit") or ""),
                 ))
+                from zf.core.config.product_acceptance_agent import PRODUCT_AGENT
+                if child_payload.get("role_instance") == PRODUCT_AGENT:
+                    from zf.runtime.product_acceptance_agent import check_template
+                    semantic_body["product_acceptance_report"]["independent_checks"] = check_template(
+                        binding["spec"], child_payload["operation_id"], child_payload.get("attempt_id", ""))
     output_names = [
         str(port.get("name") or "").strip()
         for port in child_payload.get("workflow_output_ports") or []

@@ -43,6 +43,8 @@ spec:
   artifactWorkerCgroups: {}
   planInputPolicy: task-scoped-v1
   productAcceptanceMode: blocking
+  postVerifyDiscovery: product_completeness
+  discoveryRole: product-acceptance
   semanticSubmitProfiles:
     workflow-read: blocking
     implementation: blocking

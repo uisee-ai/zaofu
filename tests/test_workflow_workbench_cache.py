@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from zf.core.config.loader import load_config
+from zf.core.events import EventLog, EventWriter
 from zf.core.events.model import ZfEvent
 from zf.core.task.schema import Task, TaskExecutionBinding
 from zf.core.task.store import TaskStore
@@ -284,3 +285,31 @@ def test_graph_serializes_expanded_config_once_per_read(setup, monkeypatch):
     response = client.get(url(binding))
     assert response.status_code == 200
     assert len(configs) == 1
+
+
+def test_workflow_activity_is_the_same_on_reload_and_history(setup):
+    from zf.runtime.workflow_activity import project_workflow_activity
+
+    client, service, binding = setup
+    submit(service, binding)
+    writer = EventWriter(EventLog(service.state_dir / "events.jsonl"), default_origin="kernel")
+    request = {"workflow_run_id": "run-a", "request_id": binding["request_id"]}
+    writer.emit("workflow.invoke.accepted", payload=request)
+    for task, phases in [("old", ["requested", "started", "failed"]), ("active", ["requested", "started"])]:
+        for phase in phases:
+            writer.emit("workflow.operation." + phase, task_id=task, payload={**request, "task_id": task,
+                "operation_type": "fanout_writer_child", "operation_id": task, "parent_stage_id": "impl",
+                "task_map_generation": "G1", "role_instance": task, "active_attempt_id": task + "-1",
+                "request_hash": "hash-" + task})
+    events = writer.event_log.read_all()
+    current, _ = project_workflow_activity(events, "run-a")
+    assert current["phase"] == "running"
+    assert current["blocked_operation_ids"] == ["old"] and current["active_operation_ids"] == ["active"]
+    detail_url = url(binding).removesuffix("/graph")
+    assert client.get(detail_url).json()["lifecycle"]["execution_phase"] == current["phase"]
+    writer.emit("run.paused", payload=request)
+    for page in ("", "/structure"):
+        graph = client.get(url(binding) + page).json()
+        assert graph["scope"]["activity"]["phase"] == "paused"
+        history = client.get(url(binding) + page, params={"as_of": len(events)}).json()
+        assert history["scope"]["activity"] == current and history["scope"]["execution_started"]

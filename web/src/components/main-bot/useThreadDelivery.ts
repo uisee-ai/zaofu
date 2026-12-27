@@ -22,6 +22,8 @@ export interface Delivery {
   objective?: string; operation_task_id?: string; operation_verdict?: string;
   history?: Array<{operation_id: string; event_id: string; ts: string; state: string; reason: string; task_id: string; attempt_id: string}>;
   steps?: Array<{ attempt_id?: string; generation?: number; reason?: string; operation_id: string; event_id: string; stage: string; role: string; task_id: string; status: string }>;
+  activity?: {phase: string};
+  blockers?: Array<{operation_id: string; task_id: string; reason: string}>;
   steps_total?: number; active_roles?: string[];
   retry?: Retry; can_continue: boolean;
 }
@@ -38,6 +40,8 @@ const labels = {
 
 export function deliveryLabel(item: Delivery) {
   if (item.status === "running" && item.operation_status === "repair_requested") return "Correction requested";
+  if (item.activity?.phase === "running" && item.blockers?.length) return "Running with blockers";
+  if (item.stage !== "retry_requested" && item.activity?.phase === "recovering") return "Recovering";
   if (item.status === "running" && item.operation_status === "accepted") return "Accepted";
   if (item.status === "running" && item.stage === "retry_requested") return "Retry requested";
   if (item.status === "completed" && item.verified) {

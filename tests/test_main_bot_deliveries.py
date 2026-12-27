@@ -412,12 +412,18 @@ def test_new_writer_for_same_stage_supersedes_old_block_only_in_its_own_task(tmp
     dispatch("OTHER", "sibling", "requested", "started")
     first, = feed(web)["items"]
     assert first["status"] == "blocked" and first["operation_id"] == "original"
+    from zf.runtime.workflow_activity import project_workflow_activity
+    activity, _ = project_workflow_activity(log.read_all(), "run")
+    assert first["activity"] == activity
+    assert activity["phase"] == "running" and activity["active_operation_ids"] == ["sibling"]
+    assert [b["operation_id"] for b in first["blockers"]] == ["original"]
     dispatch("TASK", "replacement", "requested", "started")
     dispatch("TASK", "original", "failed")
     current, = feed(web)["items"]
     assert {step["operation_id"] for step in current["steps"]} == {"replacement", "sibling"}
     assert current["active_roles"] == ["dev-0"]
     assert current["operation_id"] == "replacement"
+    assert not current["activity"]["blocked_operation_ids"]
     assert current["status"] == current["operation_status"] == "running"
     assert current["attempt_id"] == "replacement-attempt" and not current["verified"]
 

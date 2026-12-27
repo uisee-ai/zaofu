@@ -1,0 +1,126 @@
+# Rework, restart and independent product acceptance
+
+Use this guide when a PRD Run revisits part of a delivered Candidate, an
+automatic recovery stops halfway through, or a live graph shows a failed lane.
+
+## Follow the current version
+
+Use the pair `workflow_run_id` and `task_map_generation`. Only a kernel
+`task.pipeline.generation.admitted` advances the current pipeline generation.
+A new draft, a worker claim and a retry within a generation leave it unchanged.
+
+For a partial replan, keep the parent Candidate freeze and its exact Plan
+package. The successor must declare its predecessor and use the frozen head
+as its base. ZaoFu checks each changed writer against the evidence available
+at that freeze. Rewriting the same Task in another generation requires another
+native verification and integration receipt. A completed Task may also be
+replaced by an explicit one-to-one successor in a revision. Keep the entire
+replacement chain, including each admission and verification event ID.
+
+The verifier walks the lineage iteratively. It records the immediate parent in
+`prior_reverification` and older revisions in `earlier_revisions`, newest first.
+Only unaffected work with a provable dependency and integration history can
+inherit evidence. A changed current ref, a missing receipt, a reused generation,
+an unexplained diff or a conflicting package stops reuse. Inspect those facts
+and request fresh verification through the workflow. Existing rework budgets
+and final product checks still apply.
+
+## Recover after an interrupted tick
+
+Keep the project's configured state directory and resume normal Run Manager
+ticks with automatic execution enabled. The lease holder reconciles receipts
+from the Event Log. Inspect the chain for one recovery case and checkpoint.
+
+| Last durable fact | Next step |
+| --- | --- |
+| Plan without a request for worker recovery or semantic replan | Record the interruption and let normal policy recheck eligibility and limits. |
+| One matching kernel request | Restore the missing application receipt and verify the existing request. |
+| Application receipt | Verify the bound request or a successful controlled action with its matching downstream event. |
+| Passed verification with a declared effect | Restore the pending observation for this verification ID. |
+| Pending observation | Match scoped progress, including progress between request and acknowledgement for worker recovery and semantic replan. |
+
+A request receipt proves issuance. Wait for the expected outcome before treating
+a recovery as successful. Ambiguous, foreign or stale evidence does not permit
+a second external action. Check pause state, Run admission, current generation
+and the outstanding case before using any controlled recovery action. Missing
+state, unobserved external effects and decisions requiring approval still need
+operator attention. Do not edit the ledger or Task store to force progress.
+
+## Read activity separately from admission
+
+Use `activity.phase` on the delivery and workflow views. The kernel and Web
+consume the same event projection. `activity.admission` retains the Run's
+scheduling state. A paused or terminal Run takes precedence over old attempts.
+
+| Phase for an admitted Run | Evidence |
+| --- | --- |
+| `running` | At least one current execution attempt has started. A failed sibling remains in `blocked_operation_ids`. |
+| `recovering` | No live execution is visible and a current recovery or retry is in progress. |
+| `blocked` | A current failed or suspended operation remains with no execution or recovery in progress. |
+| `waiting` | No current execution, recovery or blocking operation is visible yet. |
+
+Keep the operation-level failure and its retry controls visible until there is
+a proven successor. Legacy delivery status may still identify an actionable
+failure. Use a graph cursor to inspect the situation before a replacement, then
+return to live view to see the latest admission and operation IDs.
+
+## Configure the PRD 5.2 product Reader
+
+The PRD 5.2 preset selects `discoveryRole: product-acceptance` and
+`postVerifyDiscovery: product_completeness`. Its on-demand Reader runs in
+`prd-post-verify-discovery` after Candidate Verify and before goal judgment.
+It uses the workflow root Task, frozen Candidate, admitted package and the
+existing blocking `workflow-read` submission path. Older profiles keep their
+existing discovery policy. Use a new Run to pick up a changed preset.
+
+During planning, declare `independent_checks` inside `product_acceptance_spec`.
+The values below illustrate one product. Use the actual approved entrypoint,
+mandatory journey, user-visible result, module order and performance budget.
+
+```json
+{
+  "entrypoint_id": "web",
+  "journey_id": "send-message",
+  "browser_url": "https://app.example.test/chat",
+  "visible_result": "Answer 42",
+  "resource_scope": "tenant",
+  "modules": ["web", "gateway", "worker"],
+  "metric": "first_visible_reply",
+  "p95_budget_ms": 1000,
+  "min_samples": 3
+}
+```
+
+Use `tenant` or `process` as the resource scope. For a non-browser product,
+omit the URL and provide `browser_not_applicable` with a concrete reason.
+This exception requires a spec without DOM, interaction or visual assertions.
+Provide test principals, a permitted environment and a reachable product
+entrypoint before dispatch. Keep credentials out of evidence.
+
+1. Read all required inputs and use the generated result scratch for this
+   attempt. Run the assembled Candidate. Use `agent-browser` at the declared
+   URL and observe the final visible result after interaction, before reload.
+2. Exercise two principals with distinct resources. Check owner access and
+   denied cross-access. Observe the resource count at baseline, while both
+   are live and after normal idle cleanup. The count must increase by at
+   least two and return to baseline.
+3. Record all positive raw latency samples in milliseconds. ZaoFu computes
+   nearest-rank p95 and checks it against the approved budget. Capture a
+   trace with the same ID and a concrete result at every declared boundary.
+4. Fill `product_acceptance_report.independent_checks` in the supplied shape.
+   Use the Reader's `zf artifact recover` instructions to publish a work
+   record with `zf artifact work-record publish`. Set `report_draft` to the
+   JSON string of these exact measurements before the derived `p95_ms`.
+   Include commands and redacted results in `completed_actions`, use empty
+   arrays for `pending` and `evidence_files`, and set `next_step` to submission.
+5. Cite the returned `work_record_ref` in `evidence_refs` of the selected
+   journey and each assertion. Validate and submit through the operation's
+   supplied commands. A new transport dispatch requires a fresh record.
+   Report unavailable dependencies as blocked and product defects as gaps
+   with reproduction steps and affected modules.
+
+The gate checks the authenticated publication, current lease, operation,
+attempt, frozen target, measurements and references. The observations remain
+Reader reports. A matching record cannot independently attest that a tool was
+run or that a remote service told the truth. Preserve redacted tool output
+for review. Provider qualification remains a separate requirement.

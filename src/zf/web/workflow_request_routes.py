@@ -837,13 +837,15 @@ def _workflow_request_lifecycle(
     proposal_digest: str,
     run_id: str,
 ) -> dict[str, Any]:
-    from zf.runtime.run_admission import request_admission_view
+    from zf.runtime.run_admission import build_run_admission_projection, request_admission_view
+    from zf.runtime.workflow_activity import project_workflow_activity
     from zf.web.projections.workflow_index import workflow_activity
 
     refs: dict[str, Any] = {}
     matched: list[Any] = []
+    projection = build_run_admission_projection(events)
     admission = request_admission_view(
-        events, request_id=request_id, run_id=run_id,
+        events, request_id=request_id, run_id=run_id, projection=projection,
     )
     # Synthesis operations have a workflow-request:* identity, not a Run.
     effective_run_id = str(admission.get("run_id") or run_id or "")
@@ -929,6 +931,8 @@ def _workflow_request_lifecycle(
         "run_id": effective_run_id,
         "event_count": len(matched),
         "activity": workflow_activity(matched, request_id, effective_run_id),
+        "execution_phase": (project_workflow_activity(events, effective_run_id, admission=projection)[0]["phase"]
+                            if admission.get("active") else ""),
         "refs": refs,
         "admission": admission,
     }

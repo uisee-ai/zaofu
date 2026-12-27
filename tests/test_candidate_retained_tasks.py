@@ -277,3 +277,38 @@ def test_reader_and_judge_reject_unproved_completed_task_replacement(mixed):
     issues = candidate_child_authority_issues(mixed.state_dir, mixed.event_log.read_all(), forged,
                                               [{'task_id': 'TASK-B'}], require_all=True)
     assert len(issues) == 1 and 'replacement' in issues[0]['message']
+
+
+@pytest.mark.parametrize("fault", ["", "foreign", "target", "missing_verify", "receipt"])
+def test_historical_patch_uses_native_snapshot_before_the_writer_moved(mixed, fault):
+    from tests.test_candidate_incremental import _git
+    from zf.runtime.candidate_gap_replay import verified_patch
+
+    events = mixed.event_log.read_all()
+    freeze = next(e for e in events if e.type == "candidate.ready")
+    verify = next(e for e in events if e.type == "task.pipeline.verify.completed" and e.task_id == "TASK-A")
+    old = json.loads((mixed.state_dir / verify.payload["contract_snapshot_ref"]).read_text())
+    before = events[:events.index(freeze)]
+    candidate = dict(freeze.payload, task_map_generation=old["task_map_generation"])
+    row = dict(task_id="TASK-A", allowed_paths=old["allowed_paths"], base_commit=old["base_commit"])
+    repo = CandidateRebuilder(state_dir=mixed.state_dir, project_root=mixed.project_root,
+                              config=mixed.config, event_log=mixed.event_log)
+    tip = freeze.payload["candidate_head_commit"]
+    _git(mixed.project_root, "update-ref", "refs/heads/task/TASK-A", tip)
+    ref = next(e for e in before if e.type == "task.ref.updated" and e.task_id == "TASK-A")
+    if fault == "foreign":
+        ref.payload["workflow_run_id"] = "another-run"
+    if fault == "target":
+        ref.payload["source_commit"] = tip
+    if fault == "missing_verify":
+        before.remove(verify)
+    if fault == "receipt":
+        candidate["task_integration_receipt_refs"] = []
+    proof = verified_patch(mixed, repo, before, candidate, {"TASK-A": tip}, row, historical=True)
+    if fault:
+        assert not proof
+    else:
+        patch, evidence = proof
+        assert patch["task_commit"] == verify.payload["target_commit"] != tip
+        assert evidence["verification_event_id"] == verify.id
+        assert not verified_patch(mixed, repo, before, candidate, {"TASK-A": tip}, row)

@@ -8,6 +8,7 @@ from zf.runtime.call_result_envelope import canonical_json_sha256
 from zf.runtime.candidate_continuation import _json
 from zf.runtime.goal_retained_task_settlement import _task_map, _task_rows
 from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
+from zf.runtime.task_pipeline_contexts import workflow_version
 from zf.runtime.task_map_successor import successor_base_errors, task_map_supersedes_task_ids
 
 
@@ -17,6 +18,7 @@ class PartialReplan:
     history: list[ZfEvent]
     writers: dict[str, dict]
     admission: ZfEvent
+    retired: frozenset[str]
 
 
 def _plan(state: Path, binding: dict) -> tuple[dict, dict]:
@@ -81,15 +83,20 @@ def _direct_replacement(state: Path, old: dict, candidate: dict, admission: ZfEv
     current, rows = plan
     replacements = candidate["completed_task_replacements"]
     changed = set(admission.payload["task_ids"])
-    if (len(changed) != 1 or len(replacements) != 1
+    # Each removed root stores its whole lineage. Extend precisely the chains
+    # whose former leaf was replaced, retaining every other link verbatim.
+    inherited = old.get("completed_task_replacements", {})
+    removed = set(prior) - set(rows)
+    if (len(removed) != 1 or len(changed) != 1 or not isinstance(replacements, dict)
             or not all(isinstance(old.get(k), list) for k in (
                 "task_ids", "superseded_task_ids", "task_supersession_event_ids"))):
         return False
-    parent, = replacements
+    parent, = removed
     child, = changed
-    links = replacements[parent]
+    links = replacements.get(parent)
     base = old["candidate_head_commit"]
-    if (len(links) != 1 or parent not in prior or parent == retained_id or child in old["task_ids"]
+    if (not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict)
+            or parent in inherited or parent == retained_id or child in old["task_ids"]
             or links[0].get("edges") != {parent: [child]}
             or links[0].get("generation_event_id") != admission.id
             or links[0].get("package_digest") != candidate["plan_artifact_package_digest"]
@@ -100,6 +107,13 @@ def _direct_replacement(state: Path, old: dict, candidate: dict, admission: ZfEv
             or candidate.get("task_ids") != sorted([*old["task_ids"], child])
             or candidate.get("superseded_task_ids") != sorted([*old["superseded_task_ids"], parent])
             or candidate.get("task_supersession_event_ids") != [*old["task_supersession_event_ids"], admission.id]):
+        return False
+    expected_links = {parent: links}
+    for key, chain in inherited.items():
+        if not chain:
+            return False
+        expected_links[key] = chain + links if parent in chain[-1]["verification_event_ids"] else chain
+    if replacements != expected_links:
         return False
     old_port, before = _task_map(state, previous)
     port, after = _task_map(state, current)
@@ -138,7 +152,9 @@ def frozen_partial_replan(state: Path, events: list[ZfEvent], candidate: dict,
     old, new = parent.payload, admission.payload
     if (parent.type != "candidate.ready" or admission.type != "task.pipeline.generation.admitted"
             or old.get("candidate_head_commit") != base or old.get("status") != "frozen"
-            or old.get("completed_task_replacements") or old.get("candidate_continuation_ref")
+            or old.get("candidate_continuation_ref")
+            or old.get("generation_id") == new.get("generation_id")
+            or old.get("task_map_generation") == new.get("task_map_generation")
             or new.get("dispatch_base_commit") != base
             or any(not new.get(k) or new[k] != candidate.get(k) for k in (
                 "generation_id", "task_map_generation", "task_map_ref", "task_map_digest",
@@ -169,7 +185,7 @@ def frozen_partial_replan(state: Path, events: list[ZfEvent], candidate: dict,
             or any(rows[k].get("base_commit") != base or successor_base_errors(rows[k], task_id=k)
                    for k in changed)):
         return None
-    if candidate.get("completed_task_replacements"):
+    if old.get("completed_task_replacements", {}) != candidate.get("completed_task_replacements", {}):
         if not _direct_replacement(state, old, candidate, admission, (prior_package, prior),
                                    (package, rows), retained_id):
             return None
@@ -178,9 +194,11 @@ def frozen_partial_replan(state: Path, events: list[ZfEvent], candidate: dict,
                 "completed_task_ids", "task_ids", "superseded_task_ids", "task_supersession_event_ids"))
             or not _same_obligations(state, prior_package, package, changed)
             or any(prior[k] != rows[k] for k in completed - changed)
-            or any(task_map_supersedes_task_ids(rows[k]) for k in changed)):
+            or any(task_map_supersedes_task_ids(rows[k]) != task_map_supersedes_task_ids(prior[k])
+                   for k in changed)):
         return None
-    return PartialReplan(parent, events[:events.index(parent)], {k: rows[k] for k in sorted(changed)}, admission)
+    return PartialReplan(parent, events[:events.index(parent)], {k: rows[k] for k in sorted(changed)},
+                         admission, frozenset(completed - set(rows)))
 
 
 def check_refresh_chain(root: Path, base: str, head: str, patches: list[tuple[dict, list[str]]],
@@ -225,12 +243,29 @@ def check_refresh_chain(root: Path, base: str, head: str, patches: list[tuple[di
 
 
 def replan_history(state: Path, revision: PartialReplan | None, retained_id: str) -> Iterator[PartialReplan]:
-    """Walk backwards over strictly shorter histories and distinct writer receipts."""
+    """Use generation IDs for cycle detection. A task may write again with a new receipt."""
+    seen = set()
+    seen_admissions = set()
     writers = set()
+    newer_history = []
     while revision:
-        if writers.intersection(revision.writers):
-            raise ValueError("cannot use current writer proof for a superseded earlier patch")
+        admission = revision.admission.payload
+        version = workflow_version(admission)
+        seen.add(version)
+        seen_admissions.add(admission["generation_id"])
+        # The first freeze can predate partial rework and have no admission
+        # inside this walk. Check that boundary before exposing the revision.
+        parent = revision.parent.payload
+        if workflow_version(parent) in seen or parent["generation_id"] in seen_admissions:
+            raise ValueError("partial replan revisits an admitted generation")
+        for key in writers.intersection(revision.writers):
+            if not any(e.type == "task.done" and e.task_id == key and e.origin == "kernel"
+                       and e.payload.get("workflow_run_id") == version[0]
+                       and e.payload.get("task_map_generation") == version[1]
+                       and e.payload.get("integration_receipt_ref") for e in newer_history):
+                raise ValueError("earlier writer lacks its own integration receipt")
         writers.update(revision.writers)
+        newer_history = revision.history
         yield revision
         revision = frozen_partial_replan(state, revision.history, revision.parent.payload, retained_id)
 
@@ -247,15 +282,16 @@ def partial_reverification(runtime, rebuilder, events: list[ZfEvent], candidate:
         return None
     root = Path(rebuilder.project_root)
     steps = []
+    replaced = set()
     for hop in replan_history(Path(runtime.state_dir), revision, task.id):
         previous = hop.parent.payload
         if previous.get("task_integration_receipt_refs", []).count(descriptor) != 1:
             return None
-        proof = _verified_revision(runtime, rebuilder, events, candidate, commits, snapshot, hop)
+        proof = _verified_revision(runtime, rebuilder, events, candidate, commits, snapshot, hop, replaced)
         if not proof:
             return None
-        if steps:
-            steps[-1]["prior_reverification"] = proof
+        replaced.update(hop.writers)
+        replaced.update(hop.retired)
         steps.append(proof)
         events, candidate = hop.history, previous
 
@@ -267,33 +303,42 @@ def partial_reverification(runtime, rebuilder, events: list[ZfEvent], candidate:
     if diff.returncode:
         if diff.returncode != 1:
             raise ValueError("cannot compare retained Task inputs before partial replan")
-        prior = gap_reverification(runtime, rebuilder, events, candidate, commits, task, snapshot, receipt, paths)
-        if not prior or any(p["task_id"] == prior["successor_task_id"]
-                            for step in steps for p in step["revision_patches"]):
+        prior = gap_reverification(runtime, rebuilder, events, candidate, commits, task, snapshot, receipt, paths,
+                                   replaced=replaced)
+        if not prior:
             return None
         steps[-1]["prior_reverification"] = prior
+    # Preserve the immediate parent field and store older revisions in ledger
+    # order without recursive JSON nesting or a fixed replay depth.
+    if len(steps) > 1:
+        steps[0]["prior_reverification"] = steps[1]
+    if len(steps) > 2:
+        steps[0]["earlier_revisions"] = steps[2:]
     return steps[0]
 
 
 def _verified_revision(runtime, rebuilder, events: list[ZfEvent], candidate: dict, commits: dict,
-                       snapshot: dict, revision: PartialReplan) -> dict | None:
+                       snapshot: dict, revision: PartialReplan, replaced: set[str]) -> dict | None:
     """Check one generation against only the evidence available at its own freeze."""
     from zf.runtime.candidate_gap_replay import verified_patch
 
     root = Path(rebuilder.project_root)
     base = revision.parent.payload["candidate_head_commit"]
     target = candidate["candidate_head_commit"]
-    proof = {"target_commit": target, "prior_candidate_event_id": revision.parent.id,
+    proof = {"task_map_generation": candidate["task_map_generation"], "target_commit": target,
+             "prior_candidate_event_id": revision.parent.id,
              "prior_target_commit": base, "generation_admitted_event_id": revision.admission.id}
     positions = {e.id: i for i, e in enumerate(events)}
     integrated = []
     for task_id, row in revision.writers.items():
-        result = verified_patch(runtime, rebuilder, events, candidate, commits, row)
+        options = {"historical": True} if task_id in replaced else {}
+        result = verified_patch(runtime, rebuilder, events, candidate, commits, row, **options)
         if not result:
             return None
         patch, evidence = result
-        for links in candidate.get("completed_task_replacements", {}).values():
-            if links[0]["verification_event_ids"].get(task_id) != evidence["verification_event_id"]:
+        for parent in revision.retired:
+            link, = candidate["completed_task_replacements"][parent]
+            if link["verification_event_ids"].get(task_id) != evidence["verification_event_id"]:
                 return None
         refs = [e for e in events if e.type == "integration.queue.integrated" and e.origin == "kernel"
                 and e.task_id == task_id and e.payload.get("workflow_run_id") == candidate["workflow_run_id"]

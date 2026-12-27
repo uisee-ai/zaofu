@@ -13,10 +13,9 @@ from zf.runtime.goal_completion_receipt import build_goal_completion_receipt
 from zf.runtime.goal_dossier import build_goal_delivery_card
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
-from zf.runtime.task_pipeline_contexts import latest_task_pipeline_generation_context
-from zf.runtime.task_pipeline_failure_accounting import is_semantic_failure
+from zf.runtime.workflow_activity import project_workflow_activity
 from zf.runtime.thread_pipeline_retry import thread_runs
-from zf.runtime.workflow_operation import OPERATION_EVENT_TYPES, reduce_workflow_operations
+from zf.runtime.workflow_operation import OPERATION_EVENT_TYPES
 from zf.runtime.workflow_origin import workflow_origin_from_request
 from zf.runtime.workflow_requests import hydrate_workflow_requirement
 from zf.web.agent_runtime_db import digest_json
@@ -148,155 +147,6 @@ def _complete(ctx, events: list[ZfEvent], project: str, row: dict, terminal: ZfE
     return bundle
 
 
-def _replaced_readers(events: list[ZfEvent], operations: dict[str, dict], run: str) -> set[str]:
-    """Match a dispatched repair to the failed reader in this Run's history."""
-    from zf.web.projections.discovery_recovery import owner_discovery_retries
-
-    failures = {}
-    dispatched = {}
-    discovery_retries = owner_discovery_retries(events, run)
-    replaced = set()
-    for event in events:
-        if event.origin != "kernel":
-            continue
-        data = event.payload
-        if event.type == "flow.discovery.requested":
-            failure = failures.get(str(event.causation_id or ""))
-            if (failure and failure.type == "flow.discovery.failed"
-                    and data.get("rework_of") == failure.id
-                    and type(data.get("rework_attempt")) is int and data["rework_attempt"] > 0):
-                discovery_retries[event.id] = (event, failure)
-            continue
-        if event.type != "fanout.child.dispatched" and not event.type.endswith(".failed"):
-            continue
-        stage, fanout = data.get("stage_id"), data.get("fanout_id")
-        if not all(isinstance(s, str) and s for s in (stage, fanout)):
-            continue
-        if event.type.endswith(".failed") and event.type != "fanout.child.failed":
-            failures[event.id] = event
-        if event.type != "fanout.child.dispatched":
-            continue
-        slot = tuple(data.get(k) for k in ("task_id", "role_instance", "child_id"))
-        operation = data.get("operation_id")
-        if not all(isinstance(s, str) and s for s in (*slot, operation)):
-            continue
-        op = operations.get(operation)
-        if (not op or op["operation_type"] != "fanout_reader_child"
-                or (op["task_id"], op["role_instance"], op["parent_stage_id"]) != (*slot[:2], stage)):
-            continue
-        dispatched[stage, fanout, slot] = event
-        source = failures.get(str(data.get("stage_replan_generation_source_event_id") or ""))
-        retry = discovery_retries.get(str(event.causation_id or ""))
-        if retry:
-            source = retry[1]
-        elif not data.get("stage_replan_generation"):
-            continue
-        if not source or source.payload["stage_id"] != stage:
-            continue
-        prior = dispatched.get((stage, source.payload["fanout_id"], slot))
-        if not prior or (retry and not _same_discovery_retry(prior, source, retry[0], event, op)):
-            continue
-        old = prior.payload["operation_id"]
-        if old and old != operation:
-            replaced.add(old)
-    return replaced
-
-
-def _same_discovery_retry(prior: ZfEvent, failure: ZfEvent, request: ZfEvent, current: ZfEvent, op: dict) -> bool:
-    """Require a dispatched retry of the same frozen candidate and reader slot."""
-    data = current.payload
-    commit, generation = data.get("target_commit"), data.get("task_map_generation")
-    return bool(
-        commit and generation and data.get("fanout_id") != prior.payload.get("fanout_id")
-        and data.get("rework_of") == request.payload.get("rework_of")
-        and data.get("stage_replan_generation") == request.payload.get("stage_replan_generation")
-        and data.get("stage_replan_generation_source_event_id") == request.payload.get("stage_replan_generation_source_event_id")
-        and data.get("rework_attempt") == request.payload["rework_attempt"]
-        and prior.payload.get("target_commit") == commit
-        and failure.payload.get("candidate_head_commit") == request.payload.get("candidate_head_commit") == commit
-        and all(e.payload.get("task_map_generation") == generation for e in (prior, failure, request))
-        and op.get("task_map_generation") == generation and op.get("started_event_id")
-        and op.get("active_attempt_id") and op["active_attempt_id"] == data.get("attempt_id")
-    )
-
-
-def _reworked_reviews(events: list[ZfEvent], operations: dict[str, dict], indexes: dict[str, int]) -> set[str]:
-    """A dispatched implementation consumes the preceding generation's review feedback."""
-    def slot(op: dict, generation: int) -> tuple:
-        return op["task_id"], op["task_map_generation"], op["pipeline_key"], generation
-
-    dispatched = {}
-    for event in events:
-        if event.type != "task.pipeline.stage.dispatched" or event.origin != "kernel":
-            continue
-        data = event.payload
-        feedback = data.get("rework_feedback")
-        if data.get("task_pipeline_stage") != "impl" or not isinstance(feedback, list) or not feedback:
-            continue
-        impl = operations.get(str(data.get("operation_id") or ""))
-        if (not impl or impl["operation_type"] != "task-stage" or not impl["started_event_id"]
-                or impl["operation_generation"] < 2
-                or not impl["active_attempt_id"] or impl["active_attempt_id"] != data.get("attempt_id")
-                or any(not impl[k] or impl[k] != data.get(k) for k in (
-                    "task_id", "task_map_generation", "pipeline_key", "operation_generation",
-                    "task_pipeline_stage", "role_instance"))):
-            continue
-        dispatched[slot(impl, impl["operation_generation"])] = indexes[event.id]
-
-    return {
-        op["operation_id"] for op in operations.values()
-        if (op["task_pipeline_stage"] == "verify"
-            or (op["task_pipeline_stage"] == "acceptance_review" and op["semantic_verdict"] == "revise"))
-        and op["operation_type"] == "task-stage" and is_semantic_failure(op)
-        and 0 <= indexes.get(op["call_result_admitted_event_id"], -1)
-        < dispatched.get(slot(op, op["operation_generation"] + 1), -1)
-    }
-
-
-def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]) -> list[dict]:
-    """Reduce each Run separately so an operation ID cannot cross thread boundaries."""
-    # A request receipt is not an executing attempt. Do not synthesize progress
-    # from elapsed time or from an obsolete operation generation.
-    context = latest_task_pipeline_generation_context(events, workflow_run_id=run) or {}
-    current = context.get("task_map_generation")
-    reduced = reduce_workflow_operations(events, workflow_run_id=run)
-    replaced = _replaced_readers(events, reduced, run)
-    replaced.update(_reworked_reviews(events, reduced, indexes))
-    pipeline = {}
-    writers = {}
-    others = []
-    # The operation reducer preserves first request order. Retrying a failed
-    # batch creates a new fanout ID, but retains the writer's task and stage.
-    # A late terminal event from the old attempt must not win by timestamp.
-    for op in reduced.values():
-        if op["operation_id"] in replaced:
-            continue
-        if current and op["task_map_generation"] and op["task_map_generation"] != current:
-            continue
-        if op["operation_type"] == "fanout_writer_child" and not op["task_pipeline_stage"]:
-            slot = (op["parent_stage_id"], op["task_id"], op["role_instance"], op["task_map_generation"])
-            if all(slot):
-                writers[slot] = op
-                continue
-        if not op["task_pipeline_stage"]:
-            others.append(op)
-            continue
-        if current and op["task_map_generation"] != current:
-            continue
-        key = (op["task_id"], op["task_pipeline_stage"])
-        if key not in pipeline or op["operation_generation"] >= pipeline[key]["operation_generation"]:
-            pipeline[key] = op
-    operations = [*pipeline.values(), *writers.values(), *others]
-    # A shadow decision can settle after a writer starts. Keep the live
-    # delivery attempt visible even while an auxiliary review is running.
-    operations.sort(key=lambda op: (
-        op["status"] == "running" and op["operation_type"] != "orchestrator_agent_semantic",
-        op["status"] == "running",
-        indexes.get(op.get("last_event_id"), -1),
-    ), reverse=True)
-    return operations
-
-
 def _accepted_objective(ctx, accepted: ZfEvent) -> str:
     """Only use the requirement revision bound by the kernel at submission."""
     payload = accepted.payload
@@ -386,8 +236,16 @@ def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
         row.update(stage="retry_requested", operation_status="requested",
                    progress_event_id=latest["retry"]["event_id"])
         return
-    worker = next((w for w in rows if (w["failed"] or w["status"] == "suspended")
-                   and w.get("retry", {}).get("status") != "already_requested"), None)
+    activity = row["activity"]
+    blocked = set(activity["blocked_operation_ids"])
+    worker = next((w for w in rows if w["operation_id"] in blocked), None)
+    # Preserve the actionable blocker on the compatibility card. The UI reads
+    # activity.phase for liveness, including other workers still executing.
+    if activity["phase"] in {"running", "recovering"}:
+        if worker:
+            row["blockers"] = [{"operation_id": w["operation_id"], "task_id": w["task_id"],
+                               "reason": _text(w.get("blocked") or w["reason"])}
+                               for w in rows if w["operation_id"] in blocked]
     if not worker and latest["status"] == "running":
         op = operations[0]
         # A correction is part of this attempt. Ignore late requests for an older binding.
@@ -477,7 +335,7 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
         row["_run_active"] = status == "running"
         row["history"] = _attempt_history(run_events[run])
         row["objective"] = _accepted_objective(ctx, accepted)
-        operations = _current_operations(run_events[run], run, indexes)
+        row["activity"], operations = project_workflow_activity(run_events[run], run, admission=admission)
         if status == "completed":
             try:
                 if not terminal:
