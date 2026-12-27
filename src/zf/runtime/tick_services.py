@@ -405,10 +405,20 @@ def run_standard_tick_services(
                 outer_recovery_mutation_blocked,
                 record_recovery_signal,
             )
+            from zf.runtime.run_manager import build_run_goal_projection
 
             _goal_events = event_log.read_all()
+            _goal_proj = build_run_goal_projection(_goal_events)
+            _goal_run_id = (
+                str(_goal_proj.get("run_id") or "")
+                if str(_goal_proj.get("status") or "") == "active"
+                else ""
+            )
             _goal_blocked, _goal_blocked_by, _goal_detail = outer_recovery_mutation_blocked(
-                state_dir, _goal_events, source="goal_idle_driver",
+                state_dir,
+                _goal_events,
+                source="goal_idle_driver",
+                workflow_run_id=_goal_run_id,
             )
             if _goal_blocked:
                 record_recovery_signal(
@@ -496,32 +506,12 @@ def run_standard_tick_services(
             config,
             event_writer=event_writer,
         )
-        from zf.runtime.recovery_signal_gate import (
-            outer_recovery_mutation_blocked,
-            record_recovery_signal,
+        stall_recovery = _emit_stall_recoveries(
+            event_log=event_log,
+            writer=event_writer,
+            state_dir=state_dir,
+            config=config,
         )
-
-        _stall_events = event_log.read_all()
-        _stall_blocked, _stall_blocked_by, _stall_detail = outer_recovery_mutation_blocked(
-            state_dir, _stall_events, source="stall_detector",
-        )
-        if _stall_blocked:
-            record_recovery_signal(
-                event_writer,
-                source="stall_detector",
-                reason="stall_recovery_suppressed",
-                blocked_by=_stall_blocked_by,
-                detail=_stall_detail,
-                events=_stall_events,
-            )
-            stall_recovery = False
-        else:
-            stall_recovery = _emit_stall_recoveries(
-                event_log=event_log,
-                writer=event_writer,
-                state_dir=state_dir,
-                config=config,
-            )
         remediation_shadow = _run_remediation_shadow(
             orchestrator=orchestrator,
             event_log=event_log,
@@ -634,27 +624,20 @@ def run_standard_tick_services(
             stillness_state_label = _report.state
             if _report.state == "stalled":
                 from zf.runtime.recovery_signal_gate import (
-                    outer_recovery_mutation_blocked,
-                    record_recovery_signal,
+                    filter_stillness_report_by_recovery_gate,
                 )
 
-                _st_blocked, _st_blocked_by, _st_detail = outer_recovery_mutation_blocked(
-                    state_dir, _st_events, source="stillness_auditor",
+                _filtered_report, _st_suppressed = filter_stillness_report_by_recovery_gate(
+                    state_dir,
+                    _st_events,
+                    _report,
+                    event_writer=event_writer,
                 )
-                if _st_blocked:
-                    record_recovery_signal(
-                        event_writer,
-                        source="stillness_auditor",
-                        reason=_report.reason or "stalled_suppressed",
-                        blocked_by=_st_blocked_by,
-                        detail={**_st_detail, "pending_digest": _report.pending_digest},
-                        events=_st_events,
-                        fingerprint=f"stillness:{_st_blocked_by}:{_report.pending_digest}",
-                    )
+                if _filtered_report is None:
                     stillness_redriven = 0
                 else:
                     _emitted = emit_stalled_and_redrive(
-                        event_writer, _st_events, _report,
+                        event_writer, _st_events, _filtered_report,
                     )
                     stillness_redriven = _emitted.get("redriven", 0)
             # 恢复案卷:三表对账矛盾投影,供 RM resident 裁决
@@ -1215,17 +1198,37 @@ def _emit_stall_recoveries(
 ) -> bool:
     try:
         from zf.runtime.event_window import read_runtime_events
-        from zf.runtime.stall_detector import emit_stall_recoveries, stages_from_config
+        from zf.runtime.recovery_signal_gate import (
+            filter_stall_findings_by_recovery_gate,
+        )
+        from zf.runtime.stall_detector import (
+            detect_structural_stalls,
+            emit_stall_recoveries,
+            stages_from_config,
+        )
 
         stages = stages_from_config(config)
         if not stages:
             return False
-        emit_stall_recoveries(
-            read_runtime_events(event_log, state_dir),
-            writer,
-            stages=stages,
+        all_events = event_log.read_all()
+        window_events = read_runtime_events(event_log, state_dir)
+        findings = detect_structural_stalls(window_events, stages=stages)
+        admitted, _suppressed = filter_stall_findings_by_recovery_gate(
+            state_dir,
+            all_events,
+            findings,
+            event_writer=writer,
         )
-        return True
+        if not admitted:
+            return False
+        return bool(
+            emit_stall_recoveries(
+                window_events,
+                writer,
+                stages=stages,
+                findings=admitted,
+            )
+        )
     except Exception:
         return False
 

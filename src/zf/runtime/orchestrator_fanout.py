@@ -551,6 +551,10 @@ class FanoutCoordinationMixin(
                     prompt_kind="fanout_child",
                 ):
                     return False
+                if prepared_dispatch.get("skill_entries_deferred"):
+                    skill_entries = self._record_skill_provenance(
+                        role=role, task_id=str((child.payload or {}).get("task_id") or "") or None,
+                    )
                 if prepared_call is not None:
                     if prepared_call.role_instance != role.instance_id:
                         raise ValueError("Reader activation differs from the registered role")
@@ -3048,18 +3052,13 @@ class FanoutCoordinationMixin(
                 causation_id=started.id,
                 aggregate=stage.aggregate,
             )
-            for child in context.expected_children:
-                role = role_by_instance.get(child.role_instance)
-                if role is None:
-                    continue
-                self._dispatch_reader_fanout_child(
-                    context=context,
-                    child=child,
-                    role=role,
-                    aggregate=stage.aggregate,
-                    causation_id=started.id,
-                    prepared_dispatch=prepared_dispatches.get(child.child_id),
-                )
+            from zf.runtime.fanout_parallel_dispatch import dispatch_reader_fanout_batch
+            dispatch_reader_fanout_batch(
+                self, context=context,
+                children=[(c, role_by_instance[c.role_instance]) for c in context.expected_children if c.role_instance in role_by_instance],
+                aggregate=stage.aggregate, causation_id=started.id,
+                prepared_dispatches=prepared_dispatches,
+            )
         return started_any
     def _writer_source_index_gate(
         self,
