@@ -133,10 +133,14 @@ def run(args: argparse.Namespace) -> int:
     if getattr(args, "fast", False):
         steps = shutdown.execute_fast()
         print(f"Fast-stopped harness session: {session_name} ({len(steps)} steps completed)")
+        if preserve_run_manager:
+            print("Note: dedicated resident run-manager session preserved (pass --include-run-manager to stop it too)")
         _maybe_clean_workdirs(args, config_path.parent, state_dir)
         return 0
     steps = shutdown.execute()
     print(f"Stopped harness session: {session_name} ({len(steps)} steps completed)")
+    if preserve_run_manager:
+        print("Note: dedicated resident run-manager session preserved (pass --include-run-manager to stop it too)")
     _maybe_clean_workdirs(args, config_path.parent, state_dir)
     return 0
 
