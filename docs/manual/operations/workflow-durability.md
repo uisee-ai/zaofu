@@ -67,6 +67,11 @@ Both graph views include recovery actions for the selected Run even when
 Run Manager assigns a separate request ID to a diagnostic or a repair.
 Moving the cursor before that action shows the original blocker again.
 
+After a Reader is redelivered, the original call and the new dispatch can have
+different IDs. A completed report may still reject or block the Candidate.
+When the kernel binds the same admitted result envelope to the retry, the
+attempt ends and its lease stops. The fanout verdict still governs acceptance.
+
 ## Configure the PRD 5.2 product Reader
 
 The PRD 5.2 preset selects `discoveryRole: product-acceptance` and
