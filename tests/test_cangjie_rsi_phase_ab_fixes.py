@@ -111,6 +111,7 @@ def test_antigravity_session_reader_parses_planner_response(tmp_path: Path) -> N
 
 def test_get_reader_for_antigravity_and_self_repair_spawn_command(tmp_path: Path) -> None:
     from zf.runtime.backend import get_adapter
+    from zf.runtime.repair_process_environment import isolated_repair_environment
 
     assert isinstance(get_reader_for_backend("antigravity"), AntigravitySessionReader)
     assert isinstance(get_reader_for_backend("agy"), AntigravitySessionReader)
@@ -123,8 +124,22 @@ def test_get_reader_for_antigravity_and_self_repair_spawn_command(tmp_path: Path
         model="gemini-4-neon-xhigh",
     )
     assert cmd[0] == "agy"
+    assert "--sandbox" in cmd
+    assert "--mode" in cmd and cmd[cmd.index("--mode") + 1] == "accept-edits"
+    assert not any("dangerously" in arg for arg in cmd)
+    assert "--settings" in cmd
+    settings = json.loads(cmd[cmd.index("--settings") + 1])
+    wt_root = str(tmp_path.resolve())
+    assert settings["trustedWorkspaces"] == [wt_root]
+    assert "command(*)" in settings["permissions"]["allow"]
+    assert "read_file(*)" in settings["permissions"]["allow"]
+    assert f"write_file({wt_root}/**)" in settings["permissions"]["allow"]
+    assert "command(git push*)" in settings["permissions"]["deny"]
     assert "--model" in cmd and "gemini-4-neon-xhigh" in cmd
     assert cmd[-2:] == ["--print", "diagnose defect"]
+
+    env = isolated_repair_environment(str(tmp_path))
+    assert env["PYTHONDONTWRITEBYTECODE"] == "1"
 
 
 # ---------------------------------------------------------------------------
