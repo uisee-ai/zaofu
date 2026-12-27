@@ -203,3 +203,12 @@ recording a timeout. A rejection remains a rejection. When only the admission
 has arrived, the wait for its source is bounded by the idle interval and the
 existing stage deadline. A missing source cannot approve a result. An already
 terminal failed aggregate still requires the controlled recovery action.
+
+### Reconcile a legacy escalation
+
+Review runtime decisions on the Operations page. The approval inbox has a
+separate scope. A legacy escalation without an explicit decision token uses
+the same causal identity as Run Manager. Acknowledgement puts the decision
+in processing. Once applied, it and directly linked notices for the same Run
+and Task appear in history. Unrelated alerts remain open. Legacy alerts
+without a controlled action still require verification at their source.
