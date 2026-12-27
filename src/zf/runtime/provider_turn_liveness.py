@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,45 @@ def heartbeat_provider_turn(runtime: Any, instance_id: str) -> dict[str, object]
     if not isinstance(age, (float, int)) or age < 0:
         return None
     return turn
+
+
+def reader_activity_expiry(
+    runtime: Any, row: dict, *, regular: str, observed_at: datetime | None,
+) -> str:
+    """Align an authenticated Reader load with its dispatch-based turn deadline."""
+    backend = row.get("backend")
+    if row.get("status") != "sent" or not backend or not uses_dispatch_turn(backend):
+        return regular
+    sent = _parse_event_ts(row.get("sent_at"))
+    previous = _parse_event_ts(row.get("lease_expires_at"))
+    if not sent or not previous:
+        return regular
+    # A shorter ordinary heartbeat must not undo a previously verified floor.
+    if previous >= datetime.fromisoformat(regular):
+        return row["lease_expires_at"]
+    if observed_at is None or not sent <= observed_at < previous:
+        return regular
+
+    instance = row["instance_id"]
+    role = runtime._find_role_by_instance(instance)
+    if not role or role.role_kind != "reader" or role.backend != backend:
+        return regular
+    # Start at the original send. A later read or replay cannot move this bound.
+    deadline = sent + timedelta(seconds=runtime._provider_turn_stuck_grace_seconds(instance))
+    if deadline <= datetime.fromisoformat(regular):
+        return regular
+    from zf.runtime.reader_stuck_recovery import live_reader_dispatch
+
+    child = runtime._active_fanout_child_for_instance(instance)
+    if not child or child.get("operation_id") != row["operation_id"]:
+        return regular
+    dispatch = live_reader_dispatch(runtime, role, child)
+    if not dispatch or any(dispatch.payload.get(key) != row[field] for key, field in (
+        ("run_id", "dispatch_id"), ("workflow_run_id", "run_id"),
+        ("task_id", "task_id"), ("lease_id", "lease_id"),
+    )):
+        return regular
+    return deadline.isoformat()
 
 
 def dispatch_turn(backend: str, dispatch: ZfEvent) -> dict[str, object]:

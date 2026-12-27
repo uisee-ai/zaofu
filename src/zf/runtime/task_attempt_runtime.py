@@ -498,6 +498,7 @@ def _reported_activity(runtime: Any, store: TaskAttemptStore, event: ZfEvent) ->
 def renew_task_attempt_lease(runtime: Any, event: ZfEvent) -> None:
     if event.type not in {"worker.heartbeat", "agent.usage", "worker.runtime.observed"} or not event.task_id:
         return
+    from zf.runtime.provider_turn_liveness import reader_activity_expiry
     from zf.runtime.worker_heartbeat_binding import observed_cli_attempt
 
     store = task_attempt_store(runtime)
@@ -509,7 +510,9 @@ def renew_task_attempt_lease(runtime: Any, event: ZfEvent) -> None:
     row = store.renew_lease(
         str(current.get("attempt_id") or ""),
         updated_at=event.ts if seen else _now(),
-        lease_expires_at=_lease_expiry(runtime, seen),
+        lease_expires_at=reader_activity_expiry(
+            runtime, current, regular=_lease_expiry(runtime, seen), observed_at=seen,
+        ),
     )
     if row is None:
         return

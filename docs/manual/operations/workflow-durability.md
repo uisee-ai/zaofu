@@ -171,3 +171,10 @@ the authenticated operator action. Bind the retry to the failed publication,
 the same frozen candidate and the original successful Verify publication.
 The new attempt needs a fresh work record. Never promote a late report from
 the failed attempt or clear the earlier timeout.
+
+For a Reader using a dispatch-based provider turn, an authenticated CLI read
+can set the transport lease to cover the same bounded turn. The floor starts
+at the original send. Normal activity still renews the regular lease. Silence
+alone never renews it. Checkpoint publication still requires the current sent
+attempt and an unexpired lease. An operation that already lost its lease needs
+a controlled retry with fresh evidence.
