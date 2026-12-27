@@ -50,6 +50,7 @@ class TaskMapMechanicalGateResult:
     write_scope_conflicts: list[dict[str, Any]] = field(default_factory=list)
     missing_ac_ids: list[str] = field(default_factory=list)
     missing_verification_tasks: list[str] = field(default_factory=list)
+    missing_stage_skills: list[str] = field(default_factory=list)
     needs_targeted_critic: bool = False
     risk_reasons: list[str] = field(default_factory=list)
     detected_change_surface: str = ""
@@ -309,6 +310,10 @@ def evaluate_task_map_mechanical_gate(
     require_verification: bool = False,
     risk_task_threshold: int = 4,
     parallel_task_ids: set[str] | None = None,
+    project_root: Path | None = None,
+    state_dir: Path | None = None,
+    skill_config: Any | None = None,
+    strict_stage_skills: bool = False,
 ) -> TaskMapMechanicalGateResult:
     """Run all deterministic 0-LLM-cost task-map mechanical checks."""
     errors: list[str] = []
@@ -361,6 +366,22 @@ def evaluate_task_map_mechanical_gate(
             "tasks missing executable verification command: " + ", ".join(missing_ver)
         )
 
+    missing_stage_skills: list[str] = []
+    if project_root is not None and skill_config is not None:
+        from zf.core.skills.provenance import validate_task_stage_skills
+
+        missing_stage_skills = validate_task_stage_skills(
+            task_items,
+            config=skill_config,
+            project_root=Path(project_root),
+            state_dir=Path(state_dir) if state_dir is not None else None,
+        )
+        for skill_issue in missing_stage_skills:
+            if strict_stage_skills:
+                errors.append(skill_issue)
+            else:
+                warnings.append(skill_issue)
+
     risk_reasons: list[str] = []
     if len(task_items) > risk_task_threshold:
         risk_reasons.append(f"task_count={len(task_items)} exceeds {risk_task_threshold}")
@@ -383,6 +404,7 @@ def evaluate_task_map_mechanical_gate(
         write_scope_conflicts=conflicts,
         missing_ac_ids=missing_acs,
         missing_verification_tasks=missing_ver,
+        missing_stage_skills=missing_stage_skills,
         needs_targeted_critic=bool(risk_reasons),
         risk_reasons=risk_reasons,
         detected_change_surface=detected_surface,

@@ -22,7 +22,7 @@ def read_long_run_truth(
 
     event_log = event_log_from_project(state_dir, config=config, warn=False)
     return project_long_run_truth(
-        event_log.read_all() if event_log.path.exists() else []
+        list(event_log.read_all_readonly()) if event_log.path.exists() else []
     )
 
 
@@ -91,7 +91,7 @@ def build_long_run_truth_router(
             warn=False,
         )
         return JSONResponse(build_run_goal_projection(
-            event_log.read_all() if event_log.path.exists() else []
+            list(event_log.read_all_readonly()) if event_log.path.exists() else []
         ))
 
     return router

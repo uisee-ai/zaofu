@@ -48,7 +48,7 @@ def build_measure_loop_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter
                 return JSONResponse(cached)
         except Exception:
             source_seq = 0
-        events = list(enumerate(event_log_from_project(ctx.state_dir, config=ctx.config).read_all()))
+        events = list(enumerate(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()))
         generated_at = _now()
         loop_projection = build_loop_projection(events=events, generated_at=generated_at, project_id=project_id)
         dispatch = build_dispatch_diagnostics(
