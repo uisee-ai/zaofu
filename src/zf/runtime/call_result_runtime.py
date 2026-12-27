@@ -114,8 +114,13 @@ def prepare_call_operation(
     )
     from zf.runtime.workflow_lineage import bind_workflow_task_lineage
 
+    _lineage_events = (
+        runtime.event_log.read_all_readonly()
+        if hasattr(runtime.event_log, "read_all_readonly")
+        else runtime.event_log.read_all()
+    )
     task_id, parent_task_id = bind_workflow_task_lineage(
-        runtime.event_log.read_all(),
+        _lineage_events,
         workflow_run_id=workflow_run_id,
         payload=payload,
         task_id=task_id,

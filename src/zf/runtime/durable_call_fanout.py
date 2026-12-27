@@ -313,10 +313,30 @@ class DurableCallFanoutMixin(WriterFanoutRetryMixin):
         ):
             return {"skip": True, "run_id": run_id}
         self._prepare_reader_contract_target(child)
-        skill_entries = self._record_skill_provenance(
-            role=role,
-            task_id=str(child.payload.get("task_id") or "") or None,
-        )
+        child_task_id = str(child.payload.get("task_id") or "") or None
+        skill_entries_deferred = False
+        if self._role_is_on_demand(role):
+            # Keep dormant on-demand providers quiescent during batch
+            # preregistration so dispatch_reader_fanout_batch can prewarm
+            # lanes concurrently; actual activation/dispatch owns skill
+            # materialization while preserving the active-treatment guard.
+            active_task = str(
+                getattr(self, "_active_skill_treatment_tasks", {}).get(role.instance_id) or ""
+            )
+            if not child_task_id and active_task:
+                from zf.runtime.skill_dispatch_treatment import SkillDispatchTreatmentError
+
+                raise SkillDispatchTreatmentError(
+                    "task_id is required while the on-demand role has a "
+                    f"task-scoped Skill treatment for {active_task}"
+                )
+            skill_entries = []
+            skill_entries_deferred = True
+        else:
+            skill_entries = self._record_skill_provenance(
+                role=role,
+                task_id=child_task_id,
+            )
         child_success_event, child_failure_event = self._fanout_child_result_events(
             aggregate or {},
         )
@@ -392,6 +412,7 @@ class DurableCallFanoutMixin(WriterFanoutRetryMixin):
             "skip": False,
             "run_id": run_id,
             "skill_entries": skill_entries,
+            "skill_entries_deferred": skill_entries_deferred,
             "prepared_call": prepared_call,
         }
 
@@ -847,20 +868,18 @@ class DurableCallFanoutMixin(WriterFanoutRetryMixin):
                 causation_id=fanout_causation_id,
                 aggregate=stage.aggregate,
             )
-            for child, role in pending:
-                before = event_log_snapshot_token(self.event_log)
-                self._dispatch_reader_fanout_child(
-                    context=context,
-                    child=child,
-                    role=role,
-                    aggregate=stage.aggregate,
-                    causation_id=fanout_causation_id,
-                    prepared_dispatch=prepared_dispatches.get(child.child_id),
-                )
-                recovered = (
-                    recovered
-                    or event_log_snapshot_token(self.event_log) != before
-                )
+            from zf.runtime.fanout_parallel_dispatch import dispatch_reader_fanout_batch
+
+            mutated, _timing = dispatch_reader_fanout_batch(
+                self,
+                context=context,
+                children=pending,
+                aggregate=stage.aggregate,
+                causation_id=fanout_causation_id,
+                prepared_dispatches=prepared_dispatches,
+                track_log_mutation=True,
+            )
+            recovered = recovered or mutated
         return recovered
 
     def _reader_fanout_stale_status(

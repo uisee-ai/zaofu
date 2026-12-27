@@ -232,6 +232,9 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
             "status": "open",
             "workflow_run_id": _first(payload, "workflow_run_id", "run_id"),
             "task_id": str(event.task_id or payload.get("task_id") or ""),
+            "operation_id": _first(payload, "operation_id", "workflow_operation_id"),
+            "stage_id": _first(payload, "stage_id", "expected_next_stage"),
+            "fanout_id": _first(payload, "fanout_id", "upstream_fanout_id"),
             "task_map_generation": str(payload.get("task_map_generation") or ""),
             "target_commit": _first(payload, "target_commit", "candidate_head_commit"),
             "failure_class": str(payload.get("failure_class") or ""),
@@ -240,6 +243,16 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
             "action_count": 0,
             "consecutive_failures": 0,
         })
+        if not case.get("workflow_run_id"):
+            case["workflow_run_id"] = _first(payload, "workflow_run_id", "run_id")
+        if not case.get("task_id"):
+            case["task_id"] = str(event.task_id or payload.get("task_id") or "")
+        if not case.get("operation_id"):
+            case["operation_id"] = _first(payload, "operation_id", "workflow_operation_id")
+        if not case.get("stage_id"):
+            case["stage_id"] = _first(payload, "stage_id", "expected_next_stage")
+        if not case.get("fanout_id"):
+            case["fanout_id"] = _first(payload, "fanout_id", "upstream_fanout_id")
         case["last_event_id"] = event.id
         case["last_event_type"] = event.type
         event_type = event.type
