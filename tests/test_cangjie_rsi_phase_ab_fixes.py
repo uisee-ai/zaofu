@@ -110,8 +110,11 @@ def test_antigravity_session_reader_parses_planner_response(tmp_path: Path) -> N
 
 
 def test_get_reader_for_antigravity_and_self_repair_spawn_command(tmp_path: Path) -> None:
+    from zf.runtime.backend import get_adapter
+
     assert isinstance(get_reader_for_backend("antigravity"), AntigravitySessionReader)
     assert isinstance(get_reader_for_backend("agy"), AntigravitySessionReader)
+    assert get_adapter("antigravity").capabilities.context_usage_reader is True
 
     cmd = _spawn_command(
         "antigravity",
