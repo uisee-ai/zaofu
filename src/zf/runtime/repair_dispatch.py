@@ -384,12 +384,22 @@ def dispatched_event_payload(
     base_commit: str = "",
     repair_contract: Mapping[str, Any] | None = None,
     repair_contract_ref: Mapping[str, Any] | None = None,
+    repair_ref: str = "",
+    workspace_mode: str = "",
+    slot_id: str = "",
 ) -> dict[str, Any]:
     continuation = (
         repair_contract.get("continuation")
         if isinstance(repair_contract, Mapping)
         else req.repair_task_payload.get("continuation")
     )
+    extra: dict[str, Any] = {}
+    if repair_ref:
+        extra["repair_ref"] = str(repair_ref)
+    if workspace_mode:
+        extra["workspace_mode"] = str(workspace_mode)
+    if slot_id:
+        extra["slot_id"] = str(slot_id)
     return {
         "fingerprint": req.fingerprint,
         "attempt": req.attempt,
@@ -404,6 +414,7 @@ def dispatched_event_payload(
             (repair_contract_ref or {}).get("sha256") or ""
         ),
         "skill": "zf-self-repair",
+        **extra,
     }
 
 

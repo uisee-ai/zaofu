@@ -3,7 +3,7 @@
 > 本文件由 `src/zf/cli/main.py::build_parser()` 生成，禁止手工修改。
 > 重新生成：`uv run python scripts/manual-docs.py generate`。
 
-当前共 **73** 个顶层命令 family、**375** 条可寻址命令路径。
+当前共 **73** 个顶层命令 family、**376** 条可寻址命令路径。
 命令描述直接取自 argparse parser，因此描述语言以代码中的 help 为准。
 
 ## `zf agents`
@@ -699,6 +699,7 @@ Run authorized harness self-repair (dispatch_requested consumer)
 | Command | Parser description |
 |---|---|
 | `zf self-repair` | Run authorized harness self-repair (dispatch_requested consumer) |
+| `zf self-repair gc` | Audit or safely prune RSI (self-repair/autoresearch) worktrees and refs |
 | `zf self-repair run` | Prepare/dispatch pending self-repair requests |
 
 ## `zf sessions`

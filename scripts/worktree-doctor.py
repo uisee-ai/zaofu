@@ -72,6 +72,8 @@ class DoctorReport:
     stashes: list[str]
     tmux_available: bool = False
     tmux_unmatched_deleted_panes: list[TmuxPaneInfo] = field(default_factory=list)
+    rsi_worktrees_count: int = 0
+    rsi_private_refs: list[str] = field(default_factory=list)
 
 
 def run_git(
@@ -383,6 +385,33 @@ def build_report(
             require_tmux=require_tmux,
         )
 
+    rsi_worktrees_count = sum(
+        1
+        for w in worktrees
+        if Path(w.path).resolve() != canonical_path
+        and (
+            "/zf-self-repair/" in w.path
+            or "/zaofu-autoresearch" in w.path
+            or "/zf-rsi-slots/" in w.path
+            or (w.branch or "").startswith(("self-repair/", "experiment/autoresearch-"))
+        )
+    )
+    rsi_refs_proc = run_git(
+        ["for-each-ref", "--format=%(refname)", "refs/zaofu/"],
+        root,
+        check=False,
+    )
+    rsi_private_refs = (
+        [ln.strip() for ln in rsi_refs_proc.stdout.splitlines() if ln.strip()]
+        if rsi_refs_proc.returncode == 0
+        else []
+    )
+    if rsi_worktrees_count:
+        warnings.append(
+            f"发现 {rsi_worktrees_count} 个 RSI worktree (self-repair/autoresearch); "
+            "可用 `zf self-repair gc` 审计或 `--apply` 安全回收。"
+        )
+
     return DoctorReport(
         repo_root=str(root),
         canonical_worktree=str(canonical_path),
@@ -393,6 +422,8 @@ def build_report(
         stashes=stashes,
         tmux_available=tmux_available,
         tmux_unmatched_deleted_panes=tmux_unmatched_deleted_panes,
+        rsi_worktrees_count=rsi_worktrees_count,
+        rsi_private_refs=rsi_private_refs,
     )
 
 
@@ -446,6 +477,12 @@ def print_human(report: DoctorReport) -> None:
         print("Merged branch cleanup candidates:")
         for branch in report.merged_branch_candidates:
             print(f"- {branch}")
+
+    if report.rsi_private_refs:
+        print()
+        print(f"RSI private refs ({len(report.rsi_private_refs)}):")
+        for ref in report.rsi_private_refs[:20]:
+            print(f"- {ref}")
 
     if report.stashes:
         print()
