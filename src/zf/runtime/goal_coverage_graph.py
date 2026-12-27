@@ -452,9 +452,10 @@ def _verification_results(
     for _seq, event in events:
         payload = event.payload if isinstance(event.payload, Mapping) else {}
         raw = payload.get("verification_result")
-        if (payload.get("control_result_ref") and event.type in {
+        task_sidecar = bool(payload.get("control_result_ref")) and event.type in {
             "task.pipeline.verify.completed", "task.pipeline.verify.failed",
-        }):
+        }
+        if task_sidecar:
             if state_dir is None:
                 continue
             try:
@@ -479,7 +480,7 @@ def _verification_results(
             expected_schema="verification-result.v1",
         )
         expected_target = target_commit
-        if (result.get("verification_owner") == "task_verify"
+        if ((task_sidecar or result.get("verification_owner") == "task_verify")
                 and result.get("target_commit") != target_commit):
             expected_target = task_source_commits.get(task_id, target_commit)
         stale_reasons = _verification_stale_reasons(
