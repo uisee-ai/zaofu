@@ -178,3 +178,18 @@ at the original send. Normal activity still renews the regular lease. Silence
 alone never renews it. Checkpoint publication still requires the current sent
 attempt and an unexpired lease. An operation that already lost its lease needs
 a controlled retry with fresh evidence.
+
+### Retry Discovery after another infrastructure failure
+
+Use the authenticated `stage-replan-new-generation` action with the latest
+failed Discovery event, an approval reference and a reason. For a verified
+Candidate, check the new kernel request against the original Verify event ID,
+commit, ref, Task Map generation and Plan package digest. A new verification
+or a replacement Candidate invalidates this path.
+
+A previous Web request may lack a kernel origin. Explicit Web recovery can
+replay one such failed dispatch from its earlier native inputs, the original
+authorization and the applied action receipt. Both failed fanouts must be
+bound and the replay must reproduce the prior request. Missing or conflicting
+records block recovery. Only the new dispatch can produce fresh evidence.
+Historical events remain unchanged.
