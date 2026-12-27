@@ -16,6 +16,7 @@ from zf.runtime.stage_loop_projection import (
     LOOP_VIEW_CACHE_REVISION,
     build_loop_view,
 )
+from zf.web.projections.loop_evidence import attach_loop_evidence
 from zf.web.projections.loop_view_source import (
     LOOP_VIEW_SOURCE_FIELD,
     loop_view_source_fingerprint,
@@ -126,6 +127,7 @@ def build_measure_loop_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter
             events=source.events,
             generated_at=_now(),
         )
+        attach_loop_evidence(projection, source.events)
         if source.cacheable:
             try:
                 from zf.web.projections import read_model

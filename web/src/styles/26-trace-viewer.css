@@ -768,3 +768,28 @@
     display: none;
   }
 }
+
+/* The trace lens shares the Loop ruler but owns its own task scope. */
+.mo-water {display:flex;flex-direction:column;height:100%;min-height:260px}
+.trace-surface-scroll:has(.mo-water) {padding:0}
+.trace-find {display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:9px 16px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}
+.trace-find input,.trace-more-popover input {font:inherit;min-width:0;max-width:100%;outline-color:var(--brand);padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text)}
+.trace-find button[aria-pressed=true] {color:var(--brand);background:var(--panel-2)}
+.trace-category {font:inherit;font-size:12px;max-width:185px;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 6px;margin:4px 0}
+.trace-task-group {padding:12px 9px 6px;color:var(--text-tertiary);font:11px "Geist Mono",monospace}
+.trace-inspector .nearby {flex-shrink:0;max-height:36%;overflow:auto;padding:6px 13px 12px;font-size:12px;color:var(--text-tertiary);border-bottom:1px solid var(--line)}
+.nearby button {display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--brand);background:none;border:0;cursor:pointer;padding:4px 6px;border-radius:5px}
+.nearby button:has(span) {display:grid;grid-template-columns:48px 1fr 53px;color:var(--text);width:100%;height:29px;text-align:left}
+.nearby button span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nearby button small {font:10px "Geist Mono",monospace;color:var(--text-tertiary)}
+.nearby button:hover,.nearby button.current {background:color-mix(in srgb,var(--brand) 11%,transparent);color:var(--brand)}
+.trace-viewer-heading h3 {font-size:13px;font-weight:520}
+.trace-event-time {overflow-wrap:anywhere;white-space:normal}
+.trace-surface-toolbar {min-height:48px}
+.trace-viewer .trace-viewer-tabs button {font-size:13px}
+.trace-context a {font-weight:500}
+.trace-surface-toolbar > div:first-child {min-width:0}
+.trace-viewer .trace-event-copy strong {font-weight:500}
+.trace-index-context .traces-heading h2 {font-size:18px;letter-spacing:-.025em}
+.trace-index-context .trace-table .trace-id-link {font-size:12px;font-weight:520}
+.trace-index-context .trace-table tr:hover {background:color-mix(in srgb,var(--brand) 5%,transparent)}

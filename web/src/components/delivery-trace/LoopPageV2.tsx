@@ -11,6 +11,7 @@ import type { LiveState } from "../../app/sharedTypes";
 import "../../styles/20-loop-v2.css";
 import { ArrowLeft, ChartNoAxesColumn, GitFork, Radio, SquareCheckBig } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
+import { LoopStudio } from "../monitoring/LoopStudio";
 import { LoopPlayback } from "./LoopPlayback";
 import { LoopTimeline } from "./LoopTimeline";
 import { timelineTaskKey } from "./loopTimelineModel";
@@ -187,6 +188,10 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
     return <div className="loop-v2-page loop-v2-state">{zh ? "正在加载循环…" : "Loading loop view…"}</div>;
   }
 
+  if (!wrongRun && view.timeline?.evidence && view.run.run_id) {
+    return <LoopStudio key={view.project_id + ":" + view.run.run_id} view={view} timeline={view.timeline}
+      evidence={view.timeline.evidence} run={view.run.run_id} />;
+  }
   const { run, loops, faults, companions } = view;
   const sections = [
     ["timeline", zh ? "任务时间线" : "Timeline", (view.timeline?.tasks ?? view.tasks).length, ChartNoAxesColumn],

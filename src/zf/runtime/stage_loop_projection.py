@@ -23,7 +23,7 @@ from zf.core.events.model import ZfEvent
 from zf.core.security.redaction import redact_obj
 
 SCHEMA_VERSION = "loop-view.v1"
-LOOP_VIEW_CACHE_REVISION = "4"
+LOOP_VIEW_CACHE_REVISION = "5"
 
 PUMP_TYPES = frozenset({
     "orchestrator.round.complete",

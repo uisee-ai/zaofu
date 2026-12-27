@@ -7,6 +7,7 @@ export type TraceDurationFilter = "all" | "short" | "medium" | "long" | "unknown
 export interface TraceFilters {
   query: string;
   task?: string;
+  category?: string;
   status: TraceStatusFilter;
   duration: TraceDurationFilter;
   role: string;
@@ -88,6 +89,7 @@ export function readInitialTraceFilters(): TraceFilters {
     backend: params.get("obs_backend") ?? "",
     duration: isTraceDurationFilter(duration) ? duration : "all",
     task: params.get("obs_task") ?? "",
+    category: ["trace","task","risk"].find(c=>c===params.get("obs_category"))??"",
     query: params.get("obs_q") ?? "",
     role: params.get("obs_role") ?? "",
     status: isTraceStatusFilter(status) ? status : "all",
@@ -107,6 +109,7 @@ export function readInitialSpanId(): string {
 export function persistTraceFilters(filters: TraceFilters) {
   if (typeof window === "undefined") return;
   const params = new URLSearchParams(window.location.search);
+  setOptionalParam(params, "obs_category", filters.category ?? "");
   setOptionalParam(params, "obs_task", filters.task ?? "");
   setOptionalParam(params, "obs_q", filters.query);
   setOptionalParam(params, "obs_role", filters.role);
@@ -119,6 +122,10 @@ export function persistTraceFilters(filters: TraceFilters) {
 export function writeTraceSelection(traceId: string, spanId = "") {
   const params = new URLSearchParams(window.location.search);
   params.set("page", "traces");
+  if (traceId !== params.get("trace_id")) {
+    params.delete("focus_event");
+    params.delete("from_attempt_event");
+  }
   setOptionalParam(params, "trace_id", traceId);
   setOptionalParam(params, "span_id", traceId ? spanId : "");
   window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}${window.location.hash}`);
@@ -154,7 +161,7 @@ export function errorMessage(error: unknown): string {
 }
 
 export function defaultTraceFilters(): TraceFilters {
-  return { backend: "", task: "", duration: "all", query: "", role: "", status: "all" };
+  return { backend: "", task: "", category: "", duration: "all", query: "", role: "", status: "all" };
 }
 
 function setOptionalParam(params: URLSearchParams, key: string, value: string) {

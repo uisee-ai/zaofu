@@ -23,12 +23,14 @@ export interface TraceRawState {
 }
 
 export function TraceInspector({
+  context,
   node,
   onTabChange,
   rawEventId,
   rawState,
   tab,
 }: {
+  context?: React.ReactNode;
   node: TraceInspectorNode;
   onTabChange: (tab: TraceInspectorTab) => void;
   rawEventId: string;
@@ -44,6 +46,7 @@ export function TraceInspector({
           <h4>{nodeLabel(node)}</h4>
         </div>
       </header>
+      {tab==="overview"?context:null}
       <div aria-label={uiText("Inspector view")} className="trace-inspector-tabs" role="tablist">
         <button
           aria-controls="trace-inspector-overview"
@@ -103,9 +106,10 @@ function SpanOverview({ span }: { span: TraceLifecycleSpan }) {
         ["Ended", span.ended_at ? formatTimestamp(span.ended_at) : uiText("Unavailable")],
         ["Source", span.source],
         ["Truth class", span.truth_class],
-        ["Parent", span.parent_span_id || uiText("Root")],
+        ["Parent", span.parent_span_id || (span.provenance?.parent==="unobserved"?uiText("unobserved"):uiText("Root"))],
         ["Task", span.task_id || "—"],
         ["Actor", span.actor || "—"],
+        ...(span.role ? [["Role",span.role] as [string,string]] : []),
         ["Backend", span.backend || "—"],
       ]} />
       {span.degraded ? (
