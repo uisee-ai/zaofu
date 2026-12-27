@@ -72,6 +72,19 @@ different IDs. A completed report may still reject or block the Candidate.
 When the kernel binds the same admitted result envelope to the retry, the
 attempt ends and its lease stops. The fanout verdict still governs acceptance.
 
+## Recover an Antigravity role
+
+A directory observation can identify a conversation only when no other
+unbound Antigravity role shares that workspace. The observer skips conversations
+owned by another role. An ambiguous workspace produces
+`antigravity_observe_ambiguous` and leaves the conversation unbound.
+
+When restarting one role, ZaoFu checks directory observations against the
+provider's conversation index for the launch directory. A missing row, an
+unavailable index, a different workspace or an unbound peer leads to a fresh
+session. The worker gets the existing recovery briefing. Check the operation ID,
+target commit and next heartbeat before taking any further action.
+
 ## Configure the PRD 5.2 product Reader
 
 The PRD 5.2 preset selects `discoveryRole: product-acceptance` and
