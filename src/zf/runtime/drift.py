@@ -13,6 +13,7 @@ _OBSERVATION_EVENT_TYPES = {
     "role.lifecycle.suspend.rejected",
     "skills.materialized",
     "task.attempt.heartbeat",
+    "worker.heartbeat",
     "worker.context.warning",
     "worker.drift.detected",
     "worker.refresh.triggered",

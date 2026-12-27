@@ -282,10 +282,11 @@ class FanoutEvidenceQueriesMixin:
         return threshold
 
     def _fanout_child_last_activity(
-        self, child: dict, events: list[ZfEvent], baseline_epoch: float
+        self, child: dict, events: list[ZfEvent], baseline_epoch: float, *, dispatch: dict | None = None
     ) -> float:
         """Latest worker activity; kernel bookkeeping cannot renew liveness."""
         from zf.runtime.housekeeping import is_worker_activity_event
+        from zf.runtime.worker_load_receipt import matches_worker_load
 
         role_instance = str(child.get("role_instance") or "")
         latest = baseline_epoch
@@ -297,6 +298,12 @@ class FanoutEvidenceQueriesMixin:
                         # Usage is kernel-observed provider activity. Unlike
                         # state mirrors, it remains evidence with kernel origin.
                         is_worker_activity_event(event.type)
+                        or (dispatch and event.type == "worker.runtime.observed" and matches_worker_load(
+                            event, actor=role_instance, run=dispatch.get("workflow_run_id"),
+                            task=dispatch.get("task_id"), operation=dispatch.get("operation_id"),
+                            dispatch=dispatch.get("dispatch_id"), attempt=dispatch.get("attempt_id"),
+                            lease=dispatch.get("lease_id"),
+                        ))
                         or (
                             event.origin != "kernel"
                             and event.type in {"worker.heartbeat", "worker.progress", "phase.progressed"}
@@ -304,6 +311,8 @@ class FanoutEvidenceQueriesMixin:
                     )
                 ):
                     epoch = self._event_epoch(event)
+                    if event.type == "worker.runtime.observed" and epoch > self._now():
+                        continue
                     if epoch > latest:
                         latest = epoch
         return latest
@@ -789,19 +798,27 @@ class FanoutEvidenceQueriesMixin:
         now: float,
         last_activity_epoch: float | None = None,
         events: list[ZfEvent] | None = None,
+        dispatch: ZfEvent | None = None,
     ) -> bool:
-        """E5/F15: thinking backend 的闲置宽限(与 worker 侧
-        _provider_stuck_grace_active 同语义)。
+        """Apply bounded provider grace without renewing a lease or a stage deadline."""
+        from zf.runtime.provider_turn_liveness import uses_dispatch_turn
 
-        codex xhigh 深读大文件的单回合可安静 5-15 分钟且零事件输出;
-        avbs-r5 实测 reader 默认 300s 阈值在派发后 429s 即被误杀(pane
-        实际存活)。宽限 = 自派发起 max(idle_threshold, 配置宽限);
-        宽限外，已打开的 Codex 回合按最后活动额外获得有界宽限；
-        真死的 child 最终仍会被收割。
-        131-P2-3:宽限值走 workflow.attempt_lease_grace_s(出厂 900s)。
-        """
         role_instance = str(child.get("role_instance") or "")
         role = next(iter(self._fanout_roles([role_instance])), None)
+        if (dispatch is not None and getattr(role, "role_kind", "") == "reader"
+                and uses_dispatch_turn(role.backend)):
+            from zf.runtime.reader_stuck_recovery import live_reader_dispatch
+
+            # A sibling's newer dispatch on the shared PRD must not shield this one.
+            current = self._active_fanout_child_for_instance(role_instance)
+            if not current or current.get("event_id") != dispatch.id:
+                return False
+            bound = live_reader_dispatch(self, role, current)
+            if bound is None or bound.id != dispatch.id:
+                return False
+            started = self._event_epoch(bound)
+            return (started > 0 and 0 <= now - started
+                    < self._provider_turn_stuck_grace_seconds(role_instance))
         if role is None or getattr(role, "backend", "") not in {
             "claude", "claude-code", "codex",
         }:

@@ -78,7 +78,7 @@ class WriterFanoutAdmission:
 
 
 class WriterTaskMapPolicyError(ValueError):
-    """A parsed task map failed run policy before writer dispatch."""
+    """Report full-map violations and only the selected tasks eligible for parking."""
 
     def __init__(self, errors: list[str], task_items: list[dict[str, Any]]) -> None:
         super().__init__(
@@ -400,14 +400,14 @@ def load_writer_task_map(
         require_verification=False,
     )
     if not mech_gate.passed:
-        raise WriterTaskMapPolicyError(mech_gate.errors, all_items)
+        raise WriterTaskMapPolicyError(mech_gate.errors, items)
     policy_errors = writer_task_map_policy_errors(
         all_items,
         candidate_quality_source=candidate_quality_source,
         work_units_config=work_units_config,
     )
     if policy_errors:
-        raise WriterTaskMapPolicyError(policy_errors, all_items)
+        raise WriterTaskMapPolicyError(policy_errors, items)
     completed_task_ids = _string_list(payload.get("completed_task_ids"))
     validate_writer_task_items(items)
     if pipeline_spec is not None and not gap_ids:

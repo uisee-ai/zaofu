@@ -183,3 +183,62 @@ def test_repair_rejects_unproven_retention_before_mutation(tmp_path, case):
     result = _repair(svc, source, **overrides)
     assert not result["ok"], result
     assert store.get("KEPT").status == "backlog"
+
+
+@pytest.mark.parametrize("case", [
+    "replan", "explicit", "pinned", "other_fanout", "unadmitted", "ambiguous", "mismatch", "no_rework",
+])
+def test_direct_replan_keeps_inline_child_output_separate_from_trigger(tmp_path, monkeypatch, case):
+    from zf.runtime import call_result_runtime
+
+    state, log, _, orch = _state(tmp_path)
+    old = {"task_map_ref": "old.json", "source_index_ref": "index.json",
+           "task_map_generation": "g-old", "plan_artifact_package_ref": "old-package.json"}
+    for name in ("old.json", "index.json"):
+        (state / name).write_text('{"previous":true}')
+    trigger = {**old, "workflow_run_id": "run-1", "rework_of": "failure"}
+    if case == "no_rework":
+        trigger.pop("rework_of")
+    child = {"child_id": "planner", "status": "completed",
+             "admitted_call_result_ref": {"ref": "signed.json"}}
+    manifest = {
+        "fanout_id": "f-replan", "stage_id": "prd-plan", "trace_id": "run-1",
+        "topology": "fanout_reader", "trigger_event_id": "request-1",
+        "pdd_id": "P1", "children": [child],
+        "aggregate_config": {"success_event": "task_map.ready"}, "trigger_payload": trigger,
+    }
+    ports = [{"logical_name": "task_map", "body": {"tasks": [{"task_id": "T1"}]}},
+             {"logical_name": "source_index", "body": {"new": True}}]
+    admitted = {"fanout_id": "f-replan", "child_id": "planner", "workflow_run_id": "run-1",
+                "stage_id": "prd-plan", "execution_status": "completed", "status": "passed",
+                "task_map_generation": "g-old", "plan_md": "# Amended", "plan_ports": ports}
+    if case == "explicit":
+        admitted["task_map_ref"] = "old.json"
+    if case == "pinned":
+        admitted["task_map_digest"] = "a" * 64
+    if case == "other_fanout":
+        admitted["fanout_id"] = "other"
+    if case == "unadmitted":
+        child.pop("admitted_call_result_ref")
+    if case == "ambiguous":
+        manifest["children"].append({"child_id": "peer", "status": "completed"})
+    if case == "mismatch":
+        admitted["plan_ports"] = ports[:1]
+    monkeypatch.setattr(call_result_runtime, "hydrate_admitted_control_result", lambda *args: admitted)
+    monkeypatch.setattr(orch, "_fanout_manifest", lambda _: manifest)
+    monkeypatch.setattr(orch, "_fanout_identity_stale_reason", lambda _: ("", ""))
+    monkeypatch.setattr(orch, "_generic_fanout_success_payload", lambda **_: {
+        **old, "plan_ports": ports, "implementation_plan_ref": "plan.md", "task_map_digest": "b" * 64})
+    orch._evaluate_reader_fanout("f-replan")
+    result, = [e.payload for e in log.read_all() if e.type == "task_map.ready"]
+    assert (state / "old.json").read_text() == (state / "index.json").read_text() == '{"previous":true}'
+    if case != "replan":
+        assert result["task_map_ref"] == "old.json"
+        assert result["plan_artifact_package_ref"] == "old-package.json"
+        return
+    for port in ports:
+        ref = result[port["logical_name"] + "_ref"]
+        assert ref.startswith("artifacts/fanouts/f-replan/")
+        assert json.loads((state / ref).read_text()) == port["body"]
+    assert (state / result["plan_artifact_ref"]).read_text() == "# Amended\n"
+    assert not set(result) & {"task_map_digest", "task_map_generation", "plan_artifact_package_ref"}

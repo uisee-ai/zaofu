@@ -23,12 +23,21 @@ from tests.test_web_workflow_proposals import _client
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch, request):
-    topology = getattr(request, "param", "light")
+    options = getattr(request, "param", "light")
+    topology = options.get("topology", "light") if isinstance(options, dict) else options
     client, state = _client(tmp_path, monkeypatch)
     config_path = tmp_path / "zf.yaml"
     config_path.write_text(
         config_path.read_text().replace("  lanes:", f"  topology: {topology}\n  lanes:")
     )
+    if isinstance(options, dict) and options.get("project_profiles"):
+        (tmp_path / "controller").mkdir()
+        (tmp_path / "controller/profiles.yaml").write_text(
+            "apiVersion: zaofu.dev/v1\nkind: ConfigProfile\nmetadata: {name: approval/v1}\n"
+            "spec: {workflow: {plan_approval: true}}\n"
+        )
+        with config_path.open("a") as config:
+            config.write("  profile_sources: [controller/profiles.yaml]\n  uses: [approval/v1]\n")
     writer = EventWriter(EventLog(state / "events.jsonl"))
     intake = build_flow_intake(
         kind="issue",
@@ -222,6 +231,23 @@ def test_config_patch_builds_candidate_without_applying_yaml(setup):
     assert not list(service.project_root.glob(".zf-preview-*.yaml"))
 
 
+@pytest.mark.parametrize("setup", [{"topology": "fanout", "project_profiles": True}], indirect=True)
+def test_http_context_resolves_profiles_from_project(setup):
+    client, service, binding = setup
+    private = next((service.state_dir / "private/workflow-config-candidates").rglob("*.yaml"))
+    decoy = private.parent / "controller/profiles.yaml"
+    decoy.parent.mkdir()
+    decoy.write_text("invalid: [")
+    response = client.post(
+        "/api/projects/default/workflow-preview-review",
+        json={**binding, "operation": "context"},
+        headers={"x-zf-web-token": "test-token"},
+    )
+    assert response.status_code == 200, response.text
+    fields = response.json()["fields"]
+    assert fields["config.1.workflow.plan_approval"]["value"] is True
+
+
 def test_http_context_auth_and_apply_are_wired(setup, monkeypatch):
     client, service, binding = setup
     url = "/api/projects/default/workflow-preview-review"
@@ -241,10 +267,15 @@ def test_http_context_auth_and_apply_are_wired(setup, monkeypatch):
             "field": "requirement.objective",
             "message": "Adjust",
             "mode": "revise",
+            "backend": "antigravity-headless",
+            "model": "gemini-4-neon-xhigh",
+            "thinking_level": "xhigh",
         },
         headers=headers,
     )
     assert draft.status_code == 200, draft.text
+    assert agent.calls[0]["model"] == "gemini-4-neon-xhigh"
+    assert agent.calls[0]["thinking_level"] == "xhigh"
     applied = client.post(
         url,
         json={"operation": "apply", "draft_ref": draft.json()["draft_ref"]},

@@ -4,13 +4,14 @@ from dataclasses import replace
 import pytest
 
 from tests.test_plan_package_matrix_admission import case, _admit, _ready, _rejections
+from zf.core.events import ZfEvent
 from zf.runtime.module_gap_plan import build_gap_task_map_amend
 from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_scoped_plan_inputs import task_input_paths
 
 
-def _successor(case):
+def _successor(case, *, discovery=False, fault=""):
     original = case.body["tasks"][0]
     original["source_ref"] = "requirement.md"
     case.ports[1]["body"]["acceptance"][0]["statement"] = "Historical TASK-1 behavior"
@@ -30,6 +31,28 @@ def _successor(case):
     ports = {p["logical_name"]: p for p in prior["produced"] + prior["inherited"]}
     parent_ref = ports["task_map"]["ref"]
     gap = {**deepcopy(original), "task_id": "TASK-REPAIR", "supersedes_task_ids": ["TASK-1"], "base_commit": "a"*40}
+    if discovery:
+        gap.update(claim_paths=original["allowed_paths"], source_refs=["requirement.md", "git:" + "a"*40],
+                   acceptance=["Exercise the repaired command."], verify_commands=["pytest -q tests/test_command.py"])
+        gap["acceptance_criteria"][0]["statement"] = "Exercise the repaired command."
+        source = case.runtime.event_writer.append(ZfEvent(type="flow.gap_plan.ready", actor="zf-cli",
+            origin="kernel", correlation_id="matrix-run", payload={
+                "workflow_run_id": "other" if fault == "run" else "matrix-run", "flow_kind": "prd",
+                "task_map_generation": prior["task_map_generation"], "task_map_ref": parent_ref,
+                "source_commit": "a"*40, "gap_tasks": [gap], "supersedes_task_ids": ["TASK-1"],
+                "source": "flow_discovery_bridge",
+            }))
+        new = build_gap_task_map_amend(case.body, gap_tasks=[gap], supersedes_task_map_ref=parent_ref,
+                                       successor_base_commit="a"*40)
+        assert new["tasks"][-1]["payload"]["supersedes_task_ids"] == ["TASK-1"]
+        if fault == "body":
+            new["tasks"][-1]["title"] = "Unapproved scope"
+        evt = _ready(case, body=new, ports=[], revision="discovery")
+        return replace(evt, payload={**evt.payload, "source_commit": "a"*40, "resume_scope": "gap_tasks_only",
+            "task_ids": [] if fault == "scope" else ["TASK-REPAIR"], "gap_task_ids": ["TASK-REPAIR"], "amend_of": parent_ref,
+            "supersedes_task_map_generation": prior["task_map_generation"], "superseded_task_ids": ["TASK-1"],
+            "source_event_id": "missing" if fault == "source" else source.id,
+            "source": "gap_plan_bridge", "gap_event_type": source.type}), ports
     new = build_gap_task_map_amend(case.body, gap_tasks=[gap], supersedes_task_map_ref=parent_ref,
                                    successor_base_commit="a"*40, preserve_task_rows=True)
     evt = _ready(case, body=new, ports=[], revision="repair")
@@ -62,7 +85,8 @@ def test_exact_gap_rebinds_current_owner_and_preserves_source_and_predecessor(ca
     assert _admit(case, evt).payload["plan_artifact_package_digest"] == descriptor["sha256"]
 
 
-def test_copied_task_rebinds_candidate_reader_without_changing_frozen_contract(case):
+@pytest.mark.parametrize("discovery", [False, True])
+def test_replacement_rebinds_candidate_reader_without_changing_frozen_contract(case, discovery):
     from tests.test_product_acceptance import _spec
 
     other = deepcopy(case.body["tasks"][0])
@@ -92,7 +116,7 @@ def test_copied_task_rebinds_candidate_reader_without_changing_frozen_contract(c
     case.ports.append({"logical_name": "product_acceptance_spec", "body": spec})
     case.ports.append({"logical_name": "real_e2e_matrix", "body": {"schema_version": "real-e2e-matrix.v1",
         "scenarios": [{"task_id": "TASK-1", "expected": "TASK-1 output"}]}})
-    evt, parents = _successor(case)
+    evt, parents = _successor(case, discovery=discovery)
     parent = parents["product_acceptance_spec"]
     before = hydrate_sidecar_ref(case.state, parent).payload
     admitted = _admit(case, evt)
@@ -125,3 +149,10 @@ def test_changed_contract_or_parent_cannot_inherit_owner_bindings(case, fault):
         evt.payload["amend_of"] = "different-parent.json"
     assert _admit(case, evt) is None
     assert _rejections(case)
+
+
+@pytest.mark.parametrize("fault", ["run", "source", "body", "scope"])
+def test_discovery_owner_binding_requires_exact_kernel_gap_and_rebuilt_map(case, fault):
+    evt, _ = _successor(case, discovery=True, fault=fault)
+    assert _admit(case, evt) is None
+    assert "replacement" in _rejections(case)[-1].payload["reason"]

@@ -840,12 +840,16 @@ def _workflow_request_lifecycle(
     proposal_digest: str,
     run_id: str,
 ) -> dict[str, Any]:
-    from zf.runtime.run_admission import request_admission_view
+    from zf.runtime.run_admission import build_run_admission_projection, request_admission_view
+    from zf.runtime.workflow_activity import project_workflow_activity
     from zf.web.projections.workflow_index import workflow_activity
 
     refs: dict[str, Any] = {}
     matched: list[Any] = []
-    admission = request_admission_view(events, request_id=request_id, run_id=run_id)
+    projection = build_run_admission_projection(events)
+    admission = request_admission_view(
+        events, request_id=request_id, run_id=run_id, projection=projection,
+    )
     # Synthesis operations have a workflow-request:* identity, not a Run.
     effective_run_id = str(admission.get("run_id") or run_id or "")
     ref_keys = (
@@ -901,23 +905,13 @@ def _workflow_request_lifecycle(
             if value not in (None, "", [], {}):
                 refs[key] = value
     types = [event.type for event in matched]
-    terminal = next(
-        (
-            event
-            for event in reversed(matched)
-            if event.type in {
-                "run.goal.completed",
-                "run.goal.blocked",
-                "run.completed",
-                "run.failed",
-                "run.cancelled",
-                "run.abandoned",
-            }
-        ),
-        None,
+    terminal_types = {
+        "run.goal.completed", "run.goal.blocked", "run.completed",
+        "run.failed", "run.cancelled", "run.abandoned",
+    }
+    terminal = None if admission.get("active") else next(
+        (event for event in reversed(matched) if event.type in terminal_types), None,
     )
-    if admission.get("active"):
-        terminal = None
     started = "workflow.invoke.accepted" in types or "run.admission.admitted" in types
     if started or terminal or admission.get("active"):
         start = None
@@ -941,6 +935,8 @@ def _workflow_request_lifecycle(
         "run_id": effective_run_id,
         "event_count": len(matched),
         "activity": workflow_activity(matched, request_id, effective_run_id),
+        "execution_phase": (project_workflow_activity(events, effective_run_id, admission=projection)[0]["phase"]
+                            if admission.get("active") else ""),
         "refs": refs,
         "admission": admission,
     }

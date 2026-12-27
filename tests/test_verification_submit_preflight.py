@@ -332,3 +332,24 @@ def test_bounded_candidate_reader_preflight_and_live_submit_use_frozen_request(t
     assert stored["candidate_reader_scope"]["role_instance"] == "verify-1"
     assert stored["candidate_reader_journeys"] == {}
     assert "product_acceptance_report_ref" not in stored
+
+
+def test_discovery_gap_plan_preflight_reports_invalid_criteria_without_consuming_attempt(tmp_path):
+    runtime, prepared, service, credential, semantic = _running_verify(tmp_path, "workflow-read")
+    args = dict(operation_id=prepared.operation_id, role_instance="verify-1", credential=credential.read_text().strip())
+    semantic["gap_tasks"] = [{
+        "task_id": "TASK-08-R1", "claim_paths": ["src/metrics.py"],
+        "source_refs": ["src/metrics.py:5"], "verify_commands": ["pytest tests/test_metrics.py"],
+        "acceptance_criteria": [{"id": "AC-13-A", "acceptance_id": "AC-13",
+                                 "summary": "Unique metrics", "verification_command_ids": ["unit"]}],
+    }]
+    initial = deepcopy(semantic)
+    before = runtime.event_log.read_all()
+    result = service.validate_plan_candidate(**args, semantic_result=semantic)
+    assert result["status"] == "failed"
+    assert any(e["code"] == "discovery_gap_task_invalid" and "TASK-08-R1.acceptance is required" in e["message"]
+               for e in result["errors"])
+    assert semantic == initial
+    semantic["gap_tasks"][0]["acceptance_criteria"][0]["acceptance_id"] = "AC-13-A"
+    assert service.validate_plan_candidate(**args, semantic_result=semantic)["status"] == "passed"
+    assert runtime.event_log.read_all() == before

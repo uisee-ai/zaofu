@@ -1,4 +1,4 @@
-"""Operator redrive of a previously miscounted, still-authorized Candidate repair."""
+"""Operator redrive of a still-authorized repair rejected by a known adapter defect."""
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -20,6 +20,29 @@ from zf.runtime.orchestrator_agent_decision_apply import (
     _target_rejection,
 )
 from zf.runtime.pause_lifecycle import is_run_dispatch_paused
+from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+from zf.runtime.task_contract_snapshot import criterion_text
+
+
+def _legacy_summary_error(state, admission, reason: str) -> bool:
+    """Reproduce the exact validation error from the admitted, immutable rows."""
+    if not admission or not reason.startswith("gap plan validation failed: "):
+        return False
+    decision = hydrate_sidecar_ref(state, admission.payload["decision_ref"]).payload
+    repairs = [d["candidate_repair"] for d in decision["delta"]["directives"]
+               if d.get("action") == "rework" and d.get("candidate_repair")]
+    if len(repairs) != 1:
+        return False
+    errors = []
+    for task in repairs[0].get("gap_tasks", []):
+        criteria = task.get("acceptance_criteria")
+        if (task.get("acceptance") or not isinstance(criteria, list) or not criteria
+                or not all(isinstance(ac, dict) and criterion_text(ac) and not ac.get("title")
+                           and not criterion_text({k: v for k, v in ac.items() if k != "summary"})
+                           for ac in criteria)):
+            continue
+        errors.append(f"{task['task_id']}.acceptance is required")
+    return bool(errors) and reason == "gap plan validation failed: " + "; ".join(errors)
 
 
 def retry_rejected_candidate_repair(runtime, decision_id: str, *, approval_ref: str = "", apply: bool = False) -> dict:
@@ -44,16 +67,17 @@ def _retry(runtime, decision_id, approval_ref, apply):
                      and e.payload.get("decision") == "rework"
                      and e.payload.get("checkpoint") == "semantic_failure"), None)
     outcomes = [e for e in history if e.type == "orchestrator.semantic.decision.applied"]
-    refused = next((e for e in history if e.type == "orchestrator.semantic.rework.rejected"
-                    and e.payload.get("reason") == "candidate product rework cap exhausted"), None)
+    refused = next((e for e in reversed(history) if e.type == "orchestrator.semantic.rework.rejected"
+                    and (e.payload.get("reason") == "candidate product rework cap exhausted"
+                         or _legacy_summary_error(runtime.state_dir, admitted, str(e.payload.get("reason"))))), None)
     if not admitted or not refused or not outcomes:
-        raise ValueError("no admitted Candidate repair rejected by the product rework cap")
+        raise ValueError("no admitted Candidate repair rejected by the cap or legacy summary validation")
     latest = outcomes[-1].payload
     published = published_candidate_repair_outcome(runtime, event)
     if published and latest.get("applied") is True:
         return {"status": "already_applied", "event_ids": published["candidate_repair_event_ids"]}
     if latest.get("reason") != refused.payload["reason"] or latest.get("applied") is not False:
-        raise ValueError("latest outcome is not the original cap rejection")
+        raise ValueError("latest outcome is not the original rejection")
     if published:
         result = published
     else:

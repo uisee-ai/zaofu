@@ -1015,6 +1015,8 @@ def test_flow_discovery_completed_with_prd_gaps_amends_task_map(
         actor="flow-discovery",
         correlation_id="trace-prd-gap",
         payload={
+            "stage_replan_generation": "recovery-2",
+            "stage_replan_generation_source_event_id": "escalation",
             "schema_version": "flow-discovery-result.v1",
             "pdd_id": "CANGJIE",
             "feature_id": "CANGJIE",
@@ -1049,6 +1051,8 @@ def test_flow_discovery_completed_with_prd_gaps_amends_task_map(
     gap_ready = next(event for event in events if event.type == "flow.gap_plan.ready")
     ready = next(event for event in events if event.type == "task_map.ready")
     assert gap_ready.payload["goal_kind"] == "prd"
+    assert gap_ready.payload["stage_replan_generation"] == "recovery-2"
+    assert gap_ready.payload["stage_replan_generation_source_event_id"] == "escalation"
     assert gap_ready.payload["gap_category"] == "acceptance_gap"
     assert gap_ready.payload["target_ref"] == "candidate/CANGJIE"
     assert gap_ready.payload["source_commit"] == "candidate-head-123"

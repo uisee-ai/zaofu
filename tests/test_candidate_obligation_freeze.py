@@ -68,6 +68,32 @@ def test_future_ledger_cannot_change_frozen_contract_or_drop_successor_obligatio
     assert contract(runtime, ready)[0] != baseline
 
 
+def test_repair_group_can_differ_from_the_reader_task_anchor(tmp_path):
+    runtime = _runtime(tmp_path)
+    _seed_frozen_candidate(runtime, package_fields={"pdd_id": "group"})
+    source = next(e for e in runtime.event_log.read_all() if e.type == "candidate.ready")
+    marker(runtime, source, pdd_id="group")
+    ready = successor(runtime, source, "d" * 40, source.payload["candidate_head_commit"])
+    assert [r["finding_id"] for r in contract(runtime, ready)[1]["candidate_recovery_obligations"]] == ["protected-owner"]
+
+
+def test_repair_obligations_follow_scoped_acceptance_owners_and_keep_unmapped_duties():
+    from zf.runtime.candidate_reader_assignments import candidate_acceptance_id, integration_acceptance_id
+    from zf.runtime.candidate_finding_partition import reader_obligations
+
+    old = candidate_acceptance_id("T", "AC1")
+    current = candidate_acceptance_id("T-R1", "AC1")
+    check = integration_acceptance_id("I")
+    spec = {"candidate_reader_assignments": [
+        {"role_instance": "a", "acceptance": [{"task_id": "T-R1", "acceptance_id": "AC1"}]},
+        {"role_instance": "b", "acceptance": [], "integration_check_ids": ["I"]}]}
+    receipts = {"T": [{"edges": {"T": ["T-R1"]}}]}
+    duties = [{"finding_id": key, "evidence": {"acceptance_id": key}} for key in (old, current, check, "other")]
+    assert reader_obligations(duties, spec, receipts, "a") == [duties[0], duties[1], duties[3]]
+    assert reader_obligations(duties, spec, receipts, "b") == duties[2:]
+    assert reader_obligations(duties, spec, {}, "b") == [duties[0], *duties[2:]]
+
+
 @pytest.mark.parametrize("fault", ["other_ref", "fork", "no_admission", "foreign_anchor", "bad_source", "wrong_generation"])
 def test_unrelated_or_unadmitted_marker_does_not_cross_freeze(tmp_path, fault):
     runtime = _runtime(tmp_path)

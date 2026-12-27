@@ -216,6 +216,32 @@ def test_non_static_project_has_delivery_without_preview(tmp_path):
     assert item["summary"] and item["evidence_refs"]
 
 
+def test_completed_card_keeps_full_checks_without_exporting_the_dossier(tmp_path, monkeypatch):
+    from zf.runtime import goal_dossier
+    from zf.runtime.goal_dossier_delivery import owner_summary_from_goal_dossier
+
+    web, root, log, _ = project(tmp_path)
+    state = root / "runtime"
+    events = log.read_all()
+    dossier = goal_dossier.build_goal_dossier(state, RUN_ID, events=events, project_id="default")
+    assert dossier["source_manifest"]["event_ids"] and dossier["source_fingerprint"]
+    summary = owner_summary_from_goal_dossier(dossier)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The delivery card should not construct the full export")
+
+    for name in ("_event_source", "_source_refs", "_operations", "_evidence_index", "project_task_progress"):
+        monkeypatch.setattr(goal_dossier, name, unexpected)
+    item, = feed(web)["items"]
+    for key in ("task_counts", "claim_counts", "summary", "next_action"):
+        assert item[key] == summary[key]
+    assert item["readiness"] == dossier["delivery_readiness"]["status"] == "ready"
+    assert item["verified"] and item["evidence_refs"]
+    (state / "artifacts/verify/result.json").write_text("{}")
+    stale, = feed(web)["items"]
+    assert stale["status"] == "unconfirmed" and not stale["verified"]
+
+
 def test_exact_replay_is_idempotent_and_later_invalidation_revokes_preview(tmp_path):
     web, _, log, _ = project(tmp_path)
     item, = feed(web)["items"]
@@ -386,12 +412,18 @@ def test_new_writer_for_same_stage_supersedes_old_block_only_in_its_own_task(tmp
     dispatch("OTHER", "sibling", "requested", "started")
     first, = feed(web)["items"]
     assert first["status"] == "blocked" and first["operation_id"] == "original"
+    from zf.runtime.workflow_activity import project_workflow_activity
+    activity, _ = project_workflow_activity(log.read_all(), "run")
+    assert first["activity"] == activity
+    assert activity["phase"] == "running" and activity["active_operation_ids"] == ["sibling"]
+    assert [b["operation_id"] for b in first["blockers"]] == ["original"]
     dispatch("TASK", "replacement", "requested", "started")
     dispatch("TASK", "original", "failed")
     current, = feed(web)["items"]
     assert {step["operation_id"] for step in current["steps"]} == {"replacement", "sibling"}
     assert current["active_roles"] == ["dev-0"]
     assert current["operation_id"] == "replacement"
+    assert not current["activity"]["blocked_operation_ids"]
     assert current["status"] == current["operation_status"] == "running"
     assert current["attempt_id"] == "replacement-attempt" and not current["verified"]
 
@@ -553,3 +585,56 @@ def test_retry_history_preserves_each_attempt_and_its_own_reason():
         ("started", "first", ""), ("failed", "first", "timeout"),
         ("retry_started", "second", ""), ("settled", "second", "verified"),
     ]
+
+
+@pytest.mark.parametrize("fault", ["", "revision", "unissued", "no_feedback", "other_task", "other_pipeline", "other_map",
+                                   "same_generation", "wrong_attempt", "foreign", "abstained", "independent"])
+def test_actual_impl_rework_replaces_its_verification_block_only(tmp_path, fault):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    bind(EventWriter(log))
+    web = app(state)
+
+    def append(kind, payload, origin="kernel"):
+        log.append(ZfEvent(type=kind, origin=origin, task_id=payload["task_id"], payload=payload))
+
+    first = dict(workflow_run_id="run", task_id="T1", task_map_generation="map", pipeline_key="pipeline",
+                 operation_type="task-stage", task_pipeline_stage="verify", operation_generation=1,
+                 operation_id="verify", role_instance="verifier", request_hash="verify-hash",
+                 active_attempt_id="verify-attempt")
+    if fault == "revision":
+        first["task_pipeline_stage"] = "acceptance_review"
+    for phase in ("requested", "started"):
+        append("workflow.operation." + phase, first)
+    verdict = {"abstained": "abstained", "revision": "revise"}.get(fault, "rejected")
+    append("workflow.call.result.admitted", {**first, "semantic_verdict": verdict})
+    append("workflow.operation.settled", first)
+    old, = feed(web)["items"]
+    assert old["status"] == "blocked" and old["operation_verdict"] == verdict
+    new = {**first, "task_pipeline_stage": "impl", "operation_id": "rework",
+           "operation_generation": 2, "role_instance": "developer",
+           "request_hash": "rework-hash", "active_attempt_id": "rework-attempt"}
+    new.update({"other_task": {"task_id": "T2"}, "other_pipeline": {"pipeline_key": "different"},
+                "other_map": {"task_map_generation": "different"},
+                "same_generation": {"operation_generation": 1}}.get(fault, {}))
+    for phase in ("requested", "started"):
+        append("workflow.operation." + phase, new)
+    if fault != "unissued":
+        append("task.pipeline.stage.dispatched", {
+            **new, "attempt_id": "other" if fault == "wrong_attempt" else "rework-attempt",
+            "rework_feedback": [] if fault == "no_feedback" else [{"rework_item_id": "CF-01"}],
+        }, origin="worker" if fault == "foreign" else "kernel")
+    if fault == "independent":
+        other = {**first, "task_id": "T3", "operation_id": "unrelated", "pipeline_key": "second"}
+        for phase in ("requested", "started", "failed"):
+            append("workflow.operation." + phase, other)
+    row, = feed(web)["items"]
+    if fault in {"", "revision"}:
+        assert (row["status"], row["stage"], row["role"]) == ("running", "impl", "developer")
+        assert not row.get("retry") and not row["verified"]
+        assert any(step["operation_id"] == "verify" and step["state"] == "settled" for step in row["history"])
+    else:
+        assert row["status"] == "blocked"
+        assert row["operation_id"] == ("unrelated" if fault == "independent" else "verify")

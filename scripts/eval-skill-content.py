@@ -291,7 +291,10 @@ def active_bindings(config):
         owner, = plan.roles
         bindings["planner"] = owner
     members = {role for stage in config.workflow.stages for role in stage.roles}
-    for group in ("research", "matrix", "discovery", "critic"):
+    discovery = next((s for s in config.workflow.stages if s.id == "prd-post-verify-discovery"), None)
+    if discovery:
+        bindings["matrix"] = discovery.roles[0]
+    for group in ("research", "discovery", "critic"):
         if CURRENT_ROLES[group] in members:
             bindings[group] = CURRENT_ROLES[group]
     return bindings

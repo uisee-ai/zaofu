@@ -1,6 +1,7 @@
 import type { AgentTeam } from "./useAgentTeam";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { takeFirstDraft } from "./firstDraft";
+import { beginDeliveryRead } from "./deliveryReads";
 import { mbFetch, type ChatWorktree } from "../../api/mainBotClient";
 import type { RecentEvent } from "../../api/types";
 import type { ComposerChip } from "./types";
@@ -21,6 +22,8 @@ export interface Delivery {
   objective?: string; operation_task_id?: string; operation_verdict?: string;
   history?: Array<{operation_id: string; event_id: string; ts: string; state: string; reason: string; task_id: string; attempt_id: string}>;
   steps?: Array<{ attempt_id?: string; generation?: number; reason?: string; operation_id: string; event_id: string; stage: string; role: string; task_id: string; status: string }>;
+  activity?: {phase: string};
+  blockers?: Array<{operation_id: string; task_id: string; reason: string}>;
   steps_total?: number; active_roles?: string[];
   retry?: Retry; can_continue: boolean;
 }
@@ -37,6 +40,8 @@ const labels = {
 
 export function deliveryLabel(item: Delivery) {
   if (item.status === "running" && item.operation_status === "repair_requested") return "Correction requested";
+  if (item.activity?.phase === "running" && item.blockers?.length) return "Running with blockers";
+  if (item.stage !== "retry_requested" && item.activity?.phase === "recovering") return "Recovering";
   if (item.status === "running" && item.operation_status === "accepted") return "Accepted";
   if (item.status === "running" && item.stage === "retry_requested") return "Retry requested";
   if (item.status === "completed" && item.verified) {
@@ -58,11 +63,10 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
   const current = feed?.project_id === project ? feed : undefined;
   const items = useMemo(() => current?.items.filter(x => x.thread_id === thread) ?? [], [current, thread]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (trigger: "refresh" | "poll" = "refresh") => {
     if (!project) return;
-    inflight.current?.abort();
-    const c = new AbortController();
-    inflight.current = c;
+    const c = beginDeliveryRead(inflight, trigger, () => setFailed(project));
+    if (!c) return;
     try {
       const data = await mbFetch<DeliveryFeed>(project, "/deliveries", {signal: c.signal});
       if (c.signal.aborted || data.project_id !== project || !Array.isArray(data.items)) return;
@@ -84,6 +88,8 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
         last.current = undefined;
         update(undefined);
       }
+    } finally {
+      c.finish();
     }
   }, [project]);
 
@@ -91,7 +97,7 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
   const change = signal?.id || signal?.seq || signal?.ts;
   useEffect(() => {
     if (!change) return;
-    const timer = window.setTimeout(refresh, 250);
+    const timer = window.setTimeout(() => void refresh("poll"), 250);
     return () => window.clearTimeout(timer);
   }, [change, refresh]);
   useEffect(() => { void refresh(); }, [refresh, thread]);
@@ -100,7 +106,7 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
     window.addEventListener("online", visible);
     window.addEventListener("zf:dashboard-session-ready", visible);
     document.addEventListener("visibilitychange", visible);
-    const timer = window.setInterval(visible, 15000);
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh("poll"); }, 15000);
     return () => {
       inflight.current?.abort();
       window.clearInterval(timer);

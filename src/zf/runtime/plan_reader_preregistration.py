@@ -88,6 +88,24 @@ def preregistration_failures(
     return list(failed.values()) if failed.keys() == roster.keys() else []
 
 
+def needs_preregistration_verdict(runtime, manifest: dict, synth_role: str) -> bool:
+    """Only a proven, unissued Plan batch can synthesize without any reports."""
+    stage_id = manifest.get("stage_id")
+    stage = next((s for s in runtime.config.workflow.stages if s.id == stage_id), None)
+    if not reportless_plan_failure(stage, manifest["children"]):
+        return False
+    role = next(iter(runtime._fanout_roles([synth_role])), None)
+    if not role or not runtime._is_plan_artifact_stage(
+        role=role, stage_id=stage_id, success_event=manifest["aggregate_config"].get("success_event", ""),
+        child_success_event="fanout.synth.completed",
+    ):
+        return False
+    return bool(preregistration_failures(
+        runtime.event_log.read_all(), fanout=manifest["fanout_id"], stage=stage_id,
+        run=manifest.get("trace_id"), trigger=manifest.get("trigger_event_id"),
+    ))
+
+
 def plan_failure_kind(events: list[ZfEvent], failure: ZfEvent) -> str:
     """Preserve explicit kinds and recover only the historical preflight misclassification."""
     p = failure.payload

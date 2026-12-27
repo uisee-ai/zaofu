@@ -95,7 +95,8 @@ def test_blocking_prd_keeps_report_owner_for_library_readers(tmp_path, surface):
     assert metadata["task_pipeline"]["candidate"]["verify_width"] == 1
     stage = next(s for s in expanded["stages"] if s["id"] == "prd-post-verify-discovery")
     assert stage["trigger"] == "flow.discovery.requested"
-    assert stage["roles"] == ["flow-discovery"]
+    assert stage["roles"] == ["product-acceptance"]
+    assert stage["roles"][0] == metadata["product_acceptance"]["independent_role"]
     assert not should_skip_post_verify_discovery(
         state_dir=tmp_path / "state", project_root=tmp_path, metadata=metadata, payload={},
     )

@@ -1820,6 +1820,9 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
                 "Read artifact_package.task_input_policy in the effective flow metadata. When task-scoped-v1 is selected, every Task must declare evidence_contract.plan_input_selection; produce execution_spec and task_execution_input plus the full acceptance/test/real-E2E matrices. Follow zf-yoke-planner-role-context for complete shared and task-specific obligations; do not leave this policy implicit."
             )
         plan_instructions.extend(_TASK_MAP_CONTRACT_INSTRUCTIONS)
+    from zf.core.config.product_acceptance_agent import ACCEPTANCE_METHOD, PLAN_METHOD, PRODUCT_AGENT
+    if discovery_role == PRODUCT_AGENT:
+        plan_instructions.append(PLAN_METHOD)
     if (
         (plan_mode == "task_map_only" or plan_role == "orchestrator")
         and _pick(params, "planInputPolicy", "plan_input_policy", default="full") == "task-scoped-v1"
@@ -1930,6 +1933,12 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         discovery_role=discovery_role,
         enabled=bool(str(metadata.get("post_verify_discovery") or "").strip()),
     )
+    if discovery_role == PRODUCT_AGENT:
+        if (not discovery_stage or metadata["product_acceptance"]["mode"] != "blocking"
+                or sum(role["name"] == PRODUCT_AGENT for role in roles) != 1):
+            raise WorkflowProfileError("product-acceptance requires an independent blocking discovery Reader")
+        metadata["product_acceptance"]["independent_role"] = PRODUCT_AGENT
+        discovery_stage["criteria"]["instructions"] = [*_POST_VERIFY_DISCOVERY_INSTRUCTIONS, *ACCEPTANCE_METHOD]
     if discovery_stage:
         stages.append(discovery_stage)
     if "planReview" in params or "plan_review" in params or not plan_critic_enabled:

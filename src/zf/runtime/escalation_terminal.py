@@ -9,7 +9,9 @@ from typing import Any, Iterable, Mapping
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
 from zf.core.task.store import TaskStore
-from zf.runtime.run_admission import build_run_admission_projection
+from zf.runtime.reader_replan_index import ReaderReplanIndex
+from zf.runtime.reader_task_recovery_scope import TaskRecoveryScope
+from zf.runtime.run_admission import RUN_TERMINAL_EVENT_TYPES, build_run_admission_projection
 from zf.runtime.run_scope import resolve_run_for_event, run_aliases
 
 
@@ -148,6 +150,50 @@ def converge_unrecoverable_escalations(
     return emitted
 
 
+def missing_task_cap_handoff(index: ReaderReplanIndex, failure: ZfEvent) -> TaskRecoveryScope | None:
+    """Select a verified task admission only after the reader policy reports exhaustion."""
+    from zf.runtime.plan_admission_rework_lineage import task_discovery_admission_input
+
+    if failure.type != "flow.discovery.failed" or failure.payload.get("failure_scope") != "plan_admission":
+        return None
+    scope = index.task_scopes.get(failure)
+    if not scope or index.run_id(failure) != scope[0]:
+        return None
+    try:
+        if not task_discovery_admission_input(index, failure, index.by_id.get(failure.causation_id)):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    for position, newer in index.ordered(RUN_TERMINAL_EVENT_TYPES | {
+        "task_map.ready", "flow.discovery.requested", "candidate.ready", "human.escalate",
+    }):
+        if position <= index.positions[failure.id] or index.run_id(newer) != scope[0]:
+            continue
+        if newer.type == "human.escalate" and newer.payload.get("source_event_id") != failure.id:
+            continue
+        if newer.type == "flow.discovery.requested" and (newer.task_id or newer.payload.get("task_id")) != scope[1]:
+            continue
+        return None
+    return scope
+
+
+def handoff_task_replan_cap(event: ZfEvent, scope: TaskRecoveryScope, escalation: Any) -> ZfEvent | None:
+    """Keep the owner decision bound to one failed task operation."""
+    return escalation.escalate(
+        f"{event.type}: task recovery reader retry cap exhausted; operator review required",
+        task_id=scope[1], correlation_id=scope[0], causation_id=event.id,
+        metadata={
+            "source_event_id": event.id, "workflow_run_id": scope[0],
+            "failure_class": "stage_replan_cap_exhausted", "failure_scope": "task",
+            "blocking_scope": "side",
+            "failed_operation_id": scope[2], "recovery_owner": "operator",
+            "allowed_actions": ["operator_review", "start_new_generation"],
+            "operator_required": True, "recoverable": True,
+            "max_auto_attempts": 0, "max_rescans": 0,
+        },
+    )
+
+
 def converge_stage_replan_cap(
     event: ZfEvent,
     *,
@@ -162,19 +208,7 @@ def converge_stage_replan_cap(
     scope = ReaderTaskRecoveryScopes(writer.event_log.read_all()).get(event)
     if scope:
         # Exhaust this recovery chain without terminalizing unrelated Run work.
-        escalation.escalate(
-            f"{event.type}: task recovery reader retry cap exhausted; operator review required",
-            task_id=scope[1], correlation_id=scope[0],
-            metadata={
-                "source_event_id": event.id, "workflow_run_id": scope[0],
-                "failure_class": "stage_replan_cap_exhausted", "failure_scope": "task",
-                "blocking_scope": "side",
-                "failed_operation_id": scope[2], "recovery_owner": "operator",
-                "allowed_actions": ["operator_review", "start_new_generation"],
-                "operator_required": True, "recoverable": True,
-                "max_auto_attempts": 0, "max_rescans": 0,
-            },
-        )
+        handoff_task_replan_cap(event, scope, escalation)
         return True
     try:
         escalation.escalate(

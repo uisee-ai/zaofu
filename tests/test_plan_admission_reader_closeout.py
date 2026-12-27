@@ -112,3 +112,54 @@ def test_queued_recovered_incident_never_dispatches_provider(tmp_path):
     assert len(cancelled)==1
     assert cancelled[0].payload['reason']=='superseded_by_recovered_plan_admission'
     assert not any(e.type=='workflow.operation.requested' for e in log.read_all())
+
+
+@pytest.mark.parametrize("fault", ["", "origin", "candidate", "run", "source", "package", "generation",
+                                   "map", "later", "retry", "round"])
+def test_discovery_retry_after_exact_gap_admission_is_superseded(tmp_path, fault):
+    from zf.runtime.reader_failure_supersession import reader_replacement_admission
+    from zf.runtime.stage_failure_replan import plan_reader_stage_replan
+    from tests.test_gap_admission_recovery import config
+
+    def event(kind, key, **payload):
+        return ZfEvent(type=kind, id=key, origin="kernel", correlation_id="run-durable",
+                       payload={"workflow_run_id": "run-durable", "candidate_head_commit": "commit", **payload})
+
+    common = dict(task_map_ref="map.json", task_map_digest="a"*64, task_map_generation="generation")
+    original = event("flow.discovery.requested", "owner", stage_replan_generation="owner-1", target_ref="commit")
+    finding = event("flow.discovery.failed", "finding", stage_replan_generation="owner-1",
+                    task_map_generation="parent", reason="metrics missing", stage_id="prd-post-verify-discovery")
+    gap = event("flow.gap_plan.ready", "gap", source="flow_discovery_bridge",
+                source_event_id=finding.id, task_map_generation="parent")
+    gap.causation_id = finding.id
+    ready = event("task_map.ready", "ready", source="gap_plan_bridge", source_event_id=gap.id,
+                  supersedes_task_map_generation="parent", resume_scope="gap_tasks_only",
+                  gap_event_type=gap.type, **common)
+    _, admitted, generation, package, _, _ = recovery_events(ready)
+    generation.payload.update(common)
+    trigger = event("flow.discovery.requested", "retry", rework_of=finding.id, stage_replan_generation="owner-1",
+                    plan_artifact_package_ref="package.json", plan_artifact_package_digest="b"*64, **common)
+    trigger.causation_id = finding.id
+    start = event("fanout.started", "start", fanout_id="stale", trigger_event_id=trigger.id)
+    rows = [original, finding, gap, ready, package, admitted, generation]
+    if not fault:
+        from zf.runtime.workflow_resume import _reader_stage_replan_checkpoints
+
+        retry, note = plan_reader_stage_replan(config(), rows, finding)
+        assert retry is None and note == "handled_by_gap_plan"
+        assert not _reader_stage_replan_checkpoints(rows, [], config(), state_dir=tmp_path)
+    rows += [trigger, start]
+    if fault == "origin": gap.origin = "worker"
+    if fault == "candidate": trigger.payload["candidate_head_commit"] = "other"
+    if fault == "run": ready.payload["workflow_run_id"] = "other"
+    if fault == "source": gap.payload["source_event_id"] = "other"
+    if fault == "package": rows.remove(package)
+    if fault == "generation": generation.payload["task_map_generation"] = "other"
+    if fault == "map": trigger.payload["task_map_digest"] = "c"*64
+    if fault == "later":
+        rows.remove(generation)
+        rows.append(generation)
+    if fault == "retry": trigger.causation_id = "other"
+    if fault == "round": trigger.payload["stage_replan_generation"] = "owner-2"
+    proof = reader_replacement_admission(rows, fanout_id="stale", workflow_run_id="run-durable")
+    assert proof == (None if fault else admitted)

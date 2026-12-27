@@ -196,11 +196,6 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
                         ),
                     )
 
-        if role.backend == "antigravity" and is_respawn:
-            from zf.runtime.antigravity_session_observer import resolve_antigravity_respawn
-
-            is_respawn, session_id = resolve_antigravity_respawn(self.registry, role.instance_id)
-
         if role.backend == "codex":
             # Codex shows a blocking "Update available! Press enter to
             # continue" prompt at TUI start when latest_version differs
@@ -231,6 +226,11 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             if cwd is not None
             else Path(self.project_root).resolve()
         )
+        if role.backend == "antigravity" and is_respawn:
+            from zf.runtime.antigravity_session_observer import resolve_antigravity_respawn
+
+            is_respawn, session_id = resolve_antigravity_respawn(self.registry, role.instance_id, cwd=spawn_cwd)
+
         # DID-6 (2026-06-19 e2e): a fresh Claude ``--session-id`` spawn whose
         # deterministic id is still held by a live process aborts with "Session
         # ID is already in use".  A single rotation is insufficient because a

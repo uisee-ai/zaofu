@@ -16,7 +16,7 @@ import WorkflowTaskDetails from "./WorkflowTaskDetails";
 import { operationStage, unmappedRoleOperationIds } from "./executionGraphModel";
 import { executionContext, unassignedExecutionGroup } from "./executionContextModel";
 import { X, Code, Maximize2, Minimize2, SlidersHorizontal } from "lucide-react";
-import { activeStatus, expandedNodeIds, GraphLayoutCache, graphViews, isWaitingAuxiliaryStage, relatedNodes, statusLabels, workflowNodeLabel, workflowSummaryEdges, workflowSummaryIds, workflowSummaryPositions, type GraphView } from "./sdlcGraphModel";
+import { activeStatus, expandedNodeIds, GraphLayoutCache, graphViews, isWaitingAuxiliaryStage, relatedNodes, statusLabels, workflowActivitySummary, workflowNodeLabel, workflowSummaryEdges, workflowSummaryIds, workflowSummaryPositions, type GraphView } from "./sdlcGraphModel";
 
 import type { Observations } from "./workflowIndexModel";
 
@@ -176,8 +176,10 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
     });
     setCanvasScope(layoutScope);
   }, [filtered, selected, view, layoutScope, fullStructure, graph, structureOnly, pick, executionMode]);
-  const currentStage = filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && ["blocked", "failed"].includes(n.status))
-    || filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && (activeStatus(n.status) || n.status === "aggregating"));
+  const activitySummary = graph && workflowActivitySummary(graph.scope);
+  const executing = filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && (activeStatus(n.status) || n.status === "aggregating"));
+  const blocked = filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && ["blocked", "failed"].includes(n.status));
+  const currentStage = graph?.scope.activity?.phase === "running" ? executing || blocked : blocked || executing;
   // Show the complete proposal beside its Raw drawer instead of cropping downstream stages.
   const focusIds = inspectingProposal ? [] : selected && filtered.nodes.some(n => n.id === selected) ? [selected] :
     view === "workflow" && !fullStructure && currentStage ? [currentStage.id] :
@@ -250,6 +252,9 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
       {error && <p role="alert">{error} <button type="button" onClick={() => execution.error ? void retryExecution() : void refresh()}>Retry</button>{partial && <button type="button" onClick={loadFull}>读取完整运行图</button>}</p>}
       {!graph && !error && <p>正在读取流程与运行关系…</p>}
       {graph && <>
+        {activitySummary && <div className="sdlc-summary-note" role="status" data-testid="workflow-activity">
+          {activitySummary}
+        </div>}
         {view === "workflow" && !fullStructure && <div className="sdlc-graph-mode" role="group" aria-label="执行记录显示方式"><span>执行记录</span><button type="button" aria-pressed={executionMode === "aggregate"} onClick={() => setExecutionMode("aggregate")}>聚合</button><button type="button" aria-pressed={executionMode === "records"} onClick={() => setExecutionMode("records")}>展开记录</button><span>{executionMode === "records" ? "每张卡片是一条执行记录" : "相同角色与 Task 的记录聚合"}</span></div>}
         {view === "modules" && <><div className="sdlc-graph-mode" role="group" aria-label="任务图显示方式"><button type="button" aria-pressed={taskMode === "dependencies"} onClick={() => { setTaskMode("dependencies"); setTaskFocus(false); }}>任务依赖</button><button type="button" aria-pressed={taskMode === "coverage"} onClick={() => { setTaskMode("coverage"); setTaskFocus(false); }}>Claim 覆盖</button>{taskFocus && <button type="button" onClick={() => setTaskFocus(false)}>显示全部任务</button>}</div><div className="sdlc-summary-note">{taskMode === "dependencies" ? "任务 Graph：仅显示已声明的 Task 依赖。" : "Claim 覆盖：仅显示已声明的目标、Claim 和 Task 关系。"}{taskFocus ? "当前聚焦选中任务的上下游。" : ""}</div></>}
         {view !== "timeline" && Boolean(filtered.hidden) && <div className="sdlc-summary-note" role="status">为保持可读性，仅显示 40 个重点节点；{filtered.hidden} 个节点已折叠，连接可能不完整。 <button type="button" onClick={() => setShowAllNodes(true)}>显示全部</button></div>}

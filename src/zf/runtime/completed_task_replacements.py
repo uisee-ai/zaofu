@@ -2,6 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+from zf.runtime.call_result_envelope import canonical_json_sha256
 from zf.runtime.candidate_continuation import _json
 from zf.runtime.candidate_replacement_authority import verified_predecessors
 from zf.runtime.goal_retained_task_settlement import _task_map, _task_rows
@@ -9,6 +10,17 @@ from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
 from zf.runtime.plan_completion_reuse import _native_proof
 from zf.runtime.task_map_successor import task_map_successor_base_commit, task_map_supersedes_task_ids
 from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
+
+
+def _original_map_matches(state, source, port, body, admission):
+    """A fanout may admit its original JSON before the Plan archives a canonical copy."""
+    ref, digest = source.get("task_map_ref"), source.get("task_map_digest")
+    if (ref, digest) == (port["ref"], port["sha256"]):
+        return True
+    if not ref or not digest or not admission or admission.id != source["generation_admitted_event_id"]:
+        return False
+    original = _json(state, {"ref": ref, "sha256": digest})
+    return canonical_json_sha256(original) == canonical_json_sha256(body)
 
 
 def completed_task_replacements(state: Path, events: list, candidate: dict, done_ids: set[str]) -> dict:
@@ -57,9 +69,9 @@ def completed_task_replacements(state: Path, events: list, candidate: dict, done
             chain.append(ref)
             package, _, _, _ = plan(ref)
             ref = (package.get("supersedes_package_ref"), package.get("supersedes_package_digest"))
-        package, prior_port, _, prior_rows = plan(ref)
+        package, prior_port, prior_body, prior_rows = plan(ref)
         if (task_id not in prior_rows or package["task_map_generation"] != source["task_map_generation"]
-                or (prior_port["ref"], prior_port["sha256"]) != (source.get("task_map_ref"), source.get("task_map_digest"))):
+                or not _original_map_matches(state, source, prior_port, prior_body, admissions.get(ref[1]))):
             raise ValueError("Candidate predecessor does not belong to its original Plan: " + task_id)
         frontier = {task_id}
         retired = set()
@@ -93,8 +105,11 @@ def completed_task_replacements(state: Path, events: list, candidate: dict, done
                         children[successor] = proof
                 pinned = replace(admission, payload={**admission.payload, "candidate_ref": candidate["candidate_ref"]})
                 bases = {task_map_successor_base_commit(rows[child]) for child in children}
-                history = _prior_freezes(state, events[:events.index(admission)], pinned.payload, bases)
-                if not removed.issubset(verified_predecessors(state, pinned, history, list(children.values()))):
+                start = events.index(admission)
+                history = _prior_freezes(state, events[:start], pinned.payload, bases)
+                verified = verified_predecessors(state, pinned, history, list(children.values()),
+                    generation_events=events[start:])
+                if not removed.issubset(verified):
                     raise ValueError("Candidate lacks verified successor evidence on its predecessor freeze: " + task_id)
                 links.append({"generation_event_id": admission.id, "package_digest": ref[1],
                               "edges": edges, "verification_event_ids": {

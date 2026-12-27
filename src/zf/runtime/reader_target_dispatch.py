@@ -103,6 +103,13 @@ def pin_reader_target_or_defer(
                         )
                     break
                 except (EnvironmentInUse, EnvironmentResourceBusy) as busy:
+                    if (isinstance(busy, EnvironmentInUse) and not use_snapshots
+                            and not untrusted_source and role.lifecycle.mode == "resident"):
+                        from zf.runtime.reader_resident_repin import resident_reader_target
+
+                        pinned = resident_reader_target(self, manager, role, context, child.child_id, cleaned)
+                        if pinned:
+                            break
                     if not suffix and _release_idle_owner(
                         self, role, pending_run_id=run_id,
                         workflow_run_id=context.trace_id, stage_id=context.stage_id,

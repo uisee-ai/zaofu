@@ -118,3 +118,68 @@ def test_retry_cannot_replace_immutable_reader_identity(tmp_path, monkeypatch, f
     runtime._report_stuck_worker(role, source='heartbeat_sweep', heartbeat_age_s=3000)
     assert not stopped
     assert not any(e.type == 'task.requeued' for e in log.read_all())
+
+
+def _heartbeat_probe(runtime, role, monkeypatch):
+    from zf.runtime.heartbeat_sweep import HeartbeatSweepResult
+
+    probes, recoveries = [], []
+    result = HeartbeatSweepResult(stuck_instances=[role.instance_id], examined={role.instance_id: 646})
+    monkeypatch.setattr("zf.runtime.heartbeat_sweep.sweep_heartbeats", lambda **kw: result)
+    monkeypatch.setattr(runtime, "_heartbeat_current_task_still_owned", lambda *_: True)
+    monkeypatch.setattr(runtime, "_emit_provider_turn_probe", lambda **kw: probes.append(kw["turn"]))
+    monkeypatch.setattr(runtime, "_report_stuck_worker", lambda *a, **kw: recoveries.append(kw["source"]))
+    monkeypatch.setattr("zf.runtime.liveness_guards.should_exempt_stuck_for_active_work",
+                        lambda *_: (False, ""))
+    runtime._run_heartbeat_sweep()
+    return probes, recoveries
+
+
+@pytest.mark.parametrize("status", ["todo", "in_progress"])
+@pytest.mark.parametrize("retry", [True, False])
+def test_sweep_uses_reader_operation_turn_for_shared_prd(tmp_path, monkeypatch, status, retry):
+    runtime, _, role, dispatch, op, _ = _stuck_reader(tmp_path, monkeypatch, retry=retry)
+    role.backend = "antigravity"
+    runtime.task_store.update(op["task_id"], status=status)
+    probes, recoveries = _heartbeat_probe(runtime, role, monkeypatch)
+    assert not recoveries
+    assert [p["turn_id"] for p in probes] == [dispatch.payload["run_id"]]
+    assert probes[0]["started_at"] == dispatch.ts
+    assert probes[0]["provider"] == "antigravity"
+
+
+@pytest.mark.parametrize("guard", ["wrong_hash", "terminal", "paused", "expired", "codex", "future", "invalid"])
+def test_reader_heartbeat_grace_is_bound_and_finite(tmp_path, monkeypatch, guard):
+    runtime, _, role, dispatch, op, _ = _stuck_reader(tmp_path, monkeypatch)
+    role.backend = "codex" if guard == "codex" else "antigravity"
+    runtime.task_store.update(op["task_id"], status="todo")
+    if guard == "wrong_hash":
+        current = runtime._active_fanout_child_for_instance(role.instance_id)
+        monkeypatch.setattr(runtime, "_active_fanout_child_for_instance",
+                            lambda _: {**current, "request_hash": "wrong"})
+    elif guard == "terminal":
+        runtime.event_writer.emit("workflow.operation.settled", payload={
+            "operation_id": op["operation_id"], "status": "completed"})
+    elif guard == "paused":
+        runtime.event_writer.emit("run.paused", payload={"workflow_run_id": "run-durable"})
+    elif guard in {"future", "invalid"}:
+        from dataclasses import replace
+
+        event = replace(dispatch, ts="2999-01-01T00:00:00Z" if guard == "future" else "bad-date")
+        monkeypatch.setattr("zf.runtime.reader_stuck_recovery.live_reader_dispatch", lambda *_: event)
+    elif guard == "expired":
+        monkeypatch.setattr(runtime, "_provider_turn_stuck_grace_seconds", lambda _: 0)
+    assert _heartbeat_probe(runtime, role, monkeypatch) == ([], ["heartbeat_sweep"])
+
+
+def test_reader_heartbeat_preserves_native_codex_hooks(tmp_path, monkeypatch):
+    runtime, _, role, _, op, _ = _stuck_reader(tmp_path, monkeypatch)
+    runtime.task_store.update(op["task_id"], status="todo")
+    role.backend = "codex"
+    runtime.event_writer.append(ZfEvent(
+        type="codex.hook.user_prompt_submit", actor=role.instance_id,
+        payload={"session_id": "reader", "turn_id": "native-turn"},
+    ))
+    probes, recoveries = _heartbeat_probe(runtime, role, monkeypatch)
+    assert [p["turn_id"] for p in probes] == ["native-turn"]
+    assert not recoveries

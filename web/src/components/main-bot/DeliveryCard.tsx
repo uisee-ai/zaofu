@@ -88,7 +88,7 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   const root = feed!.root;
   const worktree = checkout && (checkout.head !== root.head || checkout.branch !== root.branch);
   const different = root.head !== commit || root.dirty !== false || (worktree && checkout.head !== commit);
-  const live = item.status === "running";
+  const live = item.status === "running" || item.activity?.phase === "running" || item.activity?.phase === "recovering";
   const title = t(stale && live ? "Delivery status unavailable" : deliveryLabel(item));
   const stage = item.operation_status === "running" && item.steps?.length
     ? t(item.stage === "fanout_writer_child" ? "Implementing" : item.stage === "fanout_reader_child" ? "Reviewing" : item.stage || "")
@@ -194,6 +194,9 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     {commit && worktree && <p>{t("Selected worktree")} · {checkout.name} · {checkout.branch} · <code>{checkout.head.slice(0,8)}</code></p>}
   </>;
   const verification = <>
+    {item.blockers?.map(b => <p key={b.operation_id} className="mb-delivery-warning">
+      {t("Blocked")} · <code>{b.task_id || b.operation_id}</code>{b.reason && ` · ${b.reason}`}
+    </p>)}
     {item.reason && (item.status !== "blocked" || stale) &&
       <p className={verified ? "mb-muted" : "mb-delivery-warning"}>{item.reason}</p>}
     {item.verification_summary && <p className="mb-verified-note"><CheckCircle2 size={15}/>{item.verification_summary}</p>}

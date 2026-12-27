@@ -42,6 +42,28 @@ def parse_iso_epoch(raw_ts: str) -> float:
         return 0.0
 
 
+def _matches_workspace(raw_uris: str, cwd: Path) -> bool:
+    try:
+        uris = json.loads(raw_uris or "[]")
+    except (json.JSONDecodeError, TypeError):
+        uris = [raw_uris]
+    plain = cwd.as_posix().rstrip("/")
+    canonical = {plain, f"file://{plain}", cwd.as_uri().rstrip("/")}
+    return isinstance(uris, list) and any(
+        isinstance(uri, str) and uri.rstrip("/") in canonical for uri in uris
+    )
+
+
+def _unidentified_peer(registry: RoleSessionRegistry, instance_id: str, cwd: Path) -> bool:
+    """A shared project directory alone cannot identify an unbound resident."""
+    return any(
+        peer != instance_id and meta.get("backend") == "antigravity" and meta.get("spawned_at")
+        and not registry.get_native_session_id(peer)
+        and Path(meta.get("cwd") or registry.project_root).resolve() == cwd
+        for peer, meta in registry._meta.items()
+    )
+
+
 def query_newest_antigravity_conversation(
     *,
     target_cwd: Path,
@@ -51,8 +73,6 @@ def query_newest_antigravity_conversation(
 ) -> str | None:
     if not db_path.is_file():
         return None
-    target_uri = f"file://{target_cwd.as_posix()}".rstrip("/")
-    target_plain = target_cwd.as_posix().rstrip("/")
     excluded = excluded_session_ids or set()
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
@@ -74,14 +94,7 @@ def query_newest_antigravity_conversation(
             mod_ts = parse_iso_epoch(str(raw_ts or ""))
             if mod_ts > 0.0 and mod_ts + 1.0 < since_ts:
                 continue
-        uris: list[str] = []
-        try:
-            parsed = json.loads(str(raw_uris or "[]"))
-            if isinstance(parsed, list):
-                uris = [str(u).rstrip("/") for u in parsed if u]
-        except (json.JSONDecodeError, TypeError):
-            uris = [str(raw_uris or "").rstrip("/")]
-        if target_uri in uris or target_plain in uris:
+        if _matches_workspace(raw_uris, target_cwd):
             return sid
     return None
 
@@ -91,19 +104,36 @@ def antigravity_session_exists(
     instance_id: str,
     session_id: str,
     *,
+    cwd: Path | None = None,
     cli_home: Path | None = None,
     db_path: Path | None = None,
 ) -> bool:
     sid = str(session_id or "").strip()
     if not sid:
         return False
+    summaries_db = db_path or ANTIGRAVITY_SUMMARIES_DB
+    if cwd is not None and registry._meta.get(instance_id, {}).get("observed_from") == "observer":
+        # A cached path can point to the shared index. Check the actual row
+        # before attaching a new process to an observed conversation.
+        if _unidentified_peer(registry, instance_id, cwd) or not summaries_db.is_file():
+            return False
+        try:
+            conn = sqlite3.connect(f"file:{summaries_db}?mode=ro", uri=True, timeout=2.0)
+            try:
+                row = conn.execute(
+                    "SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?", (sid,)
+                ).fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return False
+        return bool(row and _matches_workspace(row[0], cwd))
     cached_path = registry.get_path(instance_id)
     if cached_path is not None and cached_path.exists():
         return True
     home = cli_home or ANTIGRAVITY_CLI_HOME
     if (home / "brain" / sid).exists():
         return True
-    summaries_db = db_path or ANTIGRAVITY_SUMMARIES_DB
     if summaries_db.is_file():
         try:
             conn = sqlite3.connect(f"file:{summaries_db}?mode=ro", uri=True, timeout=2.0)
@@ -140,6 +170,9 @@ def observe_antigravity_session(
     deadline = time.monotonic() + max_wait_seconds
     while True:
         excluded = set(registry._meta.get(instance_id, {}).get("retired_session_ids", []))
+        if _unidentified_peer(registry, instance_id, target_cwd):
+            return None
+        excluded.update(sid for peer, sid in registry.all_native_sessions().items() if peer != instance_id)
         found = query_newest_antigravity_conversation(
             target_cwd=target_cwd,
             since_ts=since_ts,
@@ -164,10 +197,12 @@ def observe_antigravity_session(
 def resolve_antigravity_respawn(
     registry: RoleSessionRegistry,
     instance_id: str,
+    *,
+    cwd: Path,
 ) -> tuple[bool, str | None]:
     """Return (is_respawn, session_id) for an Antigravity worker spawn."""
     cached = registry.get_native_session_id(instance_id)
-    if cached and antigravity_session_exists(registry, instance_id, cached):
+    if cached and antigravity_session_exists(registry, instance_id, cached, cwd=cwd):
         return True, cached
     if cached:
         registry.clear(instance_id)
@@ -186,6 +221,9 @@ def schedule_antigravity_observation(
 ) -> None:
     """Spawn a single background thread to observe a newly dispatched Antigravity worker session."""
     if registry.get_native_session_id(instance_id) is not None or instance_id in inflight:
+        return
+    if _unidentified_peer(registry, instance_id, target_cwd):
+        on_warning("antigravity_observe_ambiguous", "Another unbound Antigravity role shares this workspace")
         return
     inflight.add(instance_id)
 

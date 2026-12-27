@@ -1,7 +1,58 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
+import pytest
+
 from zf.core.events import ZfEvent
 from zf.runtime.run_scope import events_for_run, resolve_run_id, run_aliases
+
+
+def _review_receipts():
+    runs = [ZfEvent(type="run.goal.started", origin="kernel", payload={"run_id": name})
+            for name in ("run-a", "run-b")]
+    escalation = ZfEvent(type="human.escalate", actor="run-manager", origin="kernel",
+                         payload={"workflow_run_id": "run-a", "decision_token": "review-a"})
+    ack = ZfEvent(type="human.escalation.acknowledged", actor="web",
+                  payload={"decision": "dismissed", "decision_token": "review-a"})
+    applied = ZfEvent(type="run.manager.human_decision.applied", actor="run-manager", origin="kernel",
+        causation_id=ack.id, payload={**ack.payload, "source_event_id": ack.id,
+                                     "source_escalation_event_id": escalation.id})
+    return runs, escalation, ack, applied
+
+
+def test_acknowledged_review_resolves_only_the_original_run():
+    from zf.runtime.run_manager import _pending_human_decisions
+
+    runs, escalation, ack, applied = _review_receipts()
+    events = [*runs, escalation, ack, applied]
+    assert _pending_human_decisions(events_for_run(events[:-1], run_id="run-a"))
+    resolved = events_for_run(events, run_id="run-a")
+    assert applied in resolved
+    assert not _pending_human_decisions(resolved)
+    assert applied not in events_for_run(events, run_id="run-b")
+
+
+@pytest.mark.parametrize("defect", ["foreign_ack", "other_token", "missing_ack", "other_escalation",
+                                      "wrong_origin", "wrong_cause", "unapplied", "reordered"])
+def test_unbound_review_cannot_resolve_a_run(defect):
+    runs, escalation, ack, applied = _review_receipts()
+    if defect == "foreign_ack":
+        ack = replace(ack, payload={**ack.payload, "workflow_run_id": "run-b"})
+    elif defect == "other_token":
+        ack = replace(ack, payload={**ack.payload, "decision_token": "review-b"})
+    elif defect == "other_escalation":
+        applied = replace(applied, payload={**applied.payload, "source_escalation_event_id": runs[0].id})
+    elif defect == "wrong_origin":
+        applied = replace(applied, origin="external")
+    elif defect == "wrong_cause":
+        applied = replace(applied, causation_id=runs[1].id)
+    elif defect == "unapplied":
+        applied = replace(applied, type="run.manager.human_decision.rejected")
+    events = [*runs, escalation, *([] if defect == "missing_ack" else [ack]), applied]
+    if defect == "reordered":
+        events[-2:] = [applied, ack]
+    assert applied not in events_for_run(events, run_id="run-a")
 
 
 def test_approved_run_anchor_outranks_pre_run_synthesis_namespace() -> None:

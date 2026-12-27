@@ -13,6 +13,7 @@ from zf.runtime.plan_artifact_package import (
 )
 from zf.runtime.run_manager_router import build_no_progress_projection
 from zf.runtime.run_scope import event_run_id, events_for_run, run_aliases
+from zf.runtime.workflow_activity import project_workflow_activity
 from zf.runtime.workflow_operation import reduce_workflow_operations
 
 
@@ -81,7 +82,10 @@ def project_long_run_truth(events: Iterable[ZfEvent]) -> dict[str, Any]:
     }
 
     no_progress = build_no_progress_projection(authority_rows)
+    activity, _ = project_workflow_activity(scoped, run_id)
     run_status, run_terminal = _run_status(scoped)
+    if activity["admission"] in {"running", "paused"}:
+        run_status, run_terminal = activity["admission"], None
     gate = _current_gate(
         authority_rows,
         generation=generation,
@@ -124,6 +128,7 @@ def project_long_run_truth(events: Iterable[ZfEvent]) -> dict[str, Any]:
         "current": {
             "run_id": run_id,
             "run_status": run_status,
+            "activity": activity,
             "run_terminal_event_id": str(getattr(run_terminal, "id", "") or ""),
             "task_map_generation": generation,
             "plan_package_ref": str(package.get("package_ref") or ""),
@@ -183,6 +188,7 @@ def _empty_projection(*, raw_event_count: int) -> dict[str, Any]:
         "current": {
             "run_id": "",
             "run_status": "unobserved",
+            "activity": {},
             "run_terminal_event_id": "",
             "task_map_generation": "",
             "plan_package_ref": "",

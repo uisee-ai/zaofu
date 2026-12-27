@@ -492,3 +492,47 @@ def test_writer_resume_retains_conflict_and_cycle_checks(tmp_path, scope, select
     with pytest.raises(error, match=reason):
         load_writer_task_map(stage=SimpleNamespace(task_map="map.json"), event=event,
                              pdd_id="PRD", state_dir=state, project_root=tmp_path)
+
+
+@pytest.mark.parametrize("case", ["gap", "elsewhere", "mechanical", "full", "wave"])
+def test_writer_rejection_checks_whole_map_but_parks_only_dispatch_selection(tmp_path, case):
+    from zf.runtime.writer_dispatch_fence import WriterDispatchFenceMixin
+
+    state = tmp_path / "state"
+    state.mkdir()
+    store = TaskStore(state / "kanban.json")
+    tasks = [{"task_id": tid, "wave": i, "allowed_paths": [f"app/{tid}.py"]}
+             for i, tid in enumerate(("OLD", "FIX", "NEXT"))]
+    for row in tasks:
+        store.add(Task(id=row["task_id"], title="Writer", status="backlog"))
+    payload = {"pdd_id": "PRD", "task_map_ref": "map.json"}
+    expected = {"FIX"}
+    if case == "wave":
+        payload["wave"] = 1
+    elif case == "full":
+        expected = {"OLD", "FIX", "NEXT"}
+    else:
+        payload.update(resume_scope="gap_tasks_only", task_ids=["FIX"])
+    if case == "mechanical":
+        tasks[1]["allowed_paths"] = tasks[0]["allowed_paths"]
+        store.update("OLD", status="in_progress")
+        reason = "parallel write_scope overlap"
+    else:
+        target = tasks[2 if case == "elsewhere" else 1]
+        target["allowed_paths"].append("app/overflow.py")
+        reason = target["task_id"] + " scope has 2 files"
+    (tmp_path / "map.json").write_text(json.dumps({"feature_id": "PRD", "tasks": tasks}))
+    with pytest.raises(WriterTaskMapPolicyError, match=reason) as error:
+        load_writer_task_map(
+            stage=SimpleNamespace(task_map="map.json"), event=ZfEvent(type="task_map.ready", payload=payload),
+            pdd_id="PRD", state_dir=state, project_root=tmp_path,
+            work_units_config={"enabled": True, "split_quality": {"mode": "blocking", "max_scope_files": 1}},
+        )
+    assert {item["task_id"] for item in error.value.task_items} == expected
+    fence = SimpleNamespace(task_store=store, _move_task=lambda tid, status, **_: store.update(tid, status=status))
+    WriterDispatchFenceMixin._block_writer_fanout_tasks(
+        fence, task_items=error.value.task_items, reason="task_map_policy_failed",
+    )
+    assert {task.id for task in store.list_all() if task.status == "blocked"} == expected
+    if case != "full":
+        assert store.get("NEXT").status == "backlog" and not store.get("NEXT").blocked_reason

@@ -5740,11 +5740,9 @@ class FanoutCoordinationMixin(
             and all(status == "failed" for status in statuses)
             and not any(_child_has_findings(child) for child in children)
         )
-        from zf.runtime.plan_reader_preregistration import reportless_plan_failure
-        plan_preregistration = all_failed_without_reports and reportless_plan_failure(
-            self._fanout_stage_by_id(str(manifest.get("stage_id"))), children,
-        )
-        if synth_role and (not all_failed_without_reports or plan_preregistration):
+        from zf.runtime.plan_reader_preregistration import needs_preregistration_verdict
+
+        if synth_role and (not all_failed_without_reports or needs_preregistration_verdict(self, manifest, synth_role)):
             if not all_terminal:
                 return
             if self._fanout_synth_dispatched(manifest):
@@ -6374,11 +6372,8 @@ class FanoutCoordinationMixin(
                     dispatch_epoch = max(self._event_epoch(last_dispatch), resume_epoch)
                     # Two independent staleness signals: the stage budget (time
                     # since dispatch) and per-child liveness (time since the
-                    # child's last sign of life). A reader that engages then
-                    # freezes — e.g. on a transient backend API error — is caught
-                    # by the tighter idle threshold instead of waiting out the
-                    # full stage timeout (R15: a frozen scan reader stranded the
-                    # fanout ~26min before the 30min budget would have fired).
+                    # child's last sign of life). A frozen reader can reach
+                    # the idle limit before the stage deadline.
                     stale_reason = ""
                     if timeout_seconds > 0 and now - dispatch_epoch >= timeout_seconds:
                         stale_reason = "timeout"
@@ -6386,7 +6381,7 @@ class FanoutCoordinationMixin(
                         idle_threshold = self._fanout_child_idle_threshold(child)
                         if idle_threshold > 0:
                             last_activity = self._fanout_child_last_activity(
-                                child, events, dispatch_epoch
+                                child, events, dispatch_epoch, dispatch=last_dispatch.payload
                             )
                             if now - last_activity >= idle_threshold:
                                 # An open provider turn may be quiet during compaction;
@@ -6398,9 +6393,13 @@ class FanoutCoordinationMixin(
                                     now=now,
                                     last_activity_epoch=last_activity,
                                     events=events,
+                                    dispatch=last_dispatch,
                                 ):
                                     stale_reason = "idle"
-                    if not stale_reason:
+                    deadline = dispatch_epoch + timeout_seconds if timeout_seconds > 0 else 0.0
+                    if not stale_reason or self._reader_result_preempts_timeout(
+                        manifest, last_dispatch, deadline=deadline, now=now,
+                    ):
                         continue
                     from zf.runtime.reader_retry_budget import reader_fault_dispatch_count
 
@@ -6647,7 +6646,7 @@ class FanoutCoordinationMixin(
             and now - last_activity >= idle_threshold
             and not self._fanout_child_idle_grace_active(
                 synth, dispatch_epoch=dispatch_epoch, idle_threshold=idle_threshold, now=now,
-                last_activity_epoch=last_activity, events=events,
+                last_activity_epoch=last_activity, events=events, dispatch=dispatched[-1],
             )
         )
         if not timed_out and not idle:
