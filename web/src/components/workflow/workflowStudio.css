@@ -88,7 +88,8 @@
 .ws-canvas .react-flow__handle {background:var(--ws-paper);height:7px;width:7px;border:1px solid var(--ws-wire)}
 .ws-canvas :is(.react-flow__handle-top,.react-flow__handle-bottom) {opacity:0}
 .ws-node {position:relative;width:100%;height:100%;border:1px solid color-mix(in srgb,var(--ws-line),var(--ws-muted) 12%);border-radius:10px;box-shadow:var(--ws-shadow);color:var(--ws-ink);background:var(--ws-layer)}
-.ws-studio .ws-node button {display:flex;flex-direction:column;align-items:stretch;width:100%;height:100%;padding:10px 11px;text-align:left;border-radius:inherit;background:transparent}
+/* React Flow disables pointer events on fixed nodes. Keep the card button interactive. */
+.ws-studio .ws-node button {pointer-events:auto;display:flex;flex-direction:column;align-items:stretch;width:100%;height:100%;padding:10px 11px;text-align:left;border-radius:inherit;background:transparent}
 .ws-canvas[data-folded=true] .ws-node button {flex-direction:row;align-items:center;gap:10px;padding:4px 10px}
 .ws-canvas[data-folded=true] .ws-node span {flex:none;max-width:50%}
 .ws-canvas[data-folded=true] .ws-node:not([data-bad=true]) small {display:none}

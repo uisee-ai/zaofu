@@ -100,3 +100,24 @@ test("the Trace viewer resolves a Loop terminal event only within the linked run
   await expect(page).toHaveURL(/span_id=default/);
   expect(errors).toEqual([]);
 });
+
+test("each fixed canvas card receives pointer clicks and reopens the inspector", async ({ page }) => {
+  const { errors, writes } = await openStudio(page);
+  const canvas = page.getByTestId("studio-canvas");
+  const inspector = page.getByTestId("studio-inspector");
+  await expect(canvas.locator(".ws-node button")).toHaveCount(4);
+  for (const id of ["A", "B", "C", "C-R1"]) {
+    const card = canvas.locator('button[data-task="' + id + '"]');
+    await card.click({ timeout: 3500 });
+    await expect(card).toHaveAttribute("aria-pressed", "true");
+    await expect(inspector.getByRole("heading")).toHaveText("Work " + id);
+    expect(new URL(page.url()).searchParams.get("node")).toBe("task:" + id);
+  }
+  await page.setViewportSize({ width: 390, height: 810 });
+  await expect(canvas).toHaveAttribute("data-folded", "true");
+  await expect(inspector).toHaveCount(0);
+  await canvas.locator('button[data-task="B"] strong').click();
+  await expect(inspector.getByRole("heading")).toHaveText("Work B");
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
+});
