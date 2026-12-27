@@ -312,7 +312,7 @@ def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
 def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str = "",
                   operator: bool = False) -> tuple[dict, dict | None]:
     """Return immutable card identities and, only for a selected Run, the validated bundle."""
-    raw = log.read_all()
+    raw = log.read_all_readonly() if hasattr(log, "read_all_readonly") else log.read_all()
     # Identical replay is idempotent. Never resolve conflicting copies by arrival time.
     by_id: dict[str, ZfEvent] = {}
     for event in raw:

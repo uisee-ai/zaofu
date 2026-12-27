@@ -35,7 +35,7 @@ def build_plan_health_router(
         from zf.runtime.plan_preview_artifacts import preview_artifact_path
 
         events = list(
-            event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+            event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()
         )
         items = []
         for item in _pending(events, workflow_run_id):
@@ -80,7 +80,7 @@ def build_plan_health_router(
         from zf.runtime.operator_inbox import build_operator_inbox
 
         events = list(
-            event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+            event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()
         )
         return build_operator_inbox(
             ctx.state_dir,
@@ -102,7 +102,7 @@ def build_plan_health_router(
         from zf.runtime.plan_preview_summary import build_plan_preview_summary
 
         preview = build_plan_preview_summary(ctx.state_dir,
-            list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all()),
+            list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()),
             plan_id=plan_id, project_root=getattr(ctx, "project_root", None))
         if preview.get("ok") is False:
             raise HTTPException(404, preview["reason"])
@@ -117,7 +117,7 @@ def build_plan_health_router(
         from zf.runtime.operator_plan_preview import build_plan_preview
 
         events = list(
-            event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+            event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()
         )
         preview = build_plan_preview(
             ctx.state_dir,
@@ -147,7 +147,7 @@ def build_plan_health_router(
         from zf.runtime.plan_preview_artifacts import read_preview_artifact
         try:
             item = bound_plan_source(ctx.state_dir,
-                list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all()),
+                list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()),
                 plan_id=plan_id, name=name, project_root=ctx.project_root)
             body = read_preview_artifact(item["ref"], state_dir=ctx.state_dir,
                 project_root=ctx.project_root, digest=item["sha256"]).encode()
@@ -170,7 +170,8 @@ def build_plan_health_router(
 
         try:
             content = read_plan_preview_attachment(
-                ctx.state_dir, event_log_from_project(ctx.state_dir, config=ctx.config).read_all(),
+                ctx.state_dir,
+                list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()),
                 plan_id=plan_id, name=name, project_root=getattr(ctx, "project_root", None),
             )
         except PlanSourceError as exc:
@@ -195,7 +196,7 @@ def build_plan_health_router(
         from zf.runtime.plan_input_review import inspect_plan_inputs, PORTS
         import json
         try:
-            events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+            events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
             _, bindings, _ = bound_plan_sources(ctx.state_dir, events, plan_id=plan_id, project_root=ctx.project_root)
             artifacts = {row["name"]: json.loads(read_preview_artifact(row["ref"], state_dir=ctx.state_dir,
                 project_root=ctx.project_root, digest=row["sha256"])) for row in bindings if row["name"] in PORTS}

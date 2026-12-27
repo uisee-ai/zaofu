@@ -77,7 +77,7 @@ def build_delivery_trace_router(*, resolve_ctx: Callable[[str], Any]) -> APIRout
             project_root=ctx.project_root,
             project_id=project_id, feature_id=feature_id,
         )
-        events = list(enumerate(event_log_from_project(ctx.state_dir, config=ctx.config).read_all()))
+        events = list(enumerate(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()))
         trace.update(_delivery_cursor_projection(events, since_event_id=since_event_id))
         dag = getattr(getattr(ctx.config, "workflow", None), "dag", None)
         trace["run_chain"] = build_run_chain(  # 2026-06-11 S-D (run-chain.v1)
@@ -253,7 +253,7 @@ def build_delivery_trace_router(*, resolve_ctx: Callable[[str], Any]) -> APIRout
     def workflow_run(project_id: str, fanout_id: str) -> JSONResponse:
         ctx = resolve_ctx(project_id)
         event_log = event_log_from_project(ctx.state_dir, config=ctx.config)
-        events = list(enumerate(event_log.read_all()))
+        events = list(enumerate(event_log.read_all_readonly()))
         return JSONResponse(build_workflow_run(fanout_id=fanout_id, events=events))
 
     return router

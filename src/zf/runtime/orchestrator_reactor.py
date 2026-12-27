@@ -250,6 +250,7 @@ _TASKLESS_RUNTIME_CONTROL_EVENTS = frozenset({
     "autoresearch.loop.completed",
     "autoresearch.loop.failed",
     "autoresearch.bug_candidate.created",
+    "autoresearch.bug_candidate.triaged",
     "autoresearch.bug_candidate.confirmed",
     "autoresearch.bug_candidate.dismissed",
     "autoresearch.bug_candidate.superseded",

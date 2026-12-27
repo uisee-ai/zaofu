@@ -257,7 +257,7 @@ class AntigravityAdapter(BackendAdapter):
             per_turn_hook=False,
             session_start_hook=False,
             native_resume=True,
-            context_usage_reader=False,
+            context_usage_reader=True,
             stream_json=False,
             hook_review_required=False,
             nested_agent_disable="none",

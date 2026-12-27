@@ -156,6 +156,7 @@ class UsageReport:
 _MODEL_CONTEXT_WINDOWS: tuple[tuple[str, int], ...] = (
     ("claude-opus-4", 1_000_000),
     ("claude-sonnet-4", 1_000_000),
+    ("gemini-", 1_000_000),
 )
 
 
@@ -703,6 +704,12 @@ _READERS: dict[str, BackendSessionReader] = {
 def get_reader_for_backend(backend: str) -> BackendSessionReader | None:
     """Return a session reader for the given backend, or None if the
     backend has no disk session concept (mock / python)."""
+    if backend in {"antigravity", "agy"}:
+        if "antigravity" not in _READERS:
+            from zf.runtime.antigravity_session_reader import AntigravitySessionReader
+
+            _READERS["antigravity"] = AntigravitySessionReader()
+        return _READERS["antigravity"]
     return _READERS.get(backend)
 
 

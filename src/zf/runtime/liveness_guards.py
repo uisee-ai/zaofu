@@ -56,6 +56,8 @@ _WORKER_ACK_EVENTS = frozenset({
     "agent.thinking",
     "agent.tool.use",
     "agent.usage",
+    "artifact.input.observed",
+    "worker.evidence.recorded",
     "worker.heartbeat",
     "worker.runtime.observed",
     "dev.progress",
@@ -177,6 +179,94 @@ def should_exempt_stuck_for_active_work(
     if proc_active:
         _refresh_guard_heartbeat(registry, instance_id, source="active_workspace_process_guard")
         return True, proc_detail
+
+    if getattr(role, "backend", "") == "antigravity":
+        agy_active, agy_detail = has_active_antigravity_progress(
+            orchestrator,
+            instance_id,
+            role,
+            events=event_list,
+            now=now,
+        )
+        if agy_active:
+            _refresh_guard_heartbeat(registry, instance_id, source="antigravity_active_session_guard")
+            return True, agy_detail
+    return False, ""
+
+
+_ANTIGRAVITY_PROGRESS_EVENTS = frozenset({
+    "artifact.input.observed",
+    "worker.evidence.recorded",
+    "agent.usage",
+})
+
+
+def has_active_antigravity_progress(
+    orchestrator: Any,
+    instance_id: str,
+    role: Any,
+    *,
+    events: list[ZfEvent],
+    now: datetime | None = None,
+    max_dispatch_grace_s: float = IN_FLIGHT_TOOL_GRACE_MAX_S,
+) -> tuple[bool, str]:
+    """Protect active Antigravity workers via verified progress events or transcript activity."""
+    check_now = now or datetime.now(timezone.utc)
+    cfg_liveness = getattr(getattr(getattr(orchestrator, "config", None), "runtime", None), "liveness", None)
+    default_threshold = float(getattr(cfg_liveness, "stuck_threshold_seconds", 600.0) or 600.0)
+    threshold_s = float(getattr(role, "stuck_threshold_seconds", None) or default_threshold)
+    dispatch_dt: datetime | None = None
+    for event in reversed(events):
+        etype = str(getattr(event, "type", "") or "")
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if etype in {"task.dispatched", "fanout.child.dispatched"}:
+            target = str(
+                payload.get("assignee")
+                or payload.get("role_instance")
+                or payload.get("instance_id")
+                or ""
+            )
+            if target == instance_id:
+                dispatch_dt = _parse_iso(getattr(event, "ts", ""))
+                break
+        if str(getattr(event, "actor", "") or "") != instance_id:
+            continue
+        if etype in _TOOL_OR_TURN_CLOSE_EVENTS:
+            return False, ""
+        if etype in _ANTIGRAVITY_PROGRESS_EVENTS:
+            dt = _parse_iso(getattr(event, "ts", ""))
+            if dt is not None:
+                age_s = max(0.0, (check_now - dt).total_seconds())
+                if age_s <= threshold_s:
+                    return True, f"antigravity_progress:{etype}:{round(age_s, 1)}s"
+    if dispatch_dt is not None:
+        since_dispatch_s = max(0.0, (check_now - dispatch_dt).total_seconds())
+        if since_dispatch_s > max_dispatch_grace_s:
+            return False, ""
+    state_dir = getattr(orchestrator, "state_dir", None)
+    if state_dir is None:
+        return False, ""
+    try:
+        from zf.core.state.role_sessions import RoleSessionRegistry
+        from zf.runtime.antigravity_session_reader import antigravity_transcript_mtime_age_s
+
+        reg = RoleSessionRegistry(
+            Path(state_dir) / "role_sessions.yaml",
+            project_root=str(getattr(orchestrator, "project_root", "")),
+        )
+        sid = str(reg.get_native_session_id(instance_id) or reg.get(instance_id) or "")
+        cached_path = reg.get_path(instance_id)
+        if not sid and cached_path is None:
+            return False, ""
+        age_s = antigravity_transcript_mtime_age_s(
+            sid,
+            cached_path=cached_path,
+            now_epoch=check_now.timestamp(),
+        )
+        if age_s is not None and age_s <= threshold_s:
+            return True, f"antigravity_transcript_active:{round(age_s, 1)}s"
+    except Exception:
+        return False, ""
     return False, ""
 
 

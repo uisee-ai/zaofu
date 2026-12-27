@@ -6,7 +6,7 @@ import json
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping, Sequence
 
 import yaml
 
@@ -437,7 +437,191 @@ def validate_skill_sources(
                 skill=skill,
                 dependency_of=(),
             )
+    warnings.extend(
+        _validate_configured_and_active_stage_skills(
+            config=config,
+            project_root=project_root,
+            state_dir=state_dir,
+        )
+    )
     return warnings
+
+
+_VALID_TASK_STAGE_SKILL_KEYS = frozenset({"impl", "verify", "acceptance_review"})
+
+
+def validate_task_stage_skills(
+    task_items: Sequence[Mapping[str, Any]],
+    *,
+    config: ZfConfig,
+    project_root: Path,
+    state_dir: Path | None = None,
+) -> list[str]:
+    """Preflight availability of `skills_required` and `stage_skills_required` on tasks.
+
+    Prevents Task Maps from being admitted or dispatched when a required
+    on-demand stage skill (such as `zf-browser-e2e-contract`) is missing from
+    all configured skill sources.
+    """
+    resolved_state = state_dir or (project_root / config.project.state_dir)
+    issues: list[str] = []
+    seen_issues: set[str] = set()
+
+    def _record(msg: str) -> None:
+        if msg not in seen_issues:
+            seen_issues.add(msg)
+            issues.append(msg)
+
+    for item in task_items:
+        if not isinstance(item, Mapping):
+            continue
+        task_id = str(item.get("task_id") or item.get("id") or "<unknown>").strip() or "<unknown>"
+        shared = item.get("skills_required") or []
+        if isinstance(shared, (list, tuple)):
+            for raw in shared:
+                name = _normalize_dependency_name(str(raw or ""))
+                if not name:
+                    continue
+                res = resolve_skill(
+                    project_root=project_root,
+                    state_dir=resolved_state,
+                    name=name,
+                    config=config,
+                )
+                if res.path is None:
+                    _record(
+                        f"task {task_id!r} skills_required references missing skill {name!r}"
+                    )
+        stage_map = item.get("stage_skills_required") or {}
+        if not isinstance(stage_map, Mapping):
+            _record(
+                f"task {task_id!r} stage_skills_required must be a mapping of stage -> skills"
+            )
+            continue
+        for stage, names in stage_map.items():
+            stage_key = str(stage or "").strip()
+            if stage_key not in _VALID_TASK_STAGE_SKILL_KEYS:
+                _record(
+                    f"task {task_id!r} stage_skills_required uses invalid stage {stage_key!r} "
+                    f"(allowed: {sorted(_VALID_TASK_STAGE_SKILL_KEYS)})"
+                )
+                continue
+            if not isinstance(names, (list, tuple)):
+                _record(
+                    f"task {task_id!r} stage_skills_required.{stage_key} must be a list of skill names"
+                )
+                continue
+            for raw in names:
+                name = _normalize_dependency_name(str(raw or ""))
+                if not name:
+                    continue
+                res = resolve_skill(
+                    project_root=project_root,
+                    state_dir=resolved_state,
+                    name=name,
+                    config=config,
+                )
+                if res.path is None:
+                    _record(
+                        f"task {task_id!r} stage_skills_required.{stage_key} "
+                        f"references missing skill {name!r}"
+                    )
+    return issues
+
+
+def _validate_configured_and_active_stage_skills(
+    *,
+    config: ZfConfig,
+    project_root: Path,
+    state_dir: Path,
+) -> list[str]:
+    issues: list[str] = []
+    seen: set[str] = set()
+
+    def _check_skill(owner: str, raw_name: str) -> None:
+        name = _normalize_dependency_name(str(raw_name or ""))
+        if not name:
+            return
+        res = resolve_skill(
+            project_root=project_root,
+            state_dir=state_dir,
+            name=name,
+            config=config,
+        )
+        if res.path is None:
+            msg = f"{owner} references missing skill {name!r}"
+            if msg not in seen:
+                seen.add(msg)
+                issues.append(msg)
+
+    workflow = getattr(config, "workflow", None)
+    if workflow is not None:
+        task_pipeline = getattr(workflow, "task_pipeline", None)
+        pools = (
+            task_pipeline.get("pools")
+            if isinstance(task_pipeline, Mapping)
+            else getattr(task_pipeline, "pools", None)
+        )
+        if isinstance(pools, Mapping):
+            for pool_name, pool_cfg in pools.items():
+                pool_skills = (
+                    pool_cfg.get("skills")
+                    if isinstance(pool_cfg, Mapping)
+                    else getattr(pool_cfg, "skills", None)
+                )
+                for skill in pool_skills or ():
+                    _check_skill(f"task_pipeline.pools.{pool_name}", str(skill))
+        bundles = getattr(workflow, "role_skill_bundles", None)
+        if isinstance(bundles, Mapping):
+            for bundle_key, bundle_skills in bundles.items():
+                for skill in bundle_skills or ():
+                    _check_skill(f"workflow.role_skill_bundles.{bundle_key}", str(skill))
+        for stage in getattr(workflow, "stages", ()) or ():
+            sid = str(getattr(stage, "id", "") or "<stage>")
+            for skill in getattr(stage, "skills_required", ()) or ():
+                _check_skill(f"workflow.stage {sid!r} skills_required", str(skill))
+            stage_skills = getattr(stage, "stage_skills_required", None)
+            if isinstance(stage_skills, Mapping):
+                for sk, slist in stage_skills.items():
+                    for skill in slist or ():
+                        _check_skill(
+                            f"workflow.stage {sid!r} stage_skills_required.{sk}",
+                            str(skill),
+                        )
+
+    # Also preflight any non-terminal tasks currently materialized in TaskStore.
+    kanban_path = state_dir / "kanban.json"
+    if kanban_path.is_file():
+        try:
+            from zf.core.task.store import TaskStore
+
+            active_rows: list[dict[str, Any]] = []
+            for task in TaskStore(kanban_path).list_all():
+                if str(getattr(task, "status", "") or "").lower() in {
+                    "done",
+                    "cancelled",
+                    "superseded",
+                }:
+                    continue
+                if task.skills_required or task.stage_skills_required:
+                    active_rows.append({
+                        "task_id": task.id,
+                        "skills_required": list(task.skills_required or ()),
+                        "stage_skills_required": dict(task.stage_skills_required or {}),
+                    })
+            if active_rows:
+                for msg in validate_task_stage_skills(
+                    active_rows,
+                    config=config,
+                    project_root=project_root,
+                    state_dir=state_dir,
+                ):
+                    if msg not in seen:
+                        seen.add(msg)
+                        issues.append(msg)
+        except Exception:
+            pass
+    return issues
 
 
 def _validate_skill_recursive(
