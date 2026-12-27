@@ -66,7 +66,8 @@ def _run_resident_loop(args: Any, *, state_dir: Path) -> int:
                 max_actions_per_tick=max_actions_per_tick,
                 should_stop=shutdown_requested.is_set,
             )
-            print(actions_json(actions), flush=True)
+            if actions or not getattr(args, "watch", False):
+                print(actions_json(actions), flush=True)
             from zf.runtime.autoresearch_parent_exit import parent_completed
             from zf.core.events.factory import event_log_from_project
             # A watcher may admit another Run after one goal completes. Only a

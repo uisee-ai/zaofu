@@ -150,7 +150,7 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
     request_id = str(request["request_id"])
     run_id = str(request.get("run_id") or detail.get("links", {}).get("run_id") or "")
     if all_events is None:
-        all_events = event_log_from_project(context.state_dir, config=context.config).read_all()
+        all_events = list(event_log_from_project(context.state_dir, config=context.config).read_all_readonly())
     source_seq = min(as_of, len(all_events)) if as_of else len(all_events)
     events = all_events[:source_seq]
     all_tasks, visible = _task_records(TaskStore(context.state_dir / "kanban.json"), run_id)

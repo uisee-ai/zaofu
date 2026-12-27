@@ -710,8 +710,6 @@ class WorkflowRuntimeCoordinator(
         from zf.runtime.backend_session_reader import get_reader_for_backend
         self._session_readers: dict[str, object] = {}
         for r in self.config.roles:
-            if is_configured_orchestrator_role(self.config, r):
-                continue
             reader = get_reader_for_backend(r.backend)
             if reader is not None and r.backend not in self._session_readers:
                 self._session_readers[r.backend] = reader

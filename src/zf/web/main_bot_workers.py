@@ -163,7 +163,7 @@ def dispatch_worker_followup(
         raise HTTPException(400, "A question (up to 4000 characters) and request ID are required.")
     if backend not in {"codex-headless", "claude-headless"}:
         raise HTTPException(400, "Choose Codex or Claude for a read-only investigation.")
-    events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+    events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
     rows = _report_rows(ctx, project_id, events)
     report = next((r for r in rows if r["report_id"] == report_id), None)
     if report is None:

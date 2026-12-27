@@ -7,8 +7,8 @@ import type { SdlcStructure, WorkflowGraphResult } from "./sdlcGraphModel";
 // Reuse the page's event stream. Stable reads return 304 without replacing the
 // graph object (and therefore without recomputing layout or losing selection).
 export function useWorkflowGraph(projectId: string, requestId: string, revision: string,
-  asOf: number, events: RecentEvent[], liveState: string) {
-  const identity = JSON.stringify([projectId, requestId, revision, asOf]);
+  asOf: number, events: RecentEvent[], liveState: string, fullGraph = false) {
+  const identity = JSON.stringify([projectId, requestId, revision, asOf, fullGraph]);
   const [state, setState] = useState<{ identity: string; graph: WorkflowGraphResult | null; error: string; syncing?: boolean; updatedAt: string }>({
     identity, graph: null, error: "", updatedAt: "",
   });
@@ -29,7 +29,7 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
     let dirtySeq = 0;
     let sourceSeq = 0;
     let etag = "";
-    let fullRequested = false;
+    let fullRequested = fullGraph;
     let structureGeneration = "";
     let structureScope: SdlcStructure["scope"] | null = null;
     let replacementScope: SdlcStructure["scope"] | null = null;
@@ -58,7 +58,8 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
       forcePending = false;
       const active = new AbortController();
       controller = active;
-      const timeout = setTimeout(() => active.abort(), 60_000);
+      // Full execution graphs can cold-build several megabytes of history.
+      const timeout = setTimeout(() => active.abort(), fullGraph ? 180_000 : 60_000);
       const structure = !fullRequested;
       try {
         const headers: Record<string, string> = {};
@@ -190,7 +191,7 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
       if (refreshRef.current === explicitRefresh) refreshRef.current = async () => {};
       if (requireFullRef.current === requestFull) requireFullRef.current = () => {};
     };
-  }, [identity, projectId, requestId, revision, asOf]);
+  }, [identity, projectId, requestId, revision, asOf, fullGraph]);
 
   useEffect(() => {
     const previous = seen.current;

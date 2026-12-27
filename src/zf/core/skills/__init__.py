@@ -22,6 +22,7 @@ from zf.core.skills.provenance import (
     resolve_skill_source,
     upsert_skills_lockfile,
     validate_skill_sources,
+    validate_task_stage_skills,
 )
 
 __all__ = [
@@ -42,4 +43,5 @@ __all__ = [
     "resolve_skill_source",
     "upsert_skills_lockfile",
     "validate_skill_sources",
+    "validate_task_stage_skills",
 ]

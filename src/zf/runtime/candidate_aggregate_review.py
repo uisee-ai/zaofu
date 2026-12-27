@@ -137,8 +137,23 @@ def pending_candidate_reviews(*, state_dir: Path, config: Any, events: list[ZfEv
             "intervention_class": "semantic_replan", "recovery_scope": "candidate",
             "summary": "Review every admitted Candidate outcome before selecting bounded recovery; preserve unknown results.",
             "expected_downstream_events": ["orchestrator.semantic.failure.requested"],
+            "effect_expected_events": [
+                "orchestrator.semantic.decision.applied",
+                "orchestrator.semantic.decision.admitted",
+            ],
+            "effect_failure_events": [
+                "orchestrator.semantic.checkpoint.rejected",
+                "orchestrator.semantic.decision.rejected",
+            ],
+            "continuation_expected_events": [
+                "orchestrator.semantic.decision.applied",
+                "orchestrator.semantic.decision.admitted",
+            ],
             "verify_condition": "expected_downstream_event:orchestrator.semantic.failure.requested",
         })
+        if rejected is None and bound.get("binding_error") == "candidate recovery target superseded":
+            actions.pop()
+            continue
         if rejected is not None or bound.get("binding_error"):
             diagnostic = rejected or failure
             actions[-1].update({

@@ -12,5 +12,10 @@ def isolated_repair_environment(workspace: str) -> dict[str, str]:
         if not key.startswith(('ZF_', 'GIT_', 'TMUX'))
         and key not in {'PYTHONPATH', 'PYTHONHOME', 'PYTEST_ADDOPTS', 'PYTEST_CURRENT_TEST'}
     }
-    environment.update(ZF_WORKSPACE_HOME=workspace, ZF_PYTHON=sys.executable, PYTHONPATH='src')
+    environment.update(
+        ZF_WORKSPACE_HOME=workspace,
+        ZF_PYTHON=sys.executable,
+        PYTHONPATH='src',
+        PYTHONDONTWRITEBYTECODE='1',
+    )
     return environment

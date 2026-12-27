@@ -67,6 +67,47 @@ def _spawn_command(backend: str, *, worktree: Path, briefing: str,
         if model:
             command += ["--model", model]
         return [*command, "-p", briefing]
+    if backend in {"antigravity", "agy"}:
+        # Headless `agy --print` auto-denies shell `command` calls and
+        # protected-path reads (such as worktree `.git` or parent state_dir
+        # sidecars) under `--mode accept-edits` (and `--mode auto` is
+        # unavailable on Linux hosts with AppArmor userns restrictions),
+        # silently aborting the turn with rc=0. Pass session-scoped ephemeral
+        # `--settings` (never saved) matching Codex `--sandbox workspace-write`
+        # with `approval_policy="never"`: trust only the isolated worktree,
+        # scope writes to that worktree, allow reads and verification commands,
+        # and explicitly deny `git push`, retaining `--sandbox` without
+        # `--dangerously-skip-permissions`.
+        worktree_root = str(Path(worktree).resolve())
+        settings_json = json.dumps(
+            {
+                "trustedWorkspaces": [worktree_root],
+                "permissions": {
+                    "allow": [
+                        "command(*)",
+                        "read_file(*)",
+                        f"write_file({worktree_root}/**)",
+                    ],
+                    "deny": ["command(git push*)"],
+                },
+            },
+            separators=(",", ":"),
+        )
+        command = [
+            "agy",
+            "--output-format",
+            "text",
+            "--sandbox",
+            "--mode",
+            "accept-edits",
+            "--settings",
+            settings_json,
+        ]
+        if model:
+            command += ["--model", model]
+        if effort:
+            command += ["--effort", effort]
+        return [*command, "--print", briefing]
     raise ValueError("unsupported self-repair backend")
 
 

@@ -27,6 +27,10 @@ export function LoopPlayback({ view, jump, conditions, onCursor }: Props) {
   const [position, setPosition] = useState<number | null>(() => {
     const saved = origin.get("replay");
     if (!saved || !run.run_id || origin.get("expected_run") !== run.run_id) return null;
+    if (saved.startsWith("attempt-seq:")) {
+      const index = points.findIndex(p => p.kind === "attempt" && p.task === origin.get("task") && p.seq === Number(saved.slice(12)));
+      return index >= 0 ? index : null;
+    }
     return savedFrameIndex(points, saved);
   });
   const [playing, play] = useState(false);

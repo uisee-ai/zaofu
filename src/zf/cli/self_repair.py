@@ -37,7 +37,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     run.add_argument(
         "--backend",
         default="",
-        help="Headless backend id for --spawn (codex or claude-code)",
+        help="Headless backend id for --spawn (codex, claude-code, or antigravity)",
     )
     run.set_defaults(func=run_cmd)
 
