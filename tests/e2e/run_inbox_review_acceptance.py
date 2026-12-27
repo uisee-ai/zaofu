@@ -29,7 +29,7 @@ def main() -> None:
     evidence.mkdir()
     results = []
     for scenario, test in (("plan", "inbox-decision-real"), ("channel", "inbox-channel-real"),
-                           ("kanban", "inbox-kanban-real")):
+                           ("kanban", "inbox-kanban-real"), ("needs-input", "needs-input-channel")):
         state = Path(f"/tmp/zf-inbox-{scenario}-{stamp}")
         output = evidence / scenario
         output.mkdir()
@@ -56,7 +56,7 @@ def main() -> None:
             command = [
                 "docker", "run", "--rm", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}",
                 "--entrypoint", "bash", "-v", f"{ROOT}:/work", "-v", f"{output}:/evidence",
-                "-w", "/work/web", "-e", f"ZF_WEB_BASE_URL=http://127.0.0.1:{port}",
+                "-w", "/work/web", "-e", "HOME=/tmp", "-e", f"ZF_WEB_BASE_URL=http://127.0.0.1:{port}",
                 "-e", f"ZF_INBOX_BROWSER_FIXTURE={scenario}", "-e", "ZF_E2E_VIDEO=on",
                 "mcp/playwright:latest", "-c",
                 "export ZF_E2E_CHROMIUM_EXECUTABLE_PATH=$(find /ms-playwright -type f -path '*/chrome-linux*/chrome' | sort | tail -1); "

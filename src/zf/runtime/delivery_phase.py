@@ -130,6 +130,32 @@ def delivery_requires_ship(policy: str) -> bool:
     }
 
 
+def legacy_light_delivery(runtime: Any, events: list[ZfEvent], claim: ZfEvent,
+                          contract: Mapping, metadata: Mapping) -> bool:
+    """Recognize the original unbound PRD contract, never a damaged task launch."""
+    from zf.runtime.run_contract import stable_json_sha256
+    from zf.runtime.run_scope import events_for_run
+
+    if metadata.get("flow_kind") != "prd" or metadata.get("delivery_policy") != "ship_candidate":
+        return False
+    body = {
+        "schema_version": "run-contract.v1",
+        "workflow": {"kind": "prd"},
+        "project": {"root": str(runtime.project_root), "state_dir": str(runtime.state_dir)},
+    }
+    if contract != {**body, "contract_digest": stable_json_sha256(body)}:
+        return False
+    run_id = claim.payload.get("run_id")
+    if not run_id or claim.payload.get("run_contract_digest") not in (None, "", contract["contract_digest"]):
+        return False
+    scoped = events_for_run(events, run_id=run_id)
+    if any(e.type == "workflow.invoke.accepted" or e.payload.get("task_input_binding")
+           or e.payload.get("workflow_input_manifest_ref") for e in scoped):
+        return False
+    return any(e.type == "run.goal.started" and e.actor == "orchestrator"
+               and e.payload.get("goal_id") == claim.payload.get("goal_id") for e in scoped)
+
+
 def delivery_approval_fields(config: Any, metadata: Mapping, inputs: Mapping) -> dict:
     """Bind the same Light delivery decision in the proposal and the launch contract."""
     if not inputs.get("task_input_binding") or metadata.get("topology") != "light":

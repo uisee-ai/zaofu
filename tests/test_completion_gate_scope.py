@@ -371,3 +371,52 @@ def test_fanout_parent_frozen_candidate_may_omit_downstream_contract(tmp_path):
     assert not detect_completion_without_gate(rows, state_dir=tmp_path)
     rows[5].payload["run_contract_digest"] = "other"
     assert detect_completion_without_gate(rows, state_dir=tmp_path)
+
+
+def _terminal_chain(topology, judge_first):
+    if topology == "light":
+        rows = _light_settlement()
+    else:
+        *rows, _, done = _fanout_parent()
+        goal = rows[-2]
+        links = dict(source="workflow_run_terminal", workflow_run_id=done.correlation_id,
+                     trigger_event=goal.type, trigger_event_id=goal.id)
+        done.payload.update(links)
+        done.causation_id = goal.id
+        receipt = ZfEvent(type="task.done.evidence", origin="kernel", task_id=done.task_id,
+                          correlation_id=done.correlation_id, causation_id=done.id,
+                          payload={**links, "evidence_refs": [goal.id]})
+        rows.extend([done, receipt])
+    if judge_first:
+        rows[-4], rows[-3] = rows[-3], rows[-4]
+    return rows
+
+
+@pytest.mark.parametrize("topology", ["light", "fanout_reader"])
+@pytest.mark.parametrize("judge_first", [True, False])
+def test_workflow_terminal_requires_single_current_receipt(tmp_path, topology, judge_first):
+    from dataclasses import replace
+
+    rows = _terminal_chain(topology, judge_first)
+    assert not detect_completion_without_gate(rows, state_dir=tmp_path)
+    for i in range(len(rows)):
+        if i != len(rows) - 2:
+            assert detect_completion_without_gate(rows[:i] + rows[i + 1:], state_dir=tmp_path)
+    replay = replace(rows[-2], id="replayed")
+    receipt = replace(rows[-1], id="new-receipt", causation_id=replay.id)
+    alerts = detect_completion_without_gate([*rows, replay, receipt], state_dir=tmp_path)
+    assert alerts[0].event_ids == [replay.id]
+
+
+@pytest.mark.parametrize("topology", ["light", "fanout_reader"])
+@pytest.mark.parametrize("index,key", [
+    (1, "candidate_head_commit"), (-4, "authority"), (-4, "run_contract_digest"),
+    (-4, "candidate_head_commit"), (-4, "source_event_id"), (-4, "task_map_generation"),
+    (-3, "verified_target_commit"), (-2, "workflow_run_id"), (-2, "trigger_event_id"),
+    (-1, "workflow_run_id"), (-1, "target_commit"), (-1, "task_map_generation"),
+    (-1, "task_id"), (-1, "trigger_event_id"), (-1, "evidence_refs"),
+])
+def test_judge_first_cannot_validate_unrelated_terminal(tmp_path, topology, index, key):
+    rows = _terminal_chain(topology, True)
+    rows[index].payload[key] = "foreign"
+    assert detect_completion_without_gate(rows, state_dir=tmp_path)

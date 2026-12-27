@@ -758,7 +758,7 @@ test("completed PRD review can be rerun on the same version", async ({ page, req
   const retry = page.getByTestId("channel-prd-evaluate-full");
   await expect(retry).toHaveText("重新评估");
   await retry.click();
-  expect(state.payloads.at(-1)).toMatchObject({ role: "full", retry: true });
+  await expect.poll(() => state.payloads.at(-1)).toMatchObject({ role: "full", retry: true });
   expect(state.unexpected).toEqual([]);
   expect(state.errors).toEqual([]);
 });

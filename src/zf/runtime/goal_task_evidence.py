@@ -6,6 +6,13 @@ from pathlib import Path
 
 from zf.core.events.model import ZfEvent
 from zf.runtime.sidecar_refs import SidecarRefError, hydrate_sidecar_ref
+from zf.runtime.task_contract_snapshot import (
+    TaskContractSnapshotError,
+    descriptor_from_payload,
+    hydrate_target_snapshot,
+    hydrate_task_contract_snapshot,
+    target_descriptor_from_payload,
+)
 
 
 def bind_objective_criteria(source: Mapping, claims: Mapping, tasks: dict) -> None:
@@ -47,7 +54,35 @@ def task_verification_payload(
     except (SidecarRefError, OSError, ValueError) as exc:
         raise ValueError("verification_ref_unavailable") from exc
     if (not isinstance(raw, Mapping)
-            or raw.get("task_id") != (event.task_id or event.payload.get("task_id"))
-            or raw.get("verification_owner") != "task_verify"):
+            or raw.get("task_id") != (event.task_id or event.payload.get("task_id"))):
         raise ValueError("verification_identity_mismatch")
+    if raw.get("verification_owner") == "task_verify":
+        return raw
+    # A task with only assembled checks can use the candidate route. Its task
+    # publication still describes a task commit, never the final Judge vote.
+    if (legacy or raw.get("verification_owner") != "candidate_verify"
+            or raw.get("task_pipeline_stage") != "verify"
+            or raw.get("workflow_run_id") != workflow_run_id):
+        raise ValueError("verification_identity_mismatch")
+    keys = ("task_id", "workflow_run_id", "task_map_generation", "contract_revision")
+    identity = {k: raw.get(k) for k in keys}
+    if (not all(identity.values()) or not raw.get("target_commit")
+            or any(event.payload.get(key) != value for key, value in identity.items())):
+        raise ValueError("verification_identity_mismatch")
+    try:
+        contract = descriptor_from_payload(raw)
+        target = target_descriptor_from_payload(raw)
+        if (contract != descriptor_from_payload(event.payload)
+                or target != target_descriptor_from_payload(event.payload)
+                or raw["target_commit"] != event.payload.get("target_commit")):
+            raise ValueError("verification_identity_mismatch")
+        hydrate_task_contract_snapshot(state_dir, contract, expected={
+            **identity, "verification_owner": "candidate_verify",
+        })
+        hydrate_target_snapshot(state_dir, target, expected={
+            "contract_snapshot_ref": contract["ref"], "contract_snapshot_digest": contract["sha256"],
+            "task_id": raw["task_id"], "target_commit": raw["target_commit"],
+        })
+    except TaskContractSnapshotError as exc:
+        raise ValueError("verification_identity_mismatch") from exc
     return raw

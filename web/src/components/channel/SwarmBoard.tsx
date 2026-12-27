@@ -26,7 +26,7 @@ export type Post = {
 };
 export type Board = {
   final_review?: {draft:number; review:number; verdict:"pass"; reviewer:string; version:string; versions:Record<string,string>};
-  review_history?: {found_at?:string; stage:string; number:number; state:string; owner?:string; review?:number;
+  review_history?: {found_at?:string; version?:string; stage:string; number:number; state:string; owner?:string; review?:number;
     artifact_ref?:string; digest?:string; reviewer?:string; verdict?:string; check_status?:string; tree?:string; retest_of?:number; superseded?:boolean}[];
   revision?:number; verified?:Record<string,string>; models?:Record<string,string>; retired?:string[];
   rework_author?:string; quality?:boolean; clarification?:{question:string;version:string;number:number};

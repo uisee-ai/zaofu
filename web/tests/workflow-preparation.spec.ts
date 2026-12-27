@@ -64,7 +64,13 @@ test(`${action} asks, resumes, previews complete YAML, then starts only after ap
   await page.getByRole("button", { name: "Close workflow panel" }).click();
   await expect(yaml).toHaveCount(0);
   await page.getByTestId("workflow-start").click();
-  await page.getByRole("button", { name: "Run Controls", exact: true }).click();
+  // The submitted plan opens in Studio or stays on the request receipt.
+  await expect(page.getByRole("region", { name: "Goal context" })).toContainText("Keep active sessions valid");
+  const more = page.locator("header.ws-head").getByTitle("More", { exact: true });
+  const controls = page.getByRole("button", { name: "Run Controls", exact: true });
+  await expect(more.or(controls)).toBeVisible();
+  if (await more.isVisible()) await more.click();
+  await controls.click();
   await expect(page.getByTestId("workflow-open-run")).toBeVisible({ timeout: 20_000 });
   const submitted = await (await request.get(`/api/projects/${project}/workflow-requests/${rid}`)).json();
   expect(submitted.lifecycle.submitted).toBe(true);

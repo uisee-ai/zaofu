@@ -187,8 +187,15 @@ def _evaluate_locked_claims(runtime: Any, events: list[ZfEvent], *, recheck_reje
             or metadata.get("delivery_policy")
             or "report_only"
         )
-        if metadata.get("topology") == "light" and not goal_protocol and delivery_policy != "report_only":
-            # Missing launch policy must not turn a reviewed delivery into an automatic one.
+        from zf.runtime.delivery_phase import approval_hold, legacy_light_delivery
+
+        missing_policy = (
+            metadata.get("topology") == "light" and delivery_policy != "report_only"
+            and not goal_protocol.get("delivery_policy")
+            and not legacy_light_delivery(runtime, events, claim, contract, metadata)
+        )
+        if missing_policy and approval_hold(events, claim.payload.get("claim_id") or claim.id):
+            # Keep the exact approval receipt and its branch until the contract is restored.
             continue
         from zf.runtime.goal_delivery_recovery import pending_delivery_request
 
@@ -201,6 +208,7 @@ def _evaluate_locked_claims(runtime: Any, events: list[ZfEvent], *, recheck_reje
             claim=claim,
             required_operation_ids=required_operation_ids,
             delivery_policy=delivery_policy,
+            missing_delivery_policy=missing_policy,
             run_contract=contract,
             state_dir=runtime.state_dir,
         )

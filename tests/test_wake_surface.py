@@ -52,7 +52,8 @@ def test_wake_list_changes_are_explicit():
     assert wake_event_category("claude.hook.stop_failure") == WAKE_CATEGORY_LAYER1_WAKE_LAYER2_NOISE
     assert wake_event_category("worker.restarted") == WAKE_CATEGORY_LAYER1_WAKE_LAYER2_NOISE
     assert "run.delivery.reviewed" in WAKE_PATTERNS
-    assert len(WAKE_PATTERNS) == 204, (
+    assert "run.delivery.approved" in WAKE_PATTERNS
+    assert len(WAKE_PATTERNS) == 205, (
         f"WAKE_PATTERNS={len(WAKE_PATTERNS)}; 唤醒面变更需同步本快照"
         f"(K2 基线 103-7=96;B14 plan 审核门显式 +3:plan.approval.requested /"
         f" plan.approved / plan.rejected —— 均 workflow 控制事件需唤醒"
@@ -121,7 +122,7 @@ def test_wake_list_changes_are_explicit():
             f"authorized milestone retry +1:workflow.program.milestone.retry_requested → 201; "
             f"Claude StopFailure hook +1:claude.hook.stop_failure → 202; "
             f"restricted IPC handoff +1:worker.restarted → 203; "
-            f"human delivery sign-off +1:run.delivery.reviewed → 204"
+            f"human delivery sign-off +1:run.delivery.reviewed → 204; Light pre-delivery approval +1:run.delivery.approved → 205"
         )
 
 
