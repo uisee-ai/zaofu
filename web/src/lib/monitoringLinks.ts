@@ -1,6 +1,6 @@
 // Navigation hints only. Never turn a user-supplied return URL into a link.
 const loopKeys = ["request", "expected_run", "task", "workflow_node", "workflow_section", "workflow_graph", "replay"] as const;
-export const traceOriginKeys = loopKeys.map(key => "from_" + key);
+export const traceOriginKeys = [...loopKeys.map(key => "from_" + key), "from_attempt_event"];
 
 export function workflowReturn(project: string, from: URLSearchParams) {
   const next = new URLSearchParams({ project, page: "workflows" });
@@ -12,7 +12,11 @@ export function workflowReturn(project: string, from: URLSearchParams) {
   const section = from.get("workflow_section");
   const graph = from.get("workflow_graph");
   const node = from.get("workflow_node");
-  if (node || section === "graph") {
+  if (graph && ["studio","stages","attempts"].includes(graph)) {
+    next.set("graph", graph);
+    if (node) next.set("node",node);
+    if (section === "plan") next.set("section","plan");
+  } else if (node || section === "graph") {
     next.set("graph", graph === "modules" || graph === "timeline" ? graph : "workflow");
     if (node) next.set("node", node);
   } else if (section === "activity" || section === "artifacts" || section === "plan") {
