@@ -156,3 +156,18 @@ one. The pane grid reuses a surviving labelled window and preserves newer
 bindings. When rediscovering a lost binding across duplicate windows, a
 duplicate role label prevents automatic selection. Check ownership before
 retrying. Attaching a pane does not settle a dispatch or a product verdict.
+
+## Long product acceptance turns
+
+A quiet Reader can be collecting browser and container evidence. For providers
+whose turn is identified by the kernel dispatch, the fanout idle check uses
+the heartbeat sweep's bounded turn grace for that exact live Reader operation.
+The clock starts at dispatch. The grace does not extend an explicit stage
+deadline or write a heartbeat. A shadow lease expiry is still observable.
+
+If an older kernel already closed Discovery with an infrastructure timeout,
+verify that no successor has started and retry the failed Reader stage through
+the authenticated operator action. Bind the retry to the failed publication,
+the same frozen candidate and the original successful Verify publication.
+The new attempt needs a fresh work record. Never promote a late report from
+the failed attempt or clear the earlier timeout.

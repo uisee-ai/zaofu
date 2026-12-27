@@ -6396,6 +6396,7 @@ class FanoutCoordinationMixin(
                                     now=now,
                                     last_activity_epoch=last_activity,
                                     events=events,
+                                    dispatch=last_dispatch,
                                 ):
                                     stale_reason = "idle"
                     if not stale_reason:
@@ -6645,7 +6646,7 @@ class FanoutCoordinationMixin(
             and now - last_activity >= idle_threshold
             and not self._fanout_child_idle_grace_active(
                 synth, dispatch_epoch=dispatch_epoch, idle_threshold=idle_threshold, now=now,
-                last_activity_epoch=last_activity, events=events,
+                last_activity_epoch=last_activity, events=events, dispatch=dispatched[-1],
             )
         )
         if not timed_out and not idle:
