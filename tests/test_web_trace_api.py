@@ -1068,3 +1068,49 @@ def test_trace_source_failure_does_not_render_a_false_zero(tmp_path, monkeypatch
     response = TestClient(app).get("/api/projects/p/traces?contract=v2")
     assert response.status_code == 503
     assert "items" not in response.json()
+
+
+def test_membership_precedes_paging_and_filters_bind_cursor(tmp_path: Path) -> None:
+    state = _state_dir(tmp_path)
+    for key in ("older", "newer"):
+        for n in range(7):
+            _append(state, event_id=f"{key}-{n}", trace_id=key, task_id=f"T{n}", actor=f"role-{n}")
+    _append(state, event_id="last", trace_id="unrelated", task_id="X")
+    _append(state, event_id="hidden-failure", trace_id="finished", event_type="task.attempt.failed")
+    _append(state, event_id="recovered", trace_id="finished", event_type="run.completed")
+    _append(state, event_id="task-only", task_id="Y")
+    assert trace_list_page(state, category="risk", limit=1)["items"][0]["trace_id"] == "finished"
+    assert trace_list_page(state, category="task", limit=1)["items"][0]["trace_id"] == "task:Y"
+    client, project = _client(state)
+    path = f"/api/projects/{project}/traces"
+    query = {"contract": "v2", "task_id": "T6", "q": "T5", "actor": "ROLE-4", "limit": 1}
+    page = client.get(path, params=query).json()
+    assert page["items"][0]["trace_id"] == "newer"
+    assert page["items"][0]["event_count"] == 7
+    assert "T6" not in page["items"][0]["task_ids"]
+    query["cursor"] = page["next_cursor"]
+    assert client.get(path, params=query).json()["items"][0]["trace_id"] == "older"
+    assert client.get(path, params={**query, "task_id": "X"}).status_code == 400
+
+
+def test_centered_window_and_span_require_exact_terminal_and_task(tmp_path: Path) -> None:
+    state = _state_dir(tmp_path)
+    for i in range(6):
+        for phase in ("started", "failed"):
+            _append(state, event_id=f"{phase}-{i}", trace_id="R", task_id="A",
+                    origin="kernel", event_type=f"task.attempt.{phase}",
+                    payload={"attempt_id": str(i), "instance_id": "dev-1", "secret": "not-on-wire"})
+    client, project = _client(state)
+    path = f"/api/projects/{project}/traces/R"
+    query = {"limit": 1, "focus_event_id": "failed-1", "focus_task_id": "A"}
+    response = client.get(path + "/spans", params=query)
+    assert "not-on-wire" not in response.text
+    span = response.json()["focused_item"]
+    assert (span["first_seq"], span["last_seq"], span["role"]) == (3, 4, "dev-1")
+    assert span not in response.json()["items"]
+    for wrong in ({"focus_task_id": "B"}, {"focus_event_id": "started-1"}, {"focus_span_id": "missing"}):
+        assert client.get(path + "/spans", params={**query, **wrong}).json()["focused_item"] is None
+    detail = client.get(path, params={"contract": "v2", "limit": 5, "focus_event_id": "failed-1"}).json()
+    assert detail["focus_seq"] == 4 and detail["has_newer"]
+    assert [e["seq"] for e in detail["timeline"]] == [2, 3, 4, 5, 6]
+    assert trace_detail_page(state, "another", focus_event_id="failed-1")["focus_seq"] is None

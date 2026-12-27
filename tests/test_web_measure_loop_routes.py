@@ -488,3 +488,39 @@ def test_loop_view_cache_invalidates_on_config_and_signer_identity(
 
     assert signer_changed["run"]["event_count"] == 1
     assert signer_changed["tasks"] == []
+
+
+def test_loop_evidence_uses_explicit_revision_and_separates_cause(state_dir: Path) -> None:
+    log = event_log_from_project(state_dir, config=None, warn=False)
+
+    def add(kind, key, task="", trace="run-a", cause=None, **payload):
+        log.append(ZfEvent(type=kind, origin="kernel", id=key, task_id=task or None,
+                           correlation_id=trace, causation_id=cause, payload=payload))
+
+    add("run.goal.started", "goal", run_id="run-a")
+    add("task_map.admitted", "initial", task_map_ref="first", task_map_digest="1"*64, task_ids=["A", "B"])
+    add("task.attempt.started", "a1", "A", attempt_id="a")
+    add("worker.state.changed", "observed", "A", stage_id="verify")
+    add("flow.discovery.child.failed", "source", "A", workflow_run_id="run-a")
+    add("task.attempt.failed", "end", "A", attempt_id="a", source_event_id="source",
+        failure_class="semantic_result_failed", private_detail="never-project-this")
+    add("task.superseded", "replaced", "A", superseded_by_task_map_ref="second")
+    add("task_map.admitted", "next", trace="replan", task_map_ref="second",
+        task_map_digest="2"*64, task_ids=["C"])
+    add("task_map.admitted", "other", trace="replan", task_map_ref="third",
+        task_map_digest="3"*64, task_ids=["D"])
+    add("ship.completed", "alias")
+    add("run.goal.completed", "done", run_id="run-a")
+    response = _loop_only_client(state_dir).get("/api/projects/default/loop-view")
+    assert "never-project-this" not in response.text
+    view = response.json()
+    assert next(s for s in view["stages"] if s["id"] == "verify")["observation"]["id"] == "observed"
+    signal = view["timeline"]["tasks"][0]["signals"][0]
+    assert signal["id"] == "observed" and signal["trace_id"] == "run-a"
+    evidence = view["timeline"]["evidence"]
+    assert [p["id"] for p in evidence["plans"]] == ["initial", "next"]
+    assert evidence["plans"][1]["replaces"]["A"]["id"] == "replaced"
+    assert evidence["goal"]["end"]["id"] == "done"
+    refs = {r["id"]: r for r in evidence["refs"].values()}
+    assert refs["end"]["cause"]["id"] == "source"
+    assert refs["alias"]["type"] == "ship.completed"

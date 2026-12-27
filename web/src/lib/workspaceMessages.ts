@@ -776,6 +776,7 @@ export const WORKSPACE_MESSAGES: Record<string, string> = {
   "succeeded": "成功",
   "ok": "正常",
   "Root": "根节点",
+  "unobserved": "未观测到",
   "Causation": "原因事件",
   "Correlation": "关联标识",
   "Failed events": "失败事件",

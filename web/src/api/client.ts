@@ -452,13 +452,17 @@ export function getReportHistory(projectId: string, signal: AbortSignal) {
 // slim) instead of pulling the full snapshot, which replays the whole log.
 export function getProjectTraces(
   projectId?: string,
-  params: { limit?: number; cursor?: string } = {},
+  params: { limit?: number; cursor?: string; task?: string; role?: string; query?: string; category?: string } = {},
 ): Promise<TraceIndexPage> {
   const search = new URLSearchParams({
     contract: "v2",
     limit: String(params.limit ?? 50),
   });
   if (params.cursor) search.set("cursor", params.cursor);
+  if (params.task) search.set("task_id", params.task);
+  if (params.role) search.set("actor", params.role);
+  if (params.query) search.set("q", params.query);
+  if (params.category) search.set("category", params.category);
   return requestJson<TraceIndexPage>(`${projectPrefix(projectId)}/traces?${search.toString()}`, { bypassCache: !params.cursor });
 }
 
@@ -1095,13 +1099,14 @@ export function applyAgentProfile(
 export function getTraceDetail(
   traceId: string,
   projectId?: string,
-  params: { limit?: number; cursor?: string } = {},
+  params: { limit?: number; cursor?: string; eventId?: string } = {},
 ): Promise<TraceDetail> {
   const search = new URLSearchParams({
     contract: "v2",
     limit: String(params.limit ?? 80),
   });
   if (params.cursor) search.set("cursor", params.cursor);
+  if (params.eventId) search.set("focus_event_id", params.eventId);
   return requestJson<TraceDetail>(
     `${projectPrefix(projectId)}/traces/${encodeURIComponent(traceId)}?${search.toString()}`,
     { bypassCache: !params.cursor },
@@ -1111,7 +1116,7 @@ export function getTraceDetail(
 export function getTraceSpans(
   traceId: string,
   projectId?: string,
-  params: { limit?: number; cursor?: string; spanId?: string } = {},
+  params: { limit?: number; cursor?: string; spanId?: string; eventId?: string; taskId?: string } = {},
 ): Promise<TraceSpanPage> {
   const search = new URLSearchParams({
     contract: "v1",
@@ -1119,6 +1124,10 @@ export function getTraceSpans(
   });
   if (params.cursor) search.set("cursor", params.cursor);
   if (params.spanId) search.set("focus_span_id", params.spanId);
+  if (params.eventId && params.taskId) {
+    search.set("focus_event_id", params.eventId);
+    search.set("focus_task_id", params.taskId);
+  }
   return requestJson<TraceSpanPage>(
     `${projectPrefix(projectId)}/traces/${encodeURIComponent(traceId)}/spans?${search.toString()}`,
     { bypassCache: !params.cursor },

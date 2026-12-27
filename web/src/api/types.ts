@@ -1711,6 +1711,7 @@ export interface TraceSummary {
 }
 
 export interface TraceIndexPage {
+  membership_filters?: { task_id: string; actor: string; q: string; category?: string };
   schema_version: "trace-list.v2" | string;
   items: TraceSummary[];
   limit: number;
@@ -2655,6 +2656,8 @@ export interface TaskDiff {
 }
 
 export interface TraceDetail {
+  focus_seq?: number | null;
+  has_newer?: boolean;
   schema_version: "trace-detail.v2" | string;
   trace_id: string;
   trace_id_opaque?: boolean;
@@ -2679,6 +2682,9 @@ export interface TraceDetail {
 }
 
 export interface TraceLifecycleSpan {
+  first_seq?: number;
+  last_seq?: number;
+  role?: string;
   trace_id: string;
   span_id: string;
   parent_span_id: string | null;
@@ -2739,6 +2745,8 @@ export interface TraceSpanPage {
 }
 
 export interface TraceExecutionRouteStage {
+  first_event_id?: string;
+  last_event_id?: string;
   stage: string;
   label: string;
   status: string;
@@ -3777,6 +3785,7 @@ export interface LoopViewPromiseItem {
 }
 
 export interface LoopViewAttempt {
+  stage_id?: string;
   attempt_id?: string;
   record_kind?: "attempt" | "signal";
   started_ts: string;
@@ -3794,7 +3803,7 @@ export interface LoopViewTask {
   fails: number;
   counted: number;
   source: string;
-  signals?: Array<{ task_id: string; type: string; ts: string; seq: number; reason: string }>;
+  signals?: Array<{ id?: string; trace_id?: string; task_id: string; type: string; ts: string; seq: number; reason: string }>;
 }
 
 export interface LoopViewLoop {
@@ -3808,6 +3817,22 @@ export interface LoopViewLoop {
   members?: Array<{ kind: string; id: string; note: string }>;
   node_stats?: Record<string, Record<string, number>>;
   acct?: { open: number; recovered: number; exhausted: number };
+}
+
+export interface LoopEventRef {
+  seq: number;
+  type: string;
+  ts: string;
+  id: string;
+  trace_id: string;
+  failure_class?: string;
+  cause?: LoopEventRef;
+}
+
+export interface LoopEvidence {
+  refs: Record<number, LoopEventRef>;
+  plans: Array<LoopEventRef & { tasks: string[]; replaces: Record<string, LoopEventRef>; digest: string }>;
+  goal: { start?: LoopEventRef; end?: LoopEventRef };
 }
 
 export interface LoopViewProjection {
@@ -3835,6 +3860,7 @@ export interface LoopViewProjection {
   };
   stages: Array<{
     id: string;
+    observation?: LoopEventRef;
     rounds: number;
     last_status: string;
     last_ts: string;
@@ -3842,6 +3868,7 @@ export interface LoopViewProjection {
   }>;
   tasks: LoopViewTask[];
   timeline?: {
+    evidence?: LoopEvidence;
     tasks: LoopViewTask[];
     attempt_count: number;
     failed_attempt_count: number;

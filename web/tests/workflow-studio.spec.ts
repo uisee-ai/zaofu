@@ -97,7 +97,8 @@ test("the Trace viewer resolves a Loop terminal event only within the linked run
   await page.goto(link + "C-R1");
   await expect(page).toHaveURL(/span_id=match/);
   await page.goto(link + "other");
-  await expect(page).toHaveURL(/span_id=default/);
+  await expect(page.getByTestId("unresolved-span")).toBeVisible();
+  await expect(page).not.toHaveURL(/span_id=/);
   expect(errors).toEqual([]);
 });
 

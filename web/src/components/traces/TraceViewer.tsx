@@ -1,5 +1,8 @@
 import { useUiPreferences } from "../../app/UiPreferences";
 import { loopReturn } from "../../lib/monitoringLinks";
+import { useEffect, useRef, useState } from "react";
+import { Nearby, TraceFocus } from "../monitoring/TraceFocus";
+import { duration, ms, time, useLabels } from "../monitoring/model";
 import { ArrowLeft } from "lucide-react";
 
 import type {
@@ -14,7 +17,7 @@ import {
   type TraceInspectorTab,
 } from "./TraceInspector";
 import { TraceSpanSurface, type TraceSpanView } from "./TraceSpanViews";
-import { formatDuration, formatTimestamp, traceStatus } from "./traceModel";
+import { formatDuration, traceStatus } from "./traceModel";
 import type { ResolvedTraceViewerMode } from "./traceSpanModel";
 import "../../styles/26-trace-viewer.css";
 
@@ -35,6 +38,7 @@ export interface TraceViewerActions {
   loadEarlierEvents: () => void;
   loadEarlierSpans: () => void;
   selectEvent: (eventId: string) => void;
+  focusEvent: (eventId: string) => void;
   selectInspectorTab: (tab: TraceInspectorTab) => void;
   selectMode: (mode: ResolvedTraceViewerMode) => void;
   selectSpan: (spanId: string) => void;
@@ -73,7 +77,14 @@ export function TraceViewer({
 }) {
   const { t: uiText, language } = useUiPreferences();
   const zh = language === "zh-CN";
-  const back = loopReturn(projectId, new URLSearchParams(window.location.search));
+  const params = new URLSearchParams(location.search);
+  const back = loopReturn(projectId, params);
+  const span = resources.spans.data?.items.find(s=>s.span_id===selection.spanId);
+  const target = new URLSearchParams({project:projectId,page:"behavior-loop",expected_run:traceId});
+  if(span?.task_id && span.kind==="task.attempt" && span.last_seq){
+    target.set("task",span.task_id);
+    target.set("replay","attempt-seq:"+span.last_seq);
+  }
   const detail = resources.detail.data;
   const route = detail?.execution_route;
   const displayStatus = route && !route.empty ? route.status : detail?.status ?? "observed";
@@ -91,7 +102,9 @@ export function TraceViewer({
           <span className="trace-context">
             <a href={"?" + new URLSearchParams({ page: "issues", project: projectId })}>{uiText("Work items")}</a>
             <span aria-hidden="true">/</span>
-            <a href={back || "?" + new URLSearchParams({ page: "behavior-loop", project: projectId })}>{uiText("Loop")}</a>
+            <a href={back || "?" + target}>{back?(zh?"返回循环":"Back to Loop"):uiText("Loop")}</a>
+            {back && target.has("task") && params.get("from_replay")!==target.get("replay")?
+              <a href={"?"+target}> · {zh?"定位本次尝试":"Locate this attempt"}</a>:null}
             <span aria-hidden="true">/</span>{uiText("Trace")}
           </span>
           <h3 className="mono">{traceId}</h3>
@@ -112,7 +125,7 @@ export function TraceViewer({
 
       <div className="trace-viewer-body">
         {mode === "spans" ? (
-          <SpanWorkspace
+          <SpanWorkspace project={projectId}
             actions={actions}
             earlierError={earlierSpansError}
             earlierLoading={earlierSpansLoading}
@@ -173,6 +186,7 @@ function ViewerTab({
 }
 
 function SpanWorkspace({
+  project,
   actions,
   earlierError,
   earlierLoading,
@@ -190,11 +204,19 @@ function SpanWorkspace({
   resources: TraceViewerResources;
   selectedSpanId: string;
   spanView: TraceSpanView;
+  project:string;
 }) {
   const { t: uiText } = useUiPreferences();
+  const l=useLabels();
   const page = resources.spans.data;
+  const modern=page?.items.some(i=>i.last_seq!=null);
+  const linked=new URLSearchParams(location.search).get("from_attempt_event");
+  const [query,search]=useState("");
   const selectedSpan = page?.items.find((span) => span.span_id === selectedSpanId) ?? null;
-  const node: TraceInspectorNode = selectedSpan ? { kind: "span", value: selectedSpan } : null;
+  const unresolved=!!(linked||selectedSpanId)&&!resources.spans.loading&&(!selectedSpan||!!linked&&(
+    selectedSpan.source_event_ids.at(-1)!==linked||selectedSpan.task_id!==new URLSearchParams(location.search).get("from_task")||
+    page?.trace_id!==new URLSearchParams(location.search).get("from_expected_run")));
+  const node: TraceInspectorNode = !unresolved && selectedSpan ? { kind: "span", value: selectedSpan } : null;
   return (
     <div className="trace-workspace" id="trace-spans-panel" role="tabpanel">
       <main className="trace-workspace-primary">
@@ -222,18 +244,22 @@ function SpanWorkspace({
             </button>
           ) : null}
         </div>
+        {unresolved?<p role="alert" className="trace-load-error" data-testid="unresolved-span">{l("无法唯一匹配此尝试，请核对运行、任务和结束事件。","No unique match for this run, task and terminal event.")}</p>:null}
+        {modern&&spanView==="tree"?<div className="trace-find">
+          <input type="search" placeholder={l("查找任务或角色","Find task or role")} value={query} onChange={e=>search(e.target.value)}/>
+          {!page?.items.some(i=>i.parent_span_id)?<small>{l("未记录父级，按任务分组","Parents unobserved · grouped by task")}</small>:null}
+        </div>:null}
         <div className="trace-surface-scroll" aria-busy={resources.spans.loading}>
           {resources.spans.loading ? <TraceState>{uiText("Loading bounded lifecycle spans…")}</TraceState> : null}
           {resources.spans.error ? <p className="trace-load-error" role="alert">{uiText("Span coverage unavailable:")} {resources.spans.error}</p> : null}
           {earlierError ? <p className="trace-load-error" role="alert">{uiText("Earlier spans unavailable:")} {earlierError}</p> : null}
           {!resources.spans.loading && !resources.spans.error && page?.items.length ? (
             <>
-              <TraceSpanSurface
-                onSelect={actions.selectSpan}
-                selectedSpanId={selectedSpanId}
-                spans={page.items}
-                view={spanView}
-              />
+              {modern && spanView==="waterfall"?
+                <TraceFocus spans={page.items} selected={unresolved?null:selectedSpan} select={actions.selectSpan}/>:(
+                <TraceSpanSurface onSelect={actions.selectSpan} selectedSpanId={unresolved?"":selectedSpanId}
+                  spans={page.items.filter(s=>[s.role,s.actor,s.task_id,s.name,s.kind].join(" ").toLowerCase().includes(query.toLowerCase()))} view={spanView}/>
+              )}
               {page.has_more ? <p className="trace-bounded-note">{uiText("Showing")} {page.items.length} {uiText("of")} {page.span_count} {uiText("bounded lifecycle spans.")}</p> : null}
             </>
           ) : null}
@@ -243,6 +269,8 @@ function SpanWorkspace({
         </div>
       </main>
       <TraceInspector
+        project={project}
+        context={!unresolved && selectedSpan?.last_seq ? <Nearby key={selectedSpan.span_id} project={project} span={selectedSpan} focus={actions.focusEvent}/>:null}
         node={node}
         rawEventId={rawEventId}
         rawState={resources.raw}
@@ -289,6 +317,7 @@ function ExecutionWorkspace({
   const { t: uiText } = useUiPreferences();
   const detail = resources.detail.data;
   const route = detail?.execution_route;
+  const l=useLabels();
   const selectedStage = route?.linear.find((stage) => stageKey(stage.stage, stage.first_seq) === selectedStageId) ?? null;
   const node: TraceInspectorNode = selectedStage ? { kind: "stage", value: selectedStage } : null;
   return (
@@ -325,7 +354,8 @@ function ExecutionWorkspace({
                           <strong>{stage.label || stage.stage}</strong>
                           <span className="muted">
                             {stage.actors.join(", ") || "system"} · {stage.event_count} {uiText("events")}
-                            {stage.failed_count ? ` · ${stage.failed_count} failed` : ""}
+                            {" · #"+stage.first_seq+"–"+stage.last_seq+" · "+duration(ms(stage.last_ts)-ms(stage.first_ts))}
+                            {stage.failed_count ? ` · ${stage.failed_count} ${l("失败","failed")}` : ""}
                           </span>
                         </span>
                         <span className={`trace-status trace-status-${traceStatus({ status: stage.status, last_type: "" })}`}>{uiText(stage.status)}</span>
@@ -338,7 +368,12 @@ function ExecutionWorkspace({
           ) : null}
         </div>
       </main>
-      <TraceInspector node={node} rawEventId={rawEventId} rawState={resources.raw} tab={inspectorTab} onTabChange={actions.selectInspectorTab} />
+      <TraceInspector context={selectedStage?.first_event_id?<div className="nearby">
+        <strong>{l("阶段边界","Stage boundaries")}</strong>
+        <button onClick={()=>actions.focusEvent(selectedStage.first_event_id!)}>#{selectedStage.first_seq} ↗</button>
+        {selectedStage.last_event_id&&selectedStage.last_seq!==selectedStage.first_seq?
+          <button onClick={()=>actions.focusEvent(selectedStage.last_event_id!)}>#{selectedStage.last_seq} ↗</button>:null}
+      </div>:null} node={node} rawEventId={rawEventId} rawState={resources.raw} tab={inspectorTab} onTabChange={actions.selectInspectorTab} />
     </div>
   );
 }
@@ -362,27 +397,54 @@ function EventsWorkspace({
 }) {
   const { t: uiText } = useUiPreferences();
   const detail = resources.detail.data;
+  const l=useLabels();
+  const [query,search]=useState("");
+  const [quiet,mute]=useState(false);
+  const windowRef=useRef<HTMLOListElement>(null);
+  const focus=new URLSearchParams(location.search).get("focus_event");
+  const events=detail?.timeline.filter(e=>(e.id===selectedEventId&&!query)||(
+    (!quiet||!/(heartbeat|poll|tick|worker\.state\.changed)/i.test(e.type))&&
+    [e.task_id,e.actor,e.type,e.seq,e.summary].join(" ").toLowerCase().includes(query.toLowerCase())))??[];
+  useEffect(()=>{
+    const list = windowRef.current;
+    const row = list?.querySelector<HTMLElement>(".selected");
+    const container = list?.parentElement;
+    if (row && container && selectedEventId) {
+      const bounds = row.getBoundingClientRect();
+      const frame = container.getBoundingClientRect();
+      if (bounds.top < frame.top || bounds.bottom > frame.bottom) {
+        container.scrollTop += bounds.top - frame.top - (frame.height - bounds.height) / 2;
+      }
+    }
+  },[selectedEventId,detail]);
   const selectedEvent = detail?.timeline.find((event) => event.id === selectedEventId) ?? null;
   const node: TraceInspectorNode = selectedEvent ? { kind: "event", value: selectedEvent } : null;
   return (
     <div className="trace-workspace" id="trace-events-panel" role="tabpanel">
       <main className="trace-workspace-primary" aria-busy={resources.detail.loading}>
         <div className="trace-surface-toolbar">
-          <div><strong>{uiText("Event evidence")}</strong><span className="muted">{uiText("Most recent bounded ledger window, oldest to newest.")}</span></div>
+          <div><strong>{uiText("Event evidence")}</strong><span className="muted">{events.length} / {detail?.event_count??0}</span></div>
+          {focus?<button className="icon-button" onClick={()=>actions.focusEvent("")}>{l("回到最新","Latest")}</button>:null}
           {detail?.has_more ? (
             <button className="icon-button" disabled={earlierLoading} type="button" onClick={actions.loadEarlierEvents}>
               {earlierLoading ? uiText("Loading…") : uiText("Load earlier")}
             </button>
           ) : null}
         </div>
+        <div className="trace-find">
+          <input type="search" placeholder={l("在已载入事件中搜索","Search loaded events")} value={query} onChange={e=>search(e.target.value)}/>
+          <button className="icon-button" aria-pressed={quiet} onClick={()=>mute(!quiet)}>{l("隐藏心跳和轮询","Hide heartbeat & polling")}</button>
+        </div>
+        {focus&&!resources.detail.loading&&!detail?.timeline.some(e=>e.id===focus)?<p className="trace-load-error" role="alert">{l("未找到目标事件，当前显示最近的记录。","Event unavailable. Showing latest records.")}</p>:null}
         <div className="trace-surface-scroll">
           {resources.detail.loading ? <TraceState>{uiText("Loading bounded event evidence…")}</TraceState> : null}
           {resources.detail.error ? <p className="trace-load-error" role="alert">{uiText("Trace detail unavailable:")} {resources.detail.error}</p> : null}
           {earlierError ? <p className="trace-load-error" role="alert">{uiText("Earlier events unavailable:")} {earlierError}</p> : null}
           {!resources.detail.loading && !resources.detail.error && detail && !detail.timeline.length ? <TraceState>{uiText("No events recorded for this trace.")}</TraceState> : null}
+          {detail?.timeline.length && !events.length ? <TraceState>{l("当前窗口中没有匹配事件","No matches in this window")}</TraceState>:null}
           {detail?.timeline.length ? (
-            <ol className="trace-event-list">
-              {detail.timeline.map((event, index) => (
+            <ol ref={windowRef} className="trace-event-list">
+              {events.map((event, index) => (
                 <TraceEventRow
                   event={event}
                   key={event.id || `seq-${event.seq ?? index}`}
@@ -417,7 +479,7 @@ function TraceEventRow({
         type="button"
         onClick={() => onSelect(event.id || "")}
       >
-        <span className="trace-event-time mono">{formatTimestamp(event.ts || "")}</span>
+        <span className="trace-event-time mono">#{event.seq}<br/>{time(ms(event.ts))}</span>
         <span className="trace-event-copy">
           <strong>{summary}</strong>
           {summary !== event.type ? <span className="mono muted">{event.type}</span> : null}

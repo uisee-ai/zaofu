@@ -59,7 +59,25 @@ export function TracesPage({
   const [sort, setSort] = useState<TraceSort>("time");
   const [ascending, setAscending] = useState(false);
   const back = loopReturn(projectId, new URLSearchParams(window.location.search));
+  const sourceTask = back ? new URLSearchParams(back).get("task") : "";
   const [filters, setFilters] = useState<TraceFilters>(readInitialTraceFilters);
+  const [remoteFilters, setRemoteFilters] = useState<boolean>();
+  const [search, setSearch] = useState(() => ({task: filters.task, role: filters.role, query: filters.query, category: filters.category}));
+  const searchKey = JSON.stringify(search);
+  useEffect(() => {
+    if (!remoteFilters) return;
+    const timer = window.setTimeout(() => {
+      const next = {task: filters.task, role: filters.role, query: filters.query, category: filters.category};
+      if (JSON.stringify(next) !== searchKey) {
+        setHistory(null);
+        setSearch(next);
+      }
+    }, 240);
+    return () => clearTimeout(timer);
+  }, [filters.task, filters.role, filters.query, filters.category, remoteFilters, searchKey]);
+  const origin = new URLSearchParams(location.search);
+  const [anchor, setAnchor] = useState(origin.get("focus_event") || "");
+  const terminal = origin.get("from_attempt_event") || "";
   const [rows, setRows] = useState<TraceSummary[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState("");
@@ -77,11 +95,11 @@ export function TracesPage({
   const [spanError, setSpanError] = useState("");
   const [earlierSpansLoading, setEarlierSpansLoading] = useState(false);
   const [earlierSpansError, setEarlierSpansError] = useState("");
-  const [viewerMode, setViewerMode] = useState<TraceViewerMode>(() => readInitialSpanId() ? "spans" : "auto");
-  const [spanView, setSpanView] = useState<TraceSpanView>("tree");
-  const [selectedSpanId, setSelectedSpanId] = useState(readInitialSpanId);
+  const [viewerMode, setViewerMode] = useState<TraceViewerMode>(() => anchor ? "events" : readInitialSpanId() || terminal ? "spans" : "auto");
+  const [spanView, setSpanView] = useState<TraceSpanView>(terminal ? "waterfall" : "tree");
+  const [selectedSpanId, setSelectedSpanId] = useState(() => terminal ? "" : readInitialSpanId());
   const [selectedStageId, setSelectedStageId] = useState("");
-  const [selectedEventId, setSelectedEventId] = useState("");
+  const [selectedEventId, setSelectedEventId] = useState(anchor);
   const [inspectorTab, setInspectorTab] = useState<TraceInspectorTab>("overview");
   const [rawDetail, setRawDetail] = useState<TraceEventDetail | null>(null);
   const [rawLoading, setRawLoading] = useState(false);
@@ -95,8 +113,10 @@ export function TracesPage({
   const listRevision = browsing ? history.revision : revision;
   const listScopeRef = useRef(projectId);
   const detailScopeRef = useRef(`${projectId}::${selectedTraceId}`);
-  listScopeRef.current = `${projectId}::${listRevision}`;
+  listScopeRef.current = `${projectId}::${listRevision}::${searchKey}`;
   detailScopeRef.current = `${projectId}::${selectedTraceId}::${revision}`;
+  const eventScope = useRef("");
+  eventScope.current = anchor;
   const loadedProject = useRef("");
   const loadedDetail = useRef("");
   const loadedSpans = useRef("");
@@ -112,9 +132,10 @@ export function TracesPage({
     setNextCursor(null);
     setLoadingMore(false);
     if (!projectId) return undefined;
-    void getProjectTraces(projectId, { limit: TRACE_LIST_LIMIT })
+    void getProjectTraces(projectId, { limit: TRACE_LIST_LIMIT, ...search })
       .then((page) => {
         if (cancelled) return;
+        setRemoteFilters(Boolean(page.membership_filters));
         setRows(page.items.slice(0, TRACE_LIST_LIMIT));
         setSourceSeq(page.as_of_seq);
         setHasMore(page.has_more);
@@ -129,7 +150,7 @@ export function TracesPage({
     return () => {
       cancelled = true;
     };
-  }, [projectId, listRevision, browsing]);
+  }, [projectId, listRevision, browsing, searchKey]);
 
   useEffect(() => {
     if (!selectedTraceId || !projectId) {
@@ -139,15 +160,16 @@ export function TracesPage({
       return undefined;
     }
     let cancelled = false;
-    const scope = `${projectId}::${selectedTraceId}`;
+    const scope = JSON.stringify([projectId,selectedTraceId,anchor]);
     if (loadedDetail.current !== scope) setDetail(null);
     loadedDetail.current = scope;
     setDetailLoading(true);
     setDetailError("");
     setEarlierLoading(false);
     setEarlierError("");
-    void getTraceDetail(selectedTraceId, projectId, { limit: TRACE_DETAIL_LIMIT })
+    void getTraceDetail(selectedTraceId, projectId, { limit: TRACE_DETAIL_LIMIT, eventId: anchor })
       .then((value) => {
+        if (value.trace_id !== selectedTraceId) throw Error("Trace identity mismatch");
         if (!cancelled) setDetail(value);
       })
       .catch((error: unknown) => {
@@ -159,7 +181,7 @@ export function TracesPage({
     return () => {
       cancelled = true;
     };
-  }, [projectId, selectedTraceId, revision]);
+  }, [projectId, selectedTraceId, revision, anchor]);
 
   useEffect(() => {
     if (!selectedTraceId || !projectId) {
@@ -172,7 +194,8 @@ export function TracesPage({
     }
     let cancelled = false;
     const scope = `${projectId}::${selectedTraceId}`;
-    if (loadedSpans.current !== scope) setSpanPage(null);
+    const newTrace = loadedSpans.current !== scope;
+    if (newTrace) setSpanPage(null);
     loadedSpans.current = scope;
     setSpanLoading(true);
     setSpanError("");
@@ -182,9 +205,12 @@ export function TracesPage({
     void getTraceSpans(selectedTraceId, projectId, {
       limit: TRACE_SPAN_LIMIT,
       spanId: focusedSpanId || undefined,
+      eventId: terminal, taskId: origin.get("from_task") || undefined,
     })
       .then((value) => {
         if (cancelled) return;
+        if (value.trace_id !== selectedTraceId) throw Error("Trace identity mismatch");
+        if (newTrace && value.items.some(item => item.last_seq != null)) setSpanView("waterfall");
         const focused = value.focused_item;
         setSpanPage(focused && !value.items.some((span) => span.span_id === focused.span_id)
           ? { ...value, items: [...value.items, focused] }
@@ -204,18 +230,21 @@ export function TracesPage({
   const resolvedViewerMode = resolveTraceViewerMode(viewerMode, spanLoading, detailLoading, spanPage, detail);
   useEffect(() => {
     if (resolvedViewerMode !== "spans" || !spanPage?.items.length || !selectedTraceId) return;
-    if (spanPage.items.some((span) => span.span_id === selectedSpanId)) return;
-    // Loop pairs carry terminal event IDs, while Trace owns the span ID.
-    // Only select a unique, same-task match from this run's loaded spans.
     const origin = new URLSearchParams(window.location.search);
-    const event = origin.get("from_attempt_event");
-    const linked = !selectedSpanId && event && origin.get("from_expected_run") === selectedTraceId
-      ? spanPage.items.filter(span => span.trace_id === selectedTraceId && span.kind === "task.attempt"
-          && span.task_id === origin.get("from_task") && span.source_event_ids.includes(event)) : [];
-    const firstSpanId = (linked.length === 1 ? linked[0] : spanPage.items[0]).span_id;
+    let firstSpanId = spanPage.items[0].span_id;
+    if (terminal) {
+      const linked = spanPage.items.filter(span => span.trace_id === selectedTraceId && span.kind === "task.attempt"
+          && span.task_id === origin.get("from_task") && span.source_event_ids.at(-1) === terminal);
+      if (origin.get("from_expected_run") !== selectedTraceId || linked.length !== 1
+        || (origin.get("span_id") && origin.get("span_id") !== linked[0].span_id)
+        || (linked[0].last_seq!=null && spanPage.focused_item !== undefined && spanPage.focused_item?.span_id !== linked[0].span_id)
+        || (selectedSpanId && selectedSpanId !== linked[0].span_id)) return;
+      firstSpanId = linked[0].span_id;
+    }
+    if (selectedSpanId) return;
     setSelectedSpanId(firstSpanId);
     writeTraceSelection(selectedTraceId, firstSpanId);
-  }, [resolvedViewerMode, selectedSpanId, selectedTraceId, spanPage]);
+  }, [resolvedViewerMode, selectedSpanId, selectedTraceId, spanPage, terminal]);
 
   const selectedSpan = useMemo(
     () => spanPage?.items.find((span) => span.span_id === selectedSpanId) ?? null,
@@ -228,7 +257,7 @@ export function TracesPage({
   );
   const selectedEventHasRaw = Boolean(selectedEvent?.id && selectedEvent.has_raw !== false);
   const rawEventId = resolvedViewerMode === "spans"
-    ? selectedSpan?.source_event_ids[0] ?? ""
+    ? (selectedSpan?.last_seq ? selectedSpan.source_event_ids.at(-1) : selectedSpan?.source_event_ids[0]) ?? ""
     : resolvedViewerMode === "events" && selectedEventHasRaw
       ? selectedEventId
       : "";
@@ -246,6 +275,7 @@ export function TracesPage({
     setRawError("");
     void getTraceEventRaw(rawEventId, projectId)
       .then((value) => {
+        if (value.event_id !== rawEventId || value.event.id !== rawEventId) throw Error("Event identity mismatch");
         if (!cancelled) setRawDetail(value);
       })
       .catch((error: unknown) => {
@@ -281,12 +311,14 @@ export function TracesPage({
   const roles = useMemo(() => uniqueValues(rows.flatMap((row) => row.actors ?? [])), [rows]);
   const backends = useMemo(() => uniqueValues(rows.flatMap((row) => row.backends ?? [])), [rows]);
   const { visible: visibleRows, counts, maxDuration } = useMemo(
-    () => traceIndex(rows, filters, sort, ascending), [rows, filters, sort, ascending],
+    () => traceIndex(rows, remoteFilters ? {...filters, task: "", role: "", query: ""} : filters, sort, ascending),
+    [rows, filters, sort, ascending, remoteFilters],
   );
   const defaults = defaultTraceFilters();
   const filtered = (Object.keys(defaults) as (keyof TraceFilters)[]).some(k => filters[k] !== defaults[k]);
 
   const openTrace = (traceId: string) => {
+    setAnchor("");
     setSelectedTraceId(traceId);
     setDetail(null);
     setDetailLoading(true);
@@ -313,10 +345,36 @@ export function TracesPage({
   const selectViewerMode = (mode: ResolvedTraceViewerMode) => {
     setViewerMode(mode);
     setInspectorTab("overview");
+    if (mode!=="events"){
+      const params=new URLSearchParams(location.search);
+      params.delete("focus_event");
+      window.history.replaceState(null,"","?"+params);
+    }else if(anchor){
+      const params=new URLSearchParams(location.search);
+      params.set("focus_event",anchor);
+      window.history.replaceState(null,"","?"+params);
+    }
     writeTraceSelection(selectedTraceId, mode === "spans" ? selectedSpanId : "");
   };
 
+  const focusEvent = (eventId: string) => {
+    setAnchor(eventId);
+    setDetailLoading(eventId !== anchor);
+    setViewerMode("events");
+    setSelectedEventId(eventId);
+    setInspectorTab("overview");
+    const params = new URLSearchParams(location.search);
+    if (eventId) params.set("focus_event", eventId);
+    else params.delete("focus_event");
+    window.history.replaceState(null, "", "?" + params);
+  };
+
   const selectSpan = (spanId: string) => {
+    const params = new URLSearchParams(location.search);
+    params.delete("from_attempt_event");
+    params.delete("focus_event");
+    window.history.replaceState(null, "", "?" + params);
+    setAnchor("");
     setSelectedSpanId(spanId);
     setSelectedStageId("");
     setSelectedEventId("");
@@ -340,13 +398,13 @@ export function TracesPage({
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) return;
-    const requestScope = `${projectId}::${listRevision}`;
+    const requestScope = listScopeRef.current;
     setLoadingMore(true);
     setListError("");
     try {
       const page = await getProjectTraces(projectId || undefined, {
         cursor: nextCursor,
-        limit: TRACE_LIST_LIMIT,
+        limit: TRACE_LIST_LIMIT, ...search,
       });
       if (listScopeRef.current !== requestScope) return;
       setHistory({ project: projectId, revision: listRevision });
@@ -371,7 +429,7 @@ export function TracesPage({
         cursor: detail.next_cursor,
         limit: TRACE_DETAIL_LIMIT,
       });
-      if (detailScopeRef.current !== requestScope) return;
+      if (detailScopeRef.current !== requestScope || eventScope.current !== anchor) return;
       setDetail((current) => {
         if (current?.trace_id !== page.trace_id) return current;
         const timeline = mergeTraceEvents(page.timeline, current.timeline);
@@ -427,6 +485,7 @@ export function TracesPage({
     loadEarlierEvents: () => void loadEarlierEvents(),
     loadEarlierSpans: () => void loadEarlierSpans(),
     selectEvent,
+    focusEvent,
     selectInspectorTab: setInspectorTab,
     selectMode: selectViewerMode,
     selectSpan,
@@ -468,6 +527,17 @@ export function TracesPage({
               {uiText(status[0].toUpperCase() + status.slice(1))}<small>{counts[status]}</small>
             </button>
           )}
+          {remoteFilters && <select className="trace-category" aria-label={zh?"追踪分类":"Trace category"}
+            value={filters.category||""} onChange={e=>setFilters({...filters,category:e.target.value})}>
+            <option value="">{zh?"全部来源":"All sources"}</option>
+            <option value="trace">{zh?"独立追踪":"Explicit traces"}</option>
+            <option value="task">{zh?"任务聚合":"Task aggregates"}</option>
+            <option value="risk">{zh?"含失败或阻塞事件":"Contains failure or block"}</option>
+          </select>}
+          {sourceTask && <button type="button" aria-pressed={filters.task === sourceTask}
+            onClick={() => setFilters({ ...filters, task: filters.task === sourceTask ? "" : sourceTask })}>
+            {zh ? "来自循环" : "From Loop"} · {sourceTask}
+          </button>}
           {filtered && <button type="button" className="trace-reset" onClick={() => setFilters(defaults)}>
             <X size={13}/>{zh ? "清空筛选" : "Clear filters"}</button>}
         </div>
@@ -582,6 +652,10 @@ function TraceToolbar({
       <details className="trace-more-filters" open={moreActive || undefined}>
         <summary>{uiText("More")}{moreActive ? " · 1+" : ""}</summary>
         <div className="trace-more-popover">
+          <label>
+            <span>{zh?"精确任务 ID":"Exact task ID"}</span>
+            <input value={filters.task??""} onChange={e=>onChange({...filters,task:e.target.value})}/>
+          </label>
           <label>
             <span>{uiText("Role / actor")}</span>
             <select

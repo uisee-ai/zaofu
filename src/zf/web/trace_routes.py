@@ -35,6 +35,10 @@ def build_trace_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter:
         project_id: str,
         contract: str = "",
         limit: int = 50,
+        task_id: str = "",
+        actor: str = "",
+        q: str = "",
+        category: str = "",
         cursor: str = "",
     ) -> dict[str, Any]:
         context = resolve_ctx(project_id)
@@ -52,6 +56,7 @@ def build_trace_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter:
             return _complete_read(trace_list_page,
                 context.state_dir,
                 limit=limit,
+                task_id=task_id, actor=actor, q=q, category=category,
                 cursor=cursor,
                 config=context.config,
             )
@@ -64,6 +69,7 @@ def build_trace_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter:
         trace_id: str,
         contract: str = "",
         limit: int = 80,
+        focus_event_id: str = "",
         cursor: str = "",
     ) -> dict[str, Any]:
         context = resolve_ctx(project_id)
@@ -79,6 +85,7 @@ def build_trace_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter:
             return _complete_read(trace_detail_page,
                 context.state_dir,
                 trace_id,
+                focus_event_id=focus_event_id,
                 limit=limit,
                 cursor=cursor,
                 config=context.config,
@@ -94,6 +101,8 @@ def build_trace_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter:
         limit: int = 50,
         cursor: str = "",
         focus_span_id: str = "",
+        focus_event_id: str = "",
+        focus_task_id: str = "",
     ) -> dict[str, Any]:
         context = resolve_ctx(project_id)
         if contract != "v1":
@@ -105,6 +114,8 @@ def build_trace_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter:
                 limit=limit,
                 cursor=cursor,
                 focus_span_id=focus_span_id,
+                focus_event_id=focus_event_id,
+                focus_task_id=focus_task_id,
                 config=context.config,
             )
         except TraceCursorError as exc:
