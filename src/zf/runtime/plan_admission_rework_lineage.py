@@ -40,6 +40,85 @@ def diagnosis_admission_retry(index, failure, ready, run):
     return {k: parent[k] for k in (*keys, "rework_of")}
 
 
+def _applied_discovery_retry(index, request, start, scope):
+    """Web resume can write an unmarked trigger. Bind it to the original kernel refusal."""
+    if request.origin or request.actor != "zf-cli":
+        return False
+    prior = index.by_id.get(request.causation_id)
+    ready = index.by_id.get(request.payload.get("rework_of"))
+    if (not prior or prior.type != "flow.discovery.failed" or not ready or ready.type != "task_map.ready"
+            or prior.payload.get("failure_scope") != "plan_admission"
+            or prior.causation_id != ready.id or prior.payload.get("trigger_event_id") != ready.id
+            or not prior.payload.get("plan_admission_incident_id")
+            or prior.payload["plan_admission_incident_id"] != request.payload.get("plan_admission_incident_id")
+            or ready.payload.get("supersedes_task_map_generation") != request.payload.get("task_map_generation")
+            or any(e.origin != "kernel" or e.actor != "zf-cli" or index.run_id(e) != scope[0]
+                   or index.task_scopes.get(e) != scope or e.correlation_id != request.correlation_id
+                   or e.payload.get("target_ref") != request.payload.get("target_ref")
+                   or e.payload.get("pdd_id") != request.payload.get("pdd_id") for e in (ready, prior))):
+        return False
+    receipts = [e for _, e in index.rows("workflow.resume.applied")
+                if e.payload.get("replan_event_id") == request.id]
+    if len(receipts) != 1:
+        return False
+    receipt = receipts[0]
+    p = receipt.payload
+    return (receipt.actor == "zf-cli" and receipt.origin in {"", "kernel"}
+            and receipt.correlation_id == request.correlation_id and p.get("workflow_run_id") == scope[0]
+            and receipt.causation_id == p.get("blocking_event_id") == prior.id
+            and p.get("mode") == "stage_replan_trigger" and p.get("replan_event_type") == request.type
+            and p.get("safe_resume_action") == "needs_stage_replan"
+            and index.positions[ready.id] < index.positions[prior.id] < index.positions[request.id]
+            < index.positions[receipt.id] < index.positions[start.id])
+
+
+def task_discovery_admission_input(index, failure, ready):
+    """Re-read the admitted task discovery request, never the rejected successors."""
+    if (failure.type != "flow.discovery.failed" or not ready or ready.type != "task_map.ready"
+            or ready.payload.get("source") != "gap_plan_bridge"
+            or ready.payload.get("gap_event_type") != "flow.gap_plan.ready"):
+        return None
+    gap = index.by_id.get(ready.payload.get("source_event_id"))
+    discovery = gap and index.by_id.get(gap.payload.get("source_event_id"))
+    scope = index.task_scopes.get(ready)
+    if not scope:
+        return None
+    run, task, _ = scope
+    if (not gap or gap.type != "flow.gap_plan.ready" or not discovery
+            or discovery.type != "flow.discovery.failed" or not discovery.payload.get("fanout_id")
+            or failure.causation_id != ready.id or failure.payload.get("trigger_event_id") != ready.id
+            or gap.causation_id != discovery.id
+            or not ready.payload.get("task_map_ref")
+            or failure.payload.get("task_map_ref") != ready.payload["task_map_ref"]):
+        raise ValueError("unbound task discovery rejection")
+    starts = [e for _, e in index.rows("fanout.started")
+              if e.payload.get("fanout_id") == discovery.payload["fanout_id"]]
+    if len(starts) != 1:
+        raise ValueError("ambiguous task discovery fanout")
+    start = starts[0]
+    request = index.by_id.get(start.payload.get("trigger_event_id"))
+    if (not request or request.type != "flow.discovery.requested" or request.id != start.causation_id
+            or request.actor not in {"run-manager", "zf-cli"}
+            or request.payload.get("task_id") != task or not request.payload.get("task_map_generation")
+            or ready.payload.get("supersedes_task_map_generation") != request.payload["task_map_generation"]
+            or any(e.payload.get("task_map_generation") != request.payload["task_map_generation"]
+                   for e in (discovery, gap))
+            or request.payload.get("candidate_head_commit") != ready.payload.get("target_ref")
+            or not start.payload.get("stage_id") or any(e.payload.get("stage_id") != start.payload["stage_id"]
+                                                        for e in (discovery, failure))):
+        raise ValueError("unbound task discovery input")
+    chain = [request, start, discovery, gap, ready, failure]
+    if (any(e.actor != "zf-cli" or e.origin != "kernel" for e in chain[1:])
+            or (request.origin != "kernel" and not _applied_discovery_retry(index, request, start, scope))
+            or any(index.run_id(e) != run or index.task_scopes.get(e) != scope
+            or e.correlation_id != ready.correlation_id for e in chain)
+            or any(index.positions[a.id] >= index.positions[b.id] for a, b in zip(chain, chain[1:]))
+            or any(not ready.payload.get(k) or any(e.payload.get(k) != ready.payload[k] for e in chain)
+                   for k in ("target_ref", "pdd_id"))):
+        raise ValueError("inconsistent task discovery admission lineage")
+    return dict(request.payload)
+
+
 def writer_failure_generation(state, index, events, failure, ready):
     """Legacy writer failures omit generation. Never infer it from the latest Run event."""
     p, r = failure.payload, ready.payload

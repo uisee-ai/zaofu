@@ -215,8 +215,13 @@ def recovery_action_admission(
 def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
     """Fold recovery lifecycle from append-only events without writing truth."""
 
+    from zf.runtime.task_pipeline_contexts import admitted_workflow_versions, superseded_workflow_version
+
     cases: dict[str, dict[str, Any]] = {}
+    admissions = []
     for event in events:
+        if event.type == "task.pipeline.generation.admitted":
+            admissions.append(event)
         payload = _mapping(event.payload)
         explicit = str(payload.get("recovery_case_id") or "").strip()
         if not explicit:
@@ -331,6 +336,10 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
                 case["status"] = "verifying"
         # Generic task/plan progress is never fault-specific effect evidence.
 
+    versions = admitted_workflow_versions(admissions)
+    for case in cases.values():
+        if case["status"] in _ACTIVE_STATUSES and superseded_workflow_version(versions, case):
+            case["status"] = "superseded"
     rows = sorted(cases.values(), key=lambda item: str(item["recovery_case_id"]))
     counts: dict[str, int] = {}
     for row in rows:

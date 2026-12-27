@@ -78,6 +78,19 @@ def gap_plan_amend_baseline(
         ancestry.append(cursor)
         if cursor.get("workflow_run_id") != old.get("workflow_run_id"):
             raise PlanArtifactPackageError("gap amendment package lineage crosses runs")
+    targets = set()
+    for gap in gap_tasks:
+        ids = gap.get("supersedes_task_ids")
+        if not isinstance(ids, list) or not ids or any(not isinstance(v, str) or not v for v in ids):
+            raise PlanArtifactPackageError("cross-generation gap must explicitly replace existing tasks")
+        targets.update(ids)
+    ref = require_unchanged_gap_inputs(state_dir, old, ancestry, targets)
+    return ref, str(current["task_map_generation"])
+
+
+def require_unchanged_gap_inputs(state_dir: Path, old: dict, ancestry: list[dict], targets: set[str]) -> str:
+    """Check pinned inputs and replay declared dependencies, with descendants newest first."""
+    new = ancestry[0]
     if old.get("run_contract_digest") != new.get("run_contract_digest"):
         raise PlanArtifactPackageError("gap amendment run contract changed")
     def ports(body):
@@ -88,12 +101,6 @@ def gap_plan_amend_baseline(
     for key in ("shared_conventions", "owner_decision_items"):
         if before.get(key) != after.get(key):
             raise PlanArtifactPackageError("gap amendment shared input changed: " + key)
-    targets = set()
-    for gap in gap_tasks:
-        ids = gap.get("supersedes_task_ids")
-        if not isinstance(ids, list) or not ids or any(not isinstance(v, str) or not v for v in ids):
-            raise PlanArtifactPackageError("cross-generation gap must explicitly replace existing tasks")
-        targets.update(ids)
     old_tasks = {row["task_id"]: row for row in before["tasks"]}
     new_tasks = {row["task_id"]: row for row in after["tasks"]}
     maps = None
@@ -150,4 +157,4 @@ def gap_plan_amend_baseline(
                             hydrate_sidecar_ref(state_dir, port).payload, task_id=input_task_id)):
                         raise PlanArtifactPackageError("gap amendment selected input changed: " + name)
         hydrate_sidecar_ref(state_dir, b)
-    return str(latest["task_map"]["ref"]), str(current["task_map_generation"])
+    return str(latest["task_map"]["ref"])

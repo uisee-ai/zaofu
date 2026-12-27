@@ -321,25 +321,6 @@ def _classify_outcome_reason(
     return ""
 
 
-def _parse_event_ts(value: object) -> datetime | None:
-    if isinstance(value, datetime):
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value
-    if not isinstance(value, str) or not value.strip():
-        return None
-    text = value.strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
-
-
 class WorkflowRuntimeCoordinator(
     FanoutCoordinationMixin,
     EventCursorMixin,
@@ -1454,6 +1435,7 @@ class WorkflowRuntimeCoordinator(
         """
         from zf.core.state.role_sessions import RoleSessionRegistry
         from zf.runtime.heartbeat_sweep import sweep_heartbeats
+        from zf.runtime.provider_turn_liveness import heartbeat_provider_turn
 
         try:
             registry = RoleSessionRegistry(
@@ -1546,7 +1528,7 @@ class WorkflowRuntimeCoordinator(
                     (instance_id, "worker.stuck"), None
                 )
                 continue
-            active_turn = self._active_provider_turn(instance_id)
+            active_turn = heartbeat_provider_turn(self, instance_id)
             if active_turn:
                 turn_age_s = active_turn.get("age_s")
                 grace_s = self._provider_turn_stuck_grace_seconds(instance_id)
@@ -1665,10 +1647,9 @@ class WorkflowRuntimeCoordinator(
             (role for role in self.all_roles() if role.instance_id == instance_id),
             None,
         )
-        from zf.core.config.provider_registry import target_workflow_backends
+        from zf.runtime.provider_turn_liveness import dispatch_turn, uses_dispatch_turn
 
-        dispatch_anchored = (set(target_workflow_backends()) - {"codex"}) | {"claude"}
-        if role is None or str(role.backend or "") not in dispatch_anchored:
+        if role is None or not uses_dispatch_turn(role.backend):
             return None
         task = self._active_task_for_instance(instance_id)
         if task is None or self._heartbeat_worker_finished_current_dispatch(instance_id):
@@ -1676,22 +1657,7 @@ class WorkflowRuntimeCoordinator(
         dispatch = self._latest_dispatch_event_for_task(task.id)
         if dispatch is None:
             return None
-        payload = dispatch.payload if isinstance(dispatch.payload, dict) else {}
-        started_at = _parse_event_ts(dispatch.ts)
-        age_s = None
-        if started_at is not None:
-            age_s = (datetime.now(timezone.utc) - started_at).total_seconds()
-        return {
-            "provider": str(role.backend or "claude-code"),
-            "session_id": "",
-            "turn_id": str(
-                payload.get("run_id")
-                or payload.get("dispatch_id")
-                or dispatch.id
-            ),
-            "started_at": dispatch.ts,
-            "age_s": age_s,
-        }
+        return dispatch_turn(role.backend, dispatch)
 
     def _active_codex_turn(self, instance_id: str) -> dict[str, object] | None:
         from zf.runtime.provider_turn_liveness import active_codex_turn

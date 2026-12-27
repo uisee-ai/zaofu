@@ -37,13 +37,13 @@ def activity_event(event) -> dict:
     return result
 
 
-def _task_acceptance_receipts(event_rows, tasks, scope, latest_generation):
+def _task_acceptance_receipts(event_rows, tasks, scope, latest_generation, integration_revisions):
     from zf.runtime.task_contract_snapshot import effective_contract_revision
     from zf.runtime.task_pipeline_contexts import (
         TASK_PIPELINE_GENERATION_ADMITTED, TASK_PIPELINE_GENERATION_SCHEMA, task_pipeline_generation_contexts,
     )
 
-    kinds = {"task.done.accepted", "run.goal.completed"}
+    kinds = {"task.done.accepted", "task.done", "run.goal.completed"}
     if not any(e.type in kinds and e.origin == "kernel" for _, e in event_rows):
         return {}
     owners = task_pipeline_generation_contexts(e for _, e in event_rows if e.origin == "kernel")
@@ -57,6 +57,8 @@ def _task_acceptance_receipts(event_rows, tasks, scope, latest_generation):
             active.update(dict.fromkeys(p.get("task_ids") or [], e.id))
             continue
         if e.type == "task.done.accepted" and task and (not p.get("task_id") or p["task_id"] == task):
+            completed = [task]
+        elif e.type == "task.done" and task in owners and e.id in integration_revisions:
             completed = [task]
         elif (e.type == "run.goal.completed" and seq < latest_generation and p.get("task_map_generation")
               and p.get("workflow_run_id") == scope["run_id"]):
@@ -73,7 +75,7 @@ def _task_acceptance_receipts(event_rows, tasks, scope, latest_generation):
                         or (p.get("task_map_generation") and not same_task_map_generation(
                             p["task_map_generation"], owner.get("task_map_generation", "")))):
                     continue
-                pin = p.get("contract_revision") or (owner.get("task_contract_revisions") or {}).get(task)
+                pin = integration_revisions.get(e.id) or p.get("contract_revision") or (owner.get("task_contract_revisions") or {}).get(task)
                 if pin and task in tasks and not scope["historical"]:
                     if task not in revisions:
                         revisions[task] = effective_contract_revision(tasks[task])
@@ -83,6 +85,51 @@ def _task_acceptance_receipts(event_rows, tasks, scope, latest_generation):
                 continue  # Legacy receipts have no narrower proven Task ownership.
             accepted.setdefault(task, []).append(e.id)
     return accepted
+
+
+def _workflow_parent_receipt(event_rows, tasks, scope, goal_seq, goal) -> tuple[str, str] | None:
+    """Match the parent lifecycle emitted by settle_workflow_managed_task_from_run_terminal."""
+    from zf.runtime.workflow_anchor import is_workflow_managed_task, workflow_task_request_binding
+    from zf.runtime.workflow_lineage import WorkflowLineageError, resolve_workflow_run_lineage
+    from zf.runtime.workflow_task_lifecycle import WORKFLOW_TASK_TERMINAL_SOURCE
+
+    run = scope["run_id"]
+    if not run or scope["historical"]:
+        return None
+    try:
+        lineage = resolve_workflow_run_lineage(
+            (e for seq, e in event_rows if seq < goal_seq and e.origin == "kernel"), run)
+    except WorkflowLineageError:
+        return None
+    parent = lineage.parent_task_id
+    task = tasks.get(parent)
+    if (not parent or not task or task.status != "done" or not is_workflow_managed_task(task)
+            or task.execution_binding.workflow_run_id not in ("", run)
+            or (goal.task_id or goal.payload.get("parent_task_id") or parent) != parent):
+        return None
+    binding = workflow_task_request_binding(task)
+    if (binding.get("request_id") != scope["request_id"]
+            or binding.get("request_revision") != scope["revision"]):
+        return None
+
+    # A later transition invalidates the earlier pair even if the store is done again.
+    status_id = proof_id = ""
+    for seq, event in event_rows:
+        if seq <= goal_seq or event.origin != "kernel" or event.task_id != parent:
+            continue
+        p = event.payload
+        if event.type == "task.status_changed":
+            status_id = proof_id = ""
+        if (p.get("source") != WORKFLOW_TASK_TERMINAL_SOURCE or p.get("workflow_run_id") != run
+                or event.correlation_id != run or p.get("trigger_event") != goal.type
+                or p.get("trigger_event_id") != goal.id):
+            continue
+        if event.type == "task.status_changed" and p.get("to") == "done" and event.causation_id == goal.id:
+            status_id = event.id
+        if (event.type == "task.done.evidence" and status_id and event.causation_id == status_id
+                and isinstance(p.get("evidence_refs"), list) and goal.id in p["evidence_refs"]):
+            proof_id = event.id
+    return (parent, proof_id) if proof_id else None
 
 
 def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, team_detail_node: str = "*") -> dict[str, Any]:
@@ -129,7 +176,7 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
         edge("workflow:" + item["from_node"], "workflow:" + item["to_node"], item.get("kind", "workflow"),
              views=["workflow"], event=item.get("event", ""), condition=item.get("condition", ""))
 
-    version = source["versions"][-1] if source["versions"] else {}
+    version = source.get("execution_version") or (source["versions"][-1] if source["versions"] else {})
     task_map = version.get("body", {})
     module_projection = plan_modules(task_map)
     diagnostics.extend(module_projection["diagnostics"])
@@ -141,7 +188,8 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
     latest_generation = max((seq for seq, e in event_rows if e.type in {
         "task.pipeline.generation.admitted", "task_map.materialization.committed", "task_map.admitted",
     }), default=0)
-    accepted = _task_acceptance_receipts(event_rows, tasks, scope, latest_generation)
+    accepted = _task_acceptance_receipts(event_rows, tasks, scope, latest_generation,
+                                         source.get("integration_revisions", {}))
     for seq, event in event_rows:
         if (seq >= latest_generation and event.origin == "kernel" and event.type == "run.goal.completed"
                 and event.payload.get("workflow_run_id") == scope["run_id"]
@@ -152,6 +200,9 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
                          event.payload.get("pdd_id"), event.payload.get("feature_id")]
             for task_id in dict.fromkeys(str(value) for value in completed if value):
                 accepted.setdefault(task_id, []).append(event.id)
+            parent = _workflow_parent_receipt(event_rows, tasks, scope, seq, event)
+            if parent and parent[0] not in accepted:
+                accepted[parent[0]] = [event.id, parent[1]]
     for identity in sorted(set(planned) | set(tasks)):
         task, p = tasks.get(identity), planned.get(identity, {})
         status = task.status if task and not scope["historical"] else "draft" if not task else "unknown"

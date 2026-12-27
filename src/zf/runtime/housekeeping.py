@@ -399,6 +399,11 @@ def apply_worker_activity_heartbeat(
     # provider sample timestamp; this generic path must not renew it first.
     if event.type == "agent.usage" and event.payload.get("source") == "disk_reader":
         return
+    refresh_busy_worker(registry, event)
+
+
+def refresh_busy_worker(registry, event: ZfEvent) -> None:
+    """Apply previously admitted activity only to the same busy role."""
     instance_id = (event.actor or "").strip()
     if not instance_id or instance_id in _ACTIVITY_LIVENESS_INFRA_ACTORS:
         return
@@ -415,6 +420,9 @@ def apply_worker_activity_heartbeat(
     if isinstance(payload, dict):
         state = str(payload.get("state") or "").strip().lower()
     if state not in {"busy", "blocked"}:
+        return
+    if (event.type == "worker.runtime.observed" and payload.get("current_task_id")
+            and payload["current_task_id"] != event.task_id):
         return
     from datetime import datetime, timezone
     try:

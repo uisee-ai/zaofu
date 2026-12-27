@@ -11,6 +11,8 @@ def unprepared_wait_error(events: list[ZfEvent], payload: dict) -> str:
             or failed.payload.get('failure_class') != 'reader_environment_wait_exhausted'):
         return 'unprepared Reader requires a Kernel environment-wait failure'
     p = failed.payload
+    if "first_wait_event_id" in payload and payload["first_wait_event_id"] != p.get("first_wait_event_id"):
+        return "unprepared Reader first wait binding mismatch"
     if any(not p.get(key) or p[key] != value for key, value in (
         ('fanout_id', payload.get('fanout_id')), ('child_id', payload.get('fanout_child_id')),
         ('workflow_run_id', payload.get('workflow_run_id')), ('run_id', payload.get('active_attempt_id')),

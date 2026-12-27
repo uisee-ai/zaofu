@@ -200,3 +200,27 @@ def test_direct_aggregate_requires_one_consistent_transport_chain(tmp_path, monk
     monkeypatch.setattr(runtime.event_log, "read_all", lambda: events)
     with pytest.raises(ValueError, match="terminal aggregate|newer dispatch"):
         inspect_reader_restart_checkpoint(runtime, role, failure.id, approval)
+
+
+@pytest.mark.parametrize("fault", ["unlinked", "other_child", "semantic", "forged", "duplicate"])
+def test_direct_aggregate_cannot_stand_in_for_transport_failure(tmp_path, monkeypatch, fault):
+    from zf.runtime.reader_restart_checkpoint import inspect_reader_restart_checkpoint
+
+    _, log, _, runtime, role, _, _, _, failure, approval = failed_reader(tmp_path, legacy=True)
+    events = log.read_all()
+    outcome = next(e for e in events if e.type == "prd.plan.failed")
+    aggregate = next(e for e in events if e.type == "fanout.aggregate.completed")
+    if fault == "unlinked":
+        outcome.causation_id = "unknown"
+    elif fault == "other_child":
+        aggregate.payload["failed_children"] = ["second-reader"]
+    elif fault == "semantic":
+        for event in (aggregate, outcome):
+            event.payload["findings"][0]["category"] = "product_failure"
+    elif fault == "forged":
+        aggregate.origin = "worker"
+    else:
+        events.append(aggregate)
+    monkeypatch.setattr(runtime.event_log, "read_all", lambda: events)
+    with pytest.raises(ValueError, match="aggregate"):
+        inspect_reader_restart_checkpoint(runtime, role, failure.id, approval)

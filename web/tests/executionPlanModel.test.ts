@@ -71,6 +71,13 @@ for (const change of [{ revision: 4 }, { proposal_digest: "other" }, { proposal_
 check(workflowStartActions(detail).map(step => step.action).join() === "workflow-submit", "Parameter changes do not apply configuration");
 check(!workflowStartActions({ ...detail, prd_blocker: "suspended" }).length, "Do not launch a paused PRD");
 check(!workflowStartActions({ ...detail, result: { ...detail.result, run_id: "run" } }).length, "Do not launch an existing run");
+for (const phase of ["running", "recovering", "blocked", "waiting"]) {
+  const lifecycle = { admission: { status: "running" }, execution_phase: phase };
+  check(executionState({ ...detail, result: { ...detail.result, status: "blocked" }, lifecycle }) === phase,
+    "Use the same live phase as the workflow graph");
+  check(executionState({ ...detail, lifecycle: { ...lifecycle, terminal: "run.cancelled" } }) === "cancelled",
+    "A past worker cannot reopen a terminal run");
+}
 check(executionState({ ...detail, lifecycle: { submitted: true } }) === "submitted", "A submission receipt is not a running process");
 check(executionState({ ...detail, lifecycle: { submitted: true, runtime_start_failed: true } }) === "blocked", "A launch failure needs attention, not another submission");
 check(executionState({ ...detail, lifecycle: { submitted: true, runtime_start_failed: true, run_started: true } }) === "running", "A live run supersedes a launch failure");

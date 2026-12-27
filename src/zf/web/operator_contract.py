@@ -557,9 +557,11 @@ KANBAN_AGENT_CHANNEL_PROPOSAL_CONTRACT = (
 
 def require_reader_retry_identity(payload: dict, key: str | None) -> dict | None:
     """Only expose exact failed Reader retries. Never fall back to task-level repair."""
-    fields = ("workflow_run_id", "target_operation_id", "fanout_id", "fanout_child_id",
+    identity = "first_wait_event_id" if "first_wait_event_id" in payload else "target_operation_id"
+    fields = ("workflow_run_id", identity, "fanout_id", "fanout_child_id",
               "active_attempt_id", "source_event_id", "reason")
-    if not key or any(not isinstance(payload.get(k), str) or not payload[k].strip() for k in fields):
+    if (not key or ("first_wait_event_id" in payload and "target_operation_id" in payload)
+            or any(not isinstance(payload.get(k), str) or not payload[k].strip() for k in fields)):
         return {"_status_code": 422, "ok": False, "status": "invalid_payload",
-                "reason": "Reader retry requires an idempotency key, the exact failed dispatch and a reason"}
+                "reason": "Reader retry requires an idempotency key, an exact failed call or first wait, and a reason"}
     return None

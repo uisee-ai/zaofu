@@ -70,6 +70,27 @@ def _settlement_eligible(row: Mapping[str, Any], *, mode: str) -> bool:
     )
 
 
+def _matches_fanout_result(
+    child: ZfEvent, source: ZfEvent, terminal: str, admitted_ref: Mapping[str, Any],
+) -> bool:
+    explicit = child.payload.get("result_event_id")
+    if explicit not in (None, ""):
+        return explicit == source.id
+    if child.type != "fanout.child.failed":
+        return False
+    if terminal == "failed":
+        return True
+    # A completed Reader can reject the product. In that case the kernel
+    # attributes the retry through the admitted envelope, without a result ID.
+    return (
+        source.type.endswith(".child.completed")
+        and child.payload.get("semantic_verdict") in ("blocked", "rejected")
+        and admitted_ref.get("kind") == "call_result_envelope"
+        and bool(admitted_ref.get("sha256"))
+        and child.payload.get("admitted_call_result_ref") == admitted_ref
+    )
+
+
 def settle_admitted_operation_attempt(
     runtime: Any,
     event: ZfEvent,
@@ -134,9 +155,7 @@ def settle_admitted_operation_attempt(
         and row.causation_id == source_event_id
         and (row.task_id or row.payload.get("task_id")) == task_id
         and row.payload.get("task_id") in (None, "", task_id)
-        and (row.payload.get("result_event_id") == source_event_id
-             or (row.type == "fanout.child.failed" and terminal == "failed"
-                 and row.payload.get("result_event_id") in (None, "")))
+        and _matches_fanout_result(row, source_event, terminal, admitted_ref)
         and row.payload.get("operation_id") == operation_id
         and row.payload.get("workflow_run_id") == run_id
         and row.payload.get("run_id")

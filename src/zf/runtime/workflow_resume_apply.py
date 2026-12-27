@@ -77,6 +77,7 @@ def apply_workflow_resume(
     checkpoint_id: str = "",
     override_task_map_ref: str = "",
     force_gate_dispatch: bool = False,
+    stage_feedback: tuple[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     state_dir = Path(state_dir)
     event_log = (
@@ -157,6 +158,11 @@ def apply_workflow_resume(
             checkpoint for checkpoint in operation_checkpoints
             if checkpoint.checkpoint_id == checkpoint_filter
         ]
+    if stage_feedback is not None and (
+        not checkpoint_filter or len(checkpoints) != 1 or batch_checkpoints or operation_checkpoints
+        or checkpoints[0].safe_resume_action != "needs_stage_replan"
+    ):
+        return {"applied": 0, "rejected": 1, "no_op_reason": "stage feedback requires a current reader checkpoint"}
     results: list[WorkflowResumeApplyResult] = []
     for checkpoint in checkpoints:
         if checkpoint.safe_resume_action == "no_action":
@@ -199,6 +205,7 @@ def apply_workflow_resume(
             gate_dispatcher=gate_dispatcher,
             force_gate_dispatch=force_gate_dispatch,
             events=events,
+            stage_feedback=stage_feedback,
         )
         results.append(result)
         events.extend(
@@ -638,6 +645,7 @@ def _apply_checkpoint(
     gate_dispatcher=None,
     events=None,
     force_gate_dispatch: bool = False,
+    stage_feedback: tuple[str, list[str]] | None = None,
     ) -> WorkflowResumeApplyResult:
     emitted: list[str] = []
 
@@ -669,6 +677,9 @@ def _apply_checkpoint(
             state_dir=state_dir,
         )
 
+    if checkpoint.safe_resume_action == "handoff_exhausted_task_replan":
+        return _apply_task_cap_handoff(writer, checkpoint, emitted, config=config, state_dir=state_dir)
+
     if checkpoint.safe_resume_action == "needs_stage_replan":
         return _apply_stage_replan(
             writer,
@@ -677,6 +688,7 @@ def _apply_checkpoint(
             config=config,
             events=events,
             state_dir=state_dir,
+            stage_feedback=stage_feedback,
         )
 
     if checkpoint.safe_resume_action == "needs_rework_dispatch":
@@ -771,6 +783,39 @@ def _apply_checkpoint(
     )
 
 
+def _apply_task_cap_handoff(writer, checkpoint, emitted, *, config, state_dir):
+    """Recheck the task chain under lock before restoring a missed owner decision."""
+    from zf.core.state.locks import locked_path
+    from zf.runtime.escalation import EscalationManager
+    from zf.runtime.escalation_terminal import handoff_task_replan_cap, missing_task_cap_handoff
+    from zf.runtime.reader_replan_index import ReaderReplanIndex
+    from zf.runtime.stage_failure_replan import plan_reader_stage_replan
+
+    with locked_path(state_dir / "locks" / "reader-stage-recovery"):
+        events = writer.event_log.read_all()
+        index = ReaderReplanIndex(events)
+        failure = index.by_id.get(checkpoint.blocking_event_id)
+        scope = failure and missing_task_cap_handoff(index, failure)
+        if (not scope or scope[:2] != (checkpoint.workflow_run_id, checkpoint.task_id)
+                or plan_reader_stage_replan(config, events, failure, event_index=index,
+                                            state_dir=state_dir) != (None, "cap_exhausted")):
+            reason = "task cap handoff is no longer current"
+            return WorkflowResumeApplyResult(checkpoint, False, reason, _append_rejected(
+                writer, checkpoint, emitted, reason))
+        escalation = handoff_task_replan_cap(failure, scope, EscalationManager(state_dir, config))
+        if not escalation:
+            return WorkflowResumeApplyResult(checkpoint, False, "task cap already handed off", emitted)
+        emitted.append(escalation.id)
+        applied = writer.append(ZfEvent(
+            type=WORKFLOW_RESUME_APPLIED_EVENT, actor="zf-cli", task_id=scope[1],
+            payload={**checkpoint.to_dict(), "mode": "task_cap_handoff",
+                     "escalation_event_id": escalation.id},
+            causation_id=failure.id, correlation_id=scope[0],
+        ))
+        emitted.append(applied.id)
+        return WorkflowResumeApplyResult(checkpoint, True, "task cap handed to operator", emitted)
+
+
 def _apply_stage_replan(
     writer: EventWriter,
     checkpoint: WorkflowResumeCheckpoint,
@@ -779,6 +824,7 @@ def _apply_stage_replan(
     config: object,
     events: list[ZfEvent] | None,
     state_dir: Path | None = None,
+    stage_feedback: tuple[str, list[str]] | None = None,
 ) -> WorkflowResumeApplyResult:
     if config is None:
         return WorkflowResumeApplyResult(
@@ -838,6 +884,11 @@ def _apply_stage_replan(
             return WorkflowResumeApplyResult(
                 checkpoint, False, reason, _append_rejected(writer, checkpoint, emitted, reason),
             )
+    if stage_feedback is not None:
+        from zf.runtime.reader_replan_feedback import bind_operator_feedback
+
+        request_id, feedback = stage_feedback
+        bind_operator_feedback(replan_event, feedback, request_id=request_id)
     replan = writer.append(replan_event)
     emitted.append(replan.id)
     if replan.type != replan_event.type:

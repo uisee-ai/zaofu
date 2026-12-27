@@ -229,6 +229,31 @@ def retained_candidate_obligations(events: list, *, run_id: str, task_id: str, c
     return list(retained.values())
 
 
+def reader_obligations(duties: list, spec: dict, replacements: dict, role: str) -> list:
+    """Route identified checks through proved replacement edges. Unmapped duties stay mandatory."""
+    from zf.runtime.candidate_reader_assignments import candidate_acceptance_id, integration_acceptance_id
+
+    owners = {}
+    for assignment in spec["candidate_reader_assignments"]:
+        reader = assignment["role_instance"]
+        for key in assignment.get("integration_check_ids", []):
+            owners.setdefault(integration_acceptance_id(key), set()).add(reader)
+        for ac in assignment["acceptance"]:
+            tasks = {ac["task_id"]}
+            for parent, links in replacements.items():
+                frontier = {parent}
+                for link in links:
+                    edges = link["edges"]
+                    frontier = {child for task in frontier for child in edges.get(task, [task])}
+                if ac["task_id"] in frontier:
+                    tasks.add(parent)
+            for task in tasks:
+                key = candidate_acceptance_id(task, ac["acceptance_id"])
+                owners.setdefault(key, set()).add(reader)
+    return [duty for duty in duties
+            if role in owners.get((duty.get("evidence") or {}).get("acceptance_id"), {role})]
+
+
 def pending_obligation_diagnoses(events: list, *, state_dir=None, run_id="", config=None) -> list[dict]:
     from zf.runtime.candidate_obligation_followup import pending_reader_obligations
 

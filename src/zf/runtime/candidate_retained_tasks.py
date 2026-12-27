@@ -1,4 +1,4 @@
-"""Resolve unchanged Task evidence carried by a native mixed-generation freeze.
+"""Resolve original Task evidence carried by a native mixed-generation freeze.
 
 These are original Task results, never a verdict over the new Candidate target.
 The freezer already admits each integrated Task frontier independently; readers
@@ -27,10 +27,12 @@ def candidate_child_proofs(runtime: Any, events: list, candidate: Any) -> dict:
 
     before = events[:events.index(candidate)]
     body = candidate.payload
+    replacements = {}
     if body.get('schema_version') == 'candidate-freeze-receipt.v1' and not body.get('candidate_continuation_ref'):
         from zf.runtime.completed_task_replacements import validate_completed_task_replacements
 
         validate_completed_task_replacements(Path(runtime.state_dir), before, body)
+        replacements = body.get('completed_task_replacements', {})
     proofs = current_proofs(runtime, events, candidate)
     for task_id in set(proofs) & set(restorations):
         proofs[task_id]['completion_restore_ref'] = restorations[task_id]
@@ -51,6 +53,7 @@ def candidate_child_proofs(runtime: Any, events: list, candidate: Any) -> dict:
             or latest.get('task_map_generation') != generation
             or latest.get('generation_id') != body.get('generation_id')
             or body.get('freeze_receipt_digest') != body.get('freeze_receipt_ref', {}).get('sha256')
+            or (replacements and replacements != freeze.get('completed_task_replacements'))
             or any(body.get(key) != value for key, value in freeze.items())):
         raise ValueError('retained Task evidence requires the exact native Candidate freeze')
     current_contexts = task_pipeline_generation_contexts(events)
@@ -71,7 +74,6 @@ def candidate_child_proofs(runtime: Any, events: list, candidate: Any) -> dict:
         if (context != current_contexts.get(task_id) or task is None or task.status != 'done'
                 or task.active_dispatch_id or task_id in active):
             raise ValueError('retained Task frontier changed: ' + task_id)
-        plan_row = _unchanged_plan_task(state, task, body)
         integrated = _latest_integration_event(before, task_id=task_id, context=context)
         descriptor = integrated.payload.get('receipt_ref') if integrated else None
         if (not integrated or integrated.origin != 'kernel'
@@ -89,6 +91,7 @@ def candidate_child_proofs(runtime: Any, events: list, candidate: Any) -> dict:
                 or receipt.get('task_map_generation') != child_generation):
             raise ValueError('retained Task lacks original Verify/completion: ' + task_id)
         _native_proof(state, before, done, verify)
+        plan_row = _unchanged_plan_task(state, task, body, replacements=replacements, events=before)
         proof = {'task_map_generation':child_generation,
             'verification_event_id':verify.id, 'prior_identity':current_task_contract_identity(task)}
         retained_evidence = {'generation_admitted_event_id':context['generation_admitted_event_id'],
@@ -103,7 +106,10 @@ def candidate_child_proofs(runtime: Any, events: list, candidate: Any) -> dict:
             proof.update(previous)
             retained_evidence['reviewed_candidate_event_id'] = original_candidate.id
         snapshot = _verify_snapshots(state, verify, proof['prior_identity'], run)
-        _checked_integration(runtime, descriptor, body, task, child_generation, snapshot, plan_row)
+        refresh = _checked_integration(runtime, descriptor, body, task, child_generation, snapshot,
+                                       plan_row, events=before, commits=commits)
+        if refresh:
+            retained_evidence['candidate_reverification'] = refresh
         proof['retained_task_evidence'] = retained_evidence
         if task_id in restorations:
             proof['completion_restore_ref'] = restorations[task_id]
@@ -129,7 +135,8 @@ def _verify_snapshots(state: Path, verify: Any, identity: dict, run: str) -> dic
 
 
 def _checked_integration(runtime: Any, descriptor: dict, candidate: dict, task: Any,
-                         generation: str, snapshot: dict, plan_row: dict) -> None:
+                         generation: str, snapshot: dict, plan_row: dict, *,
+                         events: list, commits: dict) -> dict | None:
     from subprocess import TimeoutExpired
     from yaml import YAMLError
     from zf.core.state.session import SessionStore, ZfNotInitialized
@@ -166,12 +173,27 @@ def _checked_integration(runtime: Any, descriptor: dict, candidate: dict, task: 
         *task.contract.evidence_contract.get('verification_read_paths', [])]))
     if not paths:
         raise ValueError('retained Task lacks declared source/read scope: ' + task.id)
+    from zf.runtime.candidate_partial_replan import frozen_partial_replan, partial_reverification
+
+    revision = frozen_partial_replan(state, events, candidate, task.id)
+    if revision:
+        refresh = partial_reverification(runtime, rebuilder, events, candidate, commits, task,
+                                         snapshot, descriptor, receipt, paths, revision)
+        if not refresh:
+            raise ValueError('retained Task lacks verified partial replan evidence: ' + task.id)
+        return refresh
     try:
         unchanged = git_read(root, 'diff', '--quiet', receipt['new_candidate_head'],
             candidate['candidate_head_commit'], '--', *paths)
     except (TimeoutExpired, OSError) as exc:
         raise ValueError('retained Task input currentness could not be checked: ' + task.id) from exc
     if unchanged.returncode == 1:
+        from zf.runtime.candidate_gap_replay import gap_reverification
+
+        refresh = gap_reverification(runtime, rebuilder, events, candidate, commits, task,
+                                     snapshot, receipt, paths)
+        if refresh:
+            return refresh
         raise ValueError('retained Task declared input changed in Candidate: ' + task.id)
     if unchanged.returncode:
         raise ValueError('retained Task input currentness could not be checked: ' + task.id)
@@ -206,8 +228,10 @@ def _prior_reviewed_proof(runtime: Any, events: list, context: dict, task_id: st
     return proof, candidate
 
 
-def _unchanged_plan_task(state: Path, task: Any, candidate: dict) -> dict:
+def _unchanged_plan_task(state: Path, task: Any, candidate: dict, *, replacements: dict,
+                         events: list | None = None) -> dict:
     """An out-of-scope row cannot quietly introduce a different Task contract."""
+    from zf.runtime.goal_retained_task_settlement import _task_rows
     from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
 
     prior = task.contract.evidence_contract.get('source_refs', {})
@@ -217,7 +241,7 @@ def _unchanged_plan_task(state: Path, task: Any, candidate: dict) -> dict:
             raise ValueError('retained Candidate Plan package binding is incomplete')
         return {}  # Legacy freezes still bind Task authority and declared write scope.
 
-    def row(binding: dict) -> dict:
+    def rows(binding: dict) -> dict:
         package = hydrate_plan_artifact_package(state, {
             'ref':binding.get('plan_artifact_package_ref', ''),
             'sha256':binding.get('plan_artifact_package_digest', '')})
@@ -228,12 +252,56 @@ def _unchanged_plan_task(state: Path, task: Any, candidate: dict) -> dict:
                  if port.get('logical_name') == 'task_map']
         if len(ports) != 1:
             raise ValueError('retained Task requires one authoritative Task Map')
-        rows = [r for r in _json(state, ports[0]).get('tasks', []) if r.get('task_id') == task.id]
-        if len(rows) != 1:
+        tasks = _task_rows(_json(state, ports[0]))
+        if task.id not in tasks:
             raise ValueError('retained Task missing or duplicated in Plan: ' + task.id)
-        return rows[0]
+        return tasks
 
-    previous = row(prior)
-    if previous != row(candidate):
+    previous = rows(prior)[task.id]
+    current = rows(candidate)
+    if previous != current[task.id] and _rebind_dependencies(previous, current, replacements) != current[task.id]:
+        from zf.runtime.candidate_gap_replay import replayed_successor
+
+        if events and replayed_successor(state, events, candidate, task):
+            return previous
+        if events:
+            from zf.runtime.candidate_partial_replan import frozen_partial_replan, replan_history
+
+            revision = frozen_partial_replan(state, events, candidate, task.id)
+            for hop in replan_history(state, revision, task.id):
+                if replayed_successor(state, hop.history, hop.parent.payload, task):
+                    return previous
         raise ValueError('retained Task differs from the approved Plan; refresh required: ' + task.id)
     return previous
+
+
+def _rebind_dependencies(previous: dict, rows: dict, replacements: dict) -> dict:
+    """Follow the one-to-one dependency paths proved by the native freeze."""
+    from zf.runtime.task_map_successor import task_map_supersedes_task_ids
+
+    dependencies = previous.get('blocked_by')
+    if not isinstance(dependencies, list) or not all(isinstance(key, str) for key in dependencies):
+        return previous
+    rebound = []
+    for key in dependencies:
+        links = replacements.get(key, [])
+        if not links:
+            rebound.append(key)
+            continue
+        seen = {key, previous['task_id']}
+        successor = key
+        for link in links:
+            parent = successor
+            children = link['edges'].get(parent, [])
+            if len(children) != 1 or children[0] in seen:
+                return previous
+            successor = children[0]
+            if not link.get('verification_event_ids', {}).get(successor):
+                return previous
+            seen.add(successor)
+        if task_map_supersedes_task_ids(rows.get(successor, {})) != [parent]:
+            return previous
+        rebound.append(successor)
+    if len(set(rebound)) != len(rebound):
+        return previous
+    return {**previous, 'blocked_by': rebound}

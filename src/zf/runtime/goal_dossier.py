@@ -60,6 +60,27 @@ def build_goal_dossier(
 ) -> dict[str, Any]:
     """Compose one run from canonical stores and existing replay reducers."""
 
+    return _compose_dossier(state_dir, run_id, events=events, now=now, project_id=project_id, card=False)
+
+
+def build_goal_delivery_card(
+    state_dir: Path, run_id: str, *, events: list[ZfEvent], project_id: str,
+) -> dict[str, Any]:
+    """Read the same live delivery checks without constructing the export or its event manifest."""
+    from zf.runtime.goal_dossier_delivery import owner_summary_from_goal_dossier
+
+    view = _compose_dossier(state_dir, run_id, events=events, now=None, project_id=project_id, card=True)
+    summary = owner_summary_from_goal_dossier(view)
+    return {
+        "delivery_readiness": view["delivery_readiness"],
+        **{key: summary[key] for key in ("summary", "task_counts", "claim_counts", "next_action")},
+    }
+
+
+def _compose_dossier(
+    state_dir: Path, run_id: str, *, events: list[ZfEvent] | None, now: datetime | None,
+    project_id: str, card: bool,
+) -> dict[str, Any]:
     state_dir = Path(state_dir)
     requested = str(run_id or "").strip()
     if not requested:
@@ -123,15 +144,6 @@ def build_goal_dossier(
         else current_tasks
     )
     task_ids = [str(task.get("id") or "") for task in tasks]
-    progress = {
-        task_id: project_task_progress(
-            state_dir,
-            task_id,
-            events=scoped_events,
-            now=now,
-        )
-        for task_id in task_ids
-    }
     handoff = reduce_attempt_handoffs(
         scoped_events,
         workflow_run_id=canonical_run_id,
@@ -142,37 +154,6 @@ def build_goal_dossier(
             task_map_generation=str(terminal.get("task_map_generation") or ""),
             candidate_task_ids=task_ids,
         )
-    operations = _operations(state_dir, task_ids, scoped_events)
-    closure = build_goal_closure_loop(
-        {},
-        events=list(enumerate(scoped_events, start=1)),
-        feature_id=goal_id,
-    )
-    artifact_refs, digests = _source_refs(scoped_events)
-    task_digest = _digest(
-        _terminal_task_sources(tasks) if terminal else tasks
-    )
-    current_task_digest = _digest(current_tasks)
-    feature_digest = _digest(feature) if feature else ""
-    event_fingerprint = _digest([_event_source(event) for event in scoped_events])
-    source_manifest = {
-        "event_ids": [event.id for event in scoped_events if event.id],
-        "artifact_refs": artifact_refs,
-        "digests": digests,
-        "store_generations": {
-            "events": event_fingerprint,
-            "tasks": task_digest,
-            "current_tasks_overlay": current_task_digest,
-            "current_feature_overlay": feature_digest,
-        },
-    }
-    source_fingerprint = _digest({
-        "run_id": canonical_run_id,
-        "events": event_fingerprint,
-        "tasks": task_digest,
-        "feature": "" if terminal else feature_digest,
-        "artifact_digests": digests,
-    })
     incident_history = project_run_failure_incidents(scoped_events)
     gaps = _gaps(goal, tasks, handoff, incident_history)
     task_counts = _task_counts(tasks)
@@ -194,7 +175,6 @@ def build_goal_dossier(
         "project_id": project_id,
         "goal_id": goal_id,
         "generated_at": generated_at,
-        "source_fingerprint": source_fingerprint,
         "freshness": {
             "status": "incomplete" if diagnostics else "ready",
             "source_event_count": len(scoped_events),
@@ -236,22 +216,17 @@ def build_goal_dossier(
             ),
             "current_overlay": history.get("current_overlay") or {},
             "superseded_tasks": history.get("superseded_tasks") or [],
-            "progress": progress,
             "handoff": handoff,
         },
         "task_contracts": history.get("task_contracts") or {},
         "claim_to_evidence": history.get("claim_to_evidence") or {},
         "instruction_context": history.get("instruction_context") or [],
         "history_advisories": history.get("advisories") or [],
-        "evidence_index": _evidence_index(scoped_events),
         "gaps": gaps,
         "incident_history": incident_history,
-        "closure": closure,
-        "operations": operations,
         "artifact_delivery": artifact_delivery_dossier_projection(
             scoped_events
         ),
-        "source_manifest": source_manifest,
     }
     terminal_event = next((
         event
@@ -281,6 +256,55 @@ def build_goal_dossier(
             receipt=receipt,
         )
     )
+    if card:
+        return redact_obj({key: dossier[key] for key in (
+            "delivery_readiness", "terminal", "goal", "goal_id", "state", "claim_to_evidence", "gaps",
+        )}, memoize=True)
+
+    # Only the full export needs the operation trace, per-task progress and source fingerprints.
+    progress = {
+        task_id: project_task_progress(
+            state_dir,
+            task_id,
+            events=scoped_events,
+            now=now,
+        )
+        for task_id in task_ids
+    }
+    operations = _operations(state_dir, task_ids, scoped_events)
+    closure = build_goal_closure_loop(
+        {},
+        events=list(enumerate(scoped_events, start=1)),
+        feature_id=goal_id,
+    )
+    artifact_refs, digests = _source_refs(scoped_events)
+    task_digest = _digest(
+        _terminal_task_sources(tasks) if terminal else tasks
+    )
+    current_task_digest = _digest(current_tasks)
+    feature_digest = _digest(feature) if feature else ""
+    event_fingerprint = _digest([_event_source(event) for event in scoped_events])
+    source_manifest = {
+        "event_ids": [event.id for event in scoped_events if event.id],
+        "artifact_refs": artifact_refs,
+        "digests": digests,
+        "store_generations": {
+            "events": event_fingerprint,
+            "tasks": task_digest,
+            "current_tasks_overlay": current_task_digest,
+            "current_feature_overlay": feature_digest,
+        },
+    }
+    source_fingerprint = _digest({
+        "run_id": canonical_run_id,
+        "events": event_fingerprint,
+        "tasks": task_digest,
+        "feature": "" if terminal else feature_digest,
+        "artifact_digests": digests,
+    })
+    dossier["state"]["progress"] = progress
+    dossier.update(source_fingerprint=source_fingerprint, source_manifest=source_manifest,
+                   evidence_index=_evidence_index(scoped_events), operations=operations, closure=closure)
     return redact_obj(dossier)
 
 

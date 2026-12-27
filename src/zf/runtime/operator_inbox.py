@@ -49,6 +49,8 @@ def _project_operator_requests(
     names remains the Web controlled-action path's responsibility.
     """
 
+    from zf.runtime.run_manager import _human_decision_event_token
+
     events = list(events)
     typed_events = [
         ZfEvent.from_dict(event) if isinstance(event, dict) else event
@@ -67,7 +69,7 @@ def _project_operator_requests(
     items: dict[str, dict[str, Any]] = {}
     attention_aliases: dict[str, str] = {}
     read_versions: dict[str, set[str]] = {}
-    for event in events:
+    for event, typed in zip(events, typed_events, strict=True):
         etype = _etype(event)
         payload = _payload(event)
         event_id = _event_id(event)
@@ -194,7 +196,7 @@ def _project_operator_requests(
             continue
 
         if etype in {HUMAN_ESCALATION_REQUESTED, HUMAN_ESCALATION_SENT}:
-            token = _human_decision_token(payload, event_id)
+            token = _human_decision_event_token(typed, payload)
             if not token:
                 continue
             key = _human_item_id(token)
@@ -213,7 +215,7 @@ def _project_operator_requests(
             RUN_MANAGER_HUMAN_DECISION_APPLIED,
             RUN_MANAGER_HUMAN_DECISION_REJECTED,
         }:
-            token = _human_decision_token(payload, event_id)
+            token = _human_decision_event_token(typed, payload)
             if not token:
                 continue
             key = _human_item_id(token)
@@ -229,6 +231,8 @@ def _project_operator_requests(
                 )
                 items[key] = existing
             existing["status"] = _human_resolution_status(etype, payload)
+            if existing["status"] == "applied":
+                existing["verification_required"] = False
             existing["resolved_event_id"] = event_id
             existing["resolved_ts"] = ts
             existing["resolution"] = str(
@@ -285,10 +289,13 @@ def _project_operator_requests(
                 ))
                 if same_run_progress:
                     item["status"] = "superseded"
+                    item["verification_required"] = False
                     item["resolution"] = "Run Manager 已确认该决定不再待处理"
                 else:
                     item["verification_required"] = True
                     item["actions"] = []
+
+    _project_resolved_decision_alerts(items, typed_events)
 
     # A newer PRD pauses its predecessor across request IDs. Recompute on
     # every projection so a withdrawal restores the old, still-open review.
@@ -809,18 +816,37 @@ def _approval_ref(payload: dict[str, Any], fallback: str) -> str:
     return str(payload.get("approval_ref") or payload.get("approval_id") or fallback)
 
 
-def _human_decision_token(payload: dict[str, Any], fallback: str) -> str:
-    raw = str(
-        payload.get("decision_token")
-        or payload.get("response_token")
-        or payload.get("approval_ref")
-        or payload.get("source_message_id")
-        or payload.get("escalation_event_id")
-        or fallback
-    )
-    if raw.startswith("human:"):
-        raw = raw.removeprefix("human:")
-    return raw
+def _project_resolved_decision_alerts(items: dict[str, dict[str, Any]], events: list[ZfEvent]) -> None:
+    """Retain the history of notifications with an exact, resolved Run Manager source."""
+    from zf.runtime.run_manager import _human_decision_event_token
+
+    pending = {row["created_event_id"]: row for row in items.values()
+               if row.get("kind") == "owner_attention" and row.get("status") == "pending"}
+    if not pending:
+        return
+    sources: dict[str, ZfEvent] = {}
+    for event in events:
+        if event.type in {HUMAN_ESCALATION_REQUESTED, HUMAN_ESCALATION_SENT}:
+            sources[event.id] = event
+        alert = pending.get(event.id)
+        if (not alert or event.type != OWNER_VISIBLE_MESSAGE_REQUESTED
+                or event.payload.get("route") != "run_manager_human_decision"):
+            continue
+        source = sources.get(event.causation_id or "")
+        if not source:
+            continue
+        run = source.payload.get("workflow_run_id") or source.payload.get("run_id") or source.correlation_id
+        task = source.payload.get("task_id") or source.task_id
+        if (not run or run != (event.payload.get("workflow_run_id") or event.payload.get("run_id") or event.correlation_id)
+                or task != (event.payload.get("task_id") or event.task_id)):
+            continue
+        token = _human_decision_event_token(source, source.payload)
+        decision = items.get(_human_item_id(token))
+        if not decision or decision.get("status") not in {"applied", "superseded"}:
+            continue
+        for key in ("status", "resolution", "resolved_ts", "resolved_event_id"):
+            alert[key] = decision.get(key, "")
+        alert["verification_required"] = False
 
 
 def _human_resolution_status(etype: str, payload: dict[str, Any]) -> str:

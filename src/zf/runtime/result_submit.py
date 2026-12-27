@@ -10,7 +10,7 @@ import secrets
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
@@ -331,6 +331,7 @@ class SemanticResultSubmitService:
         role_instance: str,
         credential: str,
         project_root: Path | None = None,
+        on_plan_input: Callable[[dict, dict], None] | None = None,
     ) -> dict[str, Any]:
         """Preflight a supported result without consuming its submit binding.
 
@@ -350,6 +351,8 @@ class SemanticResultSubmitService:
                 credential=credential,
             )
         )
+        if on_plan_input is not None and isinstance(request.get("plan_candidate_validation"), Mapping):
+            on_plan_input(_operation, semantic)
         from zf.runtime.input_delivery_preflight import result_readiness_preflight
 
         delivery_errors = result_readiness_preflight(

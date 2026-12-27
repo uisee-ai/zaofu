@@ -3,7 +3,8 @@ export interface SdlcNode { id: string; kind: string; label: string; status: str
 export interface SdlcEdge { id: string; source: string; target: string; relation: string; views: GraphView[]; event?: string; collapsedVia?: string[]; presentation?: "goal" | "scope" | "outcome" }
 export interface SdlcGraph {
   generation?: string;
-  scope: { project_id?: string; request_id: string; revision: number; run_id: string; proposal_digest: string; source_seq: number; head_seq: number; historical: boolean; execution_started?: boolean };
+  scope: { project_id?: string; request_id: string; revision: number; run_id: string; proposal_digest: string; source_seq: number; head_seq: number; historical: boolean; execution_started?: boolean;
+    activity?: {phase: string; active_operation_ids: string[]; blocked_operation_ids: string[]; recovery_case_ids: string[]} };
   nodes: SdlcNode[]; edges: SdlcEdge[]; diagnostics: string[];
   capabilities: Record<string, { status: string; reason?: string }>;
   goal_coverage?: { identity?: { goal_id?: string; workflow_run_id?: string } };
@@ -28,6 +29,20 @@ export const statusLabels: Record<string, string> = {
   paused: "已暂停", abandoned: "已放弃", dispatched: "已派发", stale: "证据已过期", closed: "已闭环", open: "未闭环", mapped: "已有任务映射", uncovered: "尚未覆盖", passed: "已通过", completed: "已结束", aggregating: "汇聚中", superseded: "已被替代",
 };
 export const activeStatus = (status: string) => ["running", "in_progress", "dispatched"].includes(status);
+
+export function workflowActivitySummary(scope: Pick<SdlcGraph["scope"], "activity" | "historical">): string {
+  const { activity, historical } = scope;
+  if (!activity) return "";
+  const { phase, active_operation_ids, blocked_operation_ids, recovery_case_ids } = activity;
+  const label = phase === "running" ? `执行中 · ${active_operation_ids.length} 个操作`
+    : phase === "recovering" ? "正在恢复" : phase === "paused" ? "已暂停"
+    : phase === "blocked" ? "已阻塞" : phase === "waiting" ? "等待执行" : "";
+  if (!label) return "";
+  const parts = [label];
+  if (blocked_operation_ids.length) parts.push(`${blocked_operation_ids.length} 个操作待处理`);
+  if (recovery_case_ids.length) parts.push(`${recovery_case_ids.length} 项恢复进行中`);
+  return (historical ? "回放时 " : "") + parts.join(" · ");
+}
 
 // These are presentation aliases for the built-in profiles, not stage inference.
 export const stageLabels: Record<string, string> = {

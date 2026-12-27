@@ -728,3 +728,17 @@ def test_runtime_dismissal_resolves_only_exact_owner_alert(tmp_path: Path) -> No
     assert alerts["a0"]["status"] == "resolved" and alerts["a0"]["resolved_event_id"]
     assert not alerts["a0"]["verification_required"]
     assert [alerts[f"a{i}"]["status"] for i in (1, 2, 3)] == ["pending"] * 3
+
+
+def test_failed_legacy_decision_preserves_linked_alert_for_review(tmp_path: Path) -> None:
+    from dataclasses import asdict
+
+    state, _ = _state(tmp_path)
+    escalation = ZfEvent(type="human.escalate", actor="run-manager", causation_id="incident",
+                         correlation_id="run1", payload={"blocking_scope": "run", "question": "Repair?"})
+    alert = ZfEvent(type="owner.visible_message.requested", actor="supervisor", causation_id=escalation.id,
+                    correlation_id="run1", payload={"route": "run_manager_human_decision", "human_action_required": True})
+    failed = ZfEvent(type="run.manager.human_decision.applied", actor="run-manager",
+                     payload={"decision_token": "incident", "controlled_action_status": "failed"})
+    rows = build_runtime_requests(state, [asdict(e) for e in (escalation, alert, failed)])
+    assert {row["created_event_id"]: row["status"] for row in rows} == {escalation.id: "failed", alert.id: "pending"}

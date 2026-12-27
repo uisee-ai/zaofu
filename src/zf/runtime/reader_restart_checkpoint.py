@@ -49,6 +49,12 @@ def _direct_transport_failure(
                    or e.payload.get("failed_children") != [child_id]
                    for e in (aggregate, publication))):
         raise ValueError("reader chain has inconsistent terminal aggregate evidence")
+    findings = aggregate.payload.get("findings")
+    if (findings != publication.payload.get("findings")
+            or not isinstance(findings, list) or len(findings) != 1 or not isinstance(findings[0], dict)
+            or findings[0].get("category") != "runtime_failure" or findings[0].get("child_id") != child_id
+            or findings[0].get("message") != _LOSS):
+        raise ValueError("reader aggregate contains findings beyond the transport failure")
     return publication
 
 

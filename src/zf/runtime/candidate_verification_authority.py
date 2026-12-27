@@ -134,6 +134,7 @@ def prepare_candidate_verification_authority(
         raise CandidateVerificationAuthorityError(str(exc)) from exc
     child_authorities: list[dict[str, Any]] = []
     child_snapshots: list[dict[str, Any]] = []
+    retained_plans = {}
     for child_task_id in completed_task_ids:
         reuse = reused.get(child_task_id)
         child_generation = str(reuse["task_map_generation"]) if reuse else generation
@@ -184,6 +185,9 @@ def prepare_candidate_verification_authority(
                 raise CandidateVerificationAuthorityError(
                     f"candidate task {child_task_id!r} has no current TaskStore authority"
                 )
+            if reuse and reuse.get("retained_task_evidence"):
+                # candidate_child_proofs already checked both Plan rows and the original Verify.
+                retained_plans[child_task_id] = current_task.contract.evidence_contract.get("source_refs") or {}
             try:
                 current_identity = reuse["prior_identity"] if reuse else current_task_contract_identity(current_task)
             except Exception as exc:
@@ -266,7 +270,9 @@ def prepare_candidate_verification_authority(
         completed_task_ids = sorted(row["task_id"] for row in child_authorities)
 
     spec = assigned_spec(Path(runtime.state_dir), body)
-    candidate_inputs = recover_candidate_criteria(Path(runtime.state_dir), body, spec, child_snapshots)
+    candidate_inputs = recover_candidate_criteria(
+        Path(runtime.state_dir), body, spec, child_snapshots, retained_plans=retained_plans,
+    )
     authority_seed = {
         "workflow_run_id": workflow_run_id,
         "anchor_task_id": anchor_task_id,
@@ -307,10 +313,11 @@ def prepare_candidate_verification_authority(
             ),
         },
     )
-    from zf.runtime.candidate_finding_partition import retained_candidate_obligations
+    from zf.runtime.candidate_finding_partition import reader_obligations, retained_candidate_obligations
 
     obligations = retained_candidate_obligations(
-        events[:events.index(candidate) + 1], run_id=workflow_run_id, task_id=anchor_task_id, candidate=candidate,
+        events[:events.index(candidate) + 1], run_id=workflow_run_id,
+        task_id=body.get("pdd_id") or anchor_task_id, candidate=candidate,
     )
     if obligations:
         aggregate["candidate_recovery_obligations"] = obligations
@@ -326,6 +333,10 @@ def prepare_candidate_verification_authority(
                                       # Before OA roster approval, old immutable freezes only guaranteed mandatory ACs.
                                       all_declared=bool(body.get("candidate_reader_approval") or spec.get("integration_checks")))
         payload["candidate_reader_scope"] = scope
+        if obligations:
+            aggregate["candidate_recovery_obligations"] = reader_obligations(
+                obligations, spec, body.get("completed_task_replacements") or {}, scope["role_instance"],
+            )
         contract_revision = aggregate["contract_revision"]
     contract_descriptor = write_task_contract_snapshot(
         Path(runtime.state_dir),

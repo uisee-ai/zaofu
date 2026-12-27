@@ -2547,6 +2547,20 @@ def _reader_stage_replan_checkpoints(
         replan_event, note = plan_reader_stage_replan(
             config, events, event, event_index=event_index, state_dir=state_dir,
         )
+        if replan_event is None and note == "cap_exhausted":
+            from zf.runtime.escalation_terminal import missing_task_cap_handoff
+
+            scope = missing_task_cap_handoff(event_index, event)
+            if scope:
+                action = "handoff_exhausted_task_replan"
+                out.append(WorkflowResumeCheckpoint(
+                    task_id=scope[1], workflow_run_id=scope[0],
+                    last_trusted_event_id=event.id, last_completed_stage=_stage_from_event(event.type),
+                    expected_next_stage="operator_review", expected_next_role="",
+                    blocking_event_id=event.id, safe_resume_action=action,
+                    idempotency_key=_idempotency_key(scope[1], event.id, action, scope[2]),
+                    evidence_event_ids=[event.id], reason=note, source_event_type=event.type,
+                ))
         if replan_event is None:
             continue
         stage, _selection = reader_stage_for_failure(config, events, event)

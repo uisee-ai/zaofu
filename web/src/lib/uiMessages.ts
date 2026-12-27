@@ -202,6 +202,8 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Unknown": "未知",
   "Input version": "输入版本",
   "Retry requested": "已申请重试",
+  "Running with blockers": "执行中，部分操作受阻",
+  "Recovering": "正在恢复",
   "Retry verification": "仅重试验证",
   "Request implementation rework": "申请实现返工",
   "Repeat verification only. Keep the build, earlier evidence and existing PR.": "只重新执行验证，保留构建产物、之前的证据和现有 PR。",

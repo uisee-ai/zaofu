@@ -596,7 +596,7 @@ Recover deterministic runtime state from append-only events
 | `zf recover assistance` | Attempt-bound read-only guidance |
 | `zf recover associate` | Admit evidence-bound recovery case relationships |
 | `zf recover candidate-registration` | Retry an untouched frozen Reader roster on its original Run |
-| `zf recover candidate-repair` | Recheck a cap-rejected OA Candidate repair on its original Run |
+| `zf recover candidate-repair` | Recheck a Candidate repair rejected by the cap or legacy summary validation |
 | `zf recover fanout-terminal` | Preview or append a narrow fanout child terminal recovery |
 | `zf recover goal-evidence` | Re-review a hold with historical Candidate evidence or newly readable Task Verify results |
 | `zf recover host-assist` | Preview exact task host assistance without executing it |

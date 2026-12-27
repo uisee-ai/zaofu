@@ -10,13 +10,12 @@ from zf.core.security.redaction import redact_text
 from zf.runtime.call_result_envelope import CALL_RESULT_ENVELOPE_SCHEMA, validate_call_result_envelope
 from zf.runtime.candidate_continuation import authorized_manifest
 from zf.runtime.goal_completion_receipt import build_goal_completion_receipt
-from zf.runtime.goal_dossier import build_goal_dossier
-from zf.runtime.goal_dossier_delivery import owner_summary_from_goal_dossier
+from zf.runtime.goal_dossier import build_goal_delivery_card
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
-from zf.runtime.task_pipeline_contexts import latest_task_pipeline_generation_context
+from zf.runtime.workflow_activity import project_workflow_activity
 from zf.runtime.thread_pipeline_retry import thread_runs
-from zf.runtime.workflow_operation import OPERATION_EVENT_TYPES, reduce_workflow_operations
+from zf.runtime.workflow_operation import OPERATION_EVENT_TYPES
 from zf.runtime.workflow_origin import workflow_origin_from_request
 from zf.runtime.workflow_requests import hydrate_workflow_requirement
 from zf.web.agent_runtime_db import digest_json
@@ -108,14 +107,13 @@ def _complete(ctx, events: list[ZfEvent], project: str, row: dict, terminal: ZfE
     if (receipt["workflow_run_id"] != run or receipt["terminal"]["event_id"] != terminal.id
             or any(ref and ref.get("origin") != "kernel" for ref in receipt["event_refs"].values())):
         raise ValueError("untrusted completion scope")
-    dossier = build_goal_dossier(ctx.state_dir, run, events=events, project_id=project)
-    readiness = dossier["delivery_readiness"]
+    summary = build_goal_delivery_card(ctx.state_dir, run, events=events, project_id=project)
+    readiness = summary["delivery_readiness"]
     row["readiness"] = readiness["status"]
     if readiness["status"] != "ready":
         issues = ", ".join(_text(issue.get("code")) for issue in readiness.get("issues", [])[:4])
         row["reason"] = "交付凭据尚不完整。" + issues
         return None
-    summary = owner_summary_from_goal_dossier(dossier, receipt=receipt)
     software = terminal.payload.get("completion_profile") != "artifact_delivery"
     gate, candidate = receipt["completion_gate"], receipt["candidate"]
     target = gate["verified_target_commit"]
@@ -147,45 +145,6 @@ def _complete(ctx, events: list[ZfEvent], project: str, row: dict, terminal: ZfE
         return None
     row["preview"].update(status="available", entry=bundle["entry"], digest=bundle["digest"])
     return bundle
-
-
-def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]) -> list[dict]:
-    """Reduce each Run separately so an operation ID cannot cross thread boundaries."""
-    # A request receipt is not an executing attempt. Do not synthesize progress
-    # from elapsed time or from an obsolete operation generation.
-    context = latest_task_pipeline_generation_context(events, workflow_run_id=run) or {}
-    current = context.get("task_map_generation")
-    pipeline = {}
-    writers = {}
-    others = []
-    # The operation reducer preserves first request order. Retrying a failed
-    # batch creates a new fanout ID, but retains the writer's task and stage.
-    # A late terminal event from the old attempt must not win by timestamp.
-    for op in reduce_workflow_operations(events, workflow_run_id=run).values():
-        if current and op["task_map_generation"] and op["task_map_generation"] != current:
-            continue
-        if op["operation_type"] == "fanout_writer_child" and not op["task_pipeline_stage"]:
-            slot = (op["parent_stage_id"], op["task_id"], op["role_instance"], op["task_map_generation"])
-            if all(slot):
-                writers[slot] = op
-                continue
-        if not op["task_pipeline_stage"]:
-            others.append(op)
-            continue
-        if current and op["task_map_generation"] != current:
-            continue
-        key = (op["task_id"], op["task_pipeline_stage"])
-        if key not in pipeline or op["operation_generation"] >= pipeline[key]["operation_generation"]:
-            pipeline[key] = op
-    operations = [*pipeline.values(), *writers.values(), *others]
-    # A shadow decision can settle after a writer starts. Keep the live
-    # delivery attempt visible even while an auxiliary review is running.
-    operations.sort(key=lambda op: (
-        op["status"] == "running" and op["operation_type"] != "orchestrator_agent_semantic",
-        op["status"] == "running",
-        indexes.get(op.get("last_event_id"), -1),
-    ), reverse=True)
-    return operations
 
 
 def _accepted_objective(ctx, accepted: ZfEvent) -> str:
@@ -277,8 +236,16 @@ def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
         row.update(stage="retry_requested", operation_status="requested",
                    progress_event_id=latest["retry"]["event_id"])
         return
-    worker = next((w for w in rows if (w["failed"] or w["status"] == "suspended")
-                   and w.get("retry", {}).get("status") != "already_requested"), None)
+    activity = row["activity"]
+    blocked = set(activity["blocked_operation_ids"])
+    worker = next((w for w in rows if w["operation_id"] in blocked), None)
+    # Preserve the actionable blocker on the compatibility card. The UI reads
+    # activity.phase for liveness, including other workers still executing.
+    if activity["phase"] in {"running", "recovering"}:
+        if worker:
+            row["blockers"] = [{"operation_id": w["operation_id"], "task_id": w["task_id"],
+                               "reason": _text(w.get("blocked") or w["reason"])}
+                               for w in rows if w["operation_id"] in blocked]
     if not worker and latest["status"] == "running":
         op = operations[0]
         # A correction is part of this attempt. Ignore late requests for an older binding.
@@ -368,7 +335,7 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
         row["_run_active"] = status == "running"
         row["history"] = _attempt_history(run_events[run])
         row["objective"] = _accepted_objective(ctx, accepted)
-        operations = _current_operations(run_events[run], run, indexes)
+        row["activity"], operations = project_workflow_activity(run_events[run], run, admission=admission)
         if status == "completed":
             try:
                 if not terminal:

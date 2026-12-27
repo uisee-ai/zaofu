@@ -131,6 +131,61 @@ def _unsigned_retry_source(events, invalid, *, unsigned_candidate_id=None):
     return failure, retry
 
 
+def _replay_legacy_discovery(
+    state_dir: Path, config: ZfConfig, events: list[ZfEvent], by_id: dict[str, ZfEvent],
+    retry: ZfEvent, start: ZfEvent, failure: ZfEvent,
+) -> ZfEvent:
+    """Reconstruct one failed Web dispatch from its native inputs without trusting its outcome."""
+    action = by_id.get(retry.causation_id)
+    kind = "stage-replan-new-generation"
+    prior = by_id.get(retry.payload.get("repaired_failure_event_id"))
+    if (retry.origin or retry.actor != "zf-cli" or not action or action.type != "web.action.requested"
+            or action.actor != "web" or action.payload.get("action") != kind
+            or not prior or prior.type != "flow.discovery.failed" or prior.origin != "kernel"
+            or prior.payload.get("stage_id") != start.payload.get("stage_id")
+            or _event_run_id(prior) != _event_run_id(failure)):
+        raise ValueError("unbound legacy Discovery retry")
+    inputs = action.payload.get("request")
+    if (not isinstance(inputs, dict) or inputs.get("repaired_failure_event_id") != prior.id
+            or inputs.get("orchestrator_decision_event_id") or "unsigned_candidate_event_id" in inputs
+            or failure.payload.get("stage_replan_generation") != "repair-" + action.id):
+        raise ValueError("unbound legacy Discovery approval")
+    receipts = [e for e in events if e.type == "runtime.action.completed" and e.causation_id == retry.id]
+    if (len(receipts) != 1 or receipts[0].actor != "web" or receipts[0].payload.get("action") != kind
+            or receipts[0].payload.get("status") != "applied"
+            or receipts[0].payload.get("stage_trigger_event_id") != retry.id
+            or receipts[0].payload.get("repaired_failure_event_id") != prior.id
+            or not events.index(prior) < events.index(action) < events.index(retry)
+            < events.index(receipts[0]) < events.index(start)):
+        raise ValueError("missing applied Web receipt for legacy Discovery")
+    # Both failed fanouts must be kernel outcomes. The first must come directly
+    # from a native request, which also bounds the replay below to one level.
+    for failed in (prior, failure):
+        aggregate = by_id.get(failed.causation_id)
+        fanout = failed.payload.get("fanout_id")
+        starts = [e for e in events if e.type == "fanout.started" and e.payload.get("fanout_id") == fanout]
+        if (not fanout or len(starts) != 1 or not aggregate or aggregate.type != "fanout.aggregate.completed"
+                or aggregate.payload.get("fanout_id") != fanout or aggregate.payload.get("status") != "failed"
+                or any(e.origin != "kernel" or _event_run_id(e) != _event_run_id(failure)
+                       or e.payload.get("stage_id") != start.payload.get("stage_id") for e in (starts[0], aggregate))
+                or not events.index(starts[0]) < events.index(aggregate) < events.index(failed)):
+            raise ValueError("unbound failed Discovery fanout")
+        source = by_id.get(starts[0].payload.get("trigger_event_id"))
+        if (not source or source.type != retry.type or starts[0].causation_id != source.id
+                or (failed is prior and source.origin != "kernel")
+                or (failed is failure and source is not retry)):
+            raise ValueError("missing original kernel Discovery request")
+    snapshot = start.payload.get("trigger_payload")
+    if (not isinstance(snapshot, dict) or any(snapshot.get(k) != v for k, v in retry.payload.items())
+            or set(snapshot) - set(retry.payload) - {"task_id", "parent_task_id"}):
+        raise ValueError("legacy Discovery dispatch differs from its request")
+    replay = repaired_reader_stage_trigger(state_dir, config, events[:events.index(retry)], inputs, action)
+    if (replay.origin != "kernel" or replay.type != retry.type or replay.causation_id != retry.causation_id
+            or replay.correlation_id != retry.correlation_id or replay.payload != retry.payload):
+        raise ValueError("legacy Discovery differs from the authorized kernel replay")
+    return replay
+
+
 def repaired_reader_stage_trigger(
     state_dir: Path,
     config: ZfConfig,
@@ -215,13 +270,30 @@ def repaired_reader_stage_trigger(
         from zf.runtime.goal_candidate_batch import discovery_follows_publication
 
         by_id = {e.id: e for e in events}
-        original = by_id.get(starts[matches[0]].payload.get("trigger_event_id"))
+        start = starts[matches[0]]
+        original = by_id.get(start.payload.get("trigger_event_id"))
         publication = by_id.get(trigger.payload.get("source_event_id") or "")
+        pins = ("candidate_ref", "candidate_head_commit", "task_map_generation", "plan_artifact_package_digest")
         if (not publication or publication.origin != "kernel" or publication.type not in {"test.passed", "verify.passed"}
-                or _event_run_id(publication) != run_id
-                or not discovery_follows_publication(events, by_id, original, trigger.type, publication.id)):
+                or _event_run_id(publication) != run_id or not original or _event_run_id(original) != run_id
+                or original.type != trigger.type or original.payload.get("source_event_id") != publication.id
+                or start.origin != "kernel" or failure.origin != "kernel"
+                or (start.causation_id and start.causation_id != original.id)
+                or not events.index(publication) < events.index(original) < events.index(start)
+                or any(not publication.payload.get(k) or e.payload.get(k) != publication.payload[k]
+                       for k in pins for e in (original, trigger))
+                or any(k in failure.payload and failure.payload[k] != publication.payload[k] for k in pins)
+                or any(e.type in {"candidate.ready", "task_map.ready", "plan.artifact_package.admitted",
+                                  "test.passed", "test.failed", "verify.passed", "verify.failed",
+                                  "flow.discovery.completed", "flow.goal.closed"}
+                       and _event_run_id(e) == run_id for e in events[events.index(publication) + 1:])):
+            raise ValueError("Discovery retry lacks the original successful Candidate Verify publication")
+        if not original.origin and not semantic_recovery and requested.type == "web.action.requested" and requested.actor == "web":
+            original = _replay_legacy_discovery(state_dir, config, events, by_id, original, start, failure)
+        if not discovery_follows_publication(events, by_id, original, trigger.type, publication.id):
             raise ValueError("Discovery retry lacks the original successful Candidate Verify publication")
         trigger.payload["verification_event_id"] = publication.id
+        trigger.origin = "kernel"
     if legacy and trigger.type != 'candidate.ready':
         raise ValueError('Candidate closure recovery cannot change stage')
     if trigger.type == 'candidate.ready':

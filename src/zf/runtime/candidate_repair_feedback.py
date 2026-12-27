@@ -1,6 +1,7 @@
 """Bind only a successor's approved Candidate counterexamples to its stage inputs."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from zf.runtime.artifact_access import require_artifact_access
@@ -11,6 +12,12 @@ from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
 
 SOURCE = "candidate-repair-feedback"
+
+
+def _successor_actions(actions: list[str], task: str) -> list[str]:
+    """Forward only explicit task labels as guidance. The frozen contract owns scope."""
+    label = re.compile(rf"^{re.escape(task)}(?:[ \t]+\([^()\n]+\))?[ \t]*[:：]")
+    return [action for action in actions if isinstance(action, str) and label.match(action)]
 
 
 def attach_candidate_repair_feedback(runtime, payload: dict, contract: dict, context: dict, events: list) -> None:
@@ -80,9 +87,9 @@ def _freeze_feedback(runtime, payload, contract, context, ready, checkpoint, eve
     # Re-evaluate the evidence as it stood at the admitted decision. A subsequent
     # integration/Verify attempt must not change the predecessor evidence.
     bound = aggregate_candidate_binding(runtime.state_dir, events[:events.index(admitted) + 1],
-        failure_id=action["source_event_id"], run_id=run, task_id=action["pdd_id"])
+        failure_id=action["source_event_id"], run_id=run, task_id=directive["target"]["task_id"])
     if (bound["source_commit"] != action["source_commit"] or bound["candidate_event_id"] != action["candidate_event_id"]
-            or bound["task_map_generation"] != action["task_map_generation"]):
+            or bound["task_map_generation"] != action["task_map_generation"] or bound["pdd_id"] != action["pdd_id"]):
         raise ValueError("Candidate repair evidence does not describe the rejected freeze")
     dispositions = {r["finding_id"]: r for r in repair.get("finding_dispositions", [])}
     acceptance = {c["acceptance_id"] for c in contract["acceptance_criteria"]}
@@ -113,5 +120,7 @@ def _freeze_feedback(runtime, payload, contract, context, ready, checkpoint, eve
         "decision_ref": decision_ref, "ready_event_id": ready.id, "findings": scoped}
     if len(repair["gap_tasks"]) == 1:
         body.update(rationale=repair["rationale"], required_actions=directive["required_actions"])
+    elif actions := _successor_actions(directive["required_actions"], task):
+        body["required_actions"] = actions
     return write_immutable_json_sidecar(runtime.state_dir, body, root="candidate-repair-feedback",
         kind="candidate_repair_feedback", schema_version=body["schema_version"], created_by="kernel", source_event_id=admitted.id)
