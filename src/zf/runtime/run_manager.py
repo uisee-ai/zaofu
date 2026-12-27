@@ -5194,6 +5194,14 @@ def _consume_agent_recommendations(
         else:
             status = "blocked"
             reason = f"unsupported resident recommendation route {route!r}"
+        if route in {"repair", "human", "controlled_action"}:
+            from zf.runtime.hic_triage_bridge import enrich_candidates_from_recommendation
+
+            enrich_candidates_from_recommendation(
+                state_dir=state_dir,
+                events=events,
+                rec_event=event,
+            )
         writer.emit(
             RUN_MANAGER_AGENT_RECOMMENDATION_CONSUMED,
             actor="run-manager",
@@ -8056,7 +8064,25 @@ def _post_verify_action(
             or ["task.done", "task.done.accepted"],
         }
     if action.get("action") == "orchestrator-rework-triage":
-        action = {**action, "continuation_expected_events": ["orchestrator.rework.triage.recorded"]}
+        if action.get("recovery_scope") == "candidate" and not action.get("effect_request_event_id"):
+            receipts = _collect_emitted_event_ids(result)
+            req_evt = next(
+                (
+                    e
+                    for e in writer.event_log.read_all_readonly()
+                    if e.id in receipts
+                    and e.type == "orchestrator.semantic.failure.requested"
+                    and e.origin == "kernel"
+                ),
+                None,
+            )
+            if req_evt is not None:
+                action = {**action, "effect_request_event_id": req_evt.id}
+        action = {
+            **action,
+            "continuation_expected_events": action.get("continuation_expected_events")
+            or ["orchestrator.rework.triage.recorded"],
+        }
     expected = {
         str(value) for value in action.get("expected_downstream_events") or []
         if str(value).strip()
@@ -8412,6 +8438,27 @@ def _effect_event_matches_scope(
         if event.type == "flow.discovery.failed" and int(body.get("gap_task_count") or 0) > 0:
             return False  # wait for gap admission or its explicit failure
         return True
+    if (
+        payload.get("action") == "orchestrator-rework-triage"
+        and payload.get("recovery_scope") == "candidate"
+        and event.type.startswith("orchestrator.semantic.")
+    ):
+        if event.origin not in {"kernel", ""}:
+            return False
+        expected_run = str(payload.get("workflow_run_id") or payload.get("run_id") or "")
+        actual_run = str(
+            body.get("workflow_run_id") or body.get("run_id") or event.correlation_id or ""
+        )
+        if expected_run and actual_run != expected_run:
+            return False
+        req_event_id = str(payload.get("effect_request_event_id") or "")
+        if req_event_id:
+            return (
+                str(body.get("source_event_id") or "") == req_event_id
+                or event.causation_id == req_event_id
+            )
+        checkpoint = str(body.get("checkpoint") or "")
+        return not checkpoint or checkpoint == "semantic_failure"
     expected_task = str(payload.get("task_id") or "")
     if expected_task and str(body.get("task_id") or event.task_id or "") != expected_task:
         return False
@@ -8747,31 +8794,25 @@ def _consume_autoresearch_candidate_result(
         diagnosis = result_payload
     evidence_paths = _diagnosis_paths(diagnosis)
     repair_scope = _diagnosis_scope(diagnosis)
-    reproduction = str(
-        diagnosis.get("reproduction_status")
-        or diagnosis.get("reproduction")
-        or diagnosis.get("status")
-        or ""
-    ).strip().lower()
+    from zf.runtime.hic_triage_bridge import (
+        classify_candidate_diagnosis,
+        merge_matching_recommendation_evidence,
+    )
 
-    if candidate.expected_fault or candidate.failure_scope == "plan_admission":
-        candidate_status = "dismissed"
-        reason = "expected plan-admission fault is not a source-repair defect"
-    elif status == "failed":
-        candidate_status = "unverified"
-        reason = (
-            "diagnosis incomplete: " + str(diagnosis.get("failure_class") or "diagnosis_runner_failed")
-            + "; " + str(diagnosis.get("reason") or "inspect the bound diagnostic evidence before bounded retry")
-        )
-    elif reproduction in {"confirmed", "reproduced"} and evidence_paths and repair_scope:
-        candidate_status = "confirmed"
-        reason = "diagnosis reproduced the defect with scoped repair evidence"
-    else:
-        candidate_status = "dismissed"
-        reason = (
-            "diagnosis completed without explicit reproduced status, evidence refs, "
-            "and a narrow repair scope"
-        )
+    evidence_paths, repair_scope = merge_matching_recommendation_evidence(
+        events,
+        candidate=candidate,
+        request_id=request_id,
+        evidence_paths=evidence_paths,
+        repair_scope=repair_scope,
+    )
+    candidate_status, reason = classify_candidate_diagnosis(
+        candidate,
+        status=status,
+        diagnosis=diagnosis,
+        evidence_paths=evidence_paths,
+        repair_scope=repair_scope,
+    )
 
     updated = candidate_with_diagnosis(
         candidate,

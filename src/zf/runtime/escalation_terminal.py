@@ -217,6 +217,31 @@ def _request_stage_cap_autoresearch(
             and str(payload.get("request_id") or "") == request_id
         ):
             return
+    from zf.runtime.sidecar_refs import write_sidecar_json
+
+    state_dir = writer.event_log.path.parent
+    context_ref = write_sidecar_json(
+        state_dir,
+        f"diagnostics/run-manager/{request_id}/context.json",
+        {
+            "schema_version": "run-manager.context-bundle.v1",
+            "request_id": request_id,
+            "run_id": run_id,
+            "workflow_run_id": run_id,
+            "task_id": str(terminal.task_id or escalation.task_id or ""),
+            "failure_class": "stage_replan_cap_exhausted",
+            "failure_scope": "plan_admission",
+            "fingerprint": str(terminal_payload.get("blocker_fingerprint") or request_id),
+            "source_event_ids": [escalation.id, terminal.id],
+            "terminal_payload": terminal_payload,
+        },
+        kind="diagnostic_trace",
+        schema_version="run-manager.context-bundle.v1",
+        created_by="run-manager",
+        source_event_id=terminal.id,
+        required=True,
+        preview=request_id,
+    )
     writer.emit(
         "run.manager.autoresearch.requested",
         actor="run-manager",
@@ -236,6 +261,9 @@ def _request_stage_cap_autoresearch(
             "owner_route": "run_manager",
             "action_policy": "needs_diagnosis",
             "intervention_class": "diagnose",
+            "triage_mode": "fast",
+            "context_ref": context_ref,
+            "evidence_paths": [str(context_ref.get("ref") or f"diagnostics/run-manager/{request_id}/context.json")],
             "workflow_run_id": run_id,
             "run_id": run_id,
             "task_id": str(terminal.task_id or escalation.task_id or ""),

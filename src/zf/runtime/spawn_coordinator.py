@@ -249,6 +249,7 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             argv[resume_index:resume_index] = ["-C", str(spawn_cwd)]
         env_prefix = [
             "env",
+            "PYTHONDONTWRITEBYTECODE=1",
             f"ZF_PROJECT_ROOT={Path(self.project_root).resolve()}",
             f"ZF_STATE_DIR={self.state_dir.resolve()}",
             f"ZF_ROLE_NAME={role.name}",

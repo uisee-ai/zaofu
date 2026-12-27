@@ -67,6 +67,20 @@ def _spawn_command(backend: str, *, worktree: Path, briefing: str,
         if model:
             command += ["--model", model]
         return [*command, "-p", briefing]
+    if backend in {"antigravity", "agy"}:
+        command = [
+            "agy",
+            "--output-format",
+            "text",
+            "--sandbox",
+            "--mode",
+            "accept-edits",
+        ]
+        if model:
+            command += ["--model", model]
+        if effort:
+            command += ["--effort", effort]
+        return [*command, "--print", briefing]
     raise ValueError("unsupported self-repair backend")
 
 

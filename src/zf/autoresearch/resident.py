@@ -562,14 +562,35 @@ def run_resident_once(
                 "reproduction_status": "incomplete",
                 "runner_returncode": proc.returncode,
             }
+        if not diagnosis and proc.returncode == 0:
+            diagnosis = _load_fast_triage_diagnosis(
+                Path(output_root) / action.loop_request_id,
+                Path(state_dir),
+            )
         diagnosis_ref = {}
         if diagnosis:
             diagnosis = {**diagnosis, "runner_returncode": proc.returncode}
             from zf.runtime.sidecar_refs import write_sidecar_json
-            diagnosis_ref = write_sidecar_json(Path(state_dir),
-                f"diagnostics/autoresearch/{action.loop_request_id}-partial.json", diagnosis,
-                kind="autoresearch_partial_diagnosis", schema_version="autoresearch-partial-diagnosis.v1",
-                created_by="zf-autoresearch-resident", required=True)
+            if diagnosis.get("triage_mode") == "fast" and proc.returncode == 0:
+                diagnosis_ref = write_sidecar_json(
+                    Path(state_dir),
+                    f"diagnostics/autoresearch/{action.loop_request_id}-triage.json",
+                    diagnosis,
+                    kind="autoresearch_fast_triage",
+                    schema_version="autoresearch-incident-triage.v1",
+                    created_by="zf-autoresearch-resident",
+                    required=True,
+                )
+            else:
+                diagnosis_ref = write_sidecar_json(
+                    Path(state_dir),
+                    f"diagnostics/autoresearch/{action.loop_request_id}-partial.json",
+                    diagnosis,
+                    kind="autoresearch_partial_diagnosis",
+                    schema_version="autoresearch-partial-diagnosis.v1",
+                    created_by="zf-autoresearch-resident",
+                    required=True,
+                )
         disposition = diagnosis.get("status") if diagnosis.get("status") in {"preserved", "cancelled"} else ""
         archive_outcome = _archive_resident_run(
             state_dir=Path(state_dir),
@@ -646,6 +667,61 @@ def run_resident_once(
         if should_stop is not None and should_stop():
             break
     return actions
+
+
+def _load_fast_triage_diagnosis(output_dir: Path, state_dir: Path) -> dict[str, Any]:
+    """Load structured L0 triage.json produced by --fast-incident-triage, if present."""
+    runs_dir = output_dir / "runs"
+    if not runs_dir.is_dir():
+        return {}
+    candidates = sorted(runs_dir.glob("*/triage.json"))
+    if not candidates:
+        return {}
+    triage_path = candidates[-1]
+    try:
+        data = json.loads(triage_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict) or data.get("schema_version") != "autoresearch-incident-triage.v1":
+        return {}
+
+    def _rel(path: Path) -> str:
+        try:
+            return path.resolve().relative_to(state_dir.resolve()).as_posix()
+        except ValueError:
+            return str(path)
+
+    triage_rel = _rel(triage_path)
+    report_path = triage_path.with_name("triage.md")
+    report_rel = _rel(report_path) if report_path.is_file() else ""
+    evidence_refs: list[str] = [triage_rel]
+    if report_rel:
+        evidence_refs.append(report_rel)
+    verified_sidecars = [str(item) for item in data.get("verified_sidecars") or [] if str(item).strip()]
+    for entry in verified_sidecars:
+        # Format: "<kind>:<relative/path>@<sha-prefix>"
+        _, _, rest = entry.partition(":")
+        path_part = (rest or entry).split("@", 1)[0].strip()
+        if path_part:
+            evidence_refs.append(path_part)
+    result: dict[str, Any] = {
+        "schema_version": str(data.get("schema_version") or "autoresearch-incident-triage.v1"),
+        "triage_mode": "fast",
+        "status": str(data.get("status") or "unknown"),
+        "classification": str(data.get("classification") or "unknown"),
+        "reproduction_status": "triaged",
+        "failure_class": str(data.get("failure_class") or ""),
+        "diagnosis_owner": str(data.get("diagnosis_owner") or "run_manager_agent"),
+        "recommended_action": str(data.get("recommended_action") or ""),
+        "repair_scope": [str(item) for item in data.get("recommended_scope") or [] if str(item).strip()],
+        "evidence_refs": list(dict.fromkeys(evidence_refs)),
+        "triage_ref": triage_rel,
+        "missing_evidence": [str(item) for item in data.get("missing_evidence") or [] if str(item).strip()],
+        "verified_sidecars": verified_sidecars,
+    }
+    if report_rel:
+        result["report_ref"] = report_rel
+    return result
 
 
 def _archive_resident_run(

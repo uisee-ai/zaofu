@@ -719,6 +719,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "autoresearch.review_gate.failed",
     "autoresearch.review_gate.skipped",
     "autoresearch.bug_candidate.created",
+    "autoresearch.bug_candidate.triaged",
     "autoresearch.bug_candidate.confirmed",
     "autoresearch.bug_candidate.dismissed",
     "autoresearch.bug_candidate.diagnosis_failed",
