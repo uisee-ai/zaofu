@@ -113,7 +113,19 @@ def test_autoresearch_resident_sigterm_finishes_current_tick(
 
     assert _resident(args) == 0
     assert calls == 1
-    assert capsys.readouterr().out.strip() == "[]"
+    assert capsys.readouterr().out == ""
+
+    args.watch = False
+    assert _resident(args) == 0
+    assert calls == 2
+    assert json.loads(capsys.readouterr().out) == []
+
+    args.watch = True
+    action = SimpleNamespace(to_dict=lambda: {"status": "done"})
+    monkeypatch.setattr("zf.autoresearch.resident_cli.run_resident_once", lambda **kw: _run_once(**kw) + [action])
+    assert _resident(args) == 0
+    assert calls == 3
+    assert json.loads(capsys.readouterr().out) == [{"status": "done"}]
 
 
 def test_autoresearch_campaign_plan_writes_files(

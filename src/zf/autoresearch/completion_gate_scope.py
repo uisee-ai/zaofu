@@ -68,13 +68,14 @@ class ParentSettlement:
         self.doc: ZfEvent | None = None
 
     def _light_goal(self, event: ZfEvent) -> bool:
-        """Light can admit a report before publishing its compatibility Judge event."""
+        """Light accepts the verified report without a separate product verdict."""
         data = event.payload
         if not self.verify or not self.light_contract:
             return False
         verified = self.verify.payload
         return bool(
             data.get("verification_batch_event_id") == self.verify.id
+            and verified.get("candidate_head_commit", data["target_commit"]) == data["target_commit"]
             and self.light_contract == verified.get("run_contract_digest") == data.get("run_contract_digest")
             and data.get("task_map_generation")
             and data["task_map_generation"] == verified.get("task_map_generation")
@@ -113,13 +114,15 @@ class ParentSettlement:
         data, goal = event.payload, terminal.payload
         if not self._light_goal(terminal) and not (
             self._fanout_goal(terminal)
-            and (not data.get("run_contract_digest") or data["run_contract_digest"] == self.fanout_contract)
             and data.get("candidate_head_commit") == goal["candidate_head_commit"]
             and data.get("product_acceptance_report_digest") == goal["product_acceptance_report_digest"]
         ):
             return False
         return (
             data.get("authority") == "compat_projection"
+            and data.get("candidate_head_commit", goal["target_commit"]) == goal["target_commit"]
+            and (not data.get("run_contract_digest")
+                 or data["run_contract_digest"] == (self.light_contract or self.fanout_contract))
             and event.causation_id == data.get("source_event_id") == goal["source_event_id"]
             and data.get("task_map_generation") == goal["task_map_generation"]
             and data.get("product_acceptance_required") is goal["product_acceptance_required"]
@@ -134,7 +137,9 @@ class ParentSettlement:
         # Neither order authorizes the task move until both records match.
         if not self.judge:
             return self._light_goal(event) or self._fanout_goal(event)
-        if self.fanout_contract and (self.closure or self.judge.payload.get("authority") == "compat_projection"):
+        if (self.fanout_contract and self.closure) or (
+            (self.fanout_contract or self.light_contract) and self.judge.payload.get("authority") == "compat_projection"
+        ):
             return self._compat_judge(self.judge, event)
         return event.payload.get("product_acceptance_verdict") == "passed"
 
@@ -148,6 +153,9 @@ class ParentSettlement:
             and data.get("workflow_run_id") == self.run_id
             and data.get("trigger_event") == self.goal.type
             and data.get("trigger_event_id") == self.goal.id
+            and all(data[k] == self.goal.payload.get(k) for k in (
+                "goal_id", "target_commit", "task_map_generation", "candidate_generation"
+            ) if k in data)
         )
 
     def confirmed_move(self, receipt: ZfEvent) -> str | None:
@@ -157,12 +165,12 @@ class ParentSettlement:
                 and receipt.causation_id == self.pending.id
                 and isinstance(refs, list) and self.goal.id in refs):
             move_id = self.pending.id
-            self.pending = self.goal = self.judge = self.verify = None
+            self.pending = self.goal = self.judge = self.verify = self.closure = self.claim = self.doc = None
             return move_id
         return None
 
     def observe(self, event: ZfEvent, task_id: str) -> bool:
-        """Match a parent move and defer Light settlement until its receipt."""
+        """Defer workflow terminal moves until their task-specific receipt arrives."""
         if event.origin != "kernel":
             return False
         payload = event.payload
@@ -184,6 +192,7 @@ class ParentSettlement:
             elif self.fanout_contract and event.type in {
                 "goal.closure.synthesized", "goal.closure.superseded", "goal.closure.rejected", "goal.closure.blocked",
             }:
+                self.pending = None
                 self.closure = event if self.verify and event.type == "goal.closure.synthesized" else None
                 self.claim = self.judge = self.goal = self.doc = None
             elif event.type == "run.goal.completion.claimed" and self.closure:
@@ -199,7 +208,12 @@ class ParentSettlement:
                     and payload.get("goal_id") == self.goal_id
                     and payload.get("verdict") == "passed"
                     and payload.get("status", "completed") == "completed"
-                    and payload.get("product_acceptance_verdict", "passed") == "passed"
+                    and (
+                        payload.get("product_acceptance_verdict", "passed") == "passed"
+                        or (self.light_contract and payload.get("authority") == "compat_projection"
+                            and payload.get("product_acceptance_required") is False
+                            and payload.get("product_acceptance_verdict") == "")
+                    )
                 ) else None
             elif event.type == "run.goal.completed":
                 self.doc = None
@@ -222,7 +236,9 @@ class ParentSettlement:
                for k in ("goal_id", "target_commit", "task_map_generation", "candidate_generation")):
             self.pending = self.goal = self.doc = None
             return False
-        if self._light_goal(self.goal):
+        if self._light_goal(self.goal) or (
+            payload.get("source") == "workflow_run_terminal" and self._fanout_goal(self.goal)
+        ):
             if self._terminal_link(event) and event.causation_id == self.goal.id:
                 self.pending = event
             return False

@@ -3024,6 +3024,7 @@ def run_goal_completion_gate_event(
     run_contract: Mapping[str, Any] | None = None,
     state_dir: Path | None = None,
     redrive_request_id: str = "",
+    missing_delivery_policy: bool = False,
 ) -> ZfEvent | None:
     """Evaluate one active claim against current mechanical truth.
 
@@ -3081,6 +3082,8 @@ def run_goal_completion_gate_event(
         candidate_task_ids=sorted(candidate_task_ids),
     )
     blockers: list[str] = []
+    if missing_delivery_policy:
+        blockers.append("missing_delivery_policy")
     if int(handoff.get("open_feedback_count") or 0):
         blockers.append("open_feedback")
     if int(handoff.get("pending_handoff_count") or 0):

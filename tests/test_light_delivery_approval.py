@@ -241,3 +241,38 @@ def test_report_only_cannot_be_overridden_by_automatic_shipping(tmp_path):
                           config=runtime.config, event_log=runtime.event_log)
     assert not service.ship(target_ref="candidate/recover", correlation_id=RUN).ok
     assert _git(tmp_path, "rev-parse", "main") == base
+
+
+@pytest.mark.parametrize("fault", ["missing", "digest", "project", "state", "manifest", "protocols", "bound"])
+def test_unavailable_light_policy_is_a_recoverable_blocker(tmp_path, fault):
+    from zf.runtime.run_contract import active_run_contract_path, stable_json_sha256
+
+    runtime, _, base, _ = _ready(tmp_path)
+    contract = {
+        "schema_version": "run-contract.v1", "workflow": {"kind": "prd"},
+        "project": {"root": str(tmp_path), "state_dir": str(runtime.state_dir)},
+    }
+    if fault == "project":
+        contract["project"]["root"] = str(tmp_path.parent)
+    if fault == "state":
+        contract["project"]["state_dir"] = str(tmp_path)
+    if fault == "manifest":
+        contract["workflow"]["workflow_input_manifest_ref"] = "bound.json"
+    if fault == "protocols":
+        contract["protocols"] = {"goal_closure": {}}
+    contract["contract_digest"] = "stale" if fault == "digest" else stable_json_sha256(contract)
+    if fault == "missing":
+        active_run_contract_path(runtime.state_dir).unlink()
+    else:
+        write_run_contract(runtime.state_dir, contract)
+    if fault == "bound":
+        runtime.event_writer.append(ZfEvent(type="workflow.invoke.accepted", correlation_id=RUN,
+            task_id="T1", payload={"workflow_run_id": RUN, "goal_id": RUN}))
+    for _ in range(2):
+        reconcile_run_goal_completion(runtime)
+    assert _git(tmp_path, "rev-parse", "main") == base
+    events = runtime.event_log.read_all()
+    assert [e.payload["blockers"] for e in events if e.type == "run.goal.completion.blocked"] == [
+        ["missing_delivery_policy"]
+    ]
+    assert not any(e.type in {"run.delivery.requested", "ship.started", "run.goal.completed"} for e in events)
