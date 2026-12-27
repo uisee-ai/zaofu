@@ -63,6 +63,9 @@ Keep the operation-level failure and its retry controls visible until there is
 a proven successor. Legacy delivery status may still identify an actionable
 failure. Use a graph cursor to inspect the situation before a replacement, then
 return to live view to see the latest admission and operation IDs.
+Both graph views include recovery actions for the selected Run even when
+Run Manager assigns a separate request ID to a diagnostic or a repair.
+Moving the cursor before that action shows the original blocker again.
 
 ## Configure the PRD 5.2 product Reader
 

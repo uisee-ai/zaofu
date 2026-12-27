@@ -29,7 +29,7 @@ def read_structure_sources(context, detail: dict, *, as_of: int, all_events: lis
                       "revision": request.get("revision"), "run_id": run_id,
                       "proposal_digest": request.get("proposal_digest", ""),
                       "source_seq": source_seq, "head_seq": len(all_events), "historical": bool(as_of),
-                      **execution_scope(scoped, run_id, as_of=as_of, detail=detail)},
+                      **execution_scope(scoped, run_id, ledger=events, as_of=as_of, detail=detail)},
             "request": request, "requirement": detail.get("requirement", {}),
             "compiled": compiled, "events": scoped, "tasks": scoped_tasks,
             "goal_claim_set": None, "plans": [], "versions": [], "diagnostics": diagnostics}

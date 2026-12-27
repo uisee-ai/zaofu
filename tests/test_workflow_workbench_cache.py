@@ -313,3 +313,45 @@ def test_workflow_activity_is_the_same_on_reload_and_history(setup):
         assert graph["scope"]["activity"]["phase"] == "paused"
         history = client.get(url(binding) + page, params={"as_of": len(events)}).json()
         assert history["scope"]["activity"] == current and history["scope"]["execution_started"]
+
+
+def test_graph_replays_run_recovery_with_its_own_request_id(setup):
+    from zf.runtime.workflow_activity import project_workflow_activity
+
+    client, service, binding = setup
+    submit(service, binding)
+    writer = EventWriter(EventLog(service.state_dir / "events.jsonl"), default_origin="kernel")
+    request = {"workflow_run_id": "run-a", "request_id": binding["request_id"]}
+    writer.emit("workflow.invoke.accepted", payload=request)
+    for phase in ("requested", "started", "failed"):
+        writer.emit("workflow.operation." + phase, task_id="check", payload={
+            **request, "task_id": "check", "operation_type": "fanout_reader_child",
+            "operation_id": "check", "parent_stage_id": "verify", "task_map_generation": "G1",
+            "role_instance": "verify", "active_attempt_id": "check-1", "request_hash": "hash-check",
+        })
+    # A foreign action cannot recover this Run even if it carries its intake request ID.
+    writer.emit("run.manager.action.planned", payload={
+        **request, "workflow_run_id": "run-b", "recovery_case_id": "foreign",
+    })
+    before = writer.event_log.read_all()
+    assert project_workflow_activity(before, "run-a")[0]["phase"] == "blocked"
+    action = {"workflow_run_id": "run-a", "request_id": "oa-candidate-review-1",
+              "action": "orchestrator-rework-triage", "recovery_case_id": "repair"}
+    writer.emit("run.manager.action.planned", actor="run-manager", payload=action)
+    writer.emit("run.manager.action.applied", actor="run-manager", payload=action)
+    events = writer.event_log.read_all()
+    current, _ = project_workflow_activity(events, "run-a")
+    assert current["phase"] == "recovering" and current["recovery_case_ids"] == ["repair"]
+    assert current["blocked_operation_ids"] == ["check"]
+    detail = client.get(url(binding).removesuffix("/graph")).json()
+    assert detail["lifecycle"]["execution_phase"] == current["phase"]
+    for page in ("", "/structure"):
+        path = url(binding) + page
+        assert client.get(path).json()["scope"]["activity"] == current
+        past = client.get(path, params={"as_of": len(before)}).json()["scope"]["activity"]
+        assert past["phase"] == "blocked" and not past["recovery_case_ids"]
+    writer.emit("run.paused", payload=request)
+    for page in ("", "/structure"):
+        path = url(binding) + page
+        assert client.get(path).json()["scope"]["activity"]["phase"] == "paused"
+        assert client.get(path, params={"as_of": len(events)}).json()["scope"]["activity"] == current

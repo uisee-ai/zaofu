@@ -21,9 +21,11 @@ from zf.runtime.task_pipeline_contexts import TASK_PIPELINE_GENERATION_SCHEMA, t
 from zf.web.projections.discovery_recovery import execution_version
 
 
-def execution_scope(scoped, run_id: str, *, as_of: int, detail: dict) -> dict:
+def execution_scope(scoped, run_id: str, *, ledger: list[ZfEvent], as_of: int, detail: dict) -> dict:
     """Both graph modes must display the same ledger prefix, including after a reload."""
-    activity, _ = project_workflow_activity([e for _, e in scoped], run_id)
+    # Recovery actions have their own request IDs. Let the kernel scope the
+    # cursor-bounded ledger by Run, keeping request filtering for graph nodes.
+    activity, _ = project_workflow_activity(ledger, run_id)
     started = (any(e.type == "workflow.submit.accepted" for _, e in scoped)
                if as_of else bool(detail.get("lifecycle", {}).get("submitted")))
     return {"activity": activity, "execution_started": started or activity["admission"] in {
@@ -237,7 +239,7 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
                        "revision": request.get("revision"), "run_id": run_id,
                        "proposal_digest": request.get("proposal_digest", ""),
                        "source_seq": source_seq, "head_seq": len(all_events), "historical": bool(as_of),
-                       **execution_scope(scoped, run_id, as_of=as_of, detail=detail)},
+                       **execution_scope(scoped, run_id, ledger=events, as_of=as_of, detail=detail)},
             "request": request, "requirement": detail.get("requirement", {}),
             "compiled": compiled, "events": scoped, "tasks": tasks, "goal_claim_set": goal_claim_set,
             "integration_revisions": _integration_revisions(context.state_dir, scoped, run_id),
