@@ -122,8 +122,8 @@ test("a board shares only its goal and confirms the exact writer check", async (
   expect(errors).toEqual([]);
 });
 
-for (const inline of [false, true]) test(inline ? "inline Swarm citations resolve only current board evidence"
-  : "Main Agent replays a reviewed board without dispatch and previews a scoped Workflow", async ({page})=>{
+for (const format of ["inline", "markdown", "bare", "missing", "invalid"]) test(
+  "Swarm resolves " + format + " citations from current checks and preserves Workflow input", async ({page})=>{
   const {errors,writes}=await installUiFixture(page);
   const id=(name:string)=>page.getByTestId(name);
   const link={id:"bound",parent:"parent",channel:"ch-review",topic:"main",archived:"",label:"Review",roster:["PM","Dev","QA"]};
@@ -134,7 +134,9 @@ for (const inline of [false, true]) test(inline ? "inline Swarm citations resolv
   }));
   const proof = "artifact://artifact-version-" + "a".repeat(32);
   const retired = "artifact://artifact-version-" + "c".repeat(32);
-  const citation = inline ? "`" + proof + "` `" + retired + "` `artifact://artifact-version-missing`"
+  const independent = "artifact://artifact-version-" + "d".repeat(32);
+  const citation = format === "bare" ? proof + "、" + proof + " " + retired
+    : format === "missing" ? "" : format === "inline" ? "`" + proof + "` `" + retired + "` `artifact://artifact-version-missing`"
     : "[Combined test](" + proof + ")";
   const summary = "Reject duplicate refunds. " + citation + " [Unknown](artifact://unknown)";
   const board={id:"board-run",phase:"reviewed",mode:"ask",goal:"Order safety",coordinator:"PM",verifier:"QA",
@@ -157,6 +159,16 @@ for (const inline of [false, true]) test(inline ? "inline Swarm citations resolv
         artifact_ref:proof,digest:"sha256:"+"b".repeat(64)}],
     timeline:[{number:1,state:"running",at:10},...[1,2,3,4,5,6].map(number=>({number,state:"answered",at:10+2*number}))],
     progress:{turns_left:46,questions_left:7,authors:{Dev:{verified:true,pending:[],interventions_left:2,revisions_left:2}}}};
+  const structured = format === "missing" || format === "bare";
+  const check = {stage:"verify",state:"answered",owner:"Dev",verdict:"pass",check_status:"passed",
+    digest:"sha256:"+"d".repeat(64),version:"fixed",artifact_ref:independent};
+  const history = structured ? [
+    {...check,number:1,version:"old",artifact_ref:retired}, {...check,number:3}, ...board.review_history,
+  ] : format === "invalid" ? [
+    {...check,number:1,version:"old"}, {...check,number:2,owner:"other",artifact_ref:retired},
+    {...check,number:3,stage:"team_verify",artifact_ref:proof},
+    {...check,number:4,stage:"team_verify",digest:"unverified"},
+  ] : board.review_history;
   await page.route("**/main-bot/overview*",route=>route.fulfill({json:{
     default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
     threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
@@ -166,7 +178,7 @@ for (const inline of [false, true]) test(inline ? "inline Swarm citations resolv
     return r.fulfill({json:{members,swarms:[link]}});
   });
   await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
-    ...link,members:members.map(({turns,...m})=>({...m,history:turns})),boards:[board],
+    ...link,members:members.map(({turns,...m})=>({...m,history:turns})),boards:[{...board,review_history:history}],
     workflow_options:[{routeId:"general:scope",configDigest:"pinned"}],
   }]}}));
   const previews:Record<string,unknown>[]=[];
@@ -185,15 +197,31 @@ for (const inline of [false, true]) test(inline ? "inline Swarm citations resolv
   await expect(id("swarm-review-receipt")).toHaveCount(0);
   await page.getByRole("button",{name:"Exit replay"}).click();
   await expect(id("board-posts")).toContainText("Check the ledger");
-  await expect(id("swarm-review-receipt")).toHaveText([
+  if (!structured && format !== "invalid") await expect(id("swarm-review-receipt")).toHaveText([
     "Combined test · Failed · old-tree · Returned to @Dev",
     "Combined review revision #2",
     "Combined test · Passed · new-tree · Retest of #2",
   ]);
   await id("board-summary").locator(":scope > summary").click();
   await expect(id("swarm-final-review")).toHaveText("Final review passed #6 · @QA · Draft #5 · Awaiting human acceptance");
-  const evidence = id("swarm-evidence");
-  await expect(evidence).toHaveCount(1);
+  const records = id("swarm-evidence");
+  await expect(records).toHaveCount(format === "invalid" ? 0 : structured ? 2 : 1);
+  if (format === "invalid") {
+    await expect(id("board-summary").locator("a[href^='artifact:']")).toHaveCount(0);
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+    return;
+  }
+  if (structured) {
+    await expect(records.first().locator("summary")).toHaveText("#3 · Independent test");
+    await expect(records.first().locator("input")).toHaveValue(independent);
+    if (format === "bare") {
+      await expect(id("board-summary")).not.toContainText(proof);
+      await expect(id("board-summary")).toContainText(retired);
+      await expect(id("board-summary").locator("code").getByText("#4", {exact:true})).toHaveCount(2);
+    }
+  }
+  const evidence = records.last();
   await expect(evidence).toContainText("Combined test");
   await expect(id("board-summary").locator("a[href^='artifact:']")).toHaveCount(0);
   await expect(id("board-summary").locator('[title^="Blocked URL"]')).toHaveCount(1);

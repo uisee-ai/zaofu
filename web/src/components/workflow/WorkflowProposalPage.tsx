@@ -375,7 +375,7 @@ function WorkflowProposalWorkbench({
   return <div ref={pageRoot} className={`workflow-proposal-page workflow-graph-page${studio?" ws-page":""}${studio&&focus?" ws-focus":""}`} data-testid="workflow-proposal-page">
     {studio ? <header className="ws-head">
       <button disabled={!!busyAction} onClick={()=>selectRequest("")} title={t("工作流","Workflows")}><img alt="ZaoFu" src="/assets/zaofu-steed-48.png"/><span>{t("工作流","Workflows")}</span><ChevronDown size={13}/></button>
-      <div className="ws-heading">
+      <div className="ws-heading" role="region" aria-label={uiText("Goal context")}>
         <div><label title={objective}><b>{displayedObjective || selectedId}</b><ChevronDown size={14}/>
           <select value={selectedId} aria-label={uiText("Select workflow")} onChange={e=>selectRequest(e.target.value)} disabled={!!busyAction}>
             {requests.map(r=><option key={textValue(r.request_id)} value={textValue(r.request_id)}>{textValue(r.objective)||textValue(r.request_id)} · R{textValue(r.revision)}</option>)}

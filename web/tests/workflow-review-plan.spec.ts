@@ -215,7 +215,7 @@ test("recover the exact accepted request after refresh without reapplying its co
   await page.screenshot({ path: info.outputPath("recover.png"), animations: "disabled" });
   await failure.getByRole("button", { name: "重试原请求" }).click();
   await expect(failure).toHaveCount(0);
-  await expect(page.locator(".workflow-goal-context")).toContainText("已提交，等待运行");
+  await expect(page.getByRole("region", { name: "目标上下文" })).toContainText("已提交，等待运行");
   expect(calls).toEqual(["workflow-submit"]);
   expect(errors).toEqual([]);
 });
