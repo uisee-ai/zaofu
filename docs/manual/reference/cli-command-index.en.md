@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **73** top-level families and **375** addressable command paths.
+The parser currently exposes **73** top-level families and **376** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -699,6 +699,7 @@ Run authorized harness self-repair (dispatch_requested consumer)
 | Command | Parser description |
 |---|---|
 | `zf self-repair` | Run authorized harness self-repair (dispatch_requested consumer) |
+| `zf self-repair gc` | Audit or safely prune RSI (self-repair/autoresearch) worktrees and refs |
 | `zf self-repair run` | Prepare/dispatch pending self-repair requests |
 
 ## `zf sessions`

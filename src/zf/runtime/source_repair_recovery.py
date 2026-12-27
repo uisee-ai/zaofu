@@ -161,9 +161,31 @@ def probe_and_rollback_failed_boot(
     while True:
         events = _load_events()
         if repaired_runtime_observed(state_dir, events, receipt):
+            reclaim: dict[str, Any] = {}
+            wt_raw = str(receipt.get("worktree") or receipt.get("worktree_path") or "").strip()
+            if wt_raw:
+                try:
+                    from zf.runtime.rsi_worktree_lifecycle import reclaim_self_repair_workspace
+
+                    reclaim = reclaim_self_repair_workspace(
+                        harness_root=root,
+                        worktree=Path(wt_raw),
+                        outcome="applied",
+                        state_dir=state_dir,
+                        branch=str(receipt.get("branch") or ""),
+                        repair_ref=str(receipt.get("repair_ref") or ""),
+                        base_commit=str(receipt.get("base_commit") or ""),
+                        source_commit=str(receipt.get("repair_commit") or ""),
+                        target_branch="HEAD",
+                        slot_id=str(receipt.get("slot_id") or ""),
+                        reason="source_repair_boot_verified",
+                    )
+                except Exception:
+                    reclaim = {}
             return {
                 "status": "boot_verified",
                 "applied_commit": receipt.get("applied_commit", ""),
+                **({"worktree_reclaim": reclaim} if reclaim else {}),
             }
         if process is not None:
             exit_code = process.poll()
