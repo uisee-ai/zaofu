@@ -3,7 +3,7 @@
 - **Status**: `done`
 - **Branch**: `wip/agy-20261226-rsi-cangjie-fixes`
 - **Base Commit**: `633a381f` (`dev_nightly_1225`)
-- **Implementation Commit**: `39ac8a3a` (`39ac8a3a493c3147afc535fe2530f2aa3cda6424`)
+- **Implementation Commits**: `39ac8a3a`, `4c7ef834` (`AntigravityAdapter.capabilities.context_usage_reader=True`)
 - **Worktree**: `/home/min/workspace/public/zaofu-worktrees/rsi-cangjie-fixes-20261226`
 - **Authorized Scope**: Phase A + Phase B RSI core fixes on `dev_nightly_1225` + L1 replay verification on real Cangjie 20,173-event slice + L2 live `agy 1.6.3` verification on clean local Cangjie copy (no merge into `dev_nightly_1225`, no push, no mutation to `10.9.100.142`).
 
@@ -55,6 +55,21 @@
   - Real `agent.usage` built via `AntigravitySessionReader` + `build_disk_usage_event`: `model="gemini-4-neon-xhigh"`, `input_tokens=12648`, `output_tokens=107`, `model_context_window=1_000_000`, `context_usage_ratio=0.0126`, `provider="antigravity"`.
   - Real liveness guard check against live transcript (`age=1.23s`): `exempt=True`, `detail="antigravity_transcript_active:1.2s"`.
   - Worktree `.pyc` count: `0`.
+
+### Tier 1 Local Multi-Process Runtime Smoke (Real `zf start` + `resident --watch` + `zf web`)
+- **Test 1 (`zf start` + real `agy 1.6.3` in private tmux)**:
+  - Booted in `5.1s`; `/proc/<pid>/environ` confirmed `PYTHONDONTWRITEBYTECODE=1`; worktree `.pyc = 0`.
+  - Orchestrator background observer discovered real session `f8c64313-1f70-47f0-95da-cfd9a4f95245` (+2.0s) and background usage poll automatically emitted `agent.usage` (`evt-cca06b510285`: `12,816 in / 221 out`, `gemini-4-neon-xhigh`, `1,000,000` window despite `120,000` config fallback, `ratio=0.0128`) at +6.0s.
+  - `worker.drift.detected = 0`; `liveness_guards` matched `antigravity_transcript_active:1.2s`.
+  - Also caught & fixed `AntigravityAdapter.capabilities.context_usage_reader = True` (`4c7ef834`, 25 passed + `dev-premerge-gate` PASS).
+- **Test 2 (`zf autoresearch resident --execute --watch` + `run_manager_tick`)**:
+  - Idle & active watch log had `0` empty `[]` lines; clean SIGTERM exit (`rc=0`).
+  - Both `ar-stage-replan-*` (with verified `context_ref` + `triage_mode="fast"`) and runtime `rmar-tier1live001` completed in `5.01s` total (`returncode=0`, `diagnosis_ref_kind="autoresearch_fast_triage"`).
+  - Live `run_manager_tick()` emitted `autoresearch.bug_candidate.triaged` (`dismissed=0`) and consumed Brain A recommendation (`evt-fb7240462756`) to enrich `HIC-TIER1LIVE1.json` with `repair_scope=["src/zf/runtime/liveness_guards.py"]` while keeping `status="triaged"`.
+- **Test 3 (Real `zf web` HTTP server on 20,173-event Cangjie slice)**:
+  - Authenticated via `/auth/local/login` over loopback TCP (`127.0.0.1:18766`).
+  - `GET /api/projects/.../main-bot/deliveries` (HTTP 200): cold `82.09ms`, warm median `60.99ms`.
+  - `GET /api/projects/.../loop-view` (HTTP 200, 425.8 KB): cold `798.04ms`, warm median `32.54ms`.
 
 ## Remaining Gaps & Follow-Up Scope
 - Did not run a full multi-hour live Cangjie end-to-end orchestration loop locally (bounded L2 probe verified `agy 1.6.3` CLI spawn, session discovery, `agent.usage` capture, liveness guard, and `.pyc` hygiene).
