@@ -269,6 +269,7 @@ function SpanWorkspace({
         </div>
       </main>
       <TraceInspector
+        project={project}
         context={!unresolved && selectedSpan?.last_seq ? <Nearby key={selectedSpan.span_id} project={project} span={selectedSpan} focus={actions.focusEvent}/>:null}
         node={node}
         rawEventId={rawEventId}

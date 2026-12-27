@@ -32,10 +32,10 @@ const terminalSpan = {
   source: "events",
   truth_class: "paired_lifecycle",
 };
-async function install(page: Page) {
+async function install(page: Page, dense = false) {
   const { errors, writes } = await installWorkspacePages(page);
   const promise = {
-    chain: [{ event: "run.completed", satisfied: true, seq: 10 }],
+    chain: [{ event: "run.completed", satisfied: true, seq: 10, ts: event(10, "run.completed").ts }],
     satisfied: 1,
     latched: true,
     source: "generic fallback",
@@ -53,11 +53,29 @@ async function install(page: Page) {
     ],
     refs: { 4: { ...end, cause: event(3, "dev.blocked") }, 9: follow, 10: event(10, "ship.completed") },
   };
+  const signals = Array.from({ length: 45 }, (_, n) => event(n + 30, n === 0 ? "worker.failed" : "worker.state.changed"));
   const timeline = {
     tasks: [
-      { id: "alpha", attempts: [attempt(1, event(2, "task.attempt.succeeded")), attempt(3, end)] },
+      {
+        id: "alpha",
+        stage_id: "develop",
+        signals,
+        attempts: [attempt(1, event(2, "task.attempt.succeeded")), attempt(3, end)],
+      },
       { id: "beta", attempts: [attempt(8, follow)] },
-      { id: "signal", attempts: [], signals: [event(2, "worker.state.changed")] },
+      { id: "signal", attempts: [], signals },
+      ...(dense
+        ? [
+            {
+              id: "many",
+              attempts: Array.from({ length: 85 }, (_, i) => ({
+                ...attempt(90 + i, event(91 + i, "task.attempt.succeeded")),
+                started_ts: event(100, "start").ts,
+                terminal: { ...event(101, "task.attempt.succeeded"), seq: 200 + i },
+              })),
+            },
+          ]
+        : []),
     ],
     failed_attempt_count: 1,
     attempt_count: 3,
@@ -71,9 +89,20 @@ async function install(page: Page) {
         timeline,
         run: { run_id: "run", promise, first_ts: end.ts, last_ts: follow.ts },
         tasks: [],
-        stages: [],
-        faults: [],
-        backflows: [],
+        scope: { kind: "business_delivery" },
+        stages: [
+          {
+            id: "develop",
+            last_ts: event(3, "start").ts,
+            last_status: "ready",
+            rounds: 2,
+            warn: false,
+            observation: event(3, "start"),
+          },
+          { id: "verify", last_ts: event(5, "check").ts, last_status: "blocked", rounds: 1, warn: true },
+        ],
+        faults: [{ owner_loop: "delivery", kind: "worker.failed", count: 2 }],
+        backflows: [{ from_stage: "verify", to_stage: "develop", kind: "retry", count: 1 }],
         companions: {},
         pump: { total: 0 },
         subscriber_chains: [{ topic: "ready", seq: 4, result_seq: 9, subscriber: "task", result: "result" }],
@@ -195,4 +224,118 @@ test("a task beyond the summary cap can be found from the index", async ({ page 
   await page.getByRole("button", { name: /From Loop.*late-task/ }).click();
   await expect(page.getByRole("button", { name: "long-run" })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("stage and condition bookmarks, signals, fault navigation and observed admissions", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { errors, writes } = await install(page);
+  const open = (parts: unknown[]) =>
+    page.goto(path + "&expected_run=run&replay=" + encodeURIComponent(JSON.stringify(parts)));
+  await open(["stage", "verify", null, Date.parse(event(5, "check").ts), "blocked"]);
+  const root = page.getByTestId("loop-studio");
+  const panel = root.locator(".mo-inspector");
+  await expect(panel).toContainText("No explicit assignment");
+  await root.getByTestId("loop-backflow").click();
+  await expect(panel).toContainText("Confirmed attempts · 2");
+  await expect(panel.locator(".mo-jump a")).toHaveAttribute("href", /focus_event=evt-3/);
+  await page.reload();
+  await expect(root.getByTestId("loop-stage").first()).toHaveAttribute("aria-pressed", "true");
+  await open(["condition", null, 10, Date.parse(event(10, "run.completed").ts), "run.completed"]);
+  await expect(panel).toContainText("View conditions");
+  await open(["attempt", "alpha", "develop", "a-3"]);
+  await expect(panel).toContainText("#4");
+  await panel.getByRole("button", { name: "Events 45" }).click();
+  await expect(panel.locator(".mo-signal")).toHaveCount(40);
+  await panel.getByText(/Load more/).click();
+  await expect(panel.locator(".mo-signal")).toHaveCount(45);
+  await panel.getByLabel("Event date").selectOption({ index: 1 });
+  await expect(panel.getByLabel("Event date")).toHaveValue(/^2026-/);
+  await panel.getByLabel("Event date").selectOption("");
+  await panel.getByLabel("Event type").selectOption("worker.failed");
+  await expect(panel.locator(".mo-signal")).toHaveCount(1);
+  await expect(panel.locator(".mo-signal a")).toHaveAttribute("href", /focus_event=evt-30/);
+  await panel.getByLabel("Event type").selectOption("");
+  await panel.getByRole("button", { name: "Issues only" }).click();
+  await expect(panel.locator(".mo-signal")).toHaveCount(1);
+  const orphan = root.locator(".mo-signals");
+  await orphan.locator("summary").first().click();
+  await orphan.locator("summary").last().click();
+  await expect(orphan.locator(".mo-signal").first()).toBeVisible();
+  const tabs = root.locator(":scope > .mo-tabs button");
+  await tabs.nth(2).click();
+  await root.getByRole("button", { name: "Plan vs actual" }).click();
+  await expect(root.locator(".mo-report")).toContainText("Observed outside this batch · 1");
+  await root.getByLabel("Admission", { exact: true }).selectOption("0");
+  await expect(root.locator(".mo-plan-task").first()).toContainText("alpha");
+  await tabs.nth(4).click();
+  await root.locator(".mo-fault").click();
+  await expect(page).toHaveURL(/loop_cycle=delivery/);
+  expect({ errors, writes }).toEqual({ errors: [], writes: [] });
+});
+test("compressed gaps and paged dense attempts keep the terminal sequence", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await install(page, true);
+  await page.goto(path);
+  const root = page.getByTestId("loop-studio");
+  await root.getByRole("button", { name: "Compress gaps" }).click();
+  await expect(root.locator(".mo-ruler .mo-gap")).toHaveCount(1);
+  await root.locator(".mo-cluster").click();
+  await expect(page).toHaveURL(/attempt-seq%3A200/);
+  const pager = root.locator(".mo-grid .mo-pager");
+  await expect(pager).toContainText("1–40 / 85");
+  await pager.getByText("Next page").click();
+  await expect(pager).toContainText("41–80 / 85");
+  await root.getByRole("button", { name: "Compressed", exact: true }).click();
+  await expect(root.locator(".mo-gap")).toHaveCount(0);
+  await expect(page).toHaveURL(/attempt-seq%3A200/);
+});
+test("redacted start, end and verified source evidence stay bound to their interval", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { errors, writes } = await install(page);
+  let foreign = false,
+    otherRun = false;
+  await page.route("**/events/evt-*", (r) => {
+    const seq = Number(r.request().url().split("-").at(-1));
+    return r.fulfill({
+      json: {
+        event_id: "evt-" + seq,
+        event: {
+          ...event(seq, "task.event"),
+          task_id: seq === 2 ? null : "alpha",
+          correlation_id: seq === 2 && !otherRun ? null : "run",
+          payload:
+            seq === 4
+              ? { source_event_id: "evt-2", workflow_run_id: "run" }
+              : { task_id: foreign ? "beta" : "alpha", workflow_run_id: otherRun ? "another" : "run" },
+        },
+      },
+    });
+  });
+  await page.goto(path);
+  await page.locator(".mo-jump a").click();
+  await expect(page).toHaveURL(/span_id=span-4/);
+  await page.getByRole("tab", { name: "Raw" }).click();
+  const panel = page.locator("#trace-inspector-raw");
+  await expect(panel.locator("h5")).toContainText("evt-4");
+  await panel.getByText("Start event").click();
+  await expect(panel.locator("h5")).toContainText("evt-3");
+  await panel.getByText("Source event").click();
+  await expect(panel.locator("h5")).toContainText("evt-2");
+  await panel.getByText("End event").click();
+  await expect(panel.locator("h5")).toContainText("evt-4");
+  // Reload so the immutable event cache cannot serve the earlier response.
+  foreign = true;
+  await page.reload();
+  await page.getByRole("tab", { name: "Raw" }).click();
+  await panel.getByText("Source event").click();
+  await expect(panel.getByRole("alert")).toContainText("Could not verify");
+  await expect(panel).not.toContainText("beta");
+  foreign = false;
+  otherRun = true;
+  await page.reload();
+  await page.getByRole("tab", { name: "Raw" }).click();
+  await panel.getByText("Source event").click();
+  await expect(panel.getByRole("alert")).toContainText("Could not verify");
+  await expect(panel).not.toContainText("another");
+  expect({ errors, writes }).toEqual({ errors: [], writes: [] });
 });

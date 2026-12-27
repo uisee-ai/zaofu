@@ -25,8 +25,12 @@ import {
 import type { LoopEvidence, LoopViewProjection } from "../../api/types";
 import { workflowReturn } from "../../lib/monitoringLinks";
 import { attempts, duration, groups, ms, time, tone, traceUrl, useLabels, type Interval, type Timeline } from "./model";
+import { statusText } from "./model";
 import { TimeGrid, Zoom } from "./TimeGrid";
 import { AttemptLine, EvidenceLink, Review } from "./LoopReview";
+import { StageRail, MarkerDetails, attemptBookmark, markerEvent, playback, restoreFrame, type Frame } from "./RunStages";
+import { SignalList, SignalTask } from "./SignalList";
+import { PagedRows } from "./PagedRows";
 import "./monitor.css";
 
 export function LoopStudio({
@@ -42,16 +46,6 @@ export function LoopStudio({
 }) {
   const l = useLabels(),
     project = view.project_id;
-  const statusText = (s: string) =>
-    (
-      ({
-        failed: l("失败", "Failed"),
-        succeeded: l("成功", "Succeeded"),
-        deadlettered: l("已进入死信", "Dead-lettered"),
-        superseded: l("已被替代", "Superseded"),
-        open: l("进行中", "In progress"),
-      }) as Record<string, string>
-    )[s] || s;
   const tabs = [
     ["time", l("时间线", "Timeline"), ChartNoAxesGantt],
     ["recovery", l("问题复盘", "Recovery"), GitBranch],
@@ -62,15 +56,18 @@ export function LoopStudio({
   ] as const;
   const initial = useMemo(() => new URLSearchParams(location.search), []);
   const all = useMemo(() => attempts(timeline), [timeline]);
-  const finished = useMemo(() => all.filter((s) => s.seq).sort((a, b) => a.seq! - b.seq!), [all]);
+  const frames = useMemo(() => playback(view, all), [view, all]);
   const linked = initial.get("task");
-  const replay = initial.get("replay")?.match(/^attempt-seq:(\d+)$/)?.[1];
-  const fallback = finished.filter((i) => i.failed).at(-1) || finished.at(-1) || all.at(-1);
+  const replay = initial.get("replay");
+  const fallback = frames.filter((i) => !i.point && i.failed).at(-1) || frames.at(-1);
   const start = replay
-    ? finished.find((a) => a.seq === Number(replay) && (!linked || a.task === linked))
+    ? restoreFrame(frames, replay, linked)
     : linked
       ? all.filter((a) => a.task === linked).at(-1)
       : fallback;
+  const [compressed, compress] = useState(initial.get("loop_gaps") === "1");
+  const [rail, openRail] = useState(initial.get("loop_stages") !== "0");
+  const [actual, showActual] = useState(initial.get("loop_plan_mode") === "actual");
   const [id, setId] = useState(start?.id || "");
   const [tab, setTab] = useState(tabs.find(([key]) => key === initial.get("loop_view"))?.[0] ?? "time");
   const [query, setQuery] = useState(initial.get("loop_filter") || "");
@@ -79,7 +76,7 @@ export function LoopStudio({
     [2, 4, 8, 16].includes(Number(initial.get("loop_zoom"))) ? Number(initial.get("loop_zoom")) : 1,
   );
   const [expanded, fold] = useState(
-    initial.has("loop_fold") ? initial.get("loop_fold")!.split(",").filter(Boolean) : start ? [start.task] : [],
+    initial.has("loop_fold") ? initial.get("loop_fold")!.split(",").filter(Boolean) : start?.task ? [start.task] : [],
   );
   const [side, setSide] = useState(initial.get("loop_side") || "detail");
   const [plan, setPlan] = useState(initial.get("loop_plan") || "0," + Math.max(0, evidence.plans.length - 1));
@@ -88,14 +85,22 @@ export function LoopStudio({
   const [playing, play] = useState(false),
     [speed, rate] = useState(1);
   const [focus, enlarge] = useState(initial.get("loop_focus") === "1");
-  const chosen = all.find((a) => a.id === id) ?? (!id && !linked && !replay ? fallback : undefined);
-  const ref = chosen?.seq ? evidence.refs[chosen.seq] : undefined;
+  const current = frames.find((a) => a.id === id) ?? (!id && !linked && !replay ? fallback : undefined);
+  const point = current?.point;
+  const chosen = point ? undefined : current;
+  const ref = point ? markerEvent(point, view, evidence) : chosen?.seq ? evidence.refs[chosen.seq] : undefined;
+  const taskSignals = timeline.tasks.find((t) => t.id === chosen?.task)?.signals || [];
   const match = (s: Interval) =>
     [s.task, s.role, s.status, String(s.seq)].join(" ").toLowerCase().includes(query.trim().toLowerCase()) &&
     (!failed || s.failed);
   const visible = all.filter(match),
-    steps = finished.filter(match);
-  const pos = steps.findIndex((i) => i.id === id);
+    steps = frames.filter((f) => (f.point ? !query && !failed : match(f)));
+  // Cap the seek bar at one marker per half percent. Keyboard navigation still visits every record.
+  const failurePositions = new Set<number>();
+  steps.forEach((s, n) => {
+    if (s.failed) failurePositions.add(Math.round((200 * n) / Math.max(1, steps.length - 1)) / 2);
+  });
+  const pos = steps.findIndex((i) => i.id === current?.id);
   const siblings = all.filter((s) => s.task === chosen?.task);
   const [cycle, showCycle] = useState(initial.get("loop_cycle") || "");
   const [compare, pickCompare] = useState(initial.get("loop_compare") || "");
@@ -118,26 +123,31 @@ export function LoopStudio({
     const value = initial.get(key);
     if (value) params.set(key, value);
   }
+  if (compressed) params.set("loop_gaps", "1");
+  if (!rail) params.set("loop_stages", "0");
+  if (actual) params.set("loop_plan_mode", "actual");
   if (compare) params.set("loop_compare", compare);
   if (cycle) params.set("loop_cycle", cycle);
   if (zoom > 1) params.set("loop_zoom", String(zoom));
   if (query) params.set("loop_filter", query);
   if (failed) params.set("loop_failed", "1");
   if (focus) params.set("loop_focus", "1");
-  if (chosen) {
+  if (point) params.set("replay", current!.id);
+  else if (chosen) {
     params.set("task", chosen.task);
-    if (chosen.seq) params.set("replay", "attempt-seq:" + chosen.seq);
+    params.set("replay", chosen.seq ? "attempt-seq:" + chosen.seq : attemptBookmark(chosen));
   } else {
     if (linked) params.set("task", linked);
-    if (replay) params.set("replay", "attempt-seq:" + replay);
+    if (replay) params.set("replay", replay);
   }
   const url = "?" + params;
   useEffect(() => {
     window.history.replaceState(window.history.state, "", url);
   }, [url]);
-  function choose(a: Interval, inspect = true) {
+  function choose(a: Frame, inspect = true) {
     play(false);
     setId(a.id);
+    if (a.point) openRail(true);
     pickCompare("");
     if (!match(a)) {
       setFailed(false);
@@ -191,14 +201,28 @@ export function LoopStudio({
   });
   const goal = evidence.goal;
   const span = duration(ms(goal.end?.ts) - ms(goal.start?.ts));
-  const jump = chosen ? (
-    <a className="mo-primary" href={traceUrl(params, ref, chosen.task)}>
+  const jump = current ? (
+    <a className="mo-primary" href={traceUrl(params, ref, chosen?.task)}>
       <Activity />
       {ref?.trace_id ? l("查看对应追踪", "Open trace") : l("相关追踪", "Related traces")}
       <ArrowUpRight />
     </a>
   ) : null;
-  const context = { view, evidence, params, items: all, chosen, select: choose, tab, plan, setPlan, cycle, showCycle };
+  const context = {
+    view,
+    evidence,
+    params,
+    items: all,
+    chosen,
+    select: choose,
+    tab,
+    plan,
+    setPlan,
+    cycle,
+    showCycle,
+    actual,
+    showActual,
+  };
   const selected = (a: Interval) => <AttemptLine key={a.id} item={a} selected={chosen} choose={choose} />;
   return (
     <div className={"mo mo-page" + (focus ? " mo-full" : "")} data-testid="loop-studio">
@@ -262,6 +286,26 @@ export function LoopStudio({
         <div className="mo-main">
           {tab === "time" ? (
             <>
+              <StageRail
+                view={view}
+                frames={frames}
+                current={current}
+                select={choose}
+                open={rail}
+                toggle={() => openRail(!rail)}
+                conditions={() => {
+                  setTab("conditions");
+                  play(false);
+                }}
+              />
+              {replay && !current ? (
+                <p className="mo-alert" role="alert">
+                  {l(
+                    "回放记录无法唯一匹配，请重新选择。",
+                    "Replay record not found or ambiguous. Select another record.",
+                  )}
+                </p>
+              ) : null}
               <div className="mo-tool">
                 <div className="mo-legend">
                   {[
@@ -298,9 +342,18 @@ export function LoopStudio({
                   <Filter />
                   {l("仅失败", "Failures")}
                 </button>
+                <button
+                  aria-pressed={compressed}
+                  onClick={() => compress(!compressed)}
+                  title={l("压缩超过 30 分钟的空闲间隔", "Compress gaps over 30 minutes")}
+                >
+                  {compressed ? l("间隔已压缩", "Compressed") : l("压缩间隔", "Compress gaps")}
+                </button>
                 <Zoom zoom={zoom} change={setZoom} />
               </div>
               <TimeGrid
+                compressed={compressed}
+                cursor={point?.time}
                 items={visible}
                 selected={chosen}
                 choose={choose}
@@ -316,16 +369,7 @@ export function LoopStudio({
                     {signals
                       .filter((t) => t.id.toLowerCase().includes(query.toLowerCase()))
                       .map((t) => (
-                        <details key={t.id}>
-                          <summary>
-                            {t.id}　{t.signals!.length} {t.signals!.length > 30 ? l(" · 最近 30 条", " · last 30") : ""}
-                          </summary>
-                          {t.signals!.slice(-30).map((e) => (
-                            <p key={e.seq}>
-                              #{e.seq}　{e.type}　{time(ms(e.ts), true)}
-                            </p>
-                          ))}
-                        </details>
+                        <SignalTask key={t.id} task={t} params={params} />
                       ))}
                   </details>
                 ) : null}
@@ -354,12 +398,12 @@ export function LoopStudio({
                   {pos + 1} / {steps.length}
                 </small>
                 <div className="mo-track">
-                  {steps.map((s, n) =>
-                    s.failed ? <i key={s.id} style={{ left: (100 * n) / Math.max(1, steps.length - 1) + "%" }} /> : null,
-                  )}
+                  {[...failurePositions].map((x) => (
+                    <i key={x} style={{ left: x + "%" }} />
+                  ))}
                   <input
                     type="range"
-                    aria-label={l("尝试回放", "Attempt replay")}
+                    aria-label={l("运行回放", "Run replay")}
                     min={0}
                     max={Math.max(0, steps.length - 1)}
                     disabled={!steps.length}
@@ -397,7 +441,8 @@ export function LoopStudio({
                 show(true);
               }}
             >
-              {chosen?.task || l("检查器", "Inspector")} {chosen?.seq ? "#" + chosen.seq : ""}
+              {point?.stage || point?.status || chosen?.task || l("检查器", "Inspector")}{" "}
+              {chosen?.seq ? "#" + chosen.seq : ""}
             </button>
             {jump}
           </div>
@@ -411,7 +456,7 @@ export function LoopStudio({
             />
             <aside className={"mo-inspector" + (drawer ? " shown" : "")}>
               <div className="mo-aside-title">
-                <strong>{l("尝试检查器", "Attempt inspector")}</strong>
+                <strong>{point ? l("运行检查器", "Run inspector") : l("尝试检查器", "Attempt inspector")}</strong>
                 <button
                   title={l("关闭", "Close")}
                   onClick={() => {
@@ -422,18 +467,36 @@ export function LoopStudio({
                   <X />
                 </button>
               </div>
-              {chosen ? (
+              {point ? (
+                <>
+                  <MarkerDetails
+                    point={point}
+                    view={view}
+                    items={all}
+                    evidence={evidence}
+                    params={params}
+                    select={choose}
+                    conditions={() => {
+                      setTab("conditions");
+                      show(false);
+                      play(false);
+                    }}
+                  />
+                  <div className="mo-jump">{jump}</div>
+                </>
+              ) : chosen ? (
                 <>
                   <div className="mo-title">
                     <h3>{chosen.task}</h3>
                     <div>
                       <i className={"mo-dot " + tone(chosen)} />
-                      {statusText(chosen.status)}　·　{chosen.role}　·　{duration(chosen.end - chosen.start)}
+                      {statusText(chosen.status, l)}　·　{chosen.role}　·　{duration(chosen.end - chosen.start)}
                     </div>
                   </div>
                   <nav className="mo-tabs">
                     {[
                       ["detail", l("详情", "Details")],
+                      ["signals", l("事件", "Events") + " " + taskSignals.length],
                       ["proof", l("证据", "Evidence")],
                       ["compare", l("比较", "Compare")],
                     ].map(([k, t]) => (
@@ -443,7 +506,9 @@ export function LoopStudio({
                     ))}
                   </nav>
                   <div className="mo-inside">
-                    {side === "compare" ? (
+                    {side === "signals" ? (
+                      <SignalList key={chosen.task} rows={taskSignals} params={params} />
+                    ) : side === "compare" ? (
                       <>
                         <h5>{l("与同任务的另一次尝试比较", "Compare within this task")}</h5>
                         {other ? (
@@ -461,7 +526,7 @@ export function LoopStudio({
                               <article key={a.id}>
                                 {selected(a)}
                                 <p>
-                                  {statusText(a.status)} · {time(a.start)} — {time(a.end)}
+                                  {statusText(a.status, l)} · {time(a.start)} — {time(a.end)}
                                 </p>
                                 <EvidenceLink
                                   params={params}
@@ -538,7 +603,7 @@ export function LoopStudio({
                             <h5>
                               {l("任务尝试", "Attempts")} · {siblings.length}
                             </h5>
-                            {siblings.map(selected)}
+                            <PagedRows items={siblings} target={chosen.id} render={selected} />
                             {siblings.some((a) => a.failed) ? (
                               <button
                                 className="mo-link"

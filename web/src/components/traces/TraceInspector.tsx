@@ -1,3 +1,6 @@
+import {useEffect,useState} from "react";
+import {getTraceEventRaw} from "../../api/client";
+import {useLabels} from "../monitoring/model";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type {
   TraceEventDetail,
@@ -23,6 +26,7 @@ export interface TraceRawState {
 }
 
 export function TraceInspector({
+  project,
   context,
   node,
   onTabChange,
@@ -30,6 +34,7 @@ export function TraceInspector({
   rawState,
   tab,
 }: {
+  project?:string;
   context?: React.ReactNode;
   node: TraceInspectorNode;
   onTabChange: (tab: TraceInspectorTab) => void;
@@ -75,7 +80,9 @@ export function TraceInspector({
           </div>
         ) : (
           <div id="trace-inspector-raw" role="tabpanel">
-            <TraceRawEvidence eventId={rawEventId} state={rawState} />
+            {project && node?.kind==="span" && node.value.last_seq && node.value.source_event_ids.length>=2?
+              <SpanEvents key={JSON.stringify([project,node.value.span_id,rawEventId])} project={project} span={node.value} terminal={rawState}/>:
+              <TraceRawEvidence eventId={rawEventId} state={rawState} />}
           </div>
         )}
       </div>
@@ -195,7 +202,6 @@ function EvidenceList({ eventIds }: { eventIds: string[] }) {
           {eventIds.map((eventId) => <li className="mono" key={eventId}>{eventId}</li>)}
         </ul>
       ) : <p className="muted">{uiText("No source event links were recorded.")}</p>}
-      {eventIds.length > 1 ? <p className="muted">{uiText("Raw opens the first bounded source event.")}</p> : null}
     </section>
   );
 }
@@ -238,4 +244,81 @@ function durationBetween(first: string, last: string): number | null {
   const start = Date.parse(first);
   const end = Date.parse(last);
   return Number.isFinite(start) && Number.isFinite(end) && end >= start ? (end - start) / 1000 : null;
+}
+
+function SpanEvents({ project, span, terminal }: { project: string; span: TraceLifecycleSpan; terminal: TraceRawState }) {
+  const l = useLabels();
+  const [choice, select] = useState<"start" | "end" | "source">("end");
+  const [loaded, setLoaded] = useState<TraceRawState & { id: string }>();
+  const first = span.source_event_ids[0],
+    last = span.source_event_ids.at(-1)!;
+  const event = terminal.data?.event;
+  const verified = event?.id === last && event.seq === span.last_seq && terminal.data?.event_id === last;
+  const source = verified ? event.payload?.source_event_id : null;
+  const run = verified ? event.payload?.workflow_run_id : null;
+  const origin = typeof source === "string" && source !== first && source !== last && source.length <= 512 ? source : "";
+  const id = choice === "start" ? first : choice === "source" && origin ? origin : last;
+  const mismatch = l("无法核对事件与当前区间的关联", "Could not verify the event for this interval");
+  const { first_seq, last_seq, trace_id, task_id } = span;
+  useEffect(() => {
+    if (id === last) return;
+    let ignore = false;
+    setLoaded(undefined);
+    void getTraceEventRaw(id, project)
+      .then((data) => {
+        const e = data.event;
+        if (data.event_id !== id || e.id !== id) throw Error(mismatch);
+        if (id === first) {
+          if (first_seq && first_seq !== e.seq) throw Error(mismatch);
+        } else {
+          const task = e.task_id || e.payload?.task_id;
+          const trace = e.correlation_id || e.payload?.trace_id || (task ? "task:" + task : "");
+          const sameRun = typeof run === "string" && run.length > 0 && run === e.payload?.workflow_run_id;
+          const conflictingRun = Boolean(run && e.payload?.workflow_run_id && !sameRun);
+          if (
+            !task_id ||
+            task !== task_id ||
+            !e.seq ||
+            !last_seq ||
+            e.seq >= last_seq ||
+            conflictingRun ||
+            (!sameRun && trace !== trace_id)
+          )
+            throw Error(mismatch);
+        }
+        if (!ignore) setLoaded({ id, loading: false, error: "", data });
+      })
+      .catch(() => {
+        if (!ignore) setLoaded({ id, loading: false, error: mismatch, data: null });
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [project, id, first, last, first_seq, last_seq, trace_id, task_id, run, mismatch]);
+  const state =
+    id === last
+      ? terminal.data && !verified
+        ? { loading: false, error: mismatch, data: null }
+        : terminal
+      : loaded?.id === id
+        ? loaded
+        : { loading: true, error: "", data: null };
+  return (
+    <>
+      <div className="mo mo-switch">
+        <button aria-pressed={id === first} onClick={() => select("start")}>
+          {l("开始事件", "Start event")}
+        </button>
+        <button aria-pressed={id === last} onClick={() => select("end")}>
+          {l("结束事件", "End event")}
+        </button>
+        {origin && task_id ? (
+          <button aria-pressed={id === origin} onClick={() => select("source")}>
+            {l("来源事件", "Source event")}
+          </button>
+        ) : null}
+      </div>
+      <TraceRawEvidence eventId={id} state={state} />
+    </>
+  );
 }

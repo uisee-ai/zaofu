@@ -11,7 +11,7 @@ import {
 import { useState } from "react";
 import { getTraceEventRaw } from "../../api/client";
 import type { LoopEventRef, LoopEvidence, LoopViewProjection } from "../../api/types";
-import { duration, groups, ms, time, tone, traceUrl, useLabels, type Interval } from "./model";
+import { statusText, duration, groups, ms, time, tone, traceUrl, useLabels, type Interval } from "./model";
 
 export function EvidenceLink({ item, params }: { item?: LoopEventRef; params: URLSearchParams }) {
   const l = useLabels();
@@ -95,10 +95,26 @@ interface Props {
   tab: string;
   plan: string;
   setPlan: (value: string) => void;
+  actual: boolean;
+  showActual: (value: boolean) => void;
   cycle: string;
   showCycle: (id: string) => void;
 }
-export function Review({ view, evidence, items, chosen, params, select, tab, plan, setPlan, cycle, showCycle }: Props) {
+export function Review({
+  view,
+  evidence,
+  items,
+  chosen,
+  params,
+  select,
+  tab,
+  plan,
+  setPlan,
+  cycle,
+  showCycle,
+  actual,
+  showActual,
+}: Props) {
   const l = useLabels();
   const { refs, plans } = evidence;
   const tasks = groups(items);
@@ -184,6 +200,27 @@ export function Review({ view, evidence, items, chosen, params, select, tab, pla
     const [i, j] = plan.split(",").map(Number);
     const a = plans[i] ?? plans[0],
       b = plans[j] ?? plans.at(-1);
+    const admitted = new Set(b?.tasks);
+    const outside = tasks.filter(([id]) => !admitted.has(id)).map(([id]) => id);
+    const observed = new Map(tasks);
+    const row = (id: string) => {
+      const found = observed.get(id) || [];
+      const last = found.at(-1);
+      return (
+        <div key={id} className="mo-plan-task">
+          {taskLink(id)}
+          <small>
+            {last ? (
+              <>
+                {found.length} {l("次尝试", "attempts")} · {statusText(last.status, l)}
+              </>
+            ) : (
+              l("未观察到尝试", "No observed attempts")
+            )}
+          </small>
+        </div>
+      );
+    };
     const options = plans.map((p, n) => (
       <option key={p.seq} value={n}>
         #{p.seq} · {p.tasks.length} {l("项", "tasks")}
@@ -197,13 +234,49 @@ export function Review({ view, evidence, items, chosen, params, select, tab, pla
             {plans.length} {l("次准入", "admissions")}
           </small>
         </h3>
+        <div className="mo-switch">
+          <button aria-pressed={!actual} onClick={() => showActual(false)}>
+            {l("版本差异", "Revision diff")}
+          </button>
+          <button aria-pressed={actual} onClick={() => showActual(true)}>
+            {l("计划与实际", "Plan vs actual")}
+          </button>
+        </div>
         <p>
           {l(
             "按准入批次比较。未在后一批中列出的任务仍可能有效。",
             "Each admission can be partial. Omitted tasks may still be active.",
           )}
         </p>
-        {a && b ? (
+        {actual && b ? (
+          <article>
+            <div className="mo-switch">
+              <select
+                aria-label={l("准入批次", "Admission")}
+                value={plans.indexOf(b)}
+                onChange={(e) => setPlan(plans.indexOf(a) + "," + e.target.value)}
+              >
+                {options}
+              </select>
+              {ref(b)}
+            </div>
+            <p>
+              {l(
+                "实际记录覆盖本次运行全程。批次外任务可能已在其他批次准入。",
+                "Attempts cover the whole run. Other admissions can include tasks outside this batch.",
+              )}
+            </p>
+            <h5>
+              {l("本批有尝试", "Observed in this batch")} · {b.tasks.filter((id) => observed.has(id)).length} /{" "}
+              {b.tasks.length}
+            </h5>
+            {b.tasks.map(row)}
+            <h5>
+              {l("本批以外有尝试", "Observed outside this batch")} · {outside.length}
+            </h5>
+            {outside.map(row)}
+          </article>
+        ) : a && b ? (
           <>
             <div className="mo-switch">
               <select
@@ -307,7 +380,11 @@ export function Review({ view, evidence, items, chosen, params, select, tab, pla
   }
   if (tab === "cycles") {
     const loops = Object.values(view.loops);
-    const active = loops.find((c) => c.id === cycle) || loops[0];
+    const affected = (c: (typeof loops)[number]) =>
+      c.arc.state === "broken" ||
+      ["broken", "diverging"].includes(c.health) ||
+      view.faults.some((f) => f.count > 0 && f.owner_loop === c.id);
+    const active = loops.find((c) => c.id === cycle) || loops.find(affected) || loops[0];
     return (
       <section className="mo-report">
         <h3>{l("业务循环", "Business loops")}</h3>
@@ -321,9 +398,24 @@ export function Review({ view, evidence, items, chosen, params, select, tab, pla
           {loops.map((c) => (
             <button key={c.id} aria-pressed={active === c} onClick={() => showCycle(c.id)}>
               {c.label || c.id}
+              {affected(c) ? <em className="bad">! {c.health}</em> : null}
             </button>
           ))}
         </div>
+        {view.faults
+          .filter((f) => f.count > 0)
+          .map((f, i) => (
+            <button
+              key={i}
+              className="mo-fault bad"
+              aria-pressed={active?.id === f.owner_loop}
+              disabled={!loops.some((c) => c.id === f.owner_loop)}
+              onClick={() => showCycle(f.owner_loop)}
+            >
+              {f.owner_loop} · {f.kind} × {f.count}
+              <ArrowRight />
+            </button>
+          ))}
         {active ? (
           <article>
             <h4>
@@ -360,15 +452,10 @@ export function Review({ view, evidence, items, chosen, params, select, tab, pla
           </article>
         ) : null}
         <details>
-          <summary>{l("回流、故障及辅助指标", "Backflows, faults and companion metrics")}</summary>
+          <summary>{l("回流及辅助指标", "Backflows and companion metrics")}</summary>
           {view.backflows.map((b, i) => (
             <p key={i}>
               {b.from_stage} → {b.to_stage} · {b.kind} × {b.count}
-            </p>
-          ))}
-          {view.faults.map((f, i) => (
-            <p key={i}>
-              {f.owner_loop} · {f.kind} × {f.count}
             </p>
           ))}
           {Object.entries({ ...view.companions, pump: view.pump }).map(([k, o]) => (

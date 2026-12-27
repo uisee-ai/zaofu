@@ -61,6 +61,22 @@ def attach_loop_evidence(view: dict[str, Any], rows: list[tuple[int, ZfEvent]]) 
         plans.append({**_ref(seq, e), "tasks": list(dict.fromkeys(tasks)),
                       "replaces": links, "digest": digest})
 
+    # A stage summary can also come from a sidecar. Link only an exact,
+    # unambiguous observation, never a task nearest to its timestamp.
+    by_stage = {s["id"]: s["last_ts"] for s in view["stages"]}
+    candidates: dict[str, list[int]] = {}
+    for seq, event in scoped.items():
+        stage = event.payload.get("stage_id")
+        if isinstance(stage, str) and event.ts and by_stage.get(stage) == event.ts:
+            candidates.setdefault(stage, []).append(seq)
+    for stage in view["stages"]:
+        matches = candidates.get(stage["id"], [])
+        if len(matches) == 1:
+            seq = matches[0]
+            event = scoped[seq]
+            if event.id in ids:
+                stage["observation"] = _ref(seq, event)
+
     refs: dict[int, dict] = {}
     for condition in view["run"]["promise"]["chain"]:
         seq = condition.get("seq")
@@ -76,6 +92,11 @@ def attach_loop_evidence(view: dict[str, Any], rows: list[tuple[int, ZfEvent]]) 
                     refs[seq]["cause"] = _ref(*cause)
 
     for task in timeline["tasks"]:
+        for signal in task.get("signals", []):
+            event = scoped.get(signal["seq"])
+            if event and event.id in ids and event.type == signal["type"] and _task(event) == task["id"]:
+                signal["id"] = event.id
+                signal["trace_id"] = wire_trace_id(event_trace_id(event))[0]
         for attempt in task["attempts"]:
             terminal = attempt.get("terminal") or {}
             seq = terminal.get("seq")

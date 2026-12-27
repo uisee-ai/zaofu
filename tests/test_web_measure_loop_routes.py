@@ -500,6 +500,7 @@ def test_loop_evidence_uses_explicit_revision_and_separates_cause(state_dir: Pat
     add("run.goal.started", "goal", run_id="run-a")
     add("task_map.admitted", "initial", task_map_ref="first", task_map_digest="1"*64, task_ids=["A", "B"])
     add("task.attempt.started", "a1", "A", attempt_id="a")
+    add("worker.state.changed", "observed", "A", stage_id="verify")
     add("flow.discovery.child.failed", "source", "A", workflow_run_id="run-a")
     add("task.attempt.failed", "end", "A", attempt_id="a", source_event_id="source",
         failure_class="semantic_result_failed", private_detail="never-project-this")
@@ -512,7 +513,11 @@ def test_loop_evidence_uses_explicit_revision_and_separates_cause(state_dir: Pat
     add("run.goal.completed", "done", run_id="run-a")
     response = _loop_only_client(state_dir).get("/api/projects/default/loop-view")
     assert "never-project-this" not in response.text
-    evidence = response.json()["timeline"]["evidence"]
+    view = response.json()
+    assert next(s for s in view["stages"] if s["id"] == "verify")["observation"]["id"] == "observed"
+    signal = view["timeline"]["tasks"][0]["signals"][0]
+    assert signal["id"] == "observed" and signal["trace_id"] == "run-a"
+    evidence = view["timeline"]["evidence"]
     assert [p["id"] for p in evidence["plans"]] == ["initial", "next"]
     assert evidence["plans"][1]["replaces"]["A"]["id"] == "replaced"
     assert evidence["goal"]["end"]["id"] == "done"

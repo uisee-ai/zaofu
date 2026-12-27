@@ -18,17 +18,18 @@ export interface Interval {
   status: string;
   failed: boolean;
   attempt?: LoopViewAttempt;
+  taskStage?: string;
 }
 export const ms = (s?: string | null) => (s ? Date.parse(s) : NaN);
 let clock: ReturnType<typeof loopClock> | undefined;
 let preferences: ReturnType<typeof getUiPreferences> | undefined;
-export function time(n: number, day = false, short = false) {
+export function time(n: number, day: boolean | "full" = false, short = false) {
   if (!Number.isFinite(n)) return "—";
   if (!clock || preferences !== getUiPreferences()) {
     preferences = getUiPreferences();
     clock = loopClock(preferences);
   }
-  return (day ? clock.day(n).slice(5) + " " : "") + (short ? clock.short(n) : clock.full(n));
+  return (day ? clock.day(n).slice(day === "full" ? 0 : 5) + " " : "") + (short ? clock.short(n) : clock.full(n));
 }
 export function duration(n: number) {
   if (!Number.isFinite(n) || n < 0) return "—";
@@ -44,6 +45,7 @@ export function attempts(timeline: Timeline): Interval[] {
         const status = a.terminal?.type.split(".").pop() || "open";
         return {
           task: task.id,
+          taskStage: task.stage_id,
           id: JSON.stringify([task.id, a.attempt_id]),
           role: a.role,
           start: ms(a.started_ts),
@@ -102,4 +104,17 @@ export function tone(item: Interval) {
   if (/test|verify|review|qa|check/i.test(item.role)) return "good";
   if (/dev|impl|cod/i.test(item.role)) return "dev";
   return "misc";
+}
+export function statusText(s: string, l: ReturnType<typeof useLabels>) {
+  return (
+    (
+      {
+        failed: l("失败", "Failed"),
+        succeeded: l("成功", "Succeeded"),
+        deadlettered: l("已进入死信", "Dead-lettered"),
+        superseded: l("已被替代", "Superseded"),
+        open: l("进行中", "In progress"),
+      } as Record<string, string>
+    )[s] || s
+  );
 }

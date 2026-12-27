@@ -1,5 +1,5 @@
 // Navigation hints only. Never turn a user-supplied return URL into a link.
-export const loopKeys = ["request", "expected_run", "task", "workflow_node", "workflow_section", "workflow_graph", "replay", "loop_view", "loop_zoom", "loop_filter", "loop_failed", "loop_fold", "loop_side", "loop_plan", "loop_focus", "loop_cycle", "loop_compare"] as const;
+export const loopKeys = ["request", "expected_run", "task", "workflow_node", "workflow_section", "workflow_graph", "replay", "loop_view", "loop_zoom", "loop_filter", "loop_failed", "loop_fold", "loop_side", "loop_plan", "loop_focus", "loop_cycle", "loop_compare","loop_gaps","loop_stages","loop_plan_mode"] as const;
 export const traceOriginKeys = [...loopKeys.map(key => "from_" + key), "from_attempt_event"];
 
 export function workflowReturn(project: string, from: URLSearchParams) {

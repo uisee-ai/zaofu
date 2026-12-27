@@ -55,6 +55,11 @@ export function timelineModel(tasks: LoopViewTask[], lastObserved: string, compr
   if (!Number.isFinite(observed)) return null;
   const ranges = tasks.flatMap((task) => task.attempts.map((attempt) => attemptRange(attempt, observed)))
     .filter((range) => Number.isFinite(range.start)).sort((a, b) => a.start - b.start);
+  return timelineScale(ranges, observed, compressed);
+}
+
+// Ranges are ordered by start time. Compression only changes display coordinates.
+export function timelineScale(ranges: {start:number;end:number}[], observed: number, compressed: boolean) {
   if (!ranges.length) return null;
   const start = ranges[0].start, end = Math.max(observed, start + 1000);
   const windows: Array<{ start: number; end: number }> = [];

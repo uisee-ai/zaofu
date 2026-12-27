@@ -1,3 +1,5 @@
+import { timelineScale } from "../delivery-trace/loopTimelineModel";
+import { PagedRows } from "./PagedRows";
 import { ChevronDown, ChevronRight, Minus, Plus, Scan } from "lucide-react";
 import { Fragment, useEffect, useRef } from "react";
 import { duration, groups, time, tone, useLabels, type Interval } from "./model";
@@ -21,6 +23,8 @@ export function Zoom({ zoom, change }: { zoom: number; change: (value: number) =
 
 export function TimeGrid({
   items,
+  compressed = false,
+  cursor,
   selected,
   choose,
   zoom,
@@ -30,6 +34,8 @@ export function TimeGrid({
   children,
 }: {
   items: Interval[];
+  compressed?: boolean;
+  cursor?: number;
   selected?: Interval;
   choose: (item: Interval) => void;
   zoom: number;
@@ -42,54 +48,128 @@ export function TimeGrid({
     box = useRef<HTMLDivElement>(null);
   const rows = groups(items);
   const points = items.flatMap((a) => [a.start, a.end]).filter(Number.isFinite);
+  if (cursor !== undefined) points.push(cursor);
   const start = points.length ? points.reduce((x, y) => Math.min(x, y)) : 0;
   const end = points.length ? points.reduce((x, y) => Math.max(x, y)) : 0;
   const width = Math.max(end - start, 1);
-  const pct = (v: number) => Math.min(99, Math.max(0, ((v - start) / width) * 98 + 1));
+  const ranges = compressed
+    ? items
+        .map((a) => ({ start: Number.isFinite(a.start) ? a.start : a.end, end: Number.isFinite(a.end) ? a.end : end }))
+        .filter((r) => Number.isFinite(r.start))
+    : [];
+  if (cursor !== undefined) ranges.push({ start: cursor, end: cursor });
+  const scale = compressed
+    ? timelineScale(
+        ranges.sort((a, b) => a.start - b.start),
+        end,
+        true,
+      )
+    : null;
+  const pct = (v: number) => (scale ? 1 + scale.at(v) * 0.98 : Math.min(99, Math.max(0, ((v - start) / width) * 98 + 1)));
   const pos =
-    selected && items.some((i) => i.id === selected.id)
-      ? pct(Number.isFinite(selected.end) ? selected.end : selected.start)
-      : NaN;
+    cursor !== undefined
+      ? pct(cursor)
+      : selected && items.some((i) => i.id === selected.id)
+        ? pct(Number.isFinite(selected.end) ? selected.end : selected.start)
+        : NaN;
   const count = 6 * zoom;
-  const ticks = Array.from({ length: count + 1 }, (_, n) => start + (width * n) / count);
+  const ticks = scale?.gaps.length
+    ? scale.ticks.map((t) => t.time)
+    : Array.from({ length: count + 1 }, (_, n) => start + (width * n) / count);
   useEffect(() => {
     const el = box.current;
     const hit =
-      el?.querySelector<HTMLElement>(".sub .mo-mark.active") ?? el?.querySelector<HTMLElement>(".mo-mark.active");
+      (cursor !== undefined ? el?.querySelector<HTMLElement>(".mo-ruler .mo-pin") : null) ??
+      el?.querySelector<HTMLElement>(".sub .mo-mark.active") ??
+      el?.querySelector<HTMLElement>(".mo-mark.active");
     if (!el || !hit) return;
     const a = el.getBoundingClientRect(),
       b = hit.getBoundingClientRect();
     if (b.top < a.top + 42 || b.bottom > a.bottom - 6) el.scrollTop += b.top - a.top - a.height / 2;
     const label = el.querySelector(".mo-label")?.clientWidth ?? 0;
     if (b.right > a.right || b.left < a.left + label) el.scrollLeft += b.left - a.left - (label + a.width) / 2;
-  }, [selected?.id, zoom, items.length, expanded.join("|")]);
+  }, [selected?.id, cursor, compressed, zoom, items.length, expanded.join("|")]);
   const pin = Number.isFinite(pos) ? <i className="mo-pin" style={{ left: pos + "%" }} /> : null;
-  function lane(list: Interval[]) {
+  const gaps = scale?.gaps.map((g, n) => (
+    <i
+      className="mo-gap"
+      key={n}
+      title={l("已压缩", "Compressed") + " · " + duration(g.duration)}
+      style={{ left: 1 + g.left * 0.98 + "%", width: 0.98 * g.width + "%" }}
+    />
+  ));
+  function lane(list: Interval[], open = false) {
+    const bins = new Map<number, Interval[]>();
+    for (const item of list) {
+      const x = pct(Number.isFinite(item.start) ? item.start : item.end);
+      const key = Math.floor(x * 0.4 * zoom);
+      if (!bins.has(key)) bins.set(key, []);
+      bins.get(key)!.push(item);
+    }
     return (
-      <div className="mo-lane" style={{ backgroundSize: 98 / count + "% 100%" }}>
+      <div
+        className="mo-lane"
+        style={scale?.gaps.length ? { backgroundImage: "none" } : { backgroundSize: 98 / count + "% 100%" }}
+      >
         {pin}
-        {list.map((item) => {
-          const from = pct(item.start),
-            to = pct(item.end),
-            valid = item.end >= item.start;
-          const text = `${item.task} · ${item.role} · ${item.status}  ${time(item.start)} → ${time(item.end)}  ${duration(item.end - item.start)} ${item.seq ? "#" + item.seq : ""}`;
-          return (
-            <button
-              key={item.id}
-              className={`mo-mark ${tone(item)} ${selected?.id === item.id ? "active" : ""} ${valid ? "" : "unknown"}`}
-              title={text}
-              aria-label={text}
-              aria-pressed={selected?.id === item.id}
-              onClick={() => choose(item)}
-              style={{
-                left: (Number.isFinite(from) ? from : Number.isFinite(to) ? to : 0) + "%",
-                width: valid ? Math.max(to - from, 0) + "%" : 5,
-              }}
-            >
-              {valid && to - from > 15 / zoom ? <span>{duration(item.end - item.start)}</span> : null}
-            </button>
-          );
-        })}
+        {gaps}
+        {Array.from(bins.values())
+          .flatMap<Interval | Interval[]>((bin) => {
+            if (bin.length < 3) return bin;
+            return [bin];
+          })
+          .map((group) => {
+            if (Array.isArray(group)) {
+              const first = group[0],
+                x = pct(Number.isFinite(first.start) ? first.start : first.end);
+              const active = group.some((a) => a.id === selected?.id);
+              const failed = group.filter((a) => a.failed).length;
+              return (
+                <button
+                  key={first.id}
+                  className={`mo-mark mo-cluster ${failed ? "bad" : tone(first)} ${active ? "active" : ""}`}
+                  style={{ left: Math.min(x || 0, 99 - 8 / zoom) + "%" }}
+                  aria-pressed={active}
+                  title={
+                    l("展开密集记录", "Expand cluster") +
+                    " · " +
+                    group.length +
+                    " / " +
+                    l("失败", "Failures") +
+                    " " +
+                    failed
+                  }
+                  onClick={() => {
+                    if (!open) expand(first.task);
+                    choose(first);
+                  }}
+                >
+                  ×{group.length}
+                </button>
+              );
+            }
+            const item = group;
+            const from = pct(item.start),
+              to = pct(item.end),
+              valid = item.end >= item.start;
+            const text = `${item.task} · ${item.role} · ${item.status}  ${time(item.start)} → ${time(item.end)}  ${duration(item.end - item.start)} ${item.seq ? "#" + item.seq : ""}`;
+            return (
+              <button
+                key={item.id}
+                className={`mo-mark ${tone(item)} ${selected?.id === item.id ? "active" : ""} ${valid ? "" : "unknown"}`}
+                title={text}
+                aria-label={text}
+                aria-pressed={selected?.id === item.id}
+                onClick={() => choose(item)}
+                style={{
+                  left: (Number.isFinite(from) ? from : Number.isFinite(to) ? to : 0) + "%",
+                  width: valid ? Math.max(to - from, 0) + "%" : 5,
+                }}
+              >
+                {valid && to - from > 15 / zoom ? <span>{duration(item.end - item.start)}</span> : null}
+              </button>
+            );
+          })}
       </div>
     );
   }
@@ -107,22 +187,23 @@ export function TimeGrid({
             {l("任务", "Tasks")} <small>{rows.length}</small>
           </div>
           <div className="mo-lane">
+            {gaps}
             {ticks.map((t, i) => (
               <small
                 key={i}
                 style={{
                   visibility: Number.isFinite(pos) && Math.abs(pos - pct(t)) < 9 / zoom ? "hidden" : "visible",
                   left: pct(t) + "%",
-                  transform: `translateX(-${i === 0 ? 0 : i === count ? 100 : 50}%)`,
+                  transform: `translateX(-${i === 0 ? 0 : i === ticks.length - 1 ? 100 : 50}%)`,
                 }}
               >
                 {width / count < 60000 ? time(t) : time(t, false, true)}
               </small>
             ))}
             {pin}
-            {Number.isFinite(pos) && selected ? (
+            {Number.isFinite(pos) && (selected || cursor !== undefined) ? (
               <b style={{ left: pos + "%", transform: `translateX(-${pos < 10 ? 0 : pos > 90 ? 100 : 50}%)` }}>
-                {time(Number.isFinite(selected.end) ? selected.end : selected.start)}
+                {time(cursor ?? (Number.isFinite(selected!.end) ? selected!.end : selected!.start))}
               </b>
             ) : null}
           </div>
@@ -144,10 +225,13 @@ export function TimeGrid({
                   {fails ? <small className="bad">{fails}×</small> : null}
                   <small>{list.length}</small>
                 </div>
-                {lane(list)}
+                {lane(list, open)}
               </div>
-              {open
-                ? list.map((a, n) => (
+              {open ? (
+                <PagedRows
+                  items={list}
+                  target={selected?.id}
+                  render={(a, n) => (
                     <div key={a.id} className={"mo-row sub" + (a.id === selected?.id ? " current" : "")}>
                       <div className="mo-label">
                         <button className="mo-task" title={a.role} onClick={() => choose(a)}>
@@ -159,8 +243,9 @@ export function TimeGrid({
                       </div>
                       {lane([a])}
                     </div>
-                  ))
-                : null}
+                  )}
+                />
+              ) : null}
             </Fragment>
           );
         })}

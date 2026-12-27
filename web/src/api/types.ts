@@ -3785,6 +3785,7 @@ export interface LoopViewPromiseItem {
 }
 
 export interface LoopViewAttempt {
+  stage_id?: string;
   attempt_id?: string;
   record_kind?: "attempt" | "signal";
   started_ts: string;
@@ -3802,7 +3803,7 @@ export interface LoopViewTask {
   fails: number;
   counted: number;
   source: string;
-  signals?: Array<{ task_id: string; type: string; ts: string; seq: number; reason: string }>;
+  signals?: Array<{ id?: string; trace_id?: string; task_id: string; type: string; ts: string; seq: number; reason: string }>;
 }
 
 export interface LoopViewLoop {
@@ -3859,6 +3860,7 @@ export interface LoopViewProjection {
   };
   stages: Array<{
     id: string;
+    observation?: LoopEventRef;
     rounds: number;
     last_status: string;
     last_ts: string;
