@@ -135,7 +135,7 @@ for (const format of ["inline", "markdown", "bare", "missing", "invalid"]) test(
   const proof = "artifact://artifact-version-" + "a".repeat(32);
   const retired = "artifact://artifact-version-" + "c".repeat(32);
   const independent = "artifact://artifact-version-" + "d".repeat(32);
-  const citation = format === "bare" ? proof + "、" + proof + " " + retired
+  const citation = format === "bare" ? proof + "、" + proof + " [First check](" + retired + ")"
     : format === "missing" ? "" : format === "inline" ? "`" + proof + "` `" + retired + "` `artifact://artifact-version-missing`"
     : "[Combined test](" + proof + ")";
   const summary = "Reject duplicate refunds. " + citation + " [Unknown](artifact://unknown)";
@@ -217,7 +217,8 @@ for (const format of ["inline", "markdown", "bare", "missing", "invalid"]) test(
     await expect(records.first().locator("input")).toHaveValue(independent);
     if (format === "bare") {
       await expect(id("board-summary")).not.toContainText(proof);
-      await expect(id("board-summary")).toContainText(retired);
+      await expect(id("board-summary")).toContainText("First check (#1 · Historical)");
+      await expect(id("board-summary")).not.toContainText(retired);
       await expect(id("board-summary").locator("code").getByText("#4", {exact:true})).toHaveCount(2);
     }
   }

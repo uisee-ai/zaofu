@@ -30,9 +30,55 @@ REPO = Path(__file__).resolve().parents[2]
 TOKEN = "zf-isolated-inbox-browser"
 
 
+def _seed_owner_questions(service, writer, project):
+    from tests.e2e.channel.seed_channel_product_contract import _execute
+
+    for phase, question in (
+        ("running", "Which launch scope should the team optimize for?"),
+        ("waiting", "Who should try the first release?"),
+    ):
+        channel = f"ch-{phase}-decisions"
+        scope = {"channel_id": channel, "thread_id": "main"}
+        _execute(service, writer, "channel-create-from-template", {
+            "template_id": "quick-change", "channel_id": channel, "overrides": {"backend": "fake"},
+        })
+        writer.emit("channel.message.posted", actor="web", payload={
+            **scope, "message_id": phase, "member_id": "operator", "role": "user",
+            "text": "Define the first release audience.", "source": "test",
+        })
+        writer.emit("channel.discussion.started", actor="channel-discussion", payload={
+            **scope, "roster": ["tech_leader", "dba"], "synthesizer": "tech_leader",
+            "requirement_message_id": phase, "source": "test",
+        })
+        if phase == "waiting":
+            writer.emit("channel.discussion.phase.changed", actor="channel-discussion", payload={
+                **scope, "phase": "phase2_relay", "reason": "synthesis_questions_opened", "source": "test",
+            })
+        request = {**scope, "message_id": phase, "target_member_id": "tech_leader",
+                   "request_id": "reply-" + phase}
+        writer.emit("channel.agent.reply.requested", actor="channel-discussion", payload=request)
+        writer.emit("channel.message.posted", actor="tech_leader", payload={
+            **scope, "message_id": "answer-" + phase, "role": "assistant", "member_id": "tech_leader",
+            "text": "Confirm the audience.", "refs": {"request_id": request["request_id"], "run_id": phase},
+        })
+        writer.emit("channel.agent.reply.completed", actor="tech_leader", payload={**request, "run_id": phase})
+        writer.emit("channel.question.opened", actor="tech_leader", payload={
+            **scope, "question_id": f"q-{phase}", "kind": "owner_decision", "asked_by": "tech_leader",
+            "question": question, "options": [{"id": "dev", "label": "Developers"},
+                                               {"id": "ops", "label": "Operators"}],
+        })
+    # A legacy agent question must not reappear in today's decision inbox.
+    writer.emit("kanban.agent.plan.requested", actor="kanban-agent", payload={
+        "project_id": project, "conversation_id": f"kanban:{project}", "thread_key": "main",
+        "plan_request": {"request_id": "plan-route", "revision": 1, "question_id": "route",
+                         "question": "Which workflow should execute this task?", "valid": True,
+                         "options": [{"id": "quick", "label": "Quick"}, {"id": "full", "label": "Full"}]},
+    })
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenario", choices=("plan", "channel", "kanban"), required=True)
+    parser.add_argument("--scenario", choices=("plan", "channel", "kanban", "needs-input"), required=True)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8002)
     args = parser.parse_args()
@@ -79,6 +125,10 @@ def main() -> None:
             "member_id": "operator", "role": "user",
             "text": "Preserve database requirements and record explicit Owner deferral.", "source": "test",
         })
+    elif args.scenario == "needs-input":
+        service = ControlledActionService(state, writer, config=config, project_root=root,
+                                          actor="web", source="kanban-agent", surface="web")
+        _seed_owner_questions(service, writer, project)
     elif args.scenario == "plan":
         (root / "docs/plans").mkdir(parents=True)
         (root / "docs/plans/inbox.md").write_text(
