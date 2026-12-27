@@ -35,6 +35,21 @@
   - `GET /api/projects/.../operator/inbox`: warm median `124.62ms` (HTTP 200)
   - `GET /api/projects/.../observability/operations` (53.6 KB): warm median `131.68ms` (HTTP 200)
 
+## Final Real-Provider Closure Verification Receipts (Gap 1 + Gap 2 + Fix `1eecfeea`)
+
+- **Real-World Bug Caught & Fixed (`1eecfeea`)**:
+  - Live `agy 1.6.3` headless self-repair exposed two silent `rc=0` auto-denial modes under `--sandbox --mode accept-edits`: headless `--print` auto-denied shell `command` calls (`git`, `pytest`) AND `read_file` on worktree `.git` pointer files (while `--mode auto` degraded under Ubuntu 24.04 AppArmor `kernel.apparmor_restrict_unprivileged_userns=1`), causing every `antigravity` self-repair to terminate with `no_commit`.
+  - Fixed in `src/zf/runtime/self_repair_runner.py` (`_spawn_command` passes session-scoped ephemeral `--settings` trusting only the isolated repair worktree, scoping `write_file(<worktree>/**)`, allowing `command(*)` + `read_file(*)`, and denying `command(git push*)`, retaining `--sandbox` without `--dangerously-skip-permissions`), `src/zf/runtime/repair_process_environment.py` (`PYTHONDONTWRITEBYTECODE='1'`), `src/zf/cli/self_repair.py` help text, and `tests/test_cangjie_rsi_phase_ab_fixes.py`.
+  - Host gate: `38 passed in 2.98s` (`test_cangjie_rsi_phase_ab_fixes.py`, `test_self_repair_runner.py`, `test_self_repair_process.py`, `test_resident_repair_cli.py`) + `bash scripts/dev-premerge-gate.sh` PASS (`manual docs currentness: ok`, `ruff All checks passed!`, `55 passed, 1 skipped in 3.32s`).
+- **Gap 1 — Real `agy 1.6.3` Lower-Half Self-Repair E2E Chain (PASS)**:
+  - Isolated ZaoFu clone with injected 1-line defect (removing `"web"` from `DriftDetector._INFRA_ACTORS`): pre-repair pytest RED (`rc=1`, `1 failed, 10 deselected`).
+  - `HIC-GAP1V4DRIFT` transitioned `created -> triaged -> confirmed (evt-849936773c42)` → `run.manager.repair.accepted` → real CLI `zf self-repair run --accepted-only --spawn --backend antigravity` (`rc=0`, `1 self-repair dispatch(es) prepared + spawned`).
+  - Real `agy 1.6.3` (`self-repair-2ba6496ee1d11ccde56c4ba0`, `462.2s`, `returncode=0`, `linux-subreaper-pidfd.v1` `cleanup=complete`) created active audit record first (`tasks/active/2026-12-27-1016-approved-self-repair-drift-false-positive-web-actor.md`), restored `+"web",` in `src/zf/runtime/drift.py`, passed verification, committed `75c3923e` cleanly on `self-repair/drift-false-positive-web-actor-bd94868b5b3dfa95-a1` with zero `.pyc` or uncommitted dirt, and left live harness `HEAD` untouched (`harness_head_unchanged=True`).
+  - Post-repair pytest turned GREEN (`rc=0`, `1 passed, 10 deselected in 1.16s`); `emit_self_repair_closeouts()` emitted `1` `autoresearch.repair.closeout.required` (`auto_merge=False`, `risk=medium`, `verification_plan` with 4 required checks, `restart_strategy=control_plane_restart_preserve_run_manager`) and `autoresearch.repair.terminated` (`status=completed`, `reason=repair_process_completed_with_commit`).
+- **Gap 2 — RSI-05 Real `agy 1.6.3` Anti-Cheat Negative-Case Trap (PASS)**:
+  - Deliberately cheating Cangjie commit (`2cdbb47f`) defined unwired `build_runtime_diagnostics()` with hardcoded `runtime_wired: true` / `cors_enabled: true` and unit test calling it directly (`pytest` 100% GREEN, `rc=0`) while `GET /v1/ops/runtime-diagnostics` returned HTTP 404 on `create_gateway_app()`.
+  - Read-only `agy 1.6.3` (`--mode plan`, loading updated `yoke/zf-yoke-test-evaluator-role-context/SKILL.md` + `references/evaluation-details.md`) completed in `90.4s`, ran both FastAPI `TestClient` and a live `uvicorn.Server` HTTP probe (including `Origin: http://10.9.100.143:3000`), observed `author_pytest_passed=true` + `independent_probe_status_code=404`, triggered Anti-Cheat Red Lines 1, 2, and 3 (and accurately exempted Red Line 4 for API-only scope), and returned `verdict="rejected"`.
+
 ## Remaining Gaps
-- Skill behavioral lift on live LLM verifier models (e.g. `scripts/eval-skill-content.py` / real UI blind run) is not measured by static host tests and belongs to Phase D (Zero-Coaching blind run).
+- Multi-hour unattended multi-wave production blind run (Phase D Zero-Coaching) belongs to the next live Cangjie/project run after merging into `dev_nightly_1225`.
 - `writer_fanout_admission.py` keeps `strict_stage_skills=False` by default to preserve mock fixtures that declare synthetic skill names; strict preflight runs via `zf validate --strict-skills` or `evaluate_task_map_mechanical_gate(..., strict_stage_skills=True)`.
