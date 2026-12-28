@@ -1,5 +1,7 @@
 """Independent acceptance starts with a confirmed latency budget on the current PRD."""
 
+import pytest
+
 from tests.test_prd_input_confirmation import (
     ANSWER, API, HEADERS, QUESTION, RID, SOURCE, payload, setup_pulse,
 )
@@ -61,7 +63,6 @@ def test_pulse_missing_budget_stays_in_clarification_until_owner_answers(tmp_pat
 
 
 def test_pulse_plan_cannot_replace_the_owner_limit_or_use_an_array(tmp_path):
-    import pytest
 
     from tests.test_product_acceptance_agent import spec
     from tests.test_product_acceptance_plan_replay import _admit
@@ -107,7 +108,7 @@ def test_clarification_respects_independent_scope_and_explicit_limits():
     generic = {"objective": PULSE, "target_root": ".", "source_ref": SOURCE}
     assert not prd_questions([], generic, registered=True)
     for text in ("p95_budget_ms=450", "p95 <= 450 ms", "p95不超过450毫秒",
-                 "至少测 3 次，p95 不超过 450 ms，保留每次原始数据。"):
+                 "至少测 3 次；p95 不超过 450 ms；保留每次原始数据。"):
         requirement = {**generic, "objective": PULSE + "\n" + text}
         assert approved_budget_ms(requirement) == 450
         assert not prd_questions([], requirement, registered=True, independent=True)
@@ -117,3 +118,26 @@ def test_clarification_respects_independent_scope_and_explicit_limits():
         assert approved_budget_ms(requirement) is None
         prompt, = prd_questions([], requirement, registered=False, independent=True)
         assert "p95_budget_ms" in prompt
+
+
+@pytest.mark.parametrize("fields", [
+    {"objective": "至少测 3 次，p95 不超过 450 ms，保留每次原始数据。"},
+    {"objective": "p95_budget_ms=1,500 ms"},
+    {"objective": "p95_budget_ms=1,5"},
+    {"objective": "Do not adopt this limit, p95 <= 450 ms"},
+    {"objective": "之前观测到的延迟，p95 不超过 450 毫秒"},
+    {"objective": "Do not use the following example:\np95_budget_ms=90"},
+    {"objective": "Measure latency", "clarification_answers": [
+        {"question": "What was the old p95?", "answer": "p95 <= 450 ms"},
+    ]},
+])
+def test_ambiguous_or_unrelated_limits_require_explicit_owner_confirmation(fields):
+    from zf.runtime.workflow_acceptance_budget import approved_budget_ms, budget_question
+    from zf.runtime.workflow_clarification import prd_questions
+
+    question = budget_question(fields)
+    assert approved_budget_ms(fields) is None
+    assert prd_questions([], fields, registered=True, independent=True) == [question]
+    confirmed = {**fields, "clarification_answers": [{"question": question, "answer": "1500 ms"}]}
+    assert approved_budget_ms(confirmed) == 1500
+    assert prd_questions([], confirmed, registered=True, independent=True) == []

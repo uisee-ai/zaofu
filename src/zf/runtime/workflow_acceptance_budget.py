@@ -34,7 +34,7 @@ def _explicit_limit(text: str, *, answer: bool = False) -> float | None:
     # do not justify creating or converting a budget on the owner's behalf.
     match = (_ANSWER.fullmatch(text) if answer else None) or _LIMIT.fullmatch(text)
     if match:
-        value = float(match[1] or match[2])
+        value = float(next(group for group in match.groups() if group is not None))
         if 0 < value < math.inf:
             return value
     return None
@@ -50,9 +50,14 @@ def approved_budget_ms(requirement: Mapping[str, Any]) -> float | None:
                if row["question"] in _BUDGET_QUESTIONS}
     if replies:
         return replies.pop() if len(replies) == 1 else None
+    # Only a standalone declaration or an answer to the dedicated question can
+    # bind this gate. Commas can separate digits or qualify a historical value.
     sources = [requirement.get("objective", ""), *requirement.get("acceptance", []),
-               *requirement.get("constraints", []), *(row["answer"] for row in answers)]
-    limits = {_explicit_limit(part.strip()) for source in sources
-              for part in re.split(r"[，,。;；\n]|\.(?=\s|$)", source)
-              if re.search(r"(?<![a-z0-9_])p95(?![a-z0-9])", part, re.I)}
+               *requirement.get("constraints", [])]
+    limits = set()
+    for source in sources:
+        text = re.sub(r"([:：,，])\s*\n\s*", r"\1 ", source)
+        for clause in re.split(r"[。;；\n]|\.(?=\s|$)", text):
+            if re.search(r"(?<![a-z0-9_])p95(?![a-z0-9])", clause, re.I):
+                limits.add(_explicit_limit(clause.strip()))
     return limits.pop() if len(limits) == 1 else None
