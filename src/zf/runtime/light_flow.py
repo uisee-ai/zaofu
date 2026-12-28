@@ -81,6 +81,11 @@ def synthesize_light_task_map(
     )
     path_prefix = "" if scope_root == "." else f"{scope_root}/"
     flow_label = _flow_label(flow_kind)
+    ownership = (
+        "you own the fix and local test evidence. Candidate identity, independent Verify results, "
+        "the Judge verdict and the final delivery report come from later stages. Follow"
+        if flow_kind == "issue" else "you own the entire deliverable; follow"
+    )
     acceptance_criteria = [
         f"All acceptance criteria in {requirement_ref} are met on the current tree.",
         "Slice tests pass; runtime evidence regenerated and committed.",
@@ -103,8 +108,7 @@ def synthesize_light_task_map(
         "title": objective_text[:120],
         "description": (
             f"{objective_text}\n\nSource requirement: {requirement_ref}. "
-            "Single-lane light flow: you own the entire deliverable; "
-            f"follow the {flow_label} acceptance criteria as the contract."
+            f"Single-lane light flow: {ownership} the {flow_label} acceptance criteria as the contract."
         ),
         "wave": 1,
         "allowed_paths": [f"{path_prefix}**", "README.md"],
@@ -196,7 +200,7 @@ def _bound_light_task_map(
             workflow_refs["feature_id"] = task_map["feature_id"]
     else:
         inherit_light_task_contract(
-            task_map, task_store=task_store,
+            task_map, task_store=task_store, flow_kind=flow_kind,
             task_id=task_id,
             source_refs=source_refs,
             request_id=str(payload.get("request_id") or workflow_refs.get("workflow_run_id") or ""),
@@ -518,7 +522,7 @@ def light_preview_scope_blockers(
         try:
             inherit_light_task_contract(
                 task_map, task_store=store, task_id=task_id, source_refs=sources,
-                request_id=requirement["request_id"],
+                request_id=requirement["request_id"], flow_kind=flow_kind,
             )
         except ValueError as exc:
             return [{"kind": "light_task_contract_invalid", "severity": "STOP", "message": str(exc)}]

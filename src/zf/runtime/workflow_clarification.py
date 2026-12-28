@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from zf.runtime.workflow_acceptance_budget import approved_budget_ms, budget_question, valid_clarification
 from zf.runtime.workflow_inputs import hydrate_request_workflow_input_manifest
 from zf.runtime.workflow_paths import project_path
 from zf.runtime.workflow_request_concurrency import WorkflowRequestConflict
@@ -18,11 +19,17 @@ _FAMILIES = {"PrdFlow": "prd", "IssueFlow": "issue", "RefactorFlow": "refactor",
 _INPUT_PROMPT = "Confirm the requirements source for prd."
 
 
-def prd_questions(questions: list[str], requirement: dict[str, Any], *, registered: bool) -> list[str]:
+def prd_questions(
+    questions: list[str], requirement: dict[str, Any], *, registered: bool, independent: bool = False,
+) -> list[str]:
     """Do not reopen an answered decision when the model repeats its exact wording."""
     answered = {" ".join(row["question"].split()) for row in
                 normalize_clarification_answers(requirement.get("clarification_answers"))}
     pending = [q for q in questions if " ".join(q.split()) not in answered]
+    if independent and approved_budget_ms(requirement) is None:
+        question = budget_question(requirement)
+        if question not in pending:
+            pending.append(question)
     # A prefilled directory alone cannot satisfy a registered controller's source contract.
     if (registered and not pending and requirement.get("target_root")
             and not requirement.get("source_ref") and not requirement.get("task_input_binding")
@@ -68,7 +75,7 @@ def continue_input_review(
         return
     # A partial reply cannot discharge questions omitted from the client-side remainder.
     previous = review_questions(prior)
-    answered = {row["question"] for row in normalize_clarification_answers(answers)}
+    answered = {row["question"] for row in normalize_clarification_answers(answers) if valid_clarification(row)}
     remaining = [q for q in previous if q not in answered]
     pending = merge_questions([*remaining, *projection["open_questions"]], "prd")
     if pending:

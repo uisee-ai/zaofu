@@ -46,6 +46,35 @@ def check_policy(spec: dict) -> dict:
     return policy
 
 
+def check_plan_policy(spec: dict, state_dir: Path | None, run: str, *, events=None) -> None:
+    """Bind both producer preflight and package admission to the same confirmed revision."""
+    from zf.core.events.log import EventLog
+    from zf.core.events.model import ZfEvent
+    from zf.runtime.artifact_context_events import artifact_context_events
+    from zf.runtime.plan_requirement_amendment import current_owner_amendment
+    from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+    from zf.runtime.workflow_acceptance_budget import approved_budget_ms
+    from zf.runtime.workflow_requests import hydrate_workflow_requirement
+
+    policy = check_policy(spec)
+    if state_dir is None or not run:
+        return
+    if events is None:
+        events = artifact_context_events(EventLog(state_dir / "events.jsonl"))
+    amendment = current_owner_amendment(state_dir, run, events=events)
+    if amendment:
+        requirement = hydrate_sidecar_ref(state_dir, amendment["requirement"]).payload
+    else:
+        records = (ZfEvent.from_dict(e) if isinstance(e, dict) else e for e in events)
+        binding = next((e.payload for e in records if e.type == "workflow.invoke.accepted"
+                        and e.origin == "kernel" and e.payload.get("workflow_run_id") == run), None)
+        if not binding or not binding.get("requirement_spec_digest"):
+            return  # Direct document runs have no versioned Workflow Requirement.
+        requirement = hydrate_workflow_requirement(state_dir, {**binding, "revision": binding.get("request_revision")})
+    _require(policy["p95_budget_ms"] == approved_budget_ms(requirement),
+             "p95_budget_ms equal to the limit in the approved Requirement")
+
+
 def check_template(spec: dict, operation_id: str, attempt_id: str) -> dict:
     """Expose the exact policy and empty result fields in the attempt's scratch."""
     policy = check_policy(spec)

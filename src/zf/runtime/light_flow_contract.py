@@ -41,7 +41,7 @@ def inherit_integration_requirement(
 
 def inherit_light_task_contract(
     task_map: dict[str, Any], *, task_store: Any, task_id: str,
-    source_refs: Mapping[str, Any], request_id: str = "",
+    source_refs: Mapping[str, Any], request_id: str = "", flow_kind: str = "",
 ) -> None:
     expected = str(source_refs.get('task_contract_digest') or '')
     task = task_store.get(task_id) if task_store is not None and task_id else None
@@ -52,6 +52,19 @@ def inherit_light_task_contract(
     if task is None:
         return  # Legacy entry without a tracked Task keeps its existing contract.
     source = task.contract
+    if flow_kind == "issue":
+        from zf.runtime.task_contract_snapshot import VERIFICATION_OWNERS
+
+        # Light has no Plan stage to repair a role name mistakenly used as an AC owner.
+        for index, criterion in enumerate(source.acceptance_criteria or []):
+            if not isinstance(criterion, Mapping) or "verification_owner" not in criterion:
+                continue
+            owner = str(criterion["verification_owner"]).strip()
+            if owner not in VERIFICATION_OWNERS:
+                raise ValueError(
+                    f"Issue Light acceptance_criteria[{index}] has unsupported verification_owner {owner!r}. "
+                    "Keep local checks under task_verify and put workflow reporting obligations in contract.constraints."
+                )
     target = task_map['tasks'][0]
     if source.handoff_snapshot_ref:
         if not expected or not request_id:

@@ -192,6 +192,14 @@ def turn_action_guidance(task_id: str, context: dict[str, Any], *, isolated: boo
             "requirements and conversation for ordinary discussion. "
             + _DISCUSSION_GUIDE["Channel"]
         ) + ("\n" + hint if sections else "")
+    if main and "Task" not in sections:
+        hint += (
+            " For an Issue Light proposal, split mixed requirements. Put product checks and before/after "
+            "test evidence in contract.acceptance_criteria with verification_owner=task_verify. Keep "
+            "contract.acceptance local. Preserve requested candidate identity, independent Verify result, "
+            "Judge verdict, final report and shipping limits in contract.constraints only. The writer "
+            "must pass local checks before those stages can run."
+        )
     if not sections:
         if main:
             return hint + (

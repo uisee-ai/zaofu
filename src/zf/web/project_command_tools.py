@@ -81,15 +81,22 @@ class ProjectCommandTools(ProjectTools):
 
     def guidance(self) -> str:
         if self.writable:
-            return GUIDANCE + " Use project_shell for local edits and tests."
+            return GUIDANCE + (
+                " ZaoFu runs project_shell separately from the provider's native sandbox. "
+                "Even when that sandbox is read-only, project_shell can write inside this checkout. "
+                "For requested code changes, use project_shell to edit files on disk, verify the saved files "
+                "and run the relevant tests. If a write fails, report the actual tool error."
+            )
         return GUIDANCE + " Shell commands are read-only." + (
             " Use project_write for allowed edits, each subject to approval." if self.review else "")
 
     def specs(self) -> list[dict]:
+        shell = ("Run Bash to read and write files and run tests in the isolated current project."
+                 if self.writable else "Run a read-only Bash command in the isolated current project.")
         specs = [
             _spec("read_guide", "Read one built-in guide by name: zf-document-reading for PRD/Plan writing, "
                   "Task, Workflow, PRD, Handoff or Channel. No paths or directory access.", ["name"]),
-            _spec("project_shell", "Run a Bash command in the isolated current project.", ["command"]),
+            _spec("project_shell", shell, ["command"]),
             _spec("read_directory", "Open the approval card for one external directory. Pass its exact "
                   "absolute path and a command relative to it. Only runs read-only after approval.",
                   ["directory", "command"]),
