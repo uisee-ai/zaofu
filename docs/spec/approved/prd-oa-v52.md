@@ -1,6 +1,6 @@
 # PRD 完整版 5.2 的规划归属
 
-[执行记录](../../../tasks/done/2026-12-18-1011-approved-prd-oa-v52.md) · [安装手册](../../manual/operations/skill-scope-evaluation.md)
+[执行记录](../../../tasks/done/2026-12-18-1011-approved-prd-oa-v52.md) · [安装手册](../../../scripts/skill-scope-evaluation.md)
 
 来源 webchat:01a25882-5d13-71e0-a634-fe7281b1f161。用户要求去掉独立 Planner，并重新测试一轮 PRD。
 

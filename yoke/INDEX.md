@@ -11,7 +11,7 @@
 - 造父自身开发通过开发镜像发现方法。内部架构专项评审使用 `zf-harness-design-impl-game-review`，受控修复与手工接管分别保留专用权限。
 - 外部项目的技术、产品、风险及架构讨论按目标项目给出的需求、代码与证据使用 `zf-project-suggest`。研究风险与计划审查分开，后者才使用 `zf-yoke-critic-role-context`。
 - 控制器的调度、审计与独立签收合同对交付仍然有效。它们不能要求目标工程复制控制器的目录、事件名或测试命令。
-- 分发核对与离线对照见[评估指南](../docs/manual/operations/skill-scope-evaluation.md)。
+- See the [evaluation guide](../scripts/skill-scope-evaluation.md) for distribution checks and offline comparisons.
 
 ## 第一方方法
 

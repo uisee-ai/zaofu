@@ -411,7 +411,7 @@ def _codex_provider_preflight() -> dict[str, Any]:
         report["ok"] = False
         report["issues"].append("Codex restricted sandbox preflight failed before model execution")
         report["recommendations"].append(
-            "Repair host bubblewrap/AppArmor prerequisites; see docs/manual/16-real-codex-provider-preflight.md. "
+            "Check host bubblewrap/AppArmor prerequisites in docs/manual/quickstart.en.md. "
             "On Ubuntu 24.04 use scripts/setup-codex-sandbox.sh --apply, then rerun doctor as the service user. "
             "An unknown CLI interface requires a qualified Codex version; do not bypass the sandbox."
         )

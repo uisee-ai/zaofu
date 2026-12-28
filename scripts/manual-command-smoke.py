@@ -19,7 +19,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MATRIX = ROOT / "docs" / "manual" / "reference" / "command-validation-matrix.yaml"
+DEFAULT_MATRIX = ROOT / "scripts" / "manual" / "command-validation-matrix.yaml"
 MATRIX_SCHEMA = "zf-manual-command-validation.v1"
 MANIFEST_SCHEMA = "zf-manual-command-smoke-run.v1"
 ORIGINAL_CLASS_PREFIX = "completed-project-"
