@@ -252,8 +252,10 @@ def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None
                 active.append(key)
 
     cases = build_recovery_case_projection(e for e in scoped if e.origin == "kernel")["cases"]
+    # Delivered advice remains auditable until the next controlled action.
     recovering = [c["recovery_case_id"] for c in cases
-                  if c["status"] in {"action_planned", "applied", "diagnosing", "verifying"}]
+                  if c["status"] in {"action_planned", "applied", "diagnosing", "verifying"}
+                  and not c.get("diagnosis_delivered_event_id")]
     phase = status
     if status == "running":
         if active:

@@ -147,3 +147,58 @@ def test_superseded_attempt_does_not_hide_a_later_admission_or_revive_an_older_a
     writer.emit("task.done", task_id="A", payload={"workflow_run_id": "run", "task_map_generation": "G1"})
     _admit(writer, "G4", "B")
     assert project_workflow_activity(log.read_all(), "run")[0]["active_operation_ids"] == ["resumed"]
+
+
+def test_diagnosis_receipt_keeps_case_open_without_counting_active_work(tmp_path):
+    from zf.runtime.recovery_case import build_recovery_case_projection
+
+    log = EventLog(tmp_path / "events.jsonl")
+    writer = EventWriter(log, default_origin="kernel")
+    writer.emit("run.admission.admitted", payload={"workflow_run_id": "run"})
+    case = {"workflow_run_id": "run", "recovery_case_id": "case"}
+    receipt = {**case, "action": "resident-agent-reprompt", "request_kind": "recovery_diagnosis"}
+    writer.emit("run.manager.action.effect.pending", payload=receipt)
+    pending = log.read_all()
+    assert project_workflow_activity(pending, "run")[0]["recovery_case_ids"] == ["case"]
+    writer.emit("run.manager.action.effect.passed", payload={**receipt, "workflow_run_id": "other"})
+    EventWriter(log, default_origin="worker").emit("run.manager.action.effect.passed", payload=receipt)
+    assert project_workflow_activity(log.read_all(), "run")[0]["phase"] == "recovering"
+    writer.emit("run.manager.action.effect.passed", payload=receipt)
+    writer.emit("task.progress", payload=case)
+    events = log.read_all()
+    assert build_recovery_case_projection(events)["cases"][0]["status"] == "diagnosing"
+    current = project_workflow_activity(events, "run")[0]
+    assert current["recovery_case_ids"] == []
+    assert current["phase"] == "waiting"
+    _stage(writer, "A", "", "broken", "requested", "started", "failed")
+    assert project_workflow_activity(log.read_all(), "run")[0]["phase"] == "blocked"
+    writer.emit("autoresearch.loop.started", payload={**case, "recovery_case_id": "live"})
+    assert project_workflow_activity(log.read_all(), "run")[0]["recovery_case_ids"] == ["live"]
+    writer.emit("autoresearch.loop.started", payload=case)
+    assert project_workflow_activity(log.read_all(), "run")[0]["recovery_case_ids"] == ["case", "live"]
+    writer.emit("run.manager.action.planned", payload=case)
+    assert project_workflow_activity(log.read_all(), "run")[0]["phase"] == "recovering"
+
+
+def test_graph_replays_only_current_diagnosis_work(setup):
+    client, service, binding = setup
+    submit(service, binding, run="run")
+    writer = EventWriter(EventLog(service.state_dir / "events.jsonl"), default_origin="kernel")
+    request = {"workflow_run_id": "run", "request_id": binding["request_id"]}
+    writer.emit("workflow.invoke.accepted", payload=request)
+    case = {**request, "action": "resident-agent-reprompt", "request_kind": "recovery_diagnosis"}
+    for index in range(7):
+        row = {**case, "recovery_case_id": f"previous-{index}"}
+        writer.emit("run.manager.action.effect.pending", payload=row)
+        writer.emit("run.manager.action.effect.passed", payload=row)
+    current = {**case, "recovery_case_id": "inquiry"}
+    writer.emit("run.manager.action.effect.pending", payload=current)
+    cursor = len(writer.event_log.read_all())
+    writer.emit("run.manager.action.effect.passed", payload=current)
+    for suffix in ("", "/structure"):
+        path = url(binding) + suffix
+        for _ in range(2):
+            past = client.get(path, params={"as_of": cursor}).json()["scope"]["activity"]
+            assert past["recovery_case_ids"] == ["inquiry"] and past["phase"] == "recovering"
+            live = client.get(path).json()["scope"]["activity"]
+            assert live["recovery_case_ids"] == [] and live["phase"] == "waiting"

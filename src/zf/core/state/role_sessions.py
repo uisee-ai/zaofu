@@ -24,6 +24,7 @@ import hashlib
 import os
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -628,6 +629,7 @@ class RoleSessionRegistry:
         account_profile_id: str = "",
         transcript_sidecar_ref: str = "",
         require_uuid: bool = False,
+        observation_guard: Callable[[], bool] | None = None,
     ) -> bool:
         """Bind an observed native provider handle (UUID or opaque string)."""
         raw_sid = str(session_id or "").strip()
@@ -641,6 +643,10 @@ class RoleSessionRegistry:
         with self._locked():
             if self.path.exists():
                 self._load()
+            # Revalidate after reloading under the same lock as the bind. A
+            # different host process may have activated a peer during I/O.
+            if observation_guard is not None and not observation_guard():
+                return False
             if observed_from == "observer" and any(
                 existing_instance != instance_id and existing_sid == raw_sid
                 for existing_instance, existing_sid in self._entries.items()

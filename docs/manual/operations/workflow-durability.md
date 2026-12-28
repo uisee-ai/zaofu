@@ -149,6 +149,18 @@ If the scheduler already consumed the checkpoint, check the new attempt.
 A requested stage awaiting dispatch has no stale cancellation action.
 Verify a new dispatch and heartbeat before reporting resumed work.
 
+## Check required Skills before dispatch
+
+Plan validation checks `skills_required` and `stage_skills_required` on the
+selected Tasks using the operation's pinned Skill sources and strictness.
+Writer admission checks the selected Tasks again against the current project
+configuration. With `runtime.skills.strict` enabled, a missing Skill stops
+the Plan before Critic dispatch or rejects the Task Map before Writer
+materialization. Inspect `writer_task_skill_missing` for the Task, stage and
+Skill name. Restore the Skill in an approved source and validate again.
+Non-strict projects receive a preflight warning. A partial replan can still
+use completed Tasks as dependency evidence when their Skills have retired.
+
 ## Read activity separately from admission
 
 Use `activity.phase` on the delivery and workflow views. The kernel and Web
@@ -179,6 +191,25 @@ return to live view to see the latest admission and operation IDs.
 Both graph views include recovery actions for the selected Run even when
 Run Manager assigns a separate request ID to a diagnostic or a repair.
 Moving the cursor before that action shows the original blocker again.
+
+A delivered diagnosis can leave its case open for a controlled successor.
+The case retains `diagnosis_delivered_event_id` in the recovery projection.
+It leaves `activity.recovery_case_ids` once the kernel records the successful
+diagnosis effect. A fresh inquiry, planned action or pending effect makes the
+case active again. Elapsed time alone cannot close a case.
+
+## Check Antigravity usage after a handoff
+
+When a new worker uses the previous worker's directory, check that the first
+worker was suspended before launch. An unidentified active peer still blocks
+observation. For a suspended, unbound peer, the observer needs one eligible
+conversation and a fresh initial input referencing the new role's instruction
+file. A delayed transcript can be observed during the polling window. The
+registry checks ownership again when binding. If the evidence is missing or
+ambiguous, treat missing usage as unknown. Never assign a cost by directory
+or recency alone.
+
+## Check remaining recovery obligations
 
 When mixed Candidate verification leads to a failed replan, only a pending
 owner decision bound to that failed Plan and freeze protects its unassigned

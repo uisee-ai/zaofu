@@ -54,14 +54,31 @@ def _matches_workspace(raw_uris: str, cwd: Path) -> bool:
     )
 
 
-def _unidentified_peer(registry: RoleSessionRegistry, instance_id: str, cwd: Path) -> bool:
+def _unidentified_peer(
+    registry: RoleSessionRegistry, instance_id: str, cwd: Path, *, suspended_before: float = 0,
+) -> bool:
     """A shared project directory alone cannot identify an unbound resident."""
     return any(
         peer != instance_id and meta.get("backend") == "antigravity" and meta.get("spawned_at")
         and not registry.get_native_session_id(peer)
         and Path(meta.get("cwd") or registry.project_root).resolve() == cwd
+        and not (meta.get("lifecycle_state") == "suspended"
+                 and 0 < parse_iso_epoch(meta.get("lifecycle_suspended_at", "")) < suspended_before)
         for peer, meta in registry._meta.items()
     )
+
+
+def _matches_dispatch(session_dir: Path, instructions: Path, since_ts: float) -> bool:
+    """A prior worker's conversation may be flushed after the next worker starts."""
+    try:
+        with (session_dir / ".system_generated/logs/transcript.jsonl").open("rb") as stream:
+            first = json.loads(stream.readline(256 * 1024))
+    except (OSError, ValueError):
+        return False
+    # USER_INPUT times have second precision, unlike the summaries index.
+    return (isinstance(first, dict) and first.get("type") == "USER_INPUT"
+            and parse_iso_epoch(first.get("created_at", "")) >= int(since_ts) > 0
+            and str(instructions) in str(first.get("content", "")).split())
 
 
 def query_newest_antigravity_conversation(
@@ -79,24 +96,25 @@ def query_newest_antigravity_conversation(
         try:
             rows = conn.execute(
                 "SELECT conversation_id, workspace_uris, last_modified_time "
-                "FROM conversation_summaries "
-                "ORDER BY last_modified_time DESC LIMIT 100"
-            ).fetchall()
+                "FROM conversation_summaries"
+            )
+            found = None
+            for conv_id, raw_uris, raw_ts in rows:
+                sid = str(conv_id or "").strip()
+                if not sid or sid in excluded or "/" in sid or "\\" in sid or ".." in sid:
+                    continue
+                if not _matches_workspace(raw_uris, target_cwd):
+                    continue
+                if since_ts > 0 and parse_iso_epoch(raw_ts) < since_ts:
+                    continue
+                if found is not None and found != sid:
+                    return None
+                found = sid
+            return found
         finally:
             conn.close()
     except sqlite3.Error:
         return None
-    for conv_id, raw_uris, raw_ts in rows:
-        sid = str(conv_id or "").strip()
-        if not sid or sid in excluded:
-            continue
-        if since_ts > 0.0:
-            mod_ts = parse_iso_epoch(str(raw_ts or ""))
-            if mod_ts > 0.0 and mod_ts + 1.0 < since_ts:
-                continue
-        if _matches_workspace(raw_uris, target_cwd):
-            return sid
-    return None
 
 
 def antigravity_session_exists(
@@ -169,8 +187,8 @@ def observe_antigravity_session(
     brain_dir = brain_root or (summaries_db.parent / "brain")
     deadline = time.monotonic() + max_wait_seconds
     while True:
-        excluded = set(registry._meta.get(instance_id, {}).get("retired_session_ids", []))
-        if _unidentified_peer(registry, instance_id, target_cwd):
+        excluded = {sid for meta in registry._meta.values() for sid in meta.get("retired_session_ids", [])}
+        if _unidentified_peer(registry, instance_id, target_cwd, suspended_before=since_ts):
             return None
         excluded.update(sid for peer, sid in registry.all_native_sessions().items() if peer != instance_id)
         found = query_newest_antigravity_conversation(
@@ -181,12 +199,24 @@ def observe_antigravity_session(
         )
         if found is not None:
             session_dir = brain_dir / found
+            shared = _unidentified_peer(registry, instance_id, target_cwd)
+            instructions = registry.path.parent / "instructions" / f"{instance_id}.md"
+            handoff = since_ts if shared and _matches_dispatch(session_dir, instructions, since_ts) else 0
+
+            def still_eligible() -> bool:
+                meta = registry._meta.get(instance_id, {})
+                return (not registry.get_native_session_id(instance_id)
+                        and meta.get("lifecycle_state") != "suspended"
+                        and not _unidentified_peer(registry, instance_id, target_cwd, suspended_before=handoff)
+                        and not any(found in m.get("retired_session_ids", []) for m in registry._meta.values()))
+
             if registry.bind_provider_session(
                 instance_id,
                 found,
                 backend="antigravity",
                 session_path=session_dir if session_dir.exists() else summaries_db,
                 observed_from="observer",
+                observation_guard=still_eligible,
             ):
                 return found, session_dir
         if time.monotonic() >= deadline:
@@ -222,7 +252,7 @@ def schedule_antigravity_observation(
     """Spawn a single background thread to observe a newly dispatched Antigravity worker session."""
     if registry.get_native_session_id(instance_id) is not None or instance_id in inflight:
         return
-    if _unidentified_peer(registry, instance_id, target_cwd):
+    if _unidentified_peer(registry, instance_id, target_cwd, suspended_before=since_ts):
         on_warning("antigravity_observe_ambiguous", "Another unbound Antigravity role shares this workspace")
         return
     inflight.add(instance_id)

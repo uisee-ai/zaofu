@@ -3469,6 +3469,7 @@ class FanoutCoordinationMixin(
             try:
                 loaded = load_writer_task_map(
                     stage=stage,
+                    skill_config=self.config,
                     event=event,
                     independent_task_bases=blocking_task_pipeline,
                     pdd_id=pdd_id,

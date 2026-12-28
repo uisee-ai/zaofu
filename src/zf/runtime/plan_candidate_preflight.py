@@ -82,6 +82,7 @@ def evaluate_plan_candidate_preflight(
             review["status"] = "failed"
         return review
     errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
     if ports_materialized:
         errors.extend(prepared_plan_port_path_errors(candidates, state_dir=state_dir))
     from zf.runtime.workflow_read_result import workflow_read_finding_issues
@@ -233,6 +234,15 @@ def evaluate_plan_candidate_preflight(
                 except (RuntimeError, ValueError) as exc:
                     _error(errors, "writer_fanout_task_selection_invalid", "task_map.tasks", str(exc))
                 else:
+                    skill_policy = (writer_policy or {}).get("task_skills")
+                    if skill_policy:
+                        from zf.runtime.writer_task_skills import plan_task_skill_issues
+
+                        for message in plan_task_skill_issues(
+                            selected, policy=skill_policy, project_root=project_root, state_dir=state_dir,
+                        ):
+                            _error(errors if skill_policy["strict"] else warnings,
+                                   "writer_task_skill_missing", "task_map.tasks", message)
                     try:
                         validate_writer_task_items(selected)
                     except (RuntimeError, ValueError) as exc:
@@ -372,6 +382,7 @@ def evaluate_plan_candidate_preflight(
             "task_map_required_plan_ports": task_map.get("required_plan_ports", []),
         }} if plan_input_diagnostics else {}),
         "errors": errors,
+        **({"warnings": warnings} if warnings else {}),
         "summary": {
             "error_count": len(errors),
             "task_count": len(task_map.get("tasks", [])) if task_map else 0,

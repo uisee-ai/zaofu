@@ -1873,6 +1873,7 @@ class WorkflowRuntimeCoordinator(
 
                 loaded = load_writer_task_map(
                     stage=stage,
+                    skill_config=self.config,
                     event=event,
                     independent_task_bases=task_pipeline_enabled_for_event(self, event),
                     pdd_id=pdd_id,
@@ -4702,6 +4703,7 @@ class WorkflowRuntimeCoordinator(
 
         return load_writer_task_map(
             stage=stage,
+            skill_config=self.config,
             event=event,
             independent_task_bases=task_pipeline_enabled_for_event(self, event),
             pdd_id=pdd_id,
