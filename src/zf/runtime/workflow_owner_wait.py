@@ -43,7 +43,7 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
             accepted[run] = event
         elif (event.type == "prd.plan.failed" and event.origin == "kernel"
               and p.get("status") == "failed" and p.get("failure_kind") == "infra"
-              and p.get("resume_scope") == "candidate_diagnosis_only"):
+              and p.get("resume_scope") in ("candidate_diagnosis_only", "failed_children_only")):
             failures[run, event.id] = event
         elif (event.type == "orchestrator.semantic.decision.admitted" and event.origin == "kernel"
               and event.causation_id and p.get("decision") == "escalate" and p.get("status") == "admitted"):
@@ -59,9 +59,10 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
             key = (run, event.causation_id)
             detail = decisions.get(key, "") if event.actor == "zf-cli" else ""
             failure = failures.get(key)
-            evidence = bool(failure and event.task_id and failure.payload.get("pdd_id") == event.task_id
-                            and p.get("source_event_id") == failure.id)
-            if evidence:
+            evidence = False
+            if (failure and event.task_id and failure.payload.get("pdd_id") == event.task_id
+                    and p.get("source_event_id") == failure.id):
+                evidence = failure.payload.get("resume_scope") == "candidate_diagnosis_only"
                 findings = failure.payload.get("findings")
                 if isinstance(findings, list) and findings and isinstance(findings[0], dict):
                     detail = _message(findings[0].get("message"))

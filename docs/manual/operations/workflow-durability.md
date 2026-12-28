@@ -300,3 +300,12 @@ Use a project script as the entry point. The container starts with an empty
 A missing optional `provision_paths` entry stays absent from the reviewed
 snapshot. Required paths must exist. Any change in the reviewed dependency digest
 requires a new review.
+
+A Planner bound to a signed zero-Writer diagnosis can submit an `owner_review`
+or `diagnosis_review` draft in the existing result scratch file. Use
+`review_draft.markdown` and `review_draft.source_index` together when the
+review inputs are unavailable as files. The index uses `source-index.v1`.
+Leave executable work, alternative artifact references and their hashes out
+of that submission. Validation checks the contents without persisting them.
+Authenticated submission binds the two documents by digest for independent
+Critic review. The draft cannot approve a Plan or authorize a Writer.

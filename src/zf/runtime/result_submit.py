@@ -577,6 +577,14 @@ class SemanticResultSubmitService:
                     "issues": errors,
                 },
             )
+        if ("review_draft" in semantic and candidate_validation
+                and candidate_validation.get("candidate_kind") in {"owner_review", "diagnosis_review"}):
+            from zf.runtime.plan_candidate_owner_review import materialize_review_draft
+
+            try:
+                semantic = materialize_review_draft(self.state_dir, semantic)
+            except (OSError, ValueError) as exc:
+                raise ResultSubmitError("review_draft_materialization_failed", str(exc)) from exc
         event_type = self._canonical_event_type(request, semantic)
         task_pipeline_delivery = self._current_task_pipeline_delivery(
             operation,

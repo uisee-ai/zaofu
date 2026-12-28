@@ -64,7 +64,8 @@ def validate_plan_candidate_semantic(
     profile_id: str,
     project_root: Path,
 ) -> dict[str, Any] | None:
-    if semantic.get("candidate_kind") == "diagnosis_review":
+    inline_review = "review_draft" in semantic and semantic.get("candidate_kind") in ("diagnosis_review", "owner_review")
+    if semantic.get("candidate_kind") == "diagnosis_review" or inline_review:
         from zf.runtime.plan_candidate_owner_review import diagnosis_request_matches
 
         if not diagnosis_request_matches(request, profile_id) or semantic.get("execution_status") != "completed":
@@ -126,6 +127,7 @@ def validate_plan_candidate_semantic(
         state_dir=Path(state_dir),
         project_root=Path(project_root),
         reports=[{"report": semantic}],
+        inline_review=inline_review,
         manifest=dict(manifest),
         metadata=dict(metadata) if isinstance(metadata, Mapping) else None,
         writer_policy=(

@@ -28,6 +28,7 @@ exec env PYTHONPATH=src "$PY" -m pytest \
   tests/test_registry_forcing_closure.py \
   tests/test_structure_discipline.py \
   tests/test_workflow_acceptance_preflight.py \
+  tests/test_plan_candidate_diagnosis_review.py::test_only_the_kernel_materializes_inline_review_inputs_for_a_signed_reader \
   tests/test_workflow_owner_wait.py \
   tests/test_host_verification.py::test_snapshot_pins_absent_provisioned_paths \
   tests/test_host_verification.py::test_zero_tests_cannot_complete_a_probe \

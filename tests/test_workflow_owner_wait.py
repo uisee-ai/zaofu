@@ -155,6 +155,10 @@ def test_owner_notices_use_only_their_admitted_context(tmp_path):
         "Missing receipt for the approved capture", "Owner must supply the missing field mapping",
     ]
     assert holds[0]["next_step"] == "inspect_evidence"
+    failed.payload["resume_scope"] = "failed_children_only"
+    failed.payload["findings"] = [{"message": "Confirm the pending field mapping"}]
+    task_hold, = owner_waits([start(), failed, gate])
+    assert task_hold["reason"] == "Confirm the pending field mapping" and task_hold["next_step"] == "review_blocker"
     failed.payload["pdd_id"] = "unrelated"
     admitted.payload["workflow_run_id"] = "another"
     assert [row["reason"] for row in owner_waits([start(), failed, gate, admitted, decision])] == [
