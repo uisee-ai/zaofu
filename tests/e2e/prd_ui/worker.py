@@ -39,7 +39,8 @@ def candidate(project: Path, request: dict, operation: str, *, replan: bool = Fa
     task["validation"]["commands"].append(smoke)
     criterion["verification_command_ids"].append(smoke["id"])
     task["verification"] = command
-    source = (request.get("plan_candidate_validation") or {}).get("manifest", {}).get("trigger_payload", {})
+    validation = request.get("plan_candidate_validation") or {}
+    source = validation.get("manifest", {}).get("trigger_payload", {})
     source_ref = source.get("prd_ref") or source.get("requirement_spec_ref") or "docs/design/ui-requirement.md"
     task["source_ref"] = source_ref
     task["source_key"] = "requirement:claim-1"
@@ -61,6 +62,15 @@ def candidate(project: Path, request: dict, operation: str, *, replan: bool = Fa
     acceptance["entrypoints"][0].update(start_command="cat README.md", health_check="test -r README.md")
     acceptance["user_journeys"][0].update(title="Read README and receive an explicit error when absent")
     acceptance["user_journeys"][0]["assertions"][0]["statement"] = task_map["goal_claims"][0]["text"]
+    metadata = validation.get("metadata") or {}
+    if (metadata.get("product_acceptance") or {}).get("independent_role"):
+        acceptance["independent_checks"] = {
+            "entrypoint_id": acceptance["entrypoints"][0]["entrypoint_id"],
+            "journey_id": acceptance["user_journeys"][0]["journey_id"],
+            "modules": ["cat", "filesystem"], "resource_scope": "process",
+            "metric": "read_readme_ms", "p95_budget_ms": 1000, "min_samples": 3,
+            "browser_not_applicable": "The README is read from a local shell without a browser.",
+        }
     ports.append({"logical_name": "product_acceptance_spec", "body": acceptance})
     ready = {"status": "ready", "metadata": {"enrichment_contract": {"status": "fulfilled"}}}
     ports.extend([
