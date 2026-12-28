@@ -2,11 +2,13 @@
 
 [English](README.en.md) · [手册首页](../00-index.md)
 
-**20 秒体验快捷搜索** · [观看高清演示](../../../assets/readme/tour-zh.mp4) 或[照着做一遍](../workflows/quick-search.md)。这段剪辑从空白对话开始，到审阅方案结束。下方的分步实录另有离线播放器。
+[**从 Main Agent 到工作流方案 · 20 秒**](../../../assets/readme/tour-zh.mp4)
+
+连续点两次撤销会怎样？先看 Main Agent 查阅项目规则，再看 **Team** 两位成员并行评审，最后在**频道**私下追问其中一位。短片将真实 Codex 会话的界面特写配上音乐，结尾停在**工作流**的待审批方案。
 
 **离线播放** · 在本地检出的仓库中用浏览器打开 [index.html](../assets/tour/index.html)。保留整个 `tour` 文件夹即可选集、切换语言和查看原图。
 
-点击标题打开无声 MP4。若只看到文件信息，请下载或用本地播放器打开。录屏来自 Docker 中的 Chromium，部分等待回复的时间已缩短。
+下表中的分步实录均为无声 MP4。点击标题即可打开。如果只看到文件信息，请下载或用离线播放器观看。录屏来自 Docker 中的 Chromium，部分等待回复的时间已缩短。
 
 新 Ubuntu 设备用于验证安装。Codex 和 Antigravity 对话、Team 派工、私下追问和轻量 PRD 执行在本机的独立工作区完成。手写 PRD 示例有范围偏差，保留在待审批状态。**counter-lab** 的任务通过后，父级触及演示时限。**counter-proof** 使用默认轻量工作流，交付到了示例仓库。
 
