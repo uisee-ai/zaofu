@@ -30,6 +30,8 @@ def case(tmp_path, **kwargs):
 def test_config_and_tick_can_rebuild_only_this_reader(tmp_path, monkeypatch):
     runtime, payload, failed, old = case(tmp_path)
     assert runtime.config.runtime.browser_recovery.enabled
+    original = Path(runtime.transport.sent[-1][1])
+    original_contents = original.read_bytes()
     from zf.runtime import browser_recovery as recovery
 
     calls = []
@@ -46,6 +48,11 @@ def test_config_and_tick_can_rebuild_only_this_reader(tmp_path, monkeypatch):
     events = runtime.event_log.read_all()
     sent = [e for e in events if e.type == "fanout.child.dispatched"]
     assert len(sent) == 2 and sent[-1].payload["operation_id"] != old["operation_id"]
+    retry = sent[-1].payload
+    dispatch = retry["dispatch_id"].removeprefix("run-")
+    assert dispatch.endswith("-retry-1")
+    assert Path(runtime.transport.sent[-1][1]) == original.with_name(f"{retry['role_instance']}-{dispatch}.md")
+    assert original.read_bytes() == original_contents
     assert "AGENT_BROWSER_BIN=" in runtime.transport.sent[-1][2]
     assert len([e for e in events if e.type == "repair.action.requested"]) == 1
     assert not any(e.type == "test.passed" for e in events)

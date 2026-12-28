@@ -112,7 +112,8 @@ def _transcript(db, sid, registry, role, ts, briefing=None):
 
 
 @pytest.mark.parametrize("cached", ["rotated", "observed"])
-def test_fresh_fanout_dispatch_replaces_stale_handle_and_proves_ownership(launch, tmp_path, monkeypatch, cached):
+@pytest.mark.parametrize("suffix", ["", "-retry-1"])
+def test_fresh_fanout_dispatch_replaces_stale_handle_and_proves_ownership(launch, tmp_path, monkeypatch, cached, suffix):
     from datetime import datetime, timezone
     from types import SimpleNamespace
 
@@ -135,13 +136,14 @@ def test_fresh_fanout_dispatch_replaces_stale_handle_and_proves_ownership(launch
     assert registry.get_native_session_id(instance) is None
     assert previous in registry.instance_meta()[instance]["retired_session_ids"]
     now = datetime.now(timezone.utc).isoformat()
-    fanout = "fanout-prd-lanes-verify-evt-12345678-child"
+    fanout = "fanout-prd-lanes-verify-evt-12345678-child" + suffix
     path = coordinator.state_dir / "briefings" / f"{instance}-{fanout}.md"
     _create_agy_db(db, [(sid, [tmp_path.as_uri()], now) for sid in ("ours", "peer", "retry", previous)])
     _transcript(db, "ours", registry, instance, now, path)
     _transcript(db, previous, registry, instance, now, path)
     _transcript(db, "peer", registry, "run-manager", now, path)
-    _transcript(db, "retry", registry, instance, now, path.with_suffix(".md.old"))
+    other = path.with_name(path.name.replace("-retry-1.md", ".md")) if suffix else path.with_suffix(".md.old")
+    _transcript(db, "retry", registry, instance, now, other)
     monkeypatch.setattr(agy.threading.Thread, "start", lambda thread: thread.run())
     runtime = SimpleNamespace(
         _transport_dispatch_enabled=lambda: True, _find_role_by_instance=lambda name: role,

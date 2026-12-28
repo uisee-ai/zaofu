@@ -73,7 +73,12 @@ class FanoutBriefingMixin:
 
         briefings_dir = self.state_dir / "briefings"
         briefings_dir.mkdir(parents=True, exist_ok=True)
-        path = briefings_dir / f"{role.instance_id}-{context.fanout_id}-{child_id}.md"
+        dispatch = f"{context.fanout_id}-{child_id}"
+        # Keep the first delivery intact and match the observer's exact dispatch key.
+        retry_prefix = f"run-{dispatch}-retry-"
+        if run_id.startswith(retry_prefix) and run_id.removeprefix(retry_prefix).isdecimal():
+            dispatch = run_id.removeprefix("run-")
+        path = briefings_dir / f"{role.instance_id}-{dispatch}.md"
         child_payload = child_payload if isinstance(child_payload, dict) else {}
         from zf.runtime.affinity_review_scope import (
             affinity_scope_briefing_lines,

@@ -225,8 +225,10 @@ or recency alone.
 
 Parallel fanout readers can share a candidate directory. A fresh Antigravity
 launch retires the previous session handle or rotation placeholder. The kernel
-checks the delivered briefing path against the dispatch ID and role. Exactly
-one eligible conversation must reference both that briefing and the role's
+checks the delivered briefing path against the dispatch ID and role. Each
+blocking reader retry keeps its own `-retry-<attempt>.md` briefing so the
+original delivery remains available. Exactly one eligible conversation must
+reference both the current briefing and the role's
 instruction file in its first user input after launch. If the binding changes
 during the lookup, the observer discards the result. When another reader is
 still unbound, a cached observer handle also needs its original role instructions
