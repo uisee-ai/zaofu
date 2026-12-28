@@ -132,3 +132,37 @@ def test_assigned_discovery_wait_has_an_independent_orphan_clock(state_dir, conf
     now += 1801
     runtime._check_orphaned_tasks()
     assert [e.task_id for e in runtime.event_log.read_all() if e.type == "task.orphaned"] == ["assembly"]
+
+
+def test_owner_notices_use_only_their_admitted_context(tmp_path):
+    from zf.web.projections import read_model
+
+    failed = event("prd.plan.failed", "plan", pdd_id="parent", status="failed",
+                   failure_kind="infra", resume_scope="candidate_diagnosis_only",
+                   findings=[{"message": "Missing receipt for the approved capture"}])
+    gate = event("human.escalate", "need", task="parent", actor="orchestrator", cause="plan",
+                 source_event_id="plan", reason="Repair infrastructure")
+    admitted = event("orchestrator.semantic.decision.admitted", "choice", cause="source",
+                     decision="escalate", status="admitted", summary="Owner must supply the missing field mapping")
+    decision = event("human.escalate", "other", cause="source", reason="Decision needed")
+    events = [start(), failed, gate, admitted, decision]
+    holds = owner_waits(events)
+    log = EventLog(tmp_path / "events.jsonl")
+    for row in events:
+        log.append(row)
+    assert read_model.operator_inbox(tmp_path)["workflow_waits"] == holds
+    assert [row["reason"] for row in holds] == [
+        "Missing receipt for the approved capture", "Owner must supply the missing field mapping",
+    ]
+    assert holds[0]["next_step"] == "inspect_evidence"
+    failed.payload["pdd_id"] = "unrelated"
+    admitted.payload["workflow_run_id"] = "another"
+    assert [row["reason"] for row in owner_waits([start(), failed, gate, admitted, decision])] == [
+        "Repair infrastructure", "Decision needed",
+    ]
+    failed.payload["pdd_id"] = "parent"
+    admitted.payload["workflow_run_id"] = "R"
+    failed.origin = admitted.origin = "worker"
+    assert [row["reason"] for row in owner_waits([start(), failed, gate, admitted, decision])] == [
+        "Repair infrastructure", "Decision needed",
+    ]

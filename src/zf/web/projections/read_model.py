@@ -1261,6 +1261,7 @@ def operator_inbox(
         HUMAN_ESCALATION_REQUESTED,
         HUMAN_ESCALATION_SENT,
         HUMAN_ESCALATION_ACKNOWLEDGED,
+        "prd.plan.failed", "orchestrator.semantic.decision.admitted",
         RUN_MANAGER_HUMAN_DECISION_APPLIED,
         RUN_MANAGER_HUMAN_DECISION_REJECTED,
         INBOX_ITEM_READ,

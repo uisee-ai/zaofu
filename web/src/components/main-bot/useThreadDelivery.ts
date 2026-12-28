@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { takeFirstDraft } from "./firstDraft";
 import { beginDeliveryRead } from "./deliveryReads";
 import { mbFetch, type ChatWorktree } from "../../api/mainBotClient";
-import type { RecentEvent } from "../../api/types";
+import type { RecentEvent, WorkflowWait } from "../../api/types";
 import type { ComposerChip } from "./types";
 import { quoteChip } from "./turnProjection";
 import type { Retry } from "./mainBotRecovery";
@@ -22,7 +22,7 @@ export interface Delivery {
   objective?: string; operation_task_id?: string; operation_verdict?: string;
   history?: Array<{operation_id: string; event_id: string; ts: string; state: string; reason: string; task_id: string; attempt_id: string}>;
   steps?: Array<{ attempt_id?: string; generation?: number; reason?: string; operation_id: string; event_id: string; stage: string; role: string; task_id: string; status: string }>;
-  activity?: {phase: string};
+  activity?: {phase: string; owner_waits?: WorkflowWait[]};
   blockers?: Array<{operation_id: string; task_id: string; reason: string}>;
   steps_total?: number; active_roles?: string[];
   retry?: Retry; can_continue: boolean;

@@ -29,6 +29,8 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
     pending = {row["event_id"]: row for row in _blocking_human_decisions(events)}
     accepted = {}
     rejected = {}
+    failures = {}
+    decisions = {}
     notices = []
     for event in events:
         if event.origin not in {"kernel", ""}:
@@ -39,15 +41,33 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
         p = event.payload
         if event.type == "workflow.invoke.accepted" and event.origin == "kernel":
             accepted[run] = event
+        elif (event.type == "prd.plan.failed" and event.origin == "kernel"
+              and p.get("status") == "failed" and p.get("failure_kind") == "infra"
+              and p.get("resume_scope") == "candidate_diagnosis_only"):
+            failures[run, event.id] = event
+        elif (event.type == "orchestrator.semantic.decision.admitted" and event.origin == "kernel"
+              and event.causation_id and p.get("decision") == "escalate" and p.get("status") == "admitted"):
+            decisions[run, event.causation_id] = _message(p.get("summary"))
         elif event.type == "plan.rejected" and event.actor == "operator":
             rejected[run] = event
         elif event.type in {"plan.approved", "plan.approval.requested"}:
             rejected.pop(run, None)
         elif (event.id in pending and event.type == "human.escalate"
               and event.actor in {"orchestrator", "run-manager", "zf-cli"} and run in accepted):
-            notices.append((run, event))
+            # Resolve only preceding evidence on the same causal chain. The
+            # submitted role output alone is never an admitted explanation.
+            key = (run, event.causation_id)
+            detail = decisions.get(key, "") if event.actor == "zf-cli" else ""
+            failure = failures.get(key)
+            evidence = bool(failure and event.task_id and failure.payload.get("pdd_id") == event.task_id
+                            and p.get("source_event_id") == failure.id)
+            if evidence:
+                findings = failure.payload.get("findings")
+                if isinstance(findings, list) and findings and isinstance(findings[0], dict):
+                    detail = _message(findings[0].get("message"))
+            notices.append((run, event, detail, evidence))
     result = []
-    for run, event in notices:
+    for run, event, detail, evidence in notices:
         entry = admission.runs.get(run)
         if not entry or entry.status not in {"running", "paused"}:
             continue
@@ -61,9 +81,9 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
             "run_id": run, "request_id": str(source.payload.get("request_id") or ""),
             "event_id": event.id, "task_id": str(gate.get("task_id") or source.task_id or ""),
             "owner": role, "scope": scope, "created_at": event.ts,
-            "reason": _message(gate["question"] or gate["reason"]),
+            "reason": detail or _message(gate["question"] or gate["reason"]),
             "resume_condition": _message(p.get("resume_condition")),
-            "next_step": ("inspect_evidence" if scope == "verification" else
+            "next_step": ("inspect_evidence" if scope == "verification" or evidence else
                           "review_request" if gate.get("explicit_decision_token") else "review_blocker"),
         }
         if run in rejected:

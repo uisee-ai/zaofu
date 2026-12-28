@@ -6,6 +6,7 @@ import { useUiPreferences } from "../../app/UiPreferences";
 import { deliveryLabel, useDeliveries, type Delivery } from "./useThreadDelivery";
 import { relativeTimeShort } from "./types";
 import { DeliveryActions, DeliveryHistory, DeliveryTrail, Intervention } from "./DeliveryActions";
+import { WorkflowWaits } from "../workflow/WorkflowWaits";
 import "./DeliveryCard.css";
 
 const emptyChange = { goal: "", preserve: "", regression: "" };
@@ -269,8 +270,9 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {!stale && <WorkflowSteps item={item}/>}
+    {!stale && <WorkflowWaits projectId={projectId} waits={item.activity?.owner_waits} />}
     <footer className="mb-outcome-footer">
-    {item.activity?.phase === "waiting_human" && item.request_id && run_id &&
+    {!stale && !item.activity?.owner_waits?.length && item.activity?.phase === "waiting_human" && item.request_id && run_id &&
       <a className="mb-run-link" href={`/?${new URLSearchParams({project: projectId, page: "workflows",
         request: item.request_id, expected_run: run_id})}`}>
         {l("查看待决工作流", "Review pending workflow")} <ArrowUpRight size={14}/></a>}

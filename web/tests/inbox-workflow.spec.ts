@@ -416,7 +416,7 @@ test("owner notices retain rejection feedback and link to one run without granti
     const path = new URL(route.request().url()).pathname;
     const json = path.endsWith("/operator/inbox")
       ? { items: [], pending: [], summary: { action_required_pending: 0 }, policy: {},
-        workflow_waits: path.includes("/a/") ? [wait] : [] }
+        workflow_waits: path.includes("/a/") ? [wait, { ...wait, event_id: "next", reason: "Missing field mapping" }] : [] }
       : { ok: true, fields: {} };
     await route.fulfill({ json });
   });
@@ -426,10 +426,18 @@ test("owner notices retain rejection feedback and link to one run without granti
     await expect(notice).toContainText(text);
   }
   await expect(notice.locator("input, button")).toHaveCount(0);
+  await expect(page.locator(".operator-inbox-empty")).toHaveCount(0);
+  await expect(page.locator(".inbox-reader-empty")).toHaveCount(0);
   const href = await notice.getByRole("link").getAttribute("href");
   expect(Object.fromEntries(new URL(href!, page.url()).searchParams)).toEqual({
     project: "a", page: "workflows", request: wait.request_id, expected_run: wait.run_id,
   });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: /Missing field mapping/ }).click();
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("Missing field mapping");
+  await expect(notice).not.toContainText(wait.reason);
+  await page.setViewportSize({ width: 1280, height: 920 });
   await page.getByRole("button", { name: "Switch project" }).click();
   await expect(notice).toHaveCount(0);
 });
