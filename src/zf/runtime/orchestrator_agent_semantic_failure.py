@@ -180,6 +180,11 @@ def request_semantic_failure_checkpoint(
         from zf.runtime.orchestrator_agent_execution_policy import bounded_actions
 
         can_rebind = aggregate_candidate and "rebind" in (bounded_actions(runtime.config, flow_kind) or [])
+        if aggregate_candidate:
+            from zf.runtime.candidate_scope_review import scope_review_options
+
+            candidate["scope_review_options"] = scope_review_options(
+                runtime.state_dir, candidate, workflow_run_id, package["package_ref"])
         failure_body["candidate_verify"] = {
             **candidate, "failure_event_id": failures[-1].id, "operation_id": operation_id,
             "permitted_recovery_actions": ["return_to_plan", "rework", *(["rebind"] if can_rebind else [])],
@@ -196,8 +201,15 @@ def request_semantic_failure_checkpoint(
                 "directive. Account for each supplied finding_id exactly once with classification "
                 "product_defect/contract_question/execution_unknown, owner, next_action and rationale. "
                 "For unknown native concurrency, next_action=reassess_native_activity requests a bounded "
-                "historical measurement when authorized. Identify the independent evidence to obtain; the source Task alone does not authorize "
-                "Writer repair. Separate evidence recovery from a protected scope decision."}
+                "historical measurement when authorized. For missing mandatory browser evidence use "
+                "execution_unknown with next_action=reassess_host_evidence to request an independently "
+                "preauthorized container capture before read-only reassessment. This grants no commands. "
+                "Identify the independent evidence to obtain; the source Task alone does not authorize "
+                "Writer repair. For a cross-task contract or product finding that requires replanning "
+                "protected tasks, explicitly choose scope_reviews on the same directive. Each entry requires "
+                "finding_id, task_ids from that finding's scope_review_options and a nonempty rationale. "
+                "Only select necessary owners. This requests revalidation in a new Plan, never direct writes. "
+                "Missing or ambiguous ownership must remain with the decision owner."}
                if aggregate_candidate else {}),
             "rework_contract": "An unchanged-contract product repair requires candidate_repair in the "
             "exact-target directive: classification=product_defect, contract_changed=false, rationale, "

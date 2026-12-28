@@ -12195,7 +12195,7 @@ def _human_decision_event_token(event: ZfEvent, payload: dict[str, Any]) -> str:
 
 def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
-    lease_index: dict[str, str] = {}
+    lease_index: dict[tuple[str, ...], str] = {}
     blocked_deliveries: dict[str, dict[str, Any]] = {}
     for event in events:
         if event.type == RUN_MANAGER_ACTION_BLOCKED and (event.payload or {}).get("action") == "ship-retry":
@@ -12220,7 +12220,11 @@ def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, An
             continue
         lease_key = _human_decision_lease_key(payload)
         if lease_key:
-            previous = lease_index.get(lease_key)
+            # Different runs and advisory notices may reuse a checkpoint name.
+            scope = str(payload.get("blocking_scope") or "run")
+            run = str(payload.get("workflow_run_id") or payload.get("run_id") or event.correlation_id or "")
+            identity = (run, scope, str(payload.get("task_id") or "") if scope == "task" else "", lease_key)
+            previous = lease_index.get(identity)
             if previous and previous in out:
                 existing = out[previous]
                 source_ids = list(existing.get("source_event_ids") or [])
@@ -12237,7 +12241,7 @@ def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, An
                     "source_event_ids": source_ids,
                 }
                 continue
-            lease_index[lease_key] = token
+            lease_index[identity] = token
         out[token] = {
             **payload,
             "event_id": event.id,

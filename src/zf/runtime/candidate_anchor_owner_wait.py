@@ -36,6 +36,76 @@ class CandidateAnchorWaits:
     def _diagnoses(self):
         return pending_candidate_infrastructure_diagnoses(self.events)
 
+    def _owner_gates(self, run_id: str, task_id: str = "") -> list[ZfEvent]:
+        eligible = [e for e in self._kernel_events.get(run_id, [])
+                    if e.type == "human.escalate" and e.actor == "run-manager"
+                    and e.payload.get("checkpoint_id") and e.payload.get("decision_token")
+                    and (e.payload.get("blocking_scope") == "run" or
+                         (task_id and e.payload.get("blocking_scope") == "task"
+                          and e.payload.get("task_id") == task_id))]
+        if not eligible:
+            return []
+        pending = {gate["event_id"] for gate in self._gates}
+        return [e for e in eligible if e.id in pending]
+
+    def run_waiting(self, run_id: str) -> bool:
+        return bool(self._owner_gates(run_id))
+
+    @cached_property
+    def _positions(self):
+        return {event.id: i for i, event in enumerate(self.events)}
+
+    def _mixed_plan_wait(self, scoped: list[ZfEvent], failure: ZfEvent, frozen: ZfEvent,
+                         gates: list[ZfEvent]) -> bool:
+        """A decision must own the current mixed failure or its exact failed replan."""
+        task = frozen.payload["pdd_id"]
+        generation = frozen.payload["task_map_generation"]
+        current = [e for e in scoped[scoped.index(failure) + 1:]
+                   if e.payload.get("pdd_id") == task and e.payload.get("task_map_generation") == generation]
+        marker = next((e for e in reversed(current) if e.type == "orchestrator.replan_requested"), None)
+        gate_ids = {e.id for e in gates if e.payload.get("pdd_id") == task}
+        if not marker:
+            return any(e.id in gate_ids and e.payload.get("failure_class") != "orphaned_task"
+                       and failure.id in (e.payload.get("source_event_ids") or [])
+                       and e.payload.get("candidate_event_id") == frozen.id for e in current)
+        if (marker.payload.get("classification") != "oa_semantic_return_to_plan"
+                or marker.payload.get("candidate_failure_id") != failure.id
+                or marker.payload.get("candidate_event_id") != frozen.id):
+            return False
+        plan = next((e for e in reversed(current[current.index(marker) + 1:])
+                     if e.type in {"prd.plan.failed", "prd.plan.passed"}), None)
+        if not plan or plan.type != "prd.plan.failed":
+            return False
+
+        # The recommendation belongs to the worker. Only a kernel plan and
+        # a subsequent kernel gate can bind its request to the failed Plan.
+        requests = {}
+        for event in scoped[scoped.index(plan) + 1:]:
+            p = event.payload
+            if event.actor != "run-manager" or p.get("failure_class") != "prd_plan_failed":
+                continue
+            if (event.type == "run.manager.action.planned" and plan.id in (p.get("source_event_ids") or [])
+                    and p.get("request_id") and p.get("recovery_case_id")):
+                requests[(p["request_id"], p["recovery_case_id"])] = self._positions[event.id]
+            if event.id not in gate_ids:
+                continue
+            recommendation = str(p["checkpoint_id"]).removeprefix("recommendation:")
+            index = self._positions.get(recommendation)
+            if (index is None or index >= self._positions[event.id]
+                    or p["checkpoint_id"] != "recommendation:" + recommendation
+                    or recommendation not in (p.get("source_event_ids") or [])):
+                continue
+            source = self.events[index]
+            body = source.payload
+            request = requests.get((body.get("request_id"), body.get("recovery_case_id")))
+            if (request is not None and request < index
+                    and source.type == "run.manager.agent.recommendation" and source.actor == "run-manager"
+                    and body.get("workflow_run_id") == marker.payload.get("workflow_run_id")
+                    and body.get("pdd_id") == task and body.get("task_map_generation") == generation
+                    and body.get("failure_class") == "prd_plan_failed"):
+                return True
+        return False
+
     def holds(self, run_id: str, task_id: str) -> bool:
         if not run_id or not task_id:
             return False
@@ -45,7 +115,8 @@ class CandidateAnchorWaits:
             return False
         failure = next((e for e in reversed(scoped) if e.payload.get("pdd_id") == task_id and
                         e.type in {"test.failed", "verify.failed", "test.passed", "verify.passed"}), None)
-        if not failure or failure.type not in {"test.failed", "verify.failed"} or failure.payload.get("failure_kind") != "infra":
+        if (not failure or failure.type not in {"test.failed", "verify.failed"}
+                or failure.payload.get("failure_kind") not in {"infra", "mixed"}):
             return False
         fanout = failure.payload.get("fanout_id")
         start = next((e for e in reversed(scoped) if e.type == "fanout.started"
@@ -77,10 +148,10 @@ class CandidateAnchorWaits:
             return False
 
         # A bare orphan notice cannot perpetuate its own waiting condition.
-        gate_ids = {e.id for e in scoped if e.type == "human.escalate" and e.actor == "run-manager"
-                    and e.payload.get("checkpoint_id") and e.payload.get("decision_token")
-                    and (e.payload.get("blocking_scope") == "run" or
-                         (e.payload.get("blocking_scope") == "task" and e.payload.get("task_id") == task_id))}
+        owners = self._owner_gates(run_id, task_id)
+        if failure.payload.get("failure_kind") == "mixed":
+            return bool(owners) and self._mixed_plan_wait(scoped, failure, frozen, owners)
+        gate_ids = {e.id for e in owners}
         if not gate_ids:
             return False
         gates = [gate for gate in self._gates if gate["event_id"] in gate_ids]

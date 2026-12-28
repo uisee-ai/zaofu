@@ -25,6 +25,33 @@ an unexplained diff or a conflicting package stops reuse. Inspect those facts
 and request fresh verification through the workflow. Existing rework budgets
 and final product checks still apply.
 
+## Review cross-task findings on a frozen Candidate
+
+For an aggregate semantic failure, inspect `candidate_verify.scope_review_options`
+in the checkpoint. Each entry links a rejected Reader finding to its source
+Task and the unambiguous owners of concrete files in its `allowed_scope`.
+The kernel resolves ownership from the pinned Task Map. Leave unowned paths
+for Plan review. A path in a report cannot authorize a new write.
+
+If a protected Task needs revalidation, include `scope_reviews` in the same
+`return_to_plan` directive as the complete `finding_dispositions`. Each entry
+selects a single `finding_id`, a nonempty subset of its offered `task_ids`
+and a `rationale`. Only eligible product defects and contract questions can
+use this route. Omitting the selection leaves the normal product scope intact.
+Inspect the replan marker and its Plan trigger for the reviewed owners.
+All obligations, Plan checks, write boundaries and budgets still apply.
+
+For a missing browser receipt, an `execution_unknown` disposition can request
+`next_action=reassess_host_evidence`. The original Reader must have opted into
+reassessment and the active profile must still allow it. Run Manager can attempt
+one missing media command under the existing `runtime.host_verification`
+policy, using its approved image, command list, frozen inputs and execution
+budget. An unresolved prior effect retains the existing recollection rules.
+The Reader has no execution authority. The supplemental review pins only
+accessible receipts with matching inputs and media. Neither a successful
+capture nor an absent receipt settles the product verdict. Check the policy,
+workspace and evidence contract if the evidence remains unavailable.
+
 ## Recover after an interrupted tick
 
 Keep the project's configured state directory and resume normal Run Manager
@@ -55,6 +82,7 @@ scheduling state. A paused or terminal Run takes precedence over old attempts.
 | Phase for an admitted Run | Evidence |
 | --- | --- |
 | `running` | At least one current execution attempt has started. A failed sibling remains in `blocked_operation_ids`. |
+| `waiting_human` | No live attempt is visible and a kernel Run Manager decision blocks this Run. Inspect the Inbox. |
 | `recovering` | No live execution is visible and a current recovery or retry is in progress. |
 | `blocked` | A current failed or suspended operation remains with no execution or recovery in progress. |
 | `waiting` | No current execution, recovery or blocking operation is visible yet. |
@@ -66,6 +94,11 @@ return to live view to see the latest admission and operation IDs.
 Both graph views include recovery actions for the selected Run even when
 Run Manager assigns a separate request ID to a diagnostic or a repair.
 Moving the cursor before that action shows the original blocker again.
+
+When mixed Candidate verification leads to a failed replan, only a pending
+owner decision bound to that failed Plan and freeze protects its unassigned
+parent from orphan escalation. Resolving the decision releases the wait and
+starts a fresh timeout on the next sweep. An orphan notice cannot hold itself.
 
 After a Reader is redelivered, the original call and the new dispatch can have
 different IDs. A completed report may still reject or block the Candidate.
