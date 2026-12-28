@@ -83,11 +83,19 @@ def test_main_agent_reads_rejection_only_for_accepted_thread(tmp_path):
     assert len(log.read_all_readonly()) == before
 
 
-@pytest.mark.parametrize("mutation", ["stale", "side", "forged", "redispatched", "unbound", "other_op"])
+@pytest.mark.parametrize("mutation", [
+    "stale", "side", "forged", "redispatched", "unbound", "other_op", "cancelled", "wrong_stage", "reordered",
+])
 def test_orphan_wait_cannot_mask_lost_workers(mutation):
     events = history()
     if mutation == "stale":
         events.append(event("task.pipeline.generation.admitted", "new", task_map_generation="rev2"))
+    elif mutation == "cancelled":
+        events.append(event("run.cancelled", "closed"))
+    elif mutation == "wrong_stage":
+        events[2].payload["stage_id"] = "unrelated"
+    elif mutation == "reordered":
+        events[3], events[4] = events[4], events[3]
     elif mutation == "side":
         events[-1].payload["blocking_scope"] = "side"
     elif mutation == "forged":

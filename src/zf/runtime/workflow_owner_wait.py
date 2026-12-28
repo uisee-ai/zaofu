@@ -80,6 +80,7 @@ def discovery_wait(events: list[ZfEvent], run: str, task: str, pending_ids: set[
         return False
     scoped = [e for e in events if e.origin in {"kernel", ""} and run_of(e) == run]
     by_id = {e.id: e for e in scoped}
+    positions = {e.id: idx for idx, e in enumerate(scoped)}
     for i in range(len(scoped) - 1, -1, -1):
         gate = scoped[i]
         if gate.type != "human.escalate" or gate.actor != "orchestrator" or gate.id not in pending_ids:
@@ -94,12 +95,13 @@ def discovery_wait(events: list[ZfEvent], run: str, task: str, pending_ids: set[
         fanout = failure.payload.get("fanout_id")
         aggregate = by_id.get(failure.causation_id)
         if (not fanout or not aggregate or aggregate.origin != "kernel"
+                or not positions[aggregate.id] < positions[failure.id] < i
                 or aggregate.type != "fanout.aggregate.completed" or aggregate.payload.get("status") != "failed"
                 or not all(aggregate.payload.get(k) == failure.payload.get(k)
                            for k in ("fanout_id", "task_map_generation", "stage_id", "pdd_id"))):
             continue
-        before = scoped[:i]
-        operations = {e.payload["operation_id"] for e in before if e.type == "fanout.child.dispatched"
+        operations = {e.payload["operation_id"] for e in scoped[:positions[aggregate.id]]
+                      if e.type == "fanout.child.dispatched" and e.payload.get("stage_id") == failure.payload.get("stage_id")
                       and e.origin == "kernel" and e.payload.get("operation_id")
                       and (e.task_id or e.payload.get("task_id")) == task
                       and e.payload.get("fanout_id") == fanout and e.payload.get("task_map_generation") == generation}
@@ -113,5 +115,5 @@ def discovery_wait(events: list[ZfEvent], run: str, task: str, pending_ids: set[
             if e.type in {"task.dispatched", "task.pipeline.stage.dispatched", "task.attempt.started",
                           "task.attempt.completed", "task.attempt.failed", "fanout.child.dispatched"}:
                 return (e.type == "task.attempt.failed" and e.payload.get("operation_id") in operations
-                        and e.id in {event.id for event in before})
+                        and positions[e.id] < i)
     return False

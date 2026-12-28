@@ -27,5 +27,10 @@ exec env PYTHONPATH=src "$PY" -m pytest \
   tests/test_manual_docs.py \
   tests/test_registry_forcing_closure.py \
   tests/test_structure_discipline.py \
+  tests/test_workflow_acceptance_preflight.py \
+  tests/test_workflow_owner_wait.py \
+  tests/test_host_verification.py::test_snapshot_pins_absent_provisioned_paths \
+  tests/test_host_verification.py::test_zero_tests_cannot_complete_a_probe \
+  tests/test_stage_acceptance.py::test_task_verify_briefing_aligns_impl_self_check_adjudication_with_validator \
   tests/test_workflow_spine_projection.py \
   --no-cov -q "$@"

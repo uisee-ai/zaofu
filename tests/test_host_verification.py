@@ -121,8 +121,11 @@ def test_real_container_can_execute_provisioned_build_tool(tmp_path):
 
 
 @pytest.mark.host
-def test_real_container_executes_bounded_probe_and_collects_evidence(case):
+@pytest.mark.parametrize("optional", [[], [".venv", "web/node_modules"], ["web/node_modules"]])
+def test_real_container_executes_bounded_probe_and_collects_evidence(case, optional):
     service, root = prepare(case)
+    service.config.runtime.workdirs.provision_paths = optional
+    assert all(not (root / path).exists() for path in optional)
     image = subprocess.check_output(['docker', 'image', 'inspect', 'mcp/playwright:latest', '--format', '{{.Id}}'], text=True).strip()
     p = policy()
     p.image = image
