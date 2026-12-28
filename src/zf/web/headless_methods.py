@@ -100,7 +100,7 @@ def _plain_discussion(context: dict[str, Any]) -> bool:
         "operation_kind", "main_agent", "requested_action", "plan_discussion", "thread_key",
         "trace_id", "turn_id", "run_thread_id", "process_run_id", "project_id", "conversation_id",
         "runtime_snapshot_ref", "requirement_source_messages", "conversation_summary", "thread_context",
-        "workflow_route_catalog", "channel_profile_catalog", "channel_profile_registration",
+        "workflow_route_catalog", "workflow_writer_limits", "channel_profile_catalog", "channel_profile_registration",
         "canonical_channel_prds", "workflow_context",
     }
     if (context.get("operation_kind") != "kanban_turn" or context.get("main_agent") is not True
@@ -192,13 +192,19 @@ def turn_action_guidance(task_id: str, context: dict[str, Any], *, isolated: boo
             "requirements and conversation for ordinary discussion. "
             + _DISCUSSION_GUIDE["Channel"]
         ) + ("\n" + hint if sections else "")
+    if main:
+        limit = (context.get("workflow_writer_limits") or {}).get("max_acceptance_criteria")
+        if limit:
+            hint += f" For Issue Light, the current writer permits at most {limit} acceptance criteria per task."
     if main and "Task" not in sections:
         hint += (
             " For an Issue Light proposal, split mixed requirements. Put product checks and before/after "
             "test evidence in contract.acceptance_criteria with verification_owner=task_verify. Keep "
             "contract.acceptance local. Preserve requested candidate identity, independent Verify result, "
             "Judge verdict, final report and shipping limits in contract.constraints only. The writer "
-            "must pass local checks before those stages can run."
+            "must pass local checks before those stages can run. Group related examples of the same "
+            "behavior in one criterion, preserving every input and expected result. Count criteria before "
+            "proposing. If distinct behaviors cannot fit, ask about a standard workflow."
         )
     if not sections:
         if main:

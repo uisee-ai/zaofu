@@ -3095,3 +3095,34 @@ def test_channel_handoff_preserves_the_bound_project_conversation(
     assert conflict.status_code == 409, conflict.text
     assert conflict.json()["status"] == "turn_conflict"
     assert store.thread_message_ids(project_id=project, conversation_id=conversation, thread_id=thread) == before
+
+
+@pytest.mark.parametrize("mode,maximum", [("blocking", 8), ("blocking", 4), ("warning", 4), ("blocking", 0)])
+def test_main_chat_shows_the_configured_issue_light_limit(state_dir, monkeypatch, mode, maximum):
+    from zf.core.config.loader import load_config
+    from zf.web.headless_methods import read_builtin_guide
+
+    config = load_config(Path(__file__).resolve().parents[1] / "zf-issue-v5.2.yaml")
+    split = config.workflow.work_units.split_quality
+    split.mode, split.max_acceptance_criteria = mode, maximum
+    seen = []
+
+    def fake_turn(agent, **kw):
+        seen.append(agent._build_prompt(message=kw["message"], task_id="", context=kw["context"], isolated=True))
+        return HeadlessTurnResult(True, "completed", "codex-headless", "main", "provider", "ok", [], {})
+
+    monkeypatch.setattr(KanbanHeadlessAgent, "run_turn", fake_turn)
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
+    client = TestClient(create_app(state_dir, config=config, project_root=state_dir.parent))
+    response = client.post("/api/actions/chat-orchestrator", headers={"x-zf-web-token": "test-token"},
+                           json={"backend": "codex-headless", "thread_key": "main", "source": "main-bot", "sync": True,
+                                 "message": "Use Issue Light to fix and verify seven status filters."})
+    assert response.status_code == 200, response.text
+    prompt, = seen
+    for text in (prompt, read_builtin_guide("Task")):
+        assert "Group related examples" in text
+        assert "every input and expected result" in text
+    if mode == "blocking" and maximum:
+        assert f"at most {maximum} acceptance criteria" in prompt
+    else:
+        assert "acceptance criteria per task" not in prompt

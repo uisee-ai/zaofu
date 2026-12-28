@@ -114,6 +114,7 @@ from zf.runtime.channel_workflow_authority import (
     bind_task_channel_authority,
     channel_workflow_authority_error,
 )
+from zf.runtime.light_prd_admission import blocking_writer_limits
 from zf.runtime.workflow_route_catalog import workflow_route_catalog
 from zf.runtime.operator_reliability import (
     project_agent_cockpit,
@@ -7352,6 +7353,7 @@ def _run_headless_kanban_agent_turn(
                     ),
                     "process_run_id": process_run_id or turn_id,
                     "workflow_route_catalog": workflow_route_catalog(config),
+                    "workflow_writer_limits": blocking_writer_limits(config) if config else {},
                     "canonical_channel_prds": channel_prd_context,
                     "channel_profile_catalog": public_channel_profile_catalog(config),
                     "channel_profile_registration": registration_context(project_root, state_dir, config),

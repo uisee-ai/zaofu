@@ -38,7 +38,7 @@ def test_main_sees_issue_light_evidence_boundaries_before_any_task_exists(tmp_pa
     assert "contract.acceptance_criteria" not in other
 
 
-def _issue(tmp_path, criteria):
+def _issue(tmp_path, criteria, *, policy=None):
     proposal = extract_action_proposal(json.dumps({"action_proposal": {
         "action": "create-task",
         "intent": {"decision": "propose_action", "source_quote": REQUEST},
@@ -67,7 +67,10 @@ metadata: {name: pulse}
 spec: {version: "1.0", project: {name: pulse, state_dir: state}}
 """)
     config = load_config(path)
-    blockers = light_preview_scope_blockers(config, requirement=requirement, flow_kind="issue", state_dir=state)
+    if policy is not None:
+        units = config.workflow.work_units
+        units.enabled, units.split_quality.mode, units.split_quality.max_acceptance_criteria = policy
+    blockers = light_preview_scope_blockers(config, requirement=requirement, flow_kind="IssueFlow", state_dir=state)
     event = maybe_synthesize_light_task_map(
         event=ZfEvent(type="issue.requested", actor="operator", task_id=root.id, payload=requirement),
         config=config, state_dir=state, event_writer=EventWriter(EventLog(state / "events.jsonl")),
@@ -148,3 +151,65 @@ def test_no_keyword_based_waiver_for_an_already_approved_mixed_criterion(tmp_pat
         True, True, False,
     ]
     assert all(acceptance_required_for_stage(row, verification_owner="candidate_verify") for row in rows)
+
+
+def _pulse_criteria():
+    checks = [
+        "No filter", "warning", "healthy", "degraded", "Empty filter", "Warning", "unknown",
+        "HTTP 200 and JSON", "Record and field order", "Failing regression", "Full suite after the fix",
+    ]
+    return [{"id": f"AC-{n:02d}", "verification_owner": "task_verify", "statement": text}
+            for n, text in enumerate(checks, 1)]
+
+
+def test_issue_light_preview_and_entry_match_the_writer_limit(tmp_path):
+    from zf.runtime.light_flow import light_verification_blockers
+
+    criteria = _pulse_criteria()
+    requirement, preview, event, path = _issue(tmp_path, criteria, policy=(True, "blocking", 8))
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(requirement))
+    config = load_config(tmp_path / "zf.yaml")
+    config.workflow.work_units.enabled = True
+    config.workflow.work_units.split_quality.mode = "blocking"
+    config.workflow.work_units.split_quality.max_acceptance_criteria = 8
+    state = tmp_path / "state"
+    preflight = light_verification_blockers(
+        config=config, flow_kind="issue", state_dir=state, manifest_ref=str(manifest),
+    )
+    for blockers in (preview, preflight):
+        assert len(blockers) == 1 and blockers[0]["severity"] == "STOP"
+        assert "has 11 acceptance criteria, max is 8" in blockers[0]["message"]
+    assert event.type == "run.goal.blocked"
+    assert event.payload["reason"] == preview[0]["message"] == preflight[0]["message"]
+    assert not path.exists()
+    assert TaskStore(state / "kanban.json").get("ROOT").contract.acceptance_criteria == criteria
+
+
+@pytest.mark.parametrize("count,policy", [
+    (8, (True, "blocking", 8)), (11, (True, "warning", 8)),
+    (11, (False, "blocking", 8)), (11, (True, "blocking", 0)),
+])
+def test_issue_light_does_not_restrict_admissible_criteria(tmp_path, count, policy):
+    criteria = _pulse_criteria()[:count]
+    _, blockers, event, path = _issue(tmp_path, criteria, policy=policy)
+    assert not blockers and event.type == "task_map.ready"
+    assert json.loads(path.read_text())["tasks"][0]["acceptance_criteria"] == criteria
+
+
+def test_registered_issue_controller_refuses_oversized_task_before_yaml_approval(tmp_path, monkeypatch):
+    from tests import test_light_verification_preview as preview
+
+    execute = preview._execute
+
+    def create_issue(service, action, payload):
+        if action == "create-task":
+            payload["contract"].update(work_item_kind="issue", acceptance_criteria=_pulse_criteria())
+        return execute(service, action, payload)
+
+    monkeypatch.setattr(preview, "_execute", create_issue)
+    service, request, proposal = preview._preview(tmp_path, monkeypatch, extra_check=False)
+    assert proposal["approval_status"] == "blocked"
+    assert any("has 11 acceptance criteria, max is 8" in item["message"] for item in proposal["blockers"])
+    assert not request.get("proposal_digest")
+    assert not any(e.type == "workflow.invoke.requested" for e in service.writer.event_log.read_all())
