@@ -76,20 +76,19 @@ spec:
       mode: blocking
     report_evidence_gate: fail_closed
   workflow:
+    # Meter usage by default. Positive limits opt into budget enforcement.
     execution_profiles:
       bounded-direct-v1:
         strategy: direct
         limits:
-          timeout_seconds: 900
-          max_usage_samples: 60
-          # 0 disables the per-operation token breaker; the run-level timeout
-          # and cost budget remain active.
+          timeout_seconds: 0
+          max_usage_samples: 0
           token_budget: 0
-          cost_budget_usd: 8
+          cost_budget_usd: 0
     run_limits:
       timeout_seconds: 0
-      token_budget: 10000000
-      cost_budget_usd: 40
+      token_budget: 0
+      cost_budget_usd: 0
     candidate_quality_source: task_contract_required
     impl_self_check_required: true
     strict_triggers:
@@ -116,7 +115,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       provider_session:
         effort: high
       skills:
@@ -272,18 +270,19 @@ spec:
       mode: blocking
     report_evidence_gate: fail_closed
   workflow:
+    # Meter usage by default. Positive limits opt into budget enforcement.
     execution_profiles:
       bounded-direct-v1:
         strategy: direct
         limits:
-          timeout_seconds: 900
-          max_usage_samples: 60
-          token_budget: 1500000
-          cost_budget_usd: 8
+          timeout_seconds: 0
+          max_usage_samples: 0
+          token_budget: 0
+          cost_budget_usd: 0
     run_limits:
       timeout_seconds: 0
-      token_budget: 10000000
-      cost_budget_usd: 40
+      token_budget: 0
+      cost_budget_usd: 0
     plan_approval: false
     candidate_quality_source: task_contract_required
     impl_self_check_required: true

@@ -17,6 +17,20 @@ native verification and integration receipt. A completed Task may also be
 replaced by an explicit one-to-one successor in a revision. Keep the entire
 replacement chain, including each admission and verification event ID.
 
+When a fanout and its archived Plan use different JSON encodings, each
+descriptor must verify against its own digest. The decoded Task Maps must
+match, including intermediate amendments. A later workspace can start at a
+verified prefix of the Candidate integration history. Every step up to that
+base needs its own native Verify and an integration receipt on the same
+branch. A dependency from a later gap requires an admitted descendant Plan
+and a kernel adoption record before the retained Task's Verify.
+
+A Plan may keep an old ID as an unselected, read-only dependency of a
+verified replacement. Its empty write scope and single successor must match
+the amendment. The old ID remains superseded. Its assigned checks run
+against the new Candidate without adding another completed writer. A higher
+scheduling wave alone leaves a retained Task's contract intact.
+
 The verifier walks the lineage iteratively. It records the immediate parent in
 `prior_reverification` and older revisions in `earlier_revisions`, newest first.
 Only unaffected work with a provable dependency and integration history can
@@ -98,11 +112,83 @@ and the outstanding case before using any controlled recovery action. Missing
 state, unobserved external effects and decisions requiring approval still need
 operator attention. Do not edit the ledger or Task store to force progress.
 
+## Select workflow budgets
+
+The production PRD, PRD Light, Issue, general and refactor templates have
+no default Run or operation spending, time, token or usage-sample ceiling.
+This includes non-cache tokens. Usage accounting continues. Shared research
+roles have no default USD allocation. Omit a role or global USD allocation
+to leave it unlimited. A **role or global value of zero blocks spending**.
+
+To opt in, set positive values in the project's workflow run limits or
+execution profile limits before admission. Zero disables the corresponding
+workflow dimension. A named bounded workflow, explicit project limits,
+provider controls, approval gates, concurrency and liveness rules retain
+their own policies. Existing projects retain their copied settings.
+
+To remove the per-operation USD ceiling on an already running Run, obtain
+owner approval and use the exact Run ID.
+
+```sh
+zf goal set --run-id "$RUN_ID" --all-run-operations --operation-cost-budget-usd 0 --reason "$APPROVAL"
+```
+
+The audited amendment applies to current and subsequent operations in that
+admission. A later positive value restores a ceiling against the original
+usage baseline. The change leaves Run limits, status and dispatch untouched.
+The running kernel must support this amendment. For an operation already
+blocked on cost, use `zf goal set --operation "$OPERATION_ID" --status active
+--operation-cost-budget-usd 0 --reason "$APPROVAL"` and review the recovery
+checkpoint before applying it. Additional exceeded dimensions must be
+covered separately.
+
+## Resume Task stages after a Run budget stop
+
+Check `zf goal show --json` against the intended Run. A Run-scoped
+`workflow.budget.exceeded` can cancel in-flight Task stages. Inspect any
+unfinished worktrees and the measured usage before changing a limit. A
+single-operation budget stop requires its own operation amendment.
+
+After explicit owner authorization, set every exceeded Run limit with
+`zf goal set --status active --cost-budget-usd <approved-limit> --reason "<approval reason>"`
+for a USD stop. A zero limit disables that dimension for this Run. Other
+limits, usage already recorded and independent approval gates remain in
+effect. Changing the project default does not amend a pinned Run.
+
+Use `zf recover workflow --json` to review the current operation checkpoints.
+Confirm the Run, Task, operation and decision event. Preview each selected
+checkpoint with `zf recover workflow --resume-pending --checkpoint-id <id> --dry-run --json`.
+Apply the same command without `--dry-run` only for the reviewed stage.
+If the scheduler already consumed the checkpoint, check the new attempt.
+A requested stage awaiting dispatch has no stale cancellation action.
+Verify a new dispatch and heartbeat before reporting resumed work.
+
+## Check required Skills before dispatch
+
+Plan validation checks `skills_required` and `stage_skills_required` on the
+selected Tasks using the operation's pinned Skill sources and strictness.
+Writer admission checks the selected Tasks again against the current project
+configuration. With `runtime.skills.strict` enabled, a missing Skill stops
+the Plan before Critic dispatch or rejects the Task Map before Writer
+materialization. Inspect `writer_task_skill_missing` for the Task, stage and
+Skill name. Restore the Skill in an approved source and validate again.
+Non-strict projects receive a preflight warning. A partial replan can still
+use completed Tasks as dependency evidence when their Skills have retired.
+
 ## Read activity separately from admission
 
 Use `activity.phase` on the delivery and workflow views. The kernel and Web
 consume the same event projection. `activity.admission` retains the Run's
 scheduling state. A paused or terminal Run takes precedence over old attempts.
+
+A partial replan can leave several Task Map versions in flight.
+`activity.task_map_generation` identifies the latest map admitted for the Run.
+Each Task Pipeline stage follows the latest admission for its own Task.
+For example, if a new map replaces A while B is verifying, the graph shows
+both the replacement and B. When the replacement finishes, B keeps the
+phase at `running`. A superseded attempt cannot restore an earlier attempt.
+A budget stop leaves the Run `blocked` even if a Task still says
+`in_progress`. Check the Run's budget event before considering a retry.
 
 | Phase for an admitted Run | Evidence |
 | --- | --- |
@@ -119,6 +205,114 @@ return to live view to see the latest admission and operation IDs.
 Both graph views include recovery actions for the selected Run even when
 Run Manager assigns a separate request ID to a diagnostic or a repair.
 Moving the cursor before that action shows the original blocker again.
+
+A delivered diagnosis can leave its case open for a controlled successor.
+The case retains `diagnosis_delivered_event_id` in the recovery projection.
+It leaves `activity.recovery_case_ids` once the kernel records the successful
+diagnosis effect. A fresh inquiry, planned action or pending effect makes the
+case active again. Elapsed time alone cannot close a case.
+
+## Check Antigravity usage after a handoff
+
+When a new worker uses the previous worker's directory, check that the first
+worker was suspended before launch. An unidentified active peer blocks
+directory-only observation. For a suspended, unbound peer, the observer needs one eligible
+conversation and a fresh initial input referencing the new role's instruction
+file. A delayed transcript can be observed during the polling window. The
+registry checks ownership again when binding. If the evidence is missing or
+ambiguous, treat missing usage as unknown. Never assign a cost by directory
+or recency alone.
+
+Parallel fanout readers can share a candidate directory. A fresh Antigravity
+launch retires the previous session handle or rotation placeholder. The kernel
+checks the delivered briefing path against the dispatch ID and role. Each
+blocking reader retry keeps its own `-retry-<attempt>.md` briefing so the
+original delivery remains available. Exactly one eligible conversation must
+reference both the current briefing and the role's
+instruction file in its first user input after launch. If the binding changes
+during the lookup, the observer discards the result. When another reader is
+still unbound, a cached observer handle also needs its original role instructions
+and an existing fanout briefing for that role in its initial input to resume.
+
+## Recover a browser verification environment
+
+Run Manager can repeat a settled candidate Reader that could not execute an
+Agent Browser check. The retry uses the original frozen command and candidate.
+The browser probe only establishes that two sessions can coexist. Only the
+Reader can supply a new verification result. A rejected product check remains
+with its existing recovery owner, including any failed performance threshold.
+
+### Provision an isolated runner
+
+Install `scripts/agent-browser-recovery` as the executable `agent-browser` under
+`~/.local/share/zaofu/browser/recovery` on a Linux host with Docker. Use a
+private directory owned by the service user (mode 0700), regular files only,
+and an immutable locally available Chromium image. The companion files are
+
+| File | Content |
+| --- | --- |
+| `image` | Local Docker image ID including the `sha256:` prefix |
+| `chromium-path` | Absolute path of Chrome inside that image |
+| `chrome` | Executable sandbox-preserving launcher that uses `ZF_CHROME` |
+| `seccomp.json` | Reviewed browser sandbox policy for the image |
+| `agent-browser.native` | Executable Linux Agent Browser binary |
+
+Check the complete bundle before approving its digest. Use the service user's
+ZaoFu environment and keep the bundle outside all worker checkouts.
+
+```bash
+python -c 'from zf.runtime.browser_runner import probe_browser, runner_digest
+value = runner_digest()
+print(value)
+raise SystemExit(0 if probe_browser(value) else 1)'
+```
+
+Each named session gets a separate short-lived container with its own PID,
+memory and CPU limits. The launcher uses host networking for loopback tests,
+restricts browser origins to loopback, and mounts only its tools and the
+retry's output directory. A session close stops only the labelled container
+bound to that session. Abandoned containers expire after 20 minutes.
+The kernel never runs project test commands in this preflight.
+
+### Authorize future runs
+
+In the runtime section of `zf.yaml`, opt in to exact command strings approved
+for the isolated runner. For example, a project whose contract contains
+`bash scripts/verify-ui` can use the following settings after replacing both
+placeholders.
+
+```yaml
+browser_recovery:
+  enabled: true
+  approval_ref: "<operator approval reference>"
+  runner_sha256: "<reviewed bundle digest>"
+  commands:
+    - "bash scripts/verify-ui"
+```
+
+The policy defaults to disabled. After a browser execution abstention with
+evidence, Run Manager waits for live siblings, probes the approved runner,
+then requests one controlled `child-rebuild`. Subsequent ticks serialize the
+remaining eligible Readers to protect fixed ports. The original result, the
+probe, the request and the new operation remain separate. A failed probe,
+changed bundle, stale inputs, a pending human gate or a narrower admission
+grant prevents dispatch. An interrupted handoff reuses the probe and request.
+One browser recovery per child per fanout prevents retry loops.
+
+### Recover an existing supervised incident
+
+For a Run with a pinned configuration, inspect an open, review-only Run
+Manager escalation using `zf recover browser --escalation EVENT --command-id ID`.
+Check the Run, candidate commit, isolated runner digest and exact list of
+failed Readers. An authorized operator can repeat the command with
+`--approve --preview-digest DIGEST` and supply the current decision token
+on standard input. The command probes the runner and records a grant for
+those failure IDs only. Acknowledge the same review in the operator Inbox
+after validating that receipt. A dismissal by itself grants no retry.
+The original human-decision consumer must apply the acknowledgment before
+Run Manager can begin. Keep source and system changes under separate review.
+
+## Check remaining recovery obligations
 
 When mixed Candidate verification leads to a failed replan, only a pending
 owner decision bound to that failed Plan and freeze protects its unassigned

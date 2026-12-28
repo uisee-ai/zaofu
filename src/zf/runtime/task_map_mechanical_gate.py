@@ -314,6 +314,7 @@ def evaluate_task_map_mechanical_gate(
     state_dir: Path | None = None,
     skill_config: Any | None = None,
     strict_stage_skills: bool = False,
+    skill_task_items: Sequence[Mapping[str, Any]] | None = None,
 ) -> TaskMapMechanicalGateResult:
     """Run all deterministic 0-LLM-cost task-map mechanical checks."""
     errors: list[str] = []
@@ -371,7 +372,7 @@ def evaluate_task_map_mechanical_gate(
         from zf.core.skills.provenance import validate_task_stage_skills
 
         missing_stage_skills = validate_task_stage_skills(
-            task_items,
+            task_items if skill_task_items is None else skill_task_items,
             config=skill_config,
             project_root=Path(project_root),
             state_dir=Path(state_dir) if state_dir is not None else None,

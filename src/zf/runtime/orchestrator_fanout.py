@@ -3469,6 +3469,7 @@ class FanoutCoordinationMixin(
             try:
                 loaded = load_writer_task_map(
                     stage=stage,
+                    skill_config=self.config,
                     event=event,
                     independent_task_bases=blocking_task_pipeline,
                     pdd_id=pdd_id,
@@ -6875,6 +6876,8 @@ class FanoutCoordinationMixin(
             briefing_path,
             prompt_kind="fanout_child",
         )
+        from zf.runtime.browser_runner import browser_retry_guidance
+        prompt += browser_retry_guidance(role.instance_id)
         if manifest.get("topology") == "fanout_reader" and not fresh_operation:
             from zf.runtime.reader_respawn_continuation import reader_transport_retry_guidance
 

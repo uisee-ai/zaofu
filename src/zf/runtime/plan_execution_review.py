@@ -437,6 +437,7 @@ def plan_candidate_writer_policy(config: Any) -> dict[str, Any]:
 
     from zf.runtime.candidate_verification_stages import has_candidate_verification_consumer
     from zf.runtime.plan_candidate_role_preflight import writer_role_policy
+    from zf.runtime.writer_task_skills import task_skill_policy
 
     workflow = getattr(config, "workflow", None)
     work_units = getattr(workflow, "work_units", None)
@@ -447,6 +448,7 @@ def plan_candidate_writer_policy(config: Any) -> dict[str, Any]:
         "host_verification_commands": compiled["host_verification_commands"],
         "harness_profile": str(getattr(workflow, "harness_profile", "") or ""),
         "role_closure": writer_role_policy(config),
+        "task_skills": task_skill_policy(config),
         "execution": compiled,
         "candidate_quality_source": str(
             getattr(workflow, "candidate_quality_source", "auto") or "auto"

@@ -99,10 +99,9 @@ spec:
   workflow:
     run_limits:
       timeout_seconds: 0
-      # Prompt cache reads dominate Codex total_tokens; bound fresh token spend explicitly.
       token_budget: 0
-      non_cache_token_budget: 2500000
-      cost_budget_usd: 40
+      non_cache_token_budget: 0
+      cost_budget_usd: 0
     orchestration:
       mode: exception_advisor
     plan_approval: false

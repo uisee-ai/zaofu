@@ -45,9 +45,13 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     set_cmd.add_argument("--operation-max-usage-samples", type=int, default=None)
     set_cmd.add_argument("--operation-token-budget", type=int, default=None)
+    set_cmd.add_argument("--operation-cost-budget-usd", type=float, default=None,
+                         help="Per-operation USD ceiling (zero disables it)")
+    set_cmd.add_argument("--run-id", default="",
+                         help="Running Run to amend with --all-run-operations and --operation-cost-budget-usd")
     set_cmd.add_argument(
         "--all-run-operations", action="store_true",
-        help="Apply the sample limit to all operations in this Run",
+        help="Apply the sample or cost limit to all operations in this Run",
     )
     set_cmd.add_argument("--reason", default="", help="operator reason (audit)")
     set_cmd.set_defaults(func=_run_set)
@@ -104,15 +108,28 @@ def _run_set(args: argparse.Namespace) -> int:
     operation_id = str(getattr(args, "operation", "") or "").strip()
     sample_limit = getattr(args, "operation_max_usage_samples", None)
     token_limit = getattr(args, "operation_token_budget", None)
+    cost_limit = getattr(args, "operation_cost_budget_usd", None)
+    if cost_limit is not None and not 0 <= cost_limit <= 10_000:
+        print("Error: operation cost must be between 0 and 10000 USD", file=sys.stderr)
+        return 2
     operation_patch = {
         key: value for key, value in {
             "max_usage_samples": sample_limit,
             "token_budget": token_limit,
+            "cost_budget_usd": cost_limit,
         }.items() if value is not None
     }
     all_operations = bool(getattr(args, "all_run_operations", False))
-    if all_operations and (not operation_id or sample_limit is None or token_limit is not None):
-        print("Error: --all-run-operations requires a sample-only operation amendment", file=sys.stderr)
+    selected_run = str(getattr(args, "run_id", "") or "").strip()
+    if selected_run:
+        if (not all_operations or operation_id or set(operation_patch) != {"cost_budget_usd"}
+                or status or objective or run_limits_patch or not str(args.reason or "").strip()):
+            print("Error: --run-id requires only --all-run-operations, --operation-cost-budget-usd and --reason",
+                  file=sys.stderr)
+            return 2
+        return _set_running_operation_cost(args, selected_run, cost_limit)
+    if all_operations and (not operation_id or len(operation_patch) != 1 or token_limit is not None):
+        print("Error: --all-run-operations requires a sample-only or cost-only amendment", file=sys.stderr)
         return 2
     if bool(operation_id) != bool(operation_patch):
         print("Error: --operation and operation limits must be provided together", file=sys.stderr)
@@ -198,6 +215,40 @@ def _run_set(args: argparse.Namespace) -> int:
             )
     # codex re-activate 语义:set 回 active = 唤醒(quiescent 的
     # _WAKE_EVENT_TYPES 含 run.goal.updated,tick 服务自动恢复点火)。
+    print(f"run.goal.updated appended: {event.id}")
+    return 0
+
+
+def _set_running_operation_cost(args: argparse.Namespace, run_id: str, limit: float) -> int:
+    """Amend an admitted Run without changing lifecycle state or replaying work."""
+    from zf.core.state.locks import locked_path
+    from zf.runtime.run_admission import build_run_admission_projection
+
+    try:
+        context = _context(args)
+    except ConfigError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    log = event_log_from_project(context.state_dir, config=context.config, warn=False)
+    with locked_path(context.state_dir / "locks" / "run-admission"):
+        events = log.read_all()
+        entry = build_run_admission_projection(events).runs.get(run_id)
+        if not entry or entry.status != "running" or not any(
+            e.id == entry.admitted_event_id and e.type == "run.admission.admitted"
+            and e.origin == "kernel" and e.payload.get("workflow_run_id") == run_id
+            for e in events
+        ):
+            print("Error: a running workflow with a kernel admission is required", file=sys.stderr)
+            return 1
+        event = EventWriter(log).append(ZfEvent(
+            type="run.goal.updated", origin="kernel", actor="operator",
+            correlation_id=run_id, causation_id=entry.admitted_event_id,
+            payload={
+                "source": "zf_goal_cli", "workflow_run_id": run_id, "run_id": run_id,
+                "reason": args.reason.strip(), "operation_budget_scope": "run",
+                "operation_limits_patch": {"cost_budget_usd": limit},
+            },
+        ))
     print(f"run.goal.updated appended: {event.id}")
     return 0
 

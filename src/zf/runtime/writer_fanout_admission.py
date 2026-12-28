@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 import json
+import logging
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping
@@ -300,6 +301,7 @@ def load_writer_task_map(
     candidate_quality_source: str = "auto",
     work_units_config: Any = None,
     independent_task_bases: bool = False,
+    skill_config: Any | None = None,
 ) -> LoadedWriterTaskMap:
     payload = _payload(event)
     event_task_map_ref = str(payload.get("task_map_ref") or "").strip()
@@ -390,6 +392,7 @@ def load_writer_task_map(
             task.id for task in TaskStore(state_dir / "kanban.json").list_all()
             if task.status == "in_progress"
         )
+    skills = getattr(getattr(skill_config, "runtime", None), "skills", None)
     mech_gate = evaluate_task_map_mechanical_gate(
         data if isinstance(data, Mapping) else None,
         all_items,
@@ -398,9 +401,16 @@ def load_writer_task_map(
         strict_write_scope=True,
         parallel_task_ids=gap_ids,
         require_verification=False,
+        project_root=project_root,
+        state_dir=state_dir,
+        skill_config=skill_config if skills is not None else None,
+        strict_stage_skills=bool(getattr(skills, "strict", False)),
+        skill_task_items=items,
     )
     if not mech_gate.passed:
         raise WriterTaskMapPolicyError(mech_gate.errors, items)
+    for issue in mech_gate.missing_stage_skills:
+        logging.getLogger(__name__).warning("Writer skill preflight: %s", issue)
     policy_errors = writer_task_map_policy_errors(
         all_items,
         candidate_quality_source=candidate_quality_source,

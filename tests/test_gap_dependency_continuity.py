@@ -11,7 +11,7 @@ from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from tests.test_gap_plan_baseline import _two_packages, _task_delta
 
 
-def _case(tmp_path, fault=""):
+def _case(tmp_path, fault="", *, bind_map=False):
     args, _, old, new = _two_packages(tmp_path)
     state = args['state_dir']
     def map_port(package):
@@ -43,6 +43,8 @@ def _case(tmp_path, fault=""):
     elif fault == 'retained_predecessor': after['tasks'].append(dep)
     events = []
     for package, body in [(old, before), (new, after)]:
+        if events and bind_map and body.get('amend'):
+            body['amend']['supersedes_task_map_ref'] = map_port(old)['ref']
         desc = write_immutable_json_sidecar(state, body, root='fixtures', kind='task_map', schema_version='v1', created_by='test')
         map_port(package).update(ref=desc['ref'], sha256=desc['sha256'])
         if events:

@@ -622,8 +622,8 @@ def test_non_cache_token_budget_bounds_fresh_tokens_without_tripping_on_cache_re
     root = Path(__file__).resolve().parents[1]
     light_cfg = load_config(root / "zf-prd-light-v5.2.yaml")
     assert light_cfg.workflow.run_limits.token_budget == 0
-    assert light_cfg.workflow.run_limits.non_cache_token_budget == 2_500_000
-    assert light_cfg.workflow.run_limits.cost_budget_usd == 40
+    assert light_cfg.workflow.run_limits.non_cache_token_budget == 0
+    assert light_cfg.workflow.run_limits.cost_budget_usd == 0
 
     runtime, transport = _runtime(
         tmp_path,

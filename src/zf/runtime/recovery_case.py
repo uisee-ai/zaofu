@@ -218,6 +218,7 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
     from zf.runtime.task_pipeline_contexts import admitted_workflow_versions, superseded_workflow_version
 
     cases: dict[str, dict[str, Any]] = {}
+    delivered_diagnoses: dict[str, str] = {}
     admissions = []
     owner_decisions = {}
     events = list(events)
@@ -272,6 +273,7 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
             "autoresearch.loop.requested",
             "autoresearch.loop.started",
         }:
+            delivered_diagnoses.pop(explicit, None)
             case["status"] = "diagnosing"
         elif event_type == "run.manager.action.effect.pending":
             case["status"] = "verifying"
@@ -304,6 +306,7 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
                 from zf.runtime.candidate_reader_duplicate import duplicate_diagnosis_closed
 
                 if case["status"] not in {"waiting", "blocked", "superseded"}:
+                    delivered_diagnoses[explicit] = event.id
                     case["status"] = ("superseded" if duplicate_diagnosis_closed(event, payload.get("request_id", ""))
                                       and explicit != payload.get("superseding_recovery_case_id") else "diagnosing")
                 continue
@@ -367,6 +370,8 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
     for case in cases.values():
         if case["status"] in _ACTIVE_STATUSES and superseded_workflow_version(versions, case):
             case["status"] = "superseded"
+        if case["status"] == "diagnosing" and case["recovery_case_id"] in delivered_diagnoses:
+            case["diagnosis_delivered_event_id"] = delivered_diagnoses[case["recovery_case_id"]]
     rows = sorted(cases.values(), key=lambda item: str(item["recovery_case_id"]))
     counts: dict[str, int] = {}
     for row in rows:

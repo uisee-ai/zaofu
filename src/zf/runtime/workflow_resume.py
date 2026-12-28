@@ -302,10 +302,7 @@ def build_workflow_operation_resume_checkpoints(
                       if operation.get("operation_type") == "fanout_synth"
                       else "redrive_budget_amended_reader_operation")
             )
-            reason = (
-                "owner amended every exceeded budget dimension after the "
-                "operation was blocked"
-            )
+            reason = "owner amended every exceeded budget dimension after the budget stop"
         elif (
             status == "suspended"
             and pending_reader_budget_amendment(event_list, operation) is not None
@@ -323,6 +320,11 @@ def build_workflow_operation_resume_checkpoints(
         elif abstained:
             action = "redrive_abstained_task_verification"
             reason = "admitted verifier execution failed; one same-target retry is available"
+        elif (task_pipeline_stage and status == "requested" and operation.get("redrive_count")
+              and operation.get("last_event_type") == "workflow.operation.redrive_admitted"
+              and not operation.get("active_attempt_id")):
+            action = "no_action"
+            reason = "admitted Task stage replay awaits scheduler dispatch"
         elif undispatched and status == "cancelled":
             action = "redrive_undispatched_task_pipeline_operation"
             reason = "stale cleanup cancelled a pipeline request before any TaskAttempt existed"

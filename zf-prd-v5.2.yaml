@@ -140,7 +140,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [zf-research-adaptive-root]
     - name: source_researcher
       instance_id: source_researcher
@@ -153,7 +152,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [source-verification]
     - name: product_analyst
       instance_id: product_analyst
@@ -166,7 +164,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [zf-project-suggest]
     - name: technical_analyst
       instance_id: technical_analyst
@@ -179,7 +176,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [zf-project-suggest]
     - name: risk_critic
       instance_id: risk_critic
@@ -192,7 +188,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [zf-project-suggest]
       skill_loading: {zf-project-suggest: required}
     - name: synthesizer
@@ -206,7 +201,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [zf-project-suggest]
     # OA owns the PRD Plan, semantic checkpoints and re-planning proposals. Kernel/WRC owns
     # normal frontier dispatch, leases, workspace, evidence, and terminal state.
@@ -307,11 +301,12 @@ spec:
         limits:
           timeout_seconds: 0  # Execution age is unlimited; role liveness remains checked.
           max_usage_samples: 0  # No per-operation usage-sample cap.
-          token_budget: 0  # Disable the operation token cap; keep other limits.
-          cost_budget_usd: 8
+          token_budget: 0
+          cost_budget_usd: 0
     run_limits:
       timeout_seconds: 0
-      token_budget: 0  # Override the inherited aggregate Run token cap.
+      token_budget: 0
+      cost_budget_usd: 0
     harness_profile: strict
     # Plan admission remains automatic; enable this explicitly when an
     # operator approval gate is required for a particular deployment.

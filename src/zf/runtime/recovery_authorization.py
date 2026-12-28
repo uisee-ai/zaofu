@@ -21,6 +21,7 @@ def run_grant_fields(config: ZfConfig | None) -> dict:
     authority = {
         "grant": asdict(grant),
         "host": asdict(config.runtime.host_verification),
+        **({"browser_recovery": asdict(config.runtime.browser_recovery)} if config.runtime.browser_recovery.enabled else {}),
         "repair": asdict(manager.source_repair),
         "publication": asdict(config.runtime.task_publication),
         "project": asdict(config.project),
@@ -140,12 +141,23 @@ def dispatch_with_reader_reservation(
     rerun: Callable[[str, str], WorkflowRuntimeDecision], fanout_id: str, child_id: str,
 ) -> tuple[WorkflowRuntimeDecision | None, str]:
     """Retain an unknown provider send as a charged attempt until an outcome is observed."""
+    browser_role = ""
+    if request.payload.get("browser_probe_id"):
+        from zf.runtime.browser_recovery import browser_rebuild_role
+        browser_role = browser_rebuild_role(state, writer.event_log.read_all(), config, request)
+        if not browser_role:
+            return None, "browser recovery evidence, authority or reader changed"
     reservation = None
     if config is not None and request.actor == "run-manager" and request.payload.get("recovery_action") == "child-rebuild":
         reservation, error = reserve_reader_rebuild(config, state, writer, request)
         if error:
             return None, error
-    decision = rerun(fanout_id, child_id)
+    if browser_role:
+        from zf.runtime.browser_runner import browser_dispatch
+        with browser_dispatch(browser_role, request.id):
+            decision = rerun(fanout_id, child_id)
+    else:
+        decision = rerun(fanout_id, child_id)
     if reservation:
         event_type = ("runtime.action.attempt.completed" if decision.action == "rerun_fanout_child"
                       else "runtime.action.attempt.failed")

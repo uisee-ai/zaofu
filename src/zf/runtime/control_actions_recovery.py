@@ -175,6 +175,7 @@ class RecoveryActionsMixin:
                     "reader_method_digest") if k in payload},
                     "action_id": action_id, "kind": "rerun_fanout_child",
                     "recovery_action": action,
+                    **({"browser_probe_id": payload["browser_probe_id"]} if payload.get("browser_probe_id") else {}),
                     "idempotency_key": key,
                     **({k: payload[k] for k in ("retry_after_rejection_event_id", "approval_ref")}
                        if payload.get("retry_after_rejection_event_id") else {}),
