@@ -806,6 +806,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "run.manager.explanation.requested",
     "run.manager.explanation.generated",
     "run.manager.inbound.handoff.requested",
+    "candidate.recovery.decided",
+    "candidate.recovery.rejected",
     "run.manager.human_decision.applied",
     "run.manager.human_decision.rejected",
     "run.manager.resident.spawned",

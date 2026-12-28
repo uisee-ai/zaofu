@@ -219,6 +219,8 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
 
     cases: dict[str, dict[str, Any]] = {}
     admissions = []
+    owner_decisions = {}
+    events = list(events)
     for event in events:
         if event.type == "task.pipeline.generation.admitted":
             admissions.append(event)
@@ -256,6 +258,8 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
         case["last_event_id"] = event.id
         case["last_event_type"] = event.type
         event_type = event.type
+        if event_type == "candidate.recovery.decided" and event.origin == "kernel" and event.actor == "web":
+            owner_decisions[explicit] = event
         if event_type == "run.manager.action.planned":
             case["action_count"] += 1
             case["status"] = "action_planned"
@@ -349,6 +353,16 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
                 case["status"] = "verifying"
         # Generic task/plan progress is never fault-specific effect evidence.
 
+    if owner_decisions:
+        from zf.runtime.candidate_recovery_decision import progress
+
+        for key, approval in owner_decisions.items():
+            outcome = progress(events, approval)
+            cases[key]["status"] = {"approved": "action_planned", "executing": "applied",
+                "verifying": "verifying", "recovered": "resolved", "superseded": "superseded",
+                "failed": "blocked"}.get(outcome["status"], "waiting")
+            cases[key]["owner_decision_id"] = approval.id
+            cases[key]["recovery_status"] = outcome["status"]
     versions = admitted_workflow_versions(admissions)
     for case in cases.values():
         if case["status"] in _ACTIVE_STATUSES and superseded_workflow_version(versions, case):

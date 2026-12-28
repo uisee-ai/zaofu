@@ -230,6 +230,10 @@ def _project_operator_requests(
                     status="resolved",
                 )
                 items[key] = existing
+            if etype == RUN_MANAGER_HUMAN_DECISION_REJECTED and payload.get("preserve_gate") is True:
+                existing.update(status="pending", resolution=str(payload.get("reason") or ""),
+                                resolved_event_id="", resolved_ts="")
+                continue
             existing["status"] = _human_resolution_status(etype, payload)
             if existing["status"] == "applied":
                 existing["verification_required"] = False

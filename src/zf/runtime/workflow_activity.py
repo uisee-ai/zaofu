@@ -197,6 +197,8 @@ def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None
     if status == "running":
         if active:
             phase = "running"
+        elif any(c.get("recovery_status") in {"approved", "executing"} for c in cases):
+            phase = "recovering"
         elif any(e.type == "human.escalate" for e in scoped) and CandidateAnchorWaits(events).run_waiting(run):
             phase = "waiting_human"
         elif recovering or retry:

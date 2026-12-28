@@ -543,6 +543,15 @@ EVENT_PROBLEM_SPECS: dict[str, EventProblemSpec] = {
         ),
         _candidate_quality_expected("integration.failed"),
         _candidate_quality_expected("candidate.quality.failed"),
+        EventProblemSpec(
+            event_type="candidate.recovery.rejected", event_class="expected_negative",
+            problem_class="controlled_action_admission", failure_class="candidate_recovery_rejected",
+            source="controlled_action", title="Candidate Plan approval no longer applies",
+            owner_route="kernel_aggregate", action_policy="kernel_consumed", intervention_class="none",
+            suggested_action_kind="observe_only", supervisor_attention="none", severity="low",
+            autoresearch_eligible=False, producer_kind="kernel", required_scope_any=("workflow_run_id",),
+            notification_policy="trace_only", recovery_policy="none", dedupe_key_fields=("recovery_case_id", "reason"),
+        ),
         _flow_stage_expected(
             "task.pipeline.verify.failed",
             failure_class="task_pipeline_verify_failed",
