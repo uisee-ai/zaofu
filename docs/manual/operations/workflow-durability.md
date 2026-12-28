@@ -17,6 +17,20 @@ native verification and integration receipt. A completed Task may also be
 replaced by an explicit one-to-one successor in a revision. Keep the entire
 replacement chain, including each admission and verification event ID.
 
+When a fanout and its archived Plan use different JSON encodings, each
+descriptor must verify against its own digest. The decoded Task Maps must
+match, including intermediate amendments. A later workspace can start at a
+verified prefix of the Candidate integration history. Every step up to that
+base needs its own native Verify and an integration receipt on the same
+branch. A dependency from a later gap requires an admitted descendant Plan
+and a kernel adoption record before the retained Task's Verify.
+
+A Plan may keep an old ID as an unselected, read-only dependency of a
+verified replacement. Its empty write scope and single successor must match
+the amendment. The old ID remains superseded. Its assigned checks run
+against the new Candidate without adding another completed writer. A higher
+scheduling wave alone leaves a retained Task's contract intact.
+
 The verifier walks the lineage iteratively. It records the immediate parent in
 `prior_reverification` and older revisions in `earlier_revisions`, newest first.
 Only unaffected work with a provable dependency and integration history can

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from zf.runtime.call_result_envelope import canonical_json_sha256
 from zf.runtime.candidate_continuation import _json
-from zf.runtime.candidate_replacement_authority import verified_predecessors
+from zf.runtime.candidate_replacement_authority import dependency_anchors, verified_predecessors
 from zf.runtime.goal_retained_task_settlement import _task_map, _task_rows
 from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
 from zf.runtime.plan_completion_reuse import _native_proof
@@ -12,12 +12,12 @@ from zf.runtime.task_map_successor import task_map_successor_base_commit, task_m
 from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
 
 
-def _original_map_matches(state, source, port, body, admission):
+def _admitted_map_matches(state, source, port, body):
     """A fanout may admit its original JSON before the Plan archives a canonical copy."""
     ref, digest = source.get("task_map_ref"), source.get("task_map_digest")
     if (ref, digest) == (port["ref"], port["sha256"]):
         return True
-    if not ref or not digest or not admission or admission.id != source["generation_admitted_event_id"]:
+    if not ref or not digest:
         return False
     original = _json(state, {"ref": ref, "sha256": digest})
     return canonical_json_sha256(original) == canonical_json_sha256(body)
@@ -49,7 +49,8 @@ def completed_task_replacements(state: Path, events: list, candidate: dict, done
         return plans[ref]
 
     pkg, port, _, rows = plan(current)
-    missing = historic - rows.keys()
+    named_predecessors = {old for row in rows.values() for old in task_map_supersedes_task_ids(row)}
+    missing = (historic - rows.keys()) | (historic & named_predecessors)
     if not missing:
         return {}
     if (pkg["task_map_generation"] != generation
@@ -70,27 +71,36 @@ def completed_task_replacements(state: Path, events: list, candidate: dict, done
             package, _, _, _ = plan(ref)
             ref = (package.get("supersedes_package_ref"), package.get("supersedes_package_digest"))
         package, prior_port, prior_body, prior_rows = plan(ref)
+        original = admissions.get(ref[1])
         if (task_id not in prior_rows or package["task_map_generation"] != source["task_map_generation"]
-                or not _original_map_matches(state, source, prior_port, prior_body, admissions.get(ref[1]))):
+                or not original or original.id != source["generation_admitted_event_id"]
+                or not _admitted_map_matches(state, source, prior_port, prior_body)):
             raise ValueError("Candidate predecessor does not belong to its original Plan: " + task_id)
         frontier = {task_id}
         retired = set()
+        anchors = {}
         links = []
         for ref in reversed(chain):
             package, port, body, rows = plan(ref)
-            removed = frontier - rows.keys()
-            if retired.intersection(rows):
-                raise ValueError("Candidate replacement lineage reintroduces a retired Task")
+            amend = body.get("amend") or {}
+            admission = admissions.get(ref[1])
+            replaced = {old for row in rows.values() for old in task_map_supersedes_task_ids(row)}
+            removed = (frontier - rows.keys()) | (frontier & replaced)
+            for key in retired.intersection(rows):
+                if (key not in anchors or not admission or key in admission.payload.get("task_ids", [])
+                        or {k: v for k, v in rows[key].items() if k != "wave"} != anchors[key]):
+                    raise ValueError("Candidate replacement lineage reintroduces a retired Task")
             if removed:
-                amend = body.get("amend") or {}
-                admission = admissions.get(ref[1])
                 if (not admission or admission.payload.get("task_map_generation") != package["task_map_generation"]
                         or admission.payload.get("plan_artifact_package_ref") != ref[0]
-                        or (admission.payload.get("task_map_ref"), admission.payload.get("task_map_digest"))
-                        != (port["ref"], port["sha256"])
+                        or not _admitted_map_matches(state, admission.payload, port, body)
                         or amend.get("supersedes_task_map_ref") != prior_port["ref"]
                         or not removed.issubset(amend.get("superseded_task_ids") or [])):
                     raise ValueError("Candidate lacks an admitted amendment for completed Task: " + task_id)
+                if not removed.intersection(rows) <= dependency_anchors(rows, admission.payload, amend):
+                    raise ValueError("Candidate retains a replaced writer: " + task_id)
+                for key in removed.intersection(rows):
+                    anchors[key] = {k: v for k, v in rows[key].items() if k != "wave"}
                 edges = {}
                 children = {}
                 for old in sorted(removed):
@@ -103,7 +113,10 @@ def completed_task_replacements(state: Path, events: list, candidate: dict, done
                             continue
                         proof = _successor_proof(state, events, done, run, package["task_map_generation"], successor)
                         children[successor] = proof
-                pinned = replace(admission, payload={**admission.payload, "candidate_ref": candidate["candidate_ref"]})
+                # Both serialized maps have been independently verified. Use
+                # the immutable package port for the successor proof.
+                pinned = replace(admission, payload={**admission.payload, "candidate_ref": candidate["candidate_ref"],
+                    "task_map_ref": port["ref"], "task_map_digest": port["sha256"]})
                 bases = {task_map_successor_base_commit(rows[child]) for child in children}
                 start = events.index(admission)
                 history = _prior_freezes(state, events[:start], pinned.payload, bases)

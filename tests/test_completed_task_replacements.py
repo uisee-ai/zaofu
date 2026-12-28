@@ -14,7 +14,7 @@ from zf.runtime.plan_artifact_package import write_plan_artifact_package
 from zf.runtime.task_contract_snapshot import write_task_contract_snapshot
 
 
-def replacement_case(state, fault="", *, composed=False, retained=None):
+def replacement_case(state, fault="", *, composed=False, retained=None, anchor=None, parallel=False):
     events = []
     previous = {}
 
@@ -36,8 +36,13 @@ def replacement_case(state, fault="", *, composed=False, retained=None):
                  "source_refs": ["git:" + base]} for tid in ids]
         if retained:
             rows.append(retained[index - 1])
+        if anchor is not None and index == 2:
+            rows.append(anchor)
         if composed and index == 2:
             rows[1]["blocked_by"] = [] if fault == "undeclared_dependency" else ["X"]
+            if parallel:
+                rows.insert(0, {"task_id": "SIBLING", "blocked_by": []})
+                ids = ["SIBLING", *ids]
         amended = ({"supersedes_task_map_ref": previous["task_map_ref"],
                     "superseded_task_ids": [] if fault == "undeclared" and index == 2 else predecessors}
                    if predecessors else {})
@@ -59,6 +64,9 @@ def replacement_case(state, fault="", *, composed=False, retained=None):
         for tid in ids:
             start = "b" * 40 if composed and tid == "Y" else base
             integrated_head = "b" * 40 if composed and tid == "X" else head
+            if tid == "SIBLING":
+                integrated_head = "d" * 40
+            previous_head = "d" * 40 if parallel and tid == "X" else start
             snap = write_task_contract_snapshot(state, {**binding, "schema_version": "task-contract-snapshot.v1",
                 "task_id": tid, "task_ref": "task/" + tid, "base_commit": start, "contract_revision": "r",
                 "acceptance_criteria": [{"statement":"checked", "acceptance_id":"a", "verification_tier":"task_non_smoke",
@@ -73,8 +81,8 @@ def replacement_case(state, fault="", *, composed=False, retained=None):
                     "contract_snapshot_ref":snap["ref"],"contract_snapshot_digest":snap["sha256"]}, tid)
             receipt = sidecar({**binding, "schema_version":"task-integration-receipt.v1", "task_id":tid,
                                "task_commit":head, "contract_revision":"r", "new_candidate_head":integrated_head,
-                               "previous_candidate_head":start, "expected_candidate_head":start,
-                               "integration_base_head":"c" * 40 if fault == "gap" and tid == "X" else start,
+                               "previous_candidate_head":previous_head, "expected_candidate_head":previous_head,
+                               "integration_base_head":"c" * 40 if fault == "gap" and tid == "X" else previous_head,
                                "candidate_branch":"other" if fault == "foreign_branch" else "candidate/product",
                                "status":"integrated"})
             event("task.done", {**binding, "candidate_head":integrated_head, "integration_receipt_ref":receipt}, tid)
@@ -87,7 +95,7 @@ def replacement_case(state, fault="", *, composed=False, retained=None):
         return binding
 
     generation(1, ["OLD"], [])
-    if retained:
+    if retained or anchor is not None:
         return generation(2, ["FINAL"], ["OLD"]), events
     generation(2, ["X", "Y"], ["OLD"])
     latest = generation(3, ["FINAL"], ["X", "Y"])
@@ -145,10 +153,12 @@ def test_retained_dependency_rewrite_preserves_ambiguous_edges_for_refresh(fault
     assert _rebind_dependencies(original, current, replacements) == original
 
 
+@pytest.mark.parametrize("generation", ["g1", "g2"])
 @pytest.mark.parametrize("fault", ["", "content", "digest", "untrusted"])
-def test_original_task_map_can_have_an_independently_pinned_serialization(tmp_path, fault):
+def test_admission_can_have_an_independently_pinned_serialization(tmp_path, fault, generation):
     latest, events = replacement_case(tmp_path)
-    source = events[0]
+    source = next(e for e in events if e.type == "task.pipeline.generation.admitted"
+                  and e.payload["task_map_generation"] == generation)
     original = json.loads((tmp_path / source.payload["task_map_ref"]).read_bytes())
     if fault == "content":
         original["tasks"][0]["title"] = "changed"
@@ -157,7 +167,7 @@ def test_original_task_map_can_have_an_independently_pinned_serialization(tmp_pa
     transport.write_text(json.dumps(original, indent=4))
     digest = hashlib.sha256(transport.read_bytes()).hexdigest()
     assert digest != source.payload["task_map_digest"]
-    events[0] = replace(source, origin="agent" if fault == "untrusted" else "kernel",
+    events[events.index(source)] = replace(source, origin="agent" if fault == "untrusted" else "kernel",
         payload={**source.payload, "task_map_ref": str(transport.relative_to(tmp_path)),
                  "task_map_digest": "a" * 64 if fault == "digest" else digest})
     if fault:
@@ -165,6 +175,39 @@ def test_original_task_map_can_have_an_independently_pinned_serialization(tmp_pa
             completed_task_replacements(tmp_path, events, latest, {"OLD", "X", "Y", "FINAL"})
     else:
         assert "OLD" in completed_task_replacements(tmp_path, events, latest, {"OLD", "X", "Y", "FINAL"})
+
+
+@pytest.mark.parametrize("change", [{}, {"blocked_by": []}, {"allowed_paths": ["src/**"]},
+                                    {"blocked_by": ["OTHER"]}, {"write_free": False}])
+def test_only_an_unselected_read_only_dependency_anchor_can_stand_for_a_replaced_writer(tmp_path, change):
+    row = {"task_id": "OLD", "write_free": True, "allowed_paths": [], "blocked_by": ["FINAL"], **change}
+    latest, events = replacement_case(tmp_path, anchor=row)
+    if change:
+        with pytest.raises(ValueError):
+            completed_task_replacements(tmp_path, events, latest, {"OLD", "FINAL"})
+    else:
+        proofs = completed_task_replacements(tmp_path, events, latest, {"OLD", "FINAL"})
+        assert proofs["OLD"][0]["edges"] == {"OLD": ["FINAL"]}
+        generation = next(e for e in events if e.type == "task.pipeline.generation.admitted"
+                          and e.payload["task_map_generation"] == "g2")
+        generation.payload["task_ids"].append("OLD")
+        with pytest.raises(ValueError):
+            completed_task_replacements(tmp_path, events, latest, {"OLD", "FINAL"})
+
+
+@pytest.mark.parametrize("change", [{"wave": 4}, {"wave": 4, "allowed_paths": ["new"]}])
+def test_retained_task_can_move_to_a_later_wave_without_changing_its_contract(tmp_path, change):
+    from types import SimpleNamespace
+    from zf.runtime.candidate_retained_tasks import _unchanged_plan_task
+
+    original = {"task_id": "A", "wave": 2, "allowed_paths": ["src/a"]}
+    latest, events = replacement_case(tmp_path, retained=(original, {**original, **change}))
+    task = SimpleNamespace(id="A", contract=SimpleNamespace(evidence_contract={"source_refs": events[0].payload}))
+    if "allowed_paths" in change:
+        with pytest.raises(ValueError, match="refresh required"):
+            _unchanged_plan_task(tmp_path, task, latest, replacements={}, events=events)
+    else:
+        assert _unchanged_plan_task(tmp_path, task, latest, replacements={}, events=events) == original
 
 
 @pytest.mark.parametrize("fault", ["", "gap", "foreign_branch", "undeclared_dependency", "late", "foreign_run"])
@@ -182,6 +225,28 @@ def test_successor_snapshot_base_requires_integrated_dependencies_on_the_same_fr
     else:
         proofs = completed_task_replacements(tmp_path, events, latest, {"OLD", "X", "Y", "FINAL"})
         assert proofs["OLD"][0]["edges"] == {"OLD": ["X", "Y"]}
+
+
+@pytest.mark.parametrize("fault", ["", "unselected", "missing_verify", "foreign", "gap", "broken_receipt"])
+def test_composed_base_must_prove_parallel_sibling_before_dependency(tmp_path, fault):
+    latest, events = replacement_case(tmp_path, fault, composed=True, parallel=True)
+    sibling = next(e for e in events if e.type == "task.done" and e.task_id == "SIBLING")
+    if fault == "unselected":
+        next(e for e in events if e.type == "task.pipeline.generation.admitted"
+             and e.payload["task_map_generation"] == "g2").payload["task_ids"].remove("SIBLING")
+    if fault == "missing_verify":
+        events.remove(next(e for e in events if e.type == "task.pipeline.verify.completed"
+                           and e.task_id == "SIBLING"))
+    if fault == "foreign":
+        sibling.payload["workflow_run_id"] = "other"
+    if fault == "broken_receipt":
+        sibling.payload["integration_receipt_ref"]["sha256"] = "f" * 64
+    done = {"OLD", "X", "Y", "FINAL"}
+    if fault:
+        with pytest.raises(ValueError):
+            completed_task_replacements(tmp_path, events, latest, done)
+    else:
+        assert completed_task_replacements(tmp_path, events, latest, done)["OLD"][0]["edges"] == {"OLD": ["X", "Y"]}
 
 
 def test_split_merge_replacement_keeps_all_historical_edges(tmp_path):

@@ -13,6 +13,21 @@ from zf.runtime.task_map_successor import (
 )
 
 
+def dependency_anchors(rows: dict, plan: dict, amendment: dict) -> set[str]:
+    """An unselected read-only dependency can preserve an old DAG identifier."""
+    selected = set(plan.get("task_ids") or [])
+    anchors = set()
+    for key in (set(amendment.get("superseded_task_ids") or []) & rows.keys()) - selected:
+        row = rows[key]
+        children = [tid for tid, item in rows.items() if key in task_map_supersedes_task_ids(item)]
+        if (len(children) == 1 and children[0] in selected
+                and task_map_supersedes_task_ids(rows[children[0]]) == [key]
+                and row.get("write_free") is True and row.get("allowed_paths") == []
+                and row.get("blocked_by") == children and not task_map_supersedes_task_ids(row)):
+            anchors.add(key)
+    return anchors
+
+
 def verified_predecessors(
     state_dir: Path,
     candidate: ZfEvent,
@@ -129,6 +144,11 @@ def verified_predecessors(
         base_tasks = historical.get(base, set())
         replaced.update(predecessors & base_tasks)
         unresolved.update(predecessors - base_tasks)
+    if candidate.type == "task.pipeline.generation.admitted" and generation_events:
+        current_ids -= dependency_anchors(
+            {r["task_id"]: r for r in rows if isinstance(r, dict) and r.get("task_id")},
+            frozen, task_map.get("amend") or {},
+        )
     return replaced - current_ids - unresolved
 
 
@@ -149,15 +169,35 @@ def _integrated_dependency_base(state, admission, events, row, snapshot, verify_
     if (not pending or child in pending or child not in plan["task_ids"]
             or (plan.get("task_dispatch_base_commits") or {}).get(child) != head):
         return False
-    for index, event in enumerate(events):
+    from zf.runtime.candidate_gap_dependencies import admitted_gap_dependencies
+
+    # A workspace starts at the latest linear Candidate, including verified
+    # siblings. Integrations after that exact base belong to a later workspace.
+    owner = {tid: plan for tid in plan["task_ids"]}
+    integrated = set()
+    latest, start = plan, 0
+    for index, event in enumerate(events[1:], 1):
         p = event.payload
         if event.id == verify_id:
-            return (not pending and event.type == "task.pipeline.verify.completed"
-                    and event.task_id == child and p.get("base_commit") == head == snapshot["base_commit"])
-        if (event.type != "task.done" or event.origin != "kernel"
-                or p.get("workflow_run_id") != run or p.get("task_map_generation") != generation):
+            return (not pending and event.type == "task.pipeline.verify.completed" and event.origin in {"", "kernel"}
+                    and event.task_id == child and p.get("workflow_run_id") == run
+                    and p.get("task_map_generation") == generation
+                    and p.get("base_commit") == head == snapshot["base_commit"])
+        if event.origin != "kernel" or p.get("workflow_run_id") != run:
             continue
-        if event.task_id not in pending:
+        if event.type == "task.pipeline.generation.admitted":
+            dependencies = admitted_gap_dependencies(state, events[start:index], latest, event, child)
+            if owner.keys() & set(p["task_ids"]):
+                return False
+            owner.update({tid: p for tid in p["task_ids"]})
+            pending = (set(dependencies) & owner.keys()) - integrated
+            latest, start = p, index
+            continue
+        if event.type != "task.done" or head == snapshot["base_commit"]:
+            continue
+        binding = owner.get(event.task_id)
+        if (not binding or event.task_id in integrated or event.task_id == child
+                or p.get("task_map_generation") != binding["task_map_generation"]):
             return False
         receipt = _json(state, p.get("integration_receipt_ref") or {})
         if (receipt.get("schema_version") != "task-integration-receipt.v1"
@@ -168,10 +208,11 @@ def _integrated_dependency_base(state, admission, events, row, snapshot, verify_
             return False
         prior = events[:index]
         verify = _latest_task_verification(prior, workflow_run_id=run, task_id=event.task_id,
-            task_map_generation=generation, target_commit=receipt.get("task_commit"))
-        if not verify or verify.payload.get("plan_artifact_package_digest") != plan["plan_artifact_package_digest"]:
+            task_map_generation=binding["task_map_generation"], target_commit=receipt.get("task_commit"))
+        if not verify or verify.payload.get("plan_artifact_package_digest") != binding["plan_artifact_package_digest"]:
             return False
         _native_proof(state, prior, event, verify)
         head = receipt["new_candidate_head"]
-        pending.remove(event.task_id)
+        integrated.add(event.task_id)
+        pending.discard(event.task_id)
     return False

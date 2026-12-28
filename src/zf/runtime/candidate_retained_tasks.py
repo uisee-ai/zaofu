@@ -259,9 +259,19 @@ def _unchanged_plan_task(state: Path, task: Any, candidate: dict, *, replacement
 
     previous = rows(prior)[task.id]
     current = rows(candidate)
-    if previous != current[task.id] and _rebind_dependencies(previous, current, replacements) != current[task.id]:
+    target = current[task.id]
+    # The scheduler raises wave numbers when dependencies move. No command,
+    # scope, dependency or acceptance rule is inherited through this exception.
+    if (type(previous.get("wave")) is int and type(target.get("wave")) is int
+            and target["wave"] > previous["wave"]):
+        target = {**target, "wave": previous["wave"]}
+    if previous != target and _rebind_dependencies(previous, current, replacements) != target:
         from zf.runtime.candidate_gap_replay import replayed_successor
 
+        if (events and previous.get("blocked_by") != target.get("blocked_by")
+                and {**previous, "blocked_by": target.get("blocked_by")} == target
+                and _adopted_gap_dependencies(state, events, prior, candidate, task)):
+            return previous
         if events and replayed_successor(state, events, candidate, task):
             return previous
         if events:
@@ -273,6 +283,28 @@ def _unchanged_plan_task(state: Path, task: Any, candidate: dict, *, replacement
                     return previous
         raise ValueError('retained Task differs from the approved Plan; refresh required: ' + task.id)
     return previous
+
+
+def _adopted_gap_dependencies(state, events, prior, candidate, task):
+    """Replay an unfinished dependency replacement adopted before this Task's Verify."""
+    from zf.runtime.candidate_gap_dependencies import admitted_gap_dependencies
+
+    run = candidate["workflow_run_id"]
+    start = None
+    for index, event in enumerate(events):
+        payload = event.payload
+        if payload.get("workflow_run_id") != run:
+            continue
+        if event.type == "task.pipeline.verify.completed" and event.task_id == task.id:
+            return False
+        if event.type != "task.pipeline.generation.admitted" or event.origin != "kernel":
+            continue
+        if payload.get("plan_artifact_package_digest") == prior.get("plan_artifact_package_digest"):
+            start = index
+        elif start is not None and payload.get("plan_artifact_package_digest") == candidate.get("plan_artifact_package_digest"):
+            adopted = admitted_gap_dependencies(state, events[start:index], events[start].payload, event, task.id)
+            return adopted == task.blocked_by
+    return False
 
 
 def _rebind_dependencies(previous: dict, rows: dict, replacements: dict) -> dict:

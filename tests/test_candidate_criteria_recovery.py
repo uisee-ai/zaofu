@@ -199,3 +199,32 @@ def test_retained_legacy_criteria_require_the_previously_proved_plan_binding(tmp
         restored, = recover_candidate_criteria(runtime.state_dir, freeze, spec, [snapshot], retained_plans=retained)
         assert [row["acceptance_id"] for row in restored["acceptance_criteria"]] == ["AC-1", "AC-2"]
         assert snapshot["acceptance_criteria"][0]["statement"] == "exit_code=0"
+
+
+@pytest.mark.parametrize("fault", ["", "wrong_edge", "not_verified", "writer", "unbound", "incomplete"])
+def test_dependency_anchor_preserves_its_own_fresh_candidate_obligations(tmp_path, fault):
+    from zf.runtime.candidate_criteria_recovery import recover_candidate_criteria
+
+    plan = _plan()
+    anchor = plan["tasks"][0]
+    anchor.update(write_free=True, allowed_paths=[], blocked_by=["NEXT"])
+    if fault == "writer":
+        anchor["allowed_paths"] = ["src/**"]
+    if fault == "unbound":
+        anchor["acceptance_criteria"][0]["verification_command_ids"] = ["other"]
+    runtime = _frozen(tmp_path, plan)
+    freeze = next(e.payload for e in runtime.event_log.read_all() if e.type == "candidate.ready")
+    freeze.update(completed_task_ids=["NEXT"] if fault != "incomplete" else [],
+                  superseded_task_ids=["TASK-1"], completed_task_replacements={"TASK-1": [{
+                      "edges": {"TASK-1": ["OTHER" if fault == "wrong_edge" else "NEXT"]},
+                      "verification_event_ids": {} if fault == "not_verified" else {"NEXT": "verify"},
+                  }]})
+    if fault:
+        with pytest.raises(ValueError):
+            recover_candidate_criteria(runtime.state_dir, freeze, {}, [])
+    else:
+        extra, = recover_candidate_criteria(runtime.state_dir, freeze, {}, [])
+        assert extra["task_id"] == "TASK-1"
+        assert [c["acceptance_id"] for c in extra["acceptance_criteria"]] == ["AC-1", "AC-2"]
+        assert [c["command_id"] for c in extra["verification_commands"]] == ["cmd-1", "cmd-extra"]
+        assert freeze["completed_task_ids"] == ["NEXT"]
