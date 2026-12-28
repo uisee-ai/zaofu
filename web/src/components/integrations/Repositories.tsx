@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { LoadingStatus } from "../common/LoadingStatus";
 import { ArrowDown, ArrowUp, ExternalLink, X } from "lucide-react";
 import {
   api,
@@ -165,7 +166,7 @@ export function Repositories({ state }: { state: IntegrationState }) {
   const { catalog, error } = useCatalog(state.project);
   const t = useTr();
   if (error) return <p role="alert">{error}</p>;
-  if (!catalog || !state.data) return <progress />;
+  if (!catalog || !state.data) return <LoadingStatus />;
   return (
     <div className="ix-stack">
       <small>
@@ -434,13 +435,13 @@ export function GitDialog({
       <div className="ix-stack">
         <div className="ix-row">
           <strong>{action}</strong>
+          {state.busy && <LoadingStatus>{t("处理中…", "Working…")}</LoadingStatus>}
           <a href={settingsUrl(project)}>{t("管理连接", "Manage connections")}</a>
           <button type="button" className="ix-end" onClick={close} aria-label={t("关闭", "Close")}>
             <X size={16} />
           </button>
         </div>
         {(state.error || error) && <p role="alert">{state.error || error}</p>}
-        {state.busy && <progress />}
         {receipt && (
           <p role="status">
             {receipt.outcome} · {receipt.reason || receipt.after?.slice(0, 10)}

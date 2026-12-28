@@ -11,6 +11,7 @@ import { ProjectInitOnboarding } from "../components/workspace/ProjectInitOnboar
 import { projectEntryText } from "../components/workspace/projectEntryText";
 import { loopKeys, traceOriginKeys } from "../lib/monitoringLinks";
 import { useUiPreferences } from "./UiPreferences";
+import { LoadingStatus } from "../components/common/LoadingStatus";
 import type { CSSProperties, PointerEvent, ReactNode, UIEvent as ReactUIEvent } from "react";
 import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
@@ -2212,7 +2213,7 @@ export function App() {
             />
           ) : page === "inbox" ? (
             sessionMode ? (
-              <Suspense fallback={<div role="status">{t("Inbox")}</div>}>
+              <Suspense fallback={<LoadingStatus />}>
                 <PlanApprovalPanel readOnly={sessionMode === "read_only"} projectId={activeProjectId}
                   liveState={liveState} autoOpenPlanId={initial.plan} onInboxUpdate={onInboxUpdate} />
               </Suspense>

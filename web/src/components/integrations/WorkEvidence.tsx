@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LoadingStatus } from "../common/LoadingStatus";
 import { ArrowUpRight, MessageSquare, X } from "lucide-react";
 import type { Task, TaskDetail } from "../../api/types";
 import { getTaskDetail } from "../../api/client";
@@ -156,7 +157,7 @@ function TaskArtifacts({ task, project }: { task: Task; project: string }) {
           <button onClick={() => retry((n) => n + 1)}>{t("重试", "Retry")}</button>
         </div>
       ) : (
-        !data && <progress />
+        !data && <LoadingStatus />
       )}
       {refs.length > 0 && (
         <dl className="wi-facts">

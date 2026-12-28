@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getReportHistory, type ArchivedReport } from "../../api/client";
+import { LoadingStatus } from "../common/LoadingStatus";
 import { label, matches, when } from "./scheduleModel";
 
 type Props = { project: string; zh: boolean; search: string; window: { since?: string; until?: string }; status: string };
@@ -41,7 +42,7 @@ export function ReportHistory({ project, zh, search, window, status }: Props) {
               <button onClick={() => retry(attempt + 1)}>{zh ? "重试" : "Retry"}</button>
             </div>
           ) : !visible ? (
-            <progress aria-label={zh ? "加载历史报告" : "Loading earlier reports"} />
+            <LoadingStatus>{zh ? "正在加载历史报告…" : "Loading earlier reports…"}</LoadingStatus>
           ) : visible.length ? (
             visible.map((r) => (
               <details key={r.run_id}>

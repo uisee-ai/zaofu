@@ -18,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
+import { LoadingStatus } from "../common/LoadingStatus";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { ExecutionHistory } from "./ExecutionHistory";
 import { FollowList } from "./ScheduleFollow";
@@ -195,7 +196,7 @@ export default function ScheduleCenter({ project, actionReady }: { project: stri
             {reload}
           </>
         ) : (
-          <progress aria-label={title} />
+          <LoadingStatus />
         )}
       </div>
     );

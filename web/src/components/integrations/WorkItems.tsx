@@ -1,4 +1,5 @@
 import { WorkItemTabs } from "./WorkItemTabs";
+import { LoadingStatus } from "../common/LoadingStatus";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
@@ -180,7 +181,6 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
             {b.name} · {b.status} {b.error}
           </p>
         ))}
-      {loading && <progress aria-label={t("读取工作项", "Loading work items")} />}
       <div className="wi-tools ix-row">
         <div className="wi-quick">
           {[
@@ -288,7 +288,9 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
           {rows.length > 0 ? (
             <Rows rows={rows} board={board} selected={selection?.key} select={select} />
           ) : (
-            !loading && (
+            loading ? (
+              <LoadingStatus>{t("正在读取工作项…", "Loading work items…")}</LoadingStatus>
+            ) : (
               <div className="wi-empty">
                 <div>
                   <Layers size={26} />

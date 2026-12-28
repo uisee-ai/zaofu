@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LoadingStatus } from "../common/LoadingStatus";
 import { ExecutionHistory } from "./ExecutionHistory";
 import { Counts, kindName } from "./WorkProgress";
 import { DetailHeader, IssueLinks, TaskLinks, WorkEvidence, type DetailProps } from "./WorkEvidence";
@@ -171,7 +172,7 @@ export function WorkDetail({
       )}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
-      {!detail && !error && <progress />}
+      {!detail && !error && <LoadingStatus />}
       {detail && (
         <>
           {tab === "summary" && (

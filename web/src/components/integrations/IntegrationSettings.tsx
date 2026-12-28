@@ -1,3 +1,4 @@
+import { LoadingStatus } from "../common/LoadingStatus";
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, Link2, Plug, RefreshCw, X } from "lucide-react";
 import {
@@ -411,12 +412,12 @@ export function IntegrationSettings({ project, writable }: { project: string; wr
             {k === "sources" ? t("账号与工单", "Accounts & issues") : t("Git 仓库", "Repositories")}
           </button>
         ))}
+        {state.busy && <LoadingStatus>{t("处理中…", "Working…")}</LoadingStatus>}
         <button className="ix-end" onClick={() => void state.reload()} aria-label={t("刷新", "Refresh")}>
           <RefreshCw size={14} />
         </button>
       </div>
       {state.error && <p role="alert">{state.error}</p>}
-      {state.busy && <progress />}
       {tab === "repos" ? (
         <Repositories state={state} />
       ) : (

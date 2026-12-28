@@ -6,6 +6,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { LiveState, PageId, ProjectionKind } from "../../app/sharedTypes";
 import { KeyValuePanel, ProjectionEmptyState, eventKey, isObservabilityPage } from "../../app/shared";
 import { ObservabilityPage } from "../observability/ObservabilityPage";
+import { LoadingStatus } from "../common/LoadingStatus";
 const WorkItems = lazy(() => import("../integrations/WorkItems"));
 const ScheduleCenter = lazy(() => import("../automations/ScheduleCenter"));
 import { WorkflowProposalPage } from "../workflow/WorkflowProposalPage";
@@ -154,7 +155,7 @@ export function ProjectionPage({
   }
 
   if (page === "issues" || page === "features") {
-    return <Suspense fallback={<progress />}>
+    return <Suspense fallback={<LoadingStatus />}>
       <WorkItems key={activeProjectId} project={activeProjectId} view={page}
         onOpenPage={onOpenPage} onDiscuss={onDiscussWork}
         snapshot={snapshot} writable={actionReady} onSelectTask={onSelectTask} />
@@ -163,7 +164,7 @@ export function ProjectionPage({
 
   if (page === "automations") {
     return (
-      <Suspense fallback={<progress />}>
+      <Suspense fallback={<LoadingStatus />}>
         <ScheduleCenter project={activeProjectId} key={activeProjectId} actionReady={actionReady} />
       </Suspense>
     );
