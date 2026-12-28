@@ -62,7 +62,11 @@ class CandidateAnchorWaits:
         generation = frozen.payload["task_map_generation"]
         current = [e for e in scoped[scoped.index(failure) + 1:]
                    if e.payload.get("pdd_id") == task and e.payload.get("task_map_generation") == generation]
-        marker = next((e for e in reversed(current) if e.type == "orchestrator.replan_requested"), None)
+        # A rejected publication has no trigger and cannot replace the prior Plan.
+        rejected = {e.causation_id for e in scoped if e.type == "candidate.recovery.rejected"
+                    and e.actor == "run-manager" and e.causation_id}
+        marker = next((e for e in reversed(current) if e.type == "orchestrator.replan_requested"
+                       and not (e.actor == "run-manager" and e.causation_id in rejected)), None)
         gate_ids = {e.id for e in gates if e.payload.get("pdd_id") == task}
         if not marker:
             return any(e.id in gate_ids and e.payload.get("failure_class") != "orphaned_task"
@@ -77,6 +81,10 @@ class CandidateAnchorWaits:
         if not plan or plan.type != "prd.plan.failed":
             return False
 
+        return bool(self.plan_owner(scoped, plan, task, generation, gate_ids))
+
+    def plan_owner(self, scoped, plan, task, generation, gate_ids) -> ZfEvent | None:
+        """Return the precise escalation linked to the failed planning attempt."""
         # The recommendation belongs to the worker. Only a kernel plan and
         # a subsequent kernel gate can bind its request to the failed Plan.
         requests = {}
@@ -100,11 +108,11 @@ class CandidateAnchorWaits:
             request = requests.get((body.get("request_id"), body.get("recovery_case_id")))
             if (request is not None and request < index
                     and source.type == "run.manager.agent.recommendation" and source.actor == "run-manager"
-                    and body.get("workflow_run_id") == marker.payload.get("workflow_run_id")
+                    and body.get("workflow_run_id") == plan.payload.get("workflow_run_id")
                     and body.get("pdd_id") == task and body.get("task_map_generation") == generation
                     and body.get("failure_class") == "prd_plan_failed"):
-                return True
-        return False
+                return event
+        return None
 
     def holds(self, run_id: str, task_id: str) -> bool:
         if not run_id or not task_id:

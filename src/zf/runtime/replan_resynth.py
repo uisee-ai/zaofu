@@ -47,6 +47,7 @@ _REPLAN_SEMANTIC_PASSTHROUGH_KEYS = (
     "reason_codes",
     "operator_override",
     "owner_authorization",
+    "candidate_recovery_decision_id",
 )
 
 
@@ -129,7 +130,9 @@ def build_replan_resynth_event(
     # A new failure is a new request. Only its explicit decision below may
     # supply authority; the previous scan's OA decision belongs to its Plan.
     retain_prior_replan_context(
-        payload, retire_operator_grant=getattr(plan, "classification", "") == "oa_semantic_return_to_plan",
+        payload, retire_operator_grant=getattr(plan, "classification", "") in {
+            "oa_semantic_return_to_plan", "owner_candidate_replan",
+        },
     )
     if (getattr(plan, "classification", "") == "oa_semantic_return_to_plan"
             and getattr(plan, "resume_scope", "") == "candidate_diagnosis_only"):
@@ -138,6 +141,10 @@ def build_replan_resynth_event(
         payload.pop("previous_plan_candidate_refs", None)
     # Edit scope is tied to one operator decision, never inherited by a retry.
     payload.pop("changed_task_ids", None)
+    payload.pop("candidate_recovery_decision_id", None)
+    if getattr(plan, "classification", "") == "owner_candidate_replan":
+        for key in ("human_resolution", "previous_plan_candidate_refs", "candidate_failure_id"):
+            payload.pop(key, None)
     # The previous trigger's reason describes its own stage, not this replan.
     # Current context is carried by rework_source, feedback and classification.
     payload.pop("reason", None)
@@ -365,6 +372,7 @@ def plan_missing_replan_resynth_events(
     *,
     config: object,
     state_dir: Path | None = None,
+    approved_marker_id: str = "",
 ) -> list[ZfEvent]:
     """Repair a replan marker whose follow-through used another Flow trigger."""
 
@@ -388,6 +396,11 @@ def plan_missing_replan_resynth_events(
     repairs: list[ZfEvent] = []
     for (trace_id, pdd_id), (source_index, marker) in latest_by_scope.items():
         payload = marker.payload if isinstance(marker.payload, dict) else {}
+        # Only the Run Manager may follow through after rechecking this owner's scope.
+        if approved_marker_id and marker.id != approved_marker_id:
+            continue
+        if payload.get("classification") == "owner_candidate_replan" and marker.id != approved_marker_id:
+            continue
         plan_data = {
             "pdd_id": pdd_id,
             "trace_id": trace_id,

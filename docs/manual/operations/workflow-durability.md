@@ -25,6 +25,31 @@ an unexplained diff or a conflicting package stops reuse. Inspect those facts
 and request fresh verification through the workflow. Existing rework budgets
 and final product checks still apply.
 
+## Resume a failed candidate Plan
+
+When a mixed verification failure leads to a scoped PRD replan that also fails,
+open the matching Run in **Workflows**. A link from the Main Agent delivery
+opens the same request and checks its expected Run ID. Choose **Review recovery**.
+Check the frozen commit, original Task Map, blocking decisions, proposed owners
+and unresolved paths. The task selection is a planning scope. It grants no write
+access to unassigned paths. Recheck computes the evidence again without dispatch.
+Hold or decline records the reason and keeps the Run gated. A new review can
+replace either decision.
+
+**Approve and resume** requires a reason, the original product owners and at
+least one additional owner bound to a finding. The authenticated project action
+`candidate-recovery-decision` uses the current review ID and revision. Refresh
+after a conflict. A review-only recommendation cannot authorize this operation.
+The kernel rechecks admission, budget, pinned evidence, current Git head and
+other blockers. A stale or failed attempt keeps the gates available for review.
+The Run Manager completes an interrupted publication on its next executing tick.
+
+The request references the failed Plan. Each linked notice gets its own receipt
+only after publication. Follow the trigger, fanout and new Task Map in the
+review. Recovery requires admission of a distinct pipeline generation linked
+to that map. All evidence obligations still apply. Product acceptance and
+source merge require separate decisions.
+
 ## Review cross-task findings on a frozen Candidate
 
 For an aggregate semantic failure, inspect `candidate_verify.scope_review_options`

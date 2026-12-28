@@ -510,7 +510,11 @@ def build_workflow_request_router(
                 brief = hydrate_workflow_requirement(context.state_dir, result) == requirement
             except (ValueError, TypeError, OSError):
                 pass
+        from zf.runtime.candidate_recovery_decision import recovery_view
+
         body = redact_obj({
+            "candidate_recovery": recovery_view(context.state_dir, context.project_root, context.config, events,
+                                                str(lifecycle.get("run_id") or "")),
             "previous_proposal": previous,
             "light_delivery": brief,
             "input_confirmation": offer,

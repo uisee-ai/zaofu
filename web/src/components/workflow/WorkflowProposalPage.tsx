@@ -21,6 +21,7 @@ import "./workflowGraph.css";
 import "./workflowDetails.css";
 import "./workflowIntake.css";
 import { preparationFeedback } from "./workflowProposalModel";
+const CandidateRecoveryReview = lazy(() => import("./CandidateRecoveryReview"));
 const WorkflowStudio = lazy(() => import("./WorkflowStudio"));
 const WorkflowIndex = lazy(() => import("./WorkflowIndex"));
 type Section = "plan" | "graph" | "activity" | "artifacts";
@@ -453,6 +454,11 @@ function WorkflowProposalWorkbench({
         {acceptance.length > 0 && <details><summary>{uiText("Acceptance criteria ·")} {acceptance.length}</summary><ul>{acceptance.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
         {runId && <a href={`/?${loopUrl}`}>{t("查看循环时间线", "View loop timeline")} ↗</a>}</div>
     </section>}
+    {runId && detail?.candidate_recovery?.status && <Suspense fallback={null}>
+      <CandidateRecoveryReview key={[projectId, runId, detail.candidate_recovery.plan_id, detail.candidate_recovery.revision].join("/")}
+        plan={detail.candidate_recovery} disabled={!actionReady || Boolean(error || busyAction)}
+        onAction={onAction} onRefresh={async () => { await loadDetail(); await loadRequests(); }} />
+    </Suspense>}
     {runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} onStatus={setReviewStatus} />}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}
     {phase === "blocked" && detail?.lifecycle.runtime_start_failed === true &&

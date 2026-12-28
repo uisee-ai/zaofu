@@ -270,7 +270,38 @@ export interface WorkflowRequestsPage {
   items: Array<Record<string, unknown>>;
 }
 
+export interface CandidateRecovery {
+  status: string;
+  plan_id: string;
+  revision: string;
+  workflow_run_id: string;
+  source_commit: string;
+  plan_failure_id: string;
+  candidate_failure_id: string;
+  task_map_generation: string;
+  successor_generation?: string;
+  attempt: number;
+  blocker: string;
+  blocking_event_ids: string[];
+  reason: string;
+  gates: {event_id: string; kind: string}[];
+  task_ids: string[];
+  required_task_ids: string[];
+  previous_task_ids: string[];
+  selected_task_ids?: string[];
+  path_owners: Record<string, string>;
+  unassigned_paths: string[];
+  findings: {finding_id: string; classification: string; task_ids: string[]}[];
+  can_decide: boolean;
+  note?: string;
+  decision_id?: string;
+  trigger_id?: string;
+  started_event_id?: string;
+  outcome_id?: string;
+}
+
 export interface WorkflowRequestDetail {
+  candidate_recovery?: CandidateRecovery;
   input_confirmation?: { source: string; digest: string; target: string; project: string } | null;
   light_delivery?: boolean;
   prd_blocker?: string;
