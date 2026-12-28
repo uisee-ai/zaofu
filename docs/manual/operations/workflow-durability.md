@@ -294,6 +294,9 @@ the writing task when a read-only assembly selects a specific unittest method.
 List a pre-existing test file under `verification_read_paths`. Review the reported
 test count. Selecting zero tests provides no evidence even when the process exits
 successfully. Both local and container probes retain the original exit code.
+Use a project script as the entry point. The container starts with an empty
+`ZF_EVIDENCE_DIR` for outputs. Scripts in Plan text are not installed there.
+
 A missing optional `provision_paths` entry stays absent from the reviewed
 snapshot. Required paths must exist. Any change in the reviewed dependency digest
 requires a new review.

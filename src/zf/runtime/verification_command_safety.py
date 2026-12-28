@@ -34,14 +34,36 @@ def escape_sensitive_inline_eval_errors(command: str) -> list[str]:
     ]
 
 
-def _python_args(command: str) -> list[str]:
+def _direct_args(command: str) -> list[str]:
     """Read a direct interpreter command without running the shell or importing a project."""
     try:
         args = shlex.split(command)
     except ValueError:
         return []
-    if args[:2] == ["uv", "run"]:
-        args = args[2:]
+    if args[:1] == ["env"]:
+        args = args[1:]
+    while args and re.match(r"[a-zA-Z_]\w*=", args[0]):
+        args.pop(0)
+    return args[2:] if args[:2] == ["uv", "run"] else args
+
+
+def evidence_script_errors(command: str) -> list[str]:
+    """Host probes receive an empty output mount, not scripts from Plan prose."""
+    if "ZF_EVIDENCE_DIR" not in command:
+        return []
+    args = _direct_args(command)
+    if args and re.fullmatch(r"(?:.*/)?(?:python(?:3(?:\.\d+)?)?|node|bash|sh)", args[0]):
+        args = args[1:]
+        while args and re.fullmatch(r"-[BEIsu]+|--", args[0]):
+            args.pop(0)
+    if args and args[0].startswith(("$ZF_EVIDENCE_DIR/", "${ZF_EVIDENCE_DIR}/")):
+        return ["cannot load a verification script from the fresh ZF_EVIDENCE_DIR output directory. "
+                "Use a project test or script with a declared owner."]
+    return []
+
+
+def _python_args(command: str) -> list[str]:
+    args = _direct_args(command)
     if not args or not re.fullmatch(r"(?:.*/)?python(?:3(?:\.\d+)?)?", args[0]):
         return []
     args = args[1:]

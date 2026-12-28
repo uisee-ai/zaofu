@@ -40,3 +40,24 @@ def test_quoted_python_and_test_producer(tmp_path):
     assert not validate_task_map_payload(assembly(wrong, producer="Write test_offline_download")).errors
     assert not validate_task_map_payload(assembly(wrong, reads=["tests/test_filter.py"])).errors
     assert not validate_task_map_payload(assembly("python3 -m unittest discover -s tests -v")).errors
+
+
+@pytest.mark.parametrize("command", [
+    'python3 "$ZF_EVIDENCE_DIR/compose.py"',
+    'env LD_LIBRARY_PATH=/opt/lib node "${ZF_EVIDENCE_DIR}/offline.cjs"',
+    'uv run python -B "$ZF_EVIDENCE_DIR/integration.py"',
+    'bash "$ZF_EVIDENCE_DIR/validate"',
+    '"$ZF_EVIDENCE_DIR/check"',
+])
+def test_plan_cannot_use_a_fresh_evidence_directory_as_a_script_source(command):
+    errors = validate_task_map_payload(assembly(command)).errors
+    assert any("ZF_EVIDENCE_DIR" in error and "script" in error for error in errors)
+
+
+@pytest.mark.parametrize("command", [
+    'node qa/screen.cjs "$ZF_EVIDENCE_DIR/board.png"',
+    'python3 -c \'print(42)\' > "$ZF_EVIDENCE_DIR/count"',
+    'python3 tests/probe.py --out "$ZF_EVIDENCE_DIR/test.py"',
+])
+def test_plan_can_use_an_evidence_directory_for_output(command):
+    assert not validate_task_map_payload(assembly(command)).errors

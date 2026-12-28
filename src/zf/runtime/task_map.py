@@ -554,6 +554,7 @@ def _verification_command_errors(command: str) -> list[str]:
         ]
     early_errors = [
         *_single_quoted_bash_c_errors(text),
+        *verification_command_safety.evidence_script_errors(text),
         *verification_command_safety.inline_python_errors(text),
         *verification_command_safety.escape_sensitive_inline_eval_errors(text),
         *_unquoted_glob_filter_errors(text),
