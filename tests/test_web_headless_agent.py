@@ -3098,7 +3098,7 @@ def test_channel_handoff_preserves_the_bound_project_conversation(
 
 
 @pytest.mark.parametrize("mode,maximum", [("blocking", 8), ("blocking", 4), ("warning", 4), ("blocking", 0)])
-def test_main_chat_shows_the_configured_issue_light_limit(state_dir, monkeypatch, mode, maximum):
+def test_main_chat_shows_the_configured_issue_light_limit(state_dir, tmp_path, monkeypatch, mode, maximum):
     from zf.core.config.loader import load_config
     from zf.web.headless_methods import read_builtin_guide
 
@@ -3112,6 +3112,7 @@ def test_main_chat_shows_the_configured_issue_light_limit(state_dir, monkeypatch
         return HeadlessTurnResult(True, "completed", "codex-headless", "main", "provider", "ok", [], {})
 
     monkeypatch.setattr(KanbanHeadlessAgent, "run_turn", fake_turn)
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD", f"{sys.executable} {_fake_codex_script(tmp_path)}")
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
     client = TestClient(create_app(state_dir, config=config, project_root=state_dir.parent))
     response = client.post("/api/actions/chat-orchestrator", headers={"x-zf-web-token": "test-token"},
