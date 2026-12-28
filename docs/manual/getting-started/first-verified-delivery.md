@@ -127,7 +127,7 @@ zf workflow run --kind prd --from counter.md \
   --verification 'python3 -m unittest discover -s tests' --format json
 ```
 
-**执行会消耗模型额度并允许修改项目。** 请在私有终端按[命令行授权说明](../../../README.zh-CN.md#从命令行启动)准备令牌。仅在该示例获得执行授权后运行下方命令。查询进度时不要重复执行 `--apply`。
+**执行会消耗模型额度并允许修改项目。** 仅在批准这个示例后，由操作者在私有终端设置环境变量 `ZF_WORKFLOW_ACTION_TOKEN`。下方的 `--authorization-token` 必须与它一致。其他本机进程可能看到展开后的参数，请勿将令牌提供给智能体或写入仓库及共享日志。查询进度时不要重复执行 `--apply`。
 
 ```bash
 zf workflow run --kind prd --from counter.md \

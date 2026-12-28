@@ -107,4 +107,4 @@ agy --mode plan --model gemini-3.8-flash-medium \
 - 已有需求文本，或暂时没有可用模型，直接[手写 PRD 并生成待审批的方案](getting-started/first-verified-delivery.md)。
 - 需要多人澄清范围，先[创建 Channel](workflows/channel-to-prd.md)。要给多位智能体分工，查看 [Team 与 Swarm](workflows/team.md)。
 - 已有任务或运行记录，从[工作项与 Loop](06-web-observability-e2e.md)查进度和证据。需要原生 CLI 界面时打开 [Web Terminal](24-web-terminal.md)。
-- 偏好命令行，可以[在独立仓库预览一条路线](../../README.zh-CN.md#预览工作流)，再看[项目配置和启动选项](20-project-bootstrap-workflow-ignition.md)。
+- 需要了解项目配置如何影响后续执行，参阅[项目初始化与工作流启动](20-project-bootstrap-workflow-ignition.md)。

@@ -107,4 +107,4 @@ For `401`, sign in again as the user running the Dashboard. For `bwrap: loopback
 - If you have a requirement or no working model account yet, [write a PRD and prepare a proposal](getting-started/first-verified-delivery.en.md).
 - [Create a Channel](workflows/channel-to-prd.en.md) to agree on scope. Use [Team and Swarm](workflows/team.en.md) to divide work between agents.
 - To check existing work, see [Work items and Loop](06-web-observability-e2e.en.md). Open [Web Terminal](24-web-terminal.en.md) for the native CLI.
-- For a CLI walkthrough, [preview a route in a separate repository](../../README.md#preview-a-workflow) and review [project setup and start options](20-project-bootstrap-workflow-ignition.en.md).
+- See [project initialization and workflow start](20-project-bootstrap-workflow-ignition.en.md) for how project settings affect execution.

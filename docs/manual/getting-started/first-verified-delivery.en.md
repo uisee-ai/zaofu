@@ -127,7 +127,7 @@ zf workflow run --kind prd --from counter.md \
   --verification 'python3 -m unittest discover -s tests' --format json
 ```
 
-**Execution consumes model quota and allows project changes.** Follow the [CLI authorization instructions](../../../README.md#start-from-the-cli) in a private terminal. Only run this block with approval for this example. Do not repeat `--apply` to check progress.
+**Execution consumes model quota and allows project changes.** After approving this example, the operator sets the `ZF_WORKFLOW_ACTION_TOKEN` environment variable in a private terminal. The `--authorization-token` argument below must match it. Other local processes may see the expanded argument. Keep the token out of agent prompts, the repository and shared logs. Do not repeat `--apply` to check progress.
 
 ```bash
 zf workflow run --kind prd --from counter.md \
