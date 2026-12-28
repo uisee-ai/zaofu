@@ -1,6 +1,7 @@
 # Cangjie 四期混合失败恢复
 
-> 状态: active
+> 状态: done
+> 实现 commit: d864df3e fix: bind mixed candidate recovery to reviewed scope, owner waits and browser evidence
 
 基线 dev_nightly_1225 最新同步 b82f8476。经用户授权在独立工作树改进复盘确认的 P0/P1。前置实跑为 Cangjie 第四期 workflow-75bb25b90d2ff362，使用只读事件回放，不改变原项目、审批策略和运行中的 8003。
 
