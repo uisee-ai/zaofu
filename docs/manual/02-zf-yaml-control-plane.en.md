@@ -20,7 +20,7 @@ kind, lane, or role. This simplifies admission; it does not remove `zf.yaml`:
   `zf.yaml`;
 - Project Brief, Stack, and Provider enrich project context, command Profile,
   and provider policy; they do not select a Workflow;
-- when Kanban Agent recommends a Workflow for an existing Task, it may use only
+- when Main Agent recommends a Workflow for an existing Task, it may use only
   routes expanded from that Project's current `zf.yaml`.
 
 Each Project therefore keeps one canonical `zf.yaml`. Use

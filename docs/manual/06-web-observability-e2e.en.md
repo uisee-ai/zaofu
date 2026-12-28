@@ -1,248 +1,76 @@
-# Web Dashboard User Guide
+# Find a task, workflow or execution trace
 
-[中文](06-web-observability-e2e.md) · [Manual home](00-index.en.md)
+[简体中文](06-web-observability-e2e.md) · [Manual](00-index.en.md) · [PRD walkthrough](getting-started/first-verified-delivery.en.md) · [Videos](showcases/README.en.md)
 
-> For operators who manage Projects, Tasks, Workflows, Agents, and delivery evidence in ZaoFu.
-> Browser tests, real-provider smoke, and release validation are in the [maintainer guide](operations/web-maintainer-validation.en.md).
+Compare three word counter examples. A written proposal awaits approval, `counter-lab` shows task verification, and `counter-proof` shows the complete delivery. Verify the project, run and task IDs when switching views.
 
-## 1. Start and Select a Project
+## Where to look
 
-Install dependencies and use the canonical launcher:
+| Question | Open | Check |
+| --- | --- | --- |
+| Where did this request come from? | **Chat → Conversations** | Original requirement, revision and review card |
+| What needs my decision? | **Inbox** | Requested action, affected version and outstanding questions |
+| What must the change do? | **Tasks** | Task ID, status, acceptance criteria, handoff and evidence |
+| Where are issues, features and workflow proposals? | **Work items** | Choose a tab, then use search or filters |
+| Which attempt failed? | **Loop** | Run, role, time interval and paired recovery |
+| What did the server record? | **Traces** | Events for the request, channel or task |
+| Can the service and provider run? | **Traces → Operations** | Process status, telemetry and warnings |
 
-```bash
-uv sync --extra dev --extra web
-tools/start-webkanban.sh --host 127.0.0.1 --port 8001
-```
+## Tasks and Work items
 
-The launcher coordinates the Web build, action token, Workspace/provider environment, Codex headless
-sandbox policy, tmux, and restart behavior. Use `--host 0.0.0.0` only on a trusted network for a container
-or remote browser.
+Open **Tasks → Board**. Select **Word counter** in **Todo** and check both acceptance criteria. The handoff separates kernel checks, evidence gaps and agent notes. **New task** opens Chat to collect a goal. [Watch the task inspection](assets/tour/task.mp4).
 
-```bash
-tools/start-webkanban.sh --port 8001 --status
-tools/start-webkanban.sh --host 127.0.0.1 --port 8001 --no-build
-tools/start-webkanban.sh --port 8001 --stop
-```
+Open **Work items**. **Issues** includes local and synced records. **Manage sources** and **Sync** relate to connected sources. **Features** is a separate list. An empty Issues tab can coexist with a pending workflow.
 
-For a read-oriented view of a specific state directory, use the lower-level entry point:
+1. Select **Workflows** and filter by **Needs attention**, **Running**, **Paused** or **Completed**. Search for a goal, task or ID. The example shows one result awaiting approval.
+2. Open the goal. Compare the task ID, status, acceptance criteria and launch impact. **Execution plan** describes the planned roles and steps. **Execution graph** shows their relationships. Planned lanes can appear before workers run.
+3. Inspect **Raw YAML** and **Details** before authorizing changes. A button labelled **Approve config and start** can write configuration and launch work. Use **Ask Agent to revise** when the scope or verification is wrong.
+4. After an authorized start, check **Activity** and **Artifacts** for what actually ran. Find the candidate revision, the checks on it and any unresolved blocker before accepting delivery.
 
-```bash
-uv run zf web --state-dir /tmp/zf-run/.zf --host 127.0.0.1 --port 8002
-```
+[![Workflows filtered to the pending proposal](assets/tour/work-items-workflows.png)](assets/tour/work-items.mp4)
 
-It does not supply the launcher's trusted-local provider environment. Prefer the launcher for real
-Channel/Kanban Agent provider operations.
+[Execution graph](assets/tour/work-items-graph.png) · [Preview and prepare](assets/tour/workflow.mp4) · [Workflow approval](workflows/controlled-workflow-start.en.md)
 
-Select the Project at the top. Project scopes every Task, Run, Channel, and projection. Before acting,
-confirm that the Project name, Live state, and URL query changed together.
+## Follow a running PRD
 
-Press `Ctrl+K` or `Cmd+K` to search from the Command Palette. Press `Esc` to
-dismiss it and return keyboard focus to the previous control. If a Task was
-open, its details stay open.
+In the [light PRD example](getting-started/first-verified-delivery.en.md#6-run-the-light-prd-example), open **Work items → Workflows → Running**. Select **Count words on stdin (counter.md)**. You may see another row labeled **Draft** from project initialization. Look for `PRD-COUNTER`, the CLI source and the request ID returned at launch.
 
-## 2. Workspace: Daily Operations
+1. Select **Activity**. Look for the accepted request and a started operation. A running workflow may still be waiting for the provider to accept input. For instance, Codex asked whether to trust this new folder. Inspect the path, files and hooks in the provider session before deciding.
+2. Open **Loop → Timeline** for the same run. Select an attempt to open **Attempt inspector**. An open attempt can show **No verified event** while work is in progress.
+3. Once there are results, select the bars for `TASK-COUNTER`. In the recording, **dev-lane-0** has source `dev.build.done` and **verify-lane-0** has `task.pipeline.verify.completed`. Each has a separate `task.attempt.succeeded` event. Use **Evidence** for IDs and **Events** for the sequence.
 
-Workspace answers “what do I need to do?”:
+[![Loop shows the two successful attempts on TASK-COUNTER and a separate parent PRD](assets/tour/verified-verification.png)](assets/tour/verified.mp4)
 
-| Page | Main use | Key question |
-|---|---|---|
-| Overview | Task progress, execution activity, pending requests and reported tokens | which worker needs attention |
-| Inbox | proposals, exceptions, and notices requiring owner judgment | what semantic or action decision needs a human |
-| Tasks | Kanban, Task contract, and detail | where is this Goal/PRD/Issue/Refactor now |
-| Workflows | Needs decision, Active, and History | which exact proposal can be approved and which Run is active |
-| Automations | All tasks, Agent tasks, Workflow tasks, Templates and Executions | next trigger, execution outcome, downstream status and delivery receipts |
+[Find the running request](assets/tour/running.mp4) · [Inspect Activity](assets/tour/running-activity.png) · [Watch the two attempts](assets/tour/verified.mp4) · [Read the evidence IDs](assets/tour/verified-evidence.png)
 
-In **Automations**, **New schedule** opens an Agent task by default. From **Workflow tasks** it opens a Workflow task. For a daily brief, weekly review or project monitor, open **Templates** and choose **Use template**. Drafts start disabled with notifications off. Set an interval or Cron rule and IANA timezone, check the next three times, enable the rule and review changes before saving. Choose **Manual** to run on demand.
+**Check the parent separately.** In `counter-lab` the task passed and the parent reached candidate verification. A 720-second limit set for that demonstration interrupted the parent. In **Traces**, `workflow.budget.exceeded` followed by `run.goal.blocked` explains why. Check `zf goal show` and `zf recover workflow --dry-run --json`. Restoring an active goal alone does not prove that a cancelled operation resumed. In this run there were no resumable checkpoints. In the separate [completed run](getting-started/first-verified-delivery.en.md#7-verify-the-delivered-commit), `counter-proof` used the generated defaults and delivered to its local `main`.
 
-New report templates suggest 09:00 daily for Daily brief, Fridays at 17:00 for Weekly review, and every 60 minutes for Project monitor. Confirm the timezone and upcoming times before enabling. Filter **Executions** by task, scheduled date and status. The overview covers all matching records. The success rate counts completed and failed executions. Pending proposals and dispatched tasks are shown separately. A dash indicates missing usage data.
+## Loop and Traces
 
-Saved report tasks remain in **All tasks**. Pausing preserves work in flight. Resume starts from now. Run now keeps the original cadence. Deletion retains history. Expand **Executions → Earlier reports** to read saved summaries from other sources over the last 14 days. Reports run through Schedules appear once in the execution list. Older links using `page=automations` still work.
+Open **Loop** under **Monitoring**. Check the selected run. In the recorded example **Timeline** shows **No matching intervals** and **Conditions** is waiting for evidence. The proposal is still awaiting approval. Do not restart a service solely because this view is empty.
 
-Execution details show the UTC offset at each scheduled time. During the fall clock change, use the offset to tell the two occurrences of a local time apart. The next 24 hours exclude slots before the schedule takes effect.
+| View | How to read it |
+| --- | --- |
+| **Timeline** | Filter by task or role. Use **Failures** or **Next failure**, select an interval and read **Attempt inspector**. Clear filters when intervals disappear. |
+| **Recovery** | Look for a failed attempt and its recovery. Missing pairs call for checking events. |
+| **Plans** | Compare admissions and revisions with actual attempts. A partial admission may omit active tasks. |
+| **Conditions** | Inspect each missing completion signal. A generic fallback is labelled when there is no custom completion contract. |
+| **Business loops** | Check delivery and recovery counters. Historical totals can include unpaired events. |
+| **Event links** | Follow recorded relationships. Timestamp order alone cannot establish causation. |
 
-The writable Dashboard runs the project timer even with the page closed. Use `zf workflow schedule --serve` in the project for a standalone timer or `zf workflow schedule --tick` for one reconciliation. Both share claims. With both stopped, missed times are reconciled on restart. Check receipts, skipped windows and revisions under **Executions**. Reconcile unknown outcomes before trying again. Retry failed delivery independently.
+[![Conditions before the first execution attempt](assets/tour/loop-conditions.png)](assets/tour/loop.mp4)
 
-Project owners authorize profiles, templates, the bot and expiring workflow permissions in `workflow.schedule_policy` in `zf.yaml`. Workflow proposals retain existing approvals. Output acceptance limits do not cap provider billing. The workflow runtime continues to own bound waits.
+Open **Traces** and search for the same task ID or the `prepare-…` request. Open the matching trace, select **Events** and choose a row to inspect the evidence. The example ends at `workflow.request.proposed`. A launch request would still need corresponding run and verification evidence. If the state is unclear, compare `zf status`, `zf status --dispatch` and `zf events --last 20` in the project before taking action.
 
-A practical route is Overview -> Inbox -> Tasks -> Workflows, with **Overview → Agent Monitor** for worker details.
+[See the event inspector](assets/tour/loop-events.png) · [Recover a run](operations/recover-long-running-run.en.md) · [Operations and metrics](21-metrics-observability-operations.en.md)
 
-In **Project overview**, the timeline clips current worker activity to the last 30 minutes. Rows with missing start or wait times show status only.
-List includes idle workers. Events shows recent project events. Select a worker for attempt usage and links to its task or trace.
-Open **Agent Monitor** within **Overview** for worker management, context, runtime signals and heartbeat history.
-Select a worker name for its controls, or its attempt token count for the associated usage and trace.
-Legacy links with `page=agents` or `page=roles` now open `page=project&overview=agents`.
-Expand **Project details** for task flow, deliveries, cost and runtime health.
+## Other workspace controls
 
-**Token usage** covers the last seven UTC calendar days including today. Filter by workflow run or group by stage or instance.
-**Current attempts** includes only reports that match the instance, run, operation and attempt. Historical retries still count toward the seven-day total.
-A dash means no matching report. Unconfirmed readings are excluded from live counts.
+- Use [Channels](workflows/channel-to-prd.en.md) for shared discussion and [Team](workflows/team.en.md) for assignments. [Web Terminal](24-web-terminal.en.md) starts a separate CLI.
+- **Automations → Templates** offers recurring reports. Check the timezone, audience and **Enable after saving** before reviewing changes. Closing a browser leaves server schedules intact. [Watch template selection](assets/tour/automations.mp4).
+- When live status is unconfirmed, refresh and compare the current project and backend state. Recheck the receipt before retrying any write.
 
-## 3. Tasks: From Board to Evidence
-
-After selecting a Kanban Task, read its details in layers:
-
-| Tab | Content |
-|---|---|
-| Summary | objective, contract, owner, dependencies, current stage/status |
-| Activity | timeline, attempts, dispatch, rework, and key events |
-| Evidence | artifact refs, tests, Git evidence, verdict, and closure basis |
-| Advanced | raw contract, diagnostics, refs, and low-level runtime data |
-
-A card state is not completion evidence. Connect Goal/Claims, current attempt, required artifacts,
-verification, terminal verdict, and Git evidence.
-
-```bash
-uv run zf kanban show TASK-ID
-uv run zf task trace TASK-ID
-uv run zf runs for-task TASK-ID
-```
-
-Creating a Task, choosing a Workflow, and approving a proposal are distinct actions. A Task does not mean
-a Workflow has started, and selecting a plan/route is not approval.
-
-## 4. Workflows: Approve the Exact Proposal
-
-- **Needs decision**: inspect objective, route, parameters, and risk.
-- **Active**: inspect admitted Runs, current stage, and wait reasons.
-- **History**: inspect closed, rejected, failed, and superseded proposals/Runs.
-
-Before approval, verify Task, route, objective, input refs, and parameters against the current requirement.
-Approval binds one exact proposal; any semantic change requires a new one. External effects use an action
-token/trusted-session controlled path, and provider Agents never receive that token.
-
-## 5. Delivery: Read the Whole Workflow
-
-Monitoring **Delivery** is Feature-scoped and has three modes:
-
-| Mode | Question answered |
-|---|---|
-| Overview | current ship readiness, Task/Run summary, and primary blocker |
-| Runs | Run graph progress plus Task attempts, gates, events, evidence, and regression actions |
-| Graph | whether Goal -> Claim -> canonical Task is closed across Plan, Implementation, Verification, and Closure, including Gaps/currentness |
-
-Select the correct Feature, then inspect status/ship/drift/replan. In Runs, transport delivery, Worker
-result, gate verdict, and closure are separate lifecycle points. Runs is one Run + Inspector workbench; it
-does not duplicate a Stage Heatmap or delivery-synthetic Span waterfall. Graph is one lightweight coverage
-surface, and node count is not a quality measure. Use `Traces` for a Span Tree/Waterfall; Runs exposes that
-handoff only for a verified canonical Trace reference.
-
-Overview evaluates ship readiness through the existing graph/drift/ship
-projection. Runs reports ship as `not_evaluated / summary_only` and never infers
-ready from all Tasks being done. Delivery v2 does not provide a Latest Loop
-summary; open the top-level `Loop` surface for behavior/evaluation/improvement.
-
-Goal Dossier summarizes Goal -> Claim -> Task -> Evidence -> Verdict. Before closure, inspect mandatory
-Claim coverage, terminal Tasks, missing evidence, current generation, and owner decisions.
-
-## 6. Loop, Traces, and Operations
-
-**Loop** shows convergence through plan/execute/verify/rework, GAN/critic, recovery, autoresearch, or other
-profile-defined loops. Check whether each round reduces the gap, adds evidence, or crosses a no-progress,
-budget, or replan boundary.
-
-Loop owns only its scoped projection; opening it does not fetch the Delivery feature list. For a Task with
-many attempts, the drawer shows the first 100 and expands through **Load more**. Counts, Timeline, the
-Completion Promise, and Business Loops still use the complete projection rather than treating the visible
-window as complete history. Semantic events invalidate the view through a bounded refresh, while mechanical
-heartbeat/tick pump events do not issue page requests.
-
-**Traces** is the canonical low-level causation surface. Filter the bounded list by Task, actor, status,
-duration, role, or backend; selecting a row then reads bounded detail and lifecycle spans in parallel. The
-wide viewer presents sourced Span Tree/Waterfall data and a selected-span Inspector before ZaoFu's
-Execution Route and Event evidence. Raw remains lazy inside selected evidence. Current spans come only
-from allowlisted kernel/runtime started-to-terminal lifecycle pairs and carry source, truth class, coverage,
-and degradation metadata. Events, stages, causation links, and Delivery synthetic spans are never relabeled
-as provider-native LLM/tool spans. A trace without a trustworthy pair explains its coverage and falls back
-to Execution/Events. A direct `?page=traces&project=...&trace_id=...&span_id=...` link stays project scoped
-and does not bootstrap the full dashboard snapshot first. A focused item resolves spans outside the initial
-bounded window in that same response; **Load earlier spans** expands history through the bound cursor.
-
-Events, Event Logs, Runs, Fanouts, Candidates, Integration, and Repair remain low-frequency compatibility
-diagnostics. Operations still shows provider capability, OTLP exporter, SSE, and runtime health and remains
-reachable through `?page=observability&obs_tab=operations`. Runtime Logs no longer has a standalone Web
-panel, while its redacted rotating store and bounded HTTP API remain. Raw is expanded only inside a selected
-object detail.
-
-Use Tasks, Delivery, and Goal Dossier for normal acceptance. Use Traces/Operations to explain why execution
-did not continue or which attempt/projection failed.
-
-### Optional OTLP, Provider telemetry, and Operations
-
-The OTLP exporter is off by default and is scheduled only by the `zf start` runtime tick. Running `zf web`
-alone only reads existing state; it never starts an exporter, collector, or extra background thread. Store
-only environment-variable names under `ZfConfig.spec` in `zf.yaml` (or at the root of a legacy single-document
-config):
-
-```yaml
-observability:
-  otlp_exporter:
-    enabled: true
-    endpoint_env: ZF_OTLP_ENDPOINT
-    headers_env: ZF_OTLP_HEADERS # optional JSON-object environment variable name
-    batch_size: 64
-    healthy_sample_rate: 0.1
-  alerts:
-    enabled: true
-    cooldown_seconds: 300
-```
-
-Provide endpoint/header values only through controlled runtime environment variables. Do not commit URLs,
-Bearer tokens, or header JSON to YAML, events, or screenshots. Operations shows health, backlog, last
-success/failure, sampling/drop/redaction counters, and the SSE-gap summary. The exporter emits redacted
-ZaoFu synthetic spans only; it does not query provider raw waterfalls in the Web UI and cannot change a
-Delivery Graph, Gate, or Task state. For the complete operations path, metrics token gate, Runtime Logs API,
-Provider support matrix, canary, and rollback, see
-[Metrics, Observability, and Operations](21-metrics-observability-operations.en.md) and
-[Provider Native Telemetry and OTLP](22-provider-native-telemetry.en.md).
-
-![Observe the same playgroud delivery across Delivery, Graph, Loop, and Observability](assets/observe-delivery.webp)
-
-## 7. Channels: Discussion Is Not Execution
-
-Open a Channel from the Project rail. Humans, provider Agents, personas, owner delegates, and observers can
-clarify an ambiguous requirement in shared context.
-
-- ordinary messages remain conversation and do not auto-fanout;
-- explicit Discuss enters multi-lens relay/critique/synthesis;
-- Finalize creates a draft/canonical candidate; Owner confirm makes it a Task/PRD source;
-- only an exact leader with `propose_workflow` may propose a Workflow handoff;
-- handoff still needs separate approval and never runs because discussion ended.
-
-See [Channel Collaboration](15-channel-collaboration.en.md) and
-[Channel to PRD](workflows/channel-to-prd.en.md).
-
-## 8. Live, Degraded, and Write Actions
-
-Web is a read projection plus controlled-action surface, not a canonical state owner:
-
-- **Live**: SSE/polling is synchronized to the current Project;
-- **Reconnecting**: the last known snapshot remains while a gap is recovered;
-- **Degraded**: missing projection/sidecar data is explicit rather than shown as fresh;
-- when freshness fails, inspect projection/refs/doctor before recovering a Run.
-
-Creating a Task or Channel member, applying a Workflow, maintenance prepare, and runtime resume all use
-token/passcode/trusted-session controlled actions and leave audit events. After a UI success message, read
-back Task/Event/Workflow state to confirm the effect.
-
-## 9. Delivery Sign-off Route
-
-```text
-Tasks: contract and current state
-  -> Delivery: stages, attempts, and dependencies
-  -> Goal Dossier: Claim coverage and evidence
-  -> Inbox: unresolved owner decisions
-  -> Observability: only when diagnosis is needed
-```
-
-```bash
-uv run zf kanban --board
-uv run zf task trace TASK-ID
-uv run zf refs verify
-uv run zf metrics snapshot
-uv run zf doctor
-```
-
-For browser validation and real E2E, see [Web Maintenance and E2E Validation](operations/web-maintainer-validation.en.md).
+## More Chat controls
 
 ### Start and switch conversations
 

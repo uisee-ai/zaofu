@@ -2,7 +2,7 @@
 
 [English](controlled-workflow-start.en.md) · [工作流索引](README.md)
 
-> 一个 Task-bound Workflow 产品能力，跨 Web、Kanban Agent、Channel、Feishu、CLI
+> 一个 Task-bound Workflow 产品能力，跨 Web、Main Agent、Channel、Feishu、CLI
 > 复用同一 route catalog、proposal 和 approval 合同。
 
 ## 前置条件
@@ -69,28 +69,18 @@ zf workflow start \
 Provider Agent 不得读取或接收 `ZF_WORKFLOW_ACTION_TOKEN`。
 
 Apply 成功后自动拉起当前 Project 的 `zf start`，已有运行器会复用。
-CLI、Kanban Agent 与 Channel Group 共用此行为；Preview/Propose 不拉起运行器。
+CLI、Main Agent 与 Channel Group 共用此行为；Preview/Propose 不拉起运行器。
 响应 `runtime_start.status=running` 表示 watcher 已就绪，可以接收派发事件。
 启动失败或超时会返回诊断和 `<state_dir>/logs/workflow-runtime-start.log` 路径；
 修复后重试原提案即可，已提交 Request 和 invoke 会复用。
 
-## Web/Kanban Agent 路径
+## 在工作台审阅
 
-```text
-existing Task
-  -> Kanban Agent clarifies objective and inputs
-  -> active route options
-  -> user selects, Chat about, or Customize
-  -> Plan fixes the exact option
-  -> independent Approve card
-  -> Start workflow
-  -> workflow.invoke.requested
-```
+从 [Chat 中的 PRD](../getting-started/first-verified-delivery.md) 确认需求后，先核对任务编号和路线。已有任务的可选路线也可以通过上面的命令查询。选择 **Preview Workflow**，检查任务范围、角色和验收条件。点击 **Prepare execution plan** 后，再审阅具体方案。
 
-![Task-bound Workflow 从计划、选择到独立批准和点火](../assets/quickstart-direct-workflow.webp)
+[![路线预览与生成执行方案](../assets/tour/workflow-preview.png)](../assets/tour/workflow.mp4)
 
-Plan 不等于 Approve。`Continue` 或选中 route 只生成 exact proposal；执行外部副作用仍
-需要独立授权。
+在 **Work items → Workflows** 中点开目标。若显示 **Approve config and start**，先核对 **Raw YAML** 和 Git 基线。需要修改时点 **Ask Agent to revise**。获得授权才启动，并在 **Activity** 核对同一任务和运行的进展。
 
 ### 验收通过后批准本地合并
 

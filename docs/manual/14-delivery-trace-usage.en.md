@@ -53,7 +53,7 @@ zf trace export --run-id run-20260724-001 --format completion-json
 Web drills through the same projection across Delivery, Graph, Loop, and
 Observability:
 
-![Animated Delivery Trace, Graph, Loop, and Observability views](assets/observe-delivery.webp)
+[Trace a pending proposal through Loop and Events](assets/tour/loop.mp4)
 
 Overall `status` can be `in_progress`, `done`, `blocked`, `not_started`, or
 `empty`. Ship readiness is `ready` only when every node is done and no

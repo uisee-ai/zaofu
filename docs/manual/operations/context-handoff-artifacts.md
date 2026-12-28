@@ -20,7 +20,7 @@ digest 校验。
 Task 的 Summary、Activity、Evidence、Advanced 与 Agent 资源视图提供同一交付上下文的
 不同只读切片；切换页面不会改变 canonical state：
 
-![Task 上下文、Artifact、Handoff 与 Agent 资源动态演示](../assets/task-context-handoff.webp)
+[查看任务条件与交接单中的证据缺口](../assets/tour/task.mp4)
 
 ## Attempt Source Manifest
 

@@ -71,7 +71,7 @@ PYTHONPATH=src uv run python tests/e2e/five_workflow_terminal_runner.py \
 ```
 
 Refactor 还必须传互不相同、互不嵌套且 symlink 解析后不重叠的
-`--source-root` / `--target-root`。Case freeze 后，通过 Kanban Agent、Web 或
+`--source-root` / `--target-root`。Case freeze 后，通过 Main Agent、Web 或
 `zf workflow start` 的正常 Plan/Approve 路径启动一次 Workflow；同一 case 第二个
 `workflow.invoke.requested` 直接判 FAIL。
 

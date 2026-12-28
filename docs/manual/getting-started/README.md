@@ -1,14 +1,10 @@
 # 入门
 
-[English](README.en.md) · [手册首页](../00-index.md)
+[English](README.en.md) · [手册首页](../00-index.md) · [视频目录](../showcases/README.md)
 
-先完成一个可观察、可验证的产品路径，再展开 CLI 和架构细节。
+1. [安装、登录、远程连接和停止服务](install.md)
+2. [添加 Git 项目，设置权限，在对话中引用文件](../01-quickstart.md)
+3. [发布 PRD，检查任务，预览执行方案并了解验收步骤](first-verified-delivery.md)
+4. [在工作项和监控页面找证据](../06-web-observability-e2e.md)
 
-- [首个可验证交付](first-verified-delivery.md): 最短 Web 产品路径。
-- [安装与 Controller 选择](install.md): install.sh、独立使用、节点注册与远程访问。
-- [完整快速开始](../01-quickstart.md): Bootstrap、Project、Channel、Research 和 CLI 细节。
-- [Project、Bootstrap 与 Workflow 点火](../20-project-bootstrap-workflow-ignition.md): 对象边界和完整受控启动合同。
-- [真实 Provider Preflight](../16-real-codex-provider-preflight.md): 在花费真实预算前检查 provider、sandbox 和宿主能力。
-
-安装路径当前以 source checkout 为 Developer Preview 合同。不要把 contributor 安装步骤
-误写成无克隆的稳定发布包。
+[模型预检](../16-real-codex-provider-preflight.md) · [CLI 项目配置与启动](../20-project-bootstrap-workflow-ignition.md)

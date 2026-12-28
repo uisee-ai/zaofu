@@ -16,7 +16,7 @@ ZaoFu is not a single-layer system where one Agent commands all other Agents. Ru
 | query projections | SQLite, Web, Trace, Graph, Loop, summaries | projector/read model; diagnosable and rebuildable |
 
 Workers report facts, evidence, or action intent. They do not mutate Kernel-managed canonical state.
-Web, Channel, Feishu, and Kanban Agent follow the same boundary.
+Web, Channel, Feishu, and Main Agent follow the same boundary.
 
 ZaoFu supports two explicitly selected orchestration modes:
 
@@ -52,7 +52,7 @@ Three boundaries matter:
 2. The Kernel owns declared-topology readiness, WIP, leases, dispatch, mechanical gates, and transitions.
 3. Semantic exception handling first produces a proposal; only `ControlledActionService` applies an approved action.
 
-![Animated loop from Project to verified delivery and controlled recovery](assets/concept-delivery-control-loop.webp)
+[Watch a task become a proposal awaiting approval](assets/tour/workflow.mp4) · [Inspect the proposal event](assets/tour/loop.mp4)
 
 The effective stages, pipelines, fanout, terminal predicates, and rework routes come from `zf.yaml`
 and `zf workflow inspect`, not from a hard-coded dev-review-test-judge chain in a manual.

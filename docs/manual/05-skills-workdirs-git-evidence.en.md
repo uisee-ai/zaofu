@@ -112,7 +112,7 @@ Use Web Task **Evidence** and **Advanced** together with **Agents** to correlate
 artifacts, Task Maps, sessions, context, tokens, and cost under the same Task
 identity:
 
-![Animated Task evidence, runtime context, and Agent resources](assets/task-context-handoff.webp)
+[Inspect the task criteria and missing handoff evidence](assets/tour/task.mp4)
 
 ## 7. Reviewing Git History
 

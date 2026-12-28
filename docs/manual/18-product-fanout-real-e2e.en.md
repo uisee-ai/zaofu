@@ -73,7 +73,7 @@ PYTHONPATH=src uv run python tests/e2e/five_workflow_terminal_runner.py \
 
 Refactor also requires distinct, non-nested, non-overlapping `--source-root`
 and `--target-root` after symlink resolution. After the freeze, start exactly
-one Workflow through the normal Kanban Agent, Web, or `zf workflow start`
+one Workflow through the normal Main Agent, Web, or `zf workflow start`
 Plan/Approve path. A second `workflow.invoke.requested` fails the case.
 
 Research binds prompt, effective config, route/template, role, Task contract,

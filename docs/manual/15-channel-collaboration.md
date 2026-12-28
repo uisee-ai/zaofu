@@ -1,26 +1,12 @@
 # Channel 协作使用手册
 
-[English](15-channel-collaboration.en.md) · [Channel 到 PRD 最短路径](workflows/channel-to-prd.md)
+[English](15-channel-collaboration.en.md) · [频道入门](workflows/channel-to-prd.md) · [Team 与 Swarm](workflows/team.md)
 
-> 适用对象：希望让人和多个 Agent 围绕需求持续讨论、形成 Owner 确认 PRD，并在
-> Web、Kanban Agent 或飞书中继续协作的操作者。
->
-> 当前状态：按 2026-08-03 代码和测试核实。默认 Channel mode 是
-> `conversation`；创建 Channel 不自动 fanout，
-> `multi_lens` 必须显式启动。
+## 1. 先打开频道
 
-## 1. 启动前检查
+通过[安装器](getting-started/install.md)启动工作台。选择项目后，**New Channel** 可以直接创建空频道。**Members → Add role / member** 用来选择角色、权限和上下文。先检查默认回复人，再决定是否需要定向提及成员。需要一套预设角色时，可以让 Main Agent 提议使用下方模板建组。
 
-真实 Provider Channel 推荐通过可信本地 canonical launcher 启动：
-
-```bash
-tools/start-webkanban.sh --host 127.0.0.1 --port 8001
-tools/start-webkanban.sh --port 8001 --status
-```
-
-共享或非可信主机必须使用普通 sandbox；可信本地绕过策略不等于每个 Channel Member
-自动获得 Project 写权限。详见
-[16 真实 Provider Preflight](16-real-codex-provider-preflight.md)。
+[![成员和讨论模式设置](assets/tour/members-settings.png)](assets/tour/members.mp4)
 
 ## 2. Channel 是什么
 
@@ -69,7 +55,7 @@ Engine mapping 是兼容实现细节，不是额外产品 mode。`max_rounds` �
 | `quick-change` | 范围明确的小功能或缺陷修复 | `tech_leader`、`dev_reviewer`、`qa_analyst` | `conversation` | `tech_leader` / `tech_leader` | 12 轮、并发 3 |
 | `incident-triage` | 故障证据、影响、根因和恢复建议 | `tech_leader`、`qa_analyst`；可选 `security_reviewer` | `clarification` | `tech_leader` / `tech_leader` | 12 轮、并发 3 |
 
-预算是默认上限，不要求跑满。Kanban Agent Plan 可通过 `budget.max_rounds`、
+预算是默认上限，不要求跑满。Main Agent Plan 可通过 `budget.max_rounds`、
 `max_parallel_replies` 和阶段 deadline 收紧具体请求。
 
 模板固定 required role、skill refs、允许的 override 和 writer scope；override 不能新增
@@ -88,14 +74,14 @@ permission profile/ceiling 启动，Leader 额外取得 `propose_workflow`；`wr
 
 没有显式 mention 的消息发给默认回复者；显式 `@role` 始终优先。
 
-## 5. 通过 Kanban Agent 创建
+## 5. 通过 Main Agent 创建
 
 ```text
 为登录安全改造创建一个 PRD 讨论 Channel。
 邀请产品、架构和安全视角；先用自然 conversation，不要自动创建 Task 或启动 Workflow。
 ```
 
-Kanban Agent 返回 action-bound Channel setup Plan。审核：
+Main Agent 返回 action-bound Channel setup Plan。审核：
 
 - `template_id`、name、origin 和 Owner；
 - required/optional members；
@@ -123,7 +109,7 @@ channel-create-and-start
 它不会因为按钮名包含 `start` 就自动 fanout。只有 mode 本身是 `multi_lens`，或后续
 显式 Discuss，才运行有界多视角讨论。
 
-`Chat about` 会把补充内容送回同一 Kanban Agent session 并修订 Plan，不执行 option，
+`Chat about` 会把补充内容送回同一 Main Agent session 并修订 Plan，不执行 option，
 也不要求用户手改 JSON。
 
 ## 6. 自然讨论和多视角讨论
@@ -178,7 +164,7 @@ Web projection 只保留 manifest、ref、digest、计数和覆盖状态，不�
 identity 启动当前 mode；原需求 message 仅通过 `source_requirement_message_id` 引用，
 不会复用旧 message id 而被幂等入口误判为重复发送。
 
-![Channel Group 中自然讨论、定向回复与多角色收敛](assets/quickstart-channel-discussion.webp)
+[![普通频道的消息记录和未通知成员的提示](assets/tour/channel-discussion.png)](assets/tour/channel.mp4)
 
 ## 7. PRD Finalize 和 Owner authority
 
@@ -244,7 +230,7 @@ zf channel say CHANNEL-ID \
 
 该命令通过 `channel-post-message` ControlledAction 写入消息事实，不直接编辑
 `events.jsonl`。Finalize、Owner confirm、成员权限和 Workflow handoff 当前由 Web、
-Kanban Agent、Feishu 或其他 token-gated action 提供。
+Main Agent、Feishu 或其他 token-gated action 提供。
 
 ## 11. 飞书关联
 

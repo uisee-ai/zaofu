@@ -159,11 +159,7 @@ Operation identity binds run, generation, scope, checkpoint, and failure
 fingerprint. Replay reuses that identity; material progress or a new generation
 creates a new operation.
 
-The `playgroud` animation follows one Run from blocker, recovery planned, and
-action applied to a passed post-verification check. Delivery then continues into
-Verify; recovery success is not presented as completion of the whole Goal.
-
-![Controlled recovery and post-recovery verification for a long-running playgroud Run](../assets/recover-long-running-run.webp)
+Use **Loop → Recovery** to inspect paired failures and recoveries. Check for a run first. The [pre-launch example](../assets/tour/loop.mp4) contains only a proposal and an empty timeline, so no recovery is due.
 
 ## Recover A Pending Handoff Manually
 

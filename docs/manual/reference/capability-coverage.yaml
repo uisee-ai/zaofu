@@ -1,14 +1,39 @@
 schema_version: zf-manual-capability-coverage.v1
 last_verified: 2026-08-26
 capabilities:
+  - id: standalone-dashboard
+    name: 独立安装、登录和项目命令检查
+    name_en: Standalone installation, sign-in and project command checks
+    status: implemented
+    manuals:
+      zh:
+        - docs/manual/getting-started/install.md
+      en:
+        - docs/manual/getting-started/install.en.md
+    code:
+      - install.sh
+      - tools/install_herdr.py
+      - src/zf/web/project_sandbox.py
+    tests:
+      - tests/test_install_script.py
+      - tests/test_install_herdr.py
+      - tests/test_cli_web_access.py
+    release:
+      activation: Run the standalone installer in its source checkout.
+      readback: Check readiness, sign in and probe project isolation separately from model access.
+      rollback: Stop the owned Dashboard session or review the removal plan in the original checkout.
+      authority: Local login grants a workspace session. Provider access and project permissions are checked separately.
+
   - id: project-bootstrap
     name: Project 初始化与 Bootstrap
     name_en: Project initialization and bootstrap
     status: implemented
     manuals:
       zh:
+        - docs/manual/01-quickstart.md
         - docs/manual/20-project-bootstrap-workflow-ignition.md
       en:
+        - docs/manual/01-quickstart.en.md
         - docs/manual/20-project-bootstrap-workflow-ignition.en.md
     code:
       - src/zf/cli/project.py
@@ -17,10 +42,54 @@ capabilities:
       - tests/test_cli_project_init_source.py
       - tests/test_project_admission.py
     release:
-      activation: Use Add Project or `zf project init`, then run bootstrap explicitly.
+      activation: Inspect the server path in Add Project, or use `zf project init` with the chosen project template.
       readback: Verify the Project registry, generated context, and cold-start validation.
       rollback: Remove only the newly registered Project through sanctioned workspace actions; preserve its source tree and configured state for audit.
       authority: Initialization creates Project/control-plane state only; it does not create a Task or start a Workflow.
+
+  - id: main-agent-prd-review
+    name: 主智能体对话、PRD 审阅与路线匹配
+    name_en: Main Agent chat, PRD review and route matching
+    status: implemented
+    manuals:
+      zh:
+        - docs/manual/01-quickstart.md
+        - docs/manual/getting-started/first-verified-delivery.md
+      en:
+        - docs/manual/01-quickstart.en.md
+        - docs/manual/getting-started/first-verified-delivery.en.md
+    code:
+      - web/src/components/main-bot/MainBotPrdPanel.tsx
+      - src/zf/web/main_bot_prd_actions.py
+    tests:
+      - tests/test_main_bot_spec009.py
+    release:
+      activation: Publish a draft in Chat and review the latest revision before Confirm & match.
+      readback: Check the approval, task ID, route preview and pending proposal in Work items.
+      rollback: Request a revision, withdraw an eligible draft or defer the route before launch.
+      authority: Confirmation can bind a task and match routes. Launch requires its own approval.
+
+  - id: team-swarm
+    name: Team 派工与 Swarm 评审
+    name_en: Team assignments and Swarm review
+    status: implemented
+    manuals:
+      zh:
+        - docs/manual/workflows/team.md
+      en:
+        - docs/manual/workflows/team.en.md
+    code:
+      - web/src/components/main-bot/SwarmLaunch.tsx
+      - src/zf/web/main_bot_providers.py
+      - src/zf/web/main_bot_swarm_evidence.py
+    tests:
+      - tests/test_main_bot_swarm_board.py
+      - tests/test_main_bot_swarm_evidence.py
+    release:
+      activation: Check the Team provider, shared goal, member count and selected checkouts before confirming dispatch.
+      readback: Inspect board posts, handoffs and verifier evidence for the intended revision.
+      rollback: Close the form before dispatch or withhold subsequent write approval and inspect existing worktrees.
+      authority: The selected provider must support Team permissions. Writes require separate worktrees and explicit checks.
 
   - id: channel-to-prd
     name: Channel 多 Agent 澄清到 PRD

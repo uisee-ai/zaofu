@@ -24,7 +24,9 @@ Before synchronization, inspect Daily Brief, Weekly Review, and Project Monitor
 schedule, execution health, insights, outputs, and recent runs in Web
 **Automations**:
 
-![Animated Daily, Weekly, and Project Monitor reports](assets/automations-reports.webp)
+Open **Automations → Templates → Use template**. Check the timezone, audience and activation settings. The recording stops at **Review changes** without sending a message.
+
+[![Choose a recurring report template](assets/tour/automations-templates.png)](assets/tour/automations.mp4)
 
 ## 2. Environment
 

@@ -1,9 +1,6 @@
-# 20 Project 创建、Bootstrap 与 Workflow 点火
+# 项目初始化和启动工作流
 
-> 适用对象：需要从空目录或已有代码库创建 ZaoFu Project，并通过 Kanban Agent、
-> Channel、Research 或 CLI 安全点火第一条 Workflow 的操作者。
->
-> 最后按 CLI、Web 与 Docker Playwright 验证：2026-07-29。
+[English](20-project-bootstrap-workflow-ignition.en.md) · [工作台入门](01-quickstart.md) · [安装](getting-started/install.md)
 
 ## 1. 先区分 Project、Request 和 Run
 
@@ -25,7 +22,7 @@ ZaoFu 将长期项目和一次执行分成三个生命周期：
   Issue 或 Feature 再创建第二套控制面。
 - 首次安装 onboarding 与 Project init 分离：onboarding 可以在零 Project 时完成；
   Add/Open Project 只负责确定性生命周期动作。
-- Kanban Agent 只在 Project 打开后接收 task prompt，再决定 Direct Coding、Task、
+- Main Agent 只在 Project 打开后接收 task prompt，再决定 Direct Coding、Task、
   Workflow、Channel 或 Research。
 
 ZaoFu 源码仓库根目录的 `zf.yaml` 现在默认是标准 `PrdFlow`，用于本仓库自身的
@@ -43,7 +40,7 @@ PRD 交付。它不是新项目模板；新项目仍应通过 `zf project init` 
 | `zf workflow routes/start` | 为已有 Task 查询 route、生成 proposal，并经授权 apply | `start --apply` 才会点火 |
 
 类型化 Flow intake 的点火动作是 `zf flow submit --apply`，或者
-`zf project init ... --apply` 这一显式 fast path。Kanban Agent、Channel member、
+`zf project init ... --apply` 这一显式 fast path。Main Agent、Channel member、
 Coding Agent 和 CLI 的 Task-bound 统一入口则是 `zf workflow start`：
 先 `--propose`，再由 operator 使用 exact proposal 和授权执行 `--apply`。
 
@@ -304,148 +301,23 @@ zf project init --kind refactor ...
 适合一次性、边界固定且确认不会继续承载其他类型需求的项目。长期产品建议保留
 默认 multi-kind；后续 Feature 内部按 light PRD route 处理，Issue 默认单 lane。
 
-## 7. Web：全局 Onboarding 与 Add/Open Project
+## 7. 通过工作台接入项目
 
-以默认可写的 workspace 模式启动 Dashboard：
+[首次设置](01-quickstart.md)选择服务器上的编程助手并检查环境。在 **Add Project** 中输入服务端路径，点击 **Inspect**。根据检测结果打开或注册项目，或选择技术栈和助手后 **Initialize & Open**。示例的工作台创建了 PRD 配置。需要多种工作流时，请对照上面的 CLI 模板。
 
-```bash
-"$ZAOFU_ROOT/tools/start-webkanban.sh" \
-  --host 127.0.0.1 \
-  --port 8001 \
-  --workspace-only
-```
+[![工作台接入已有 Git 仓库](assets/tour/project-inspect.png)](assets/tour/project.mp4)
 
-launcher 会复用或创建 action token，输出 `write_url`。用该链接打开页面即可自动
-获得操作权限，无需手动粘贴 Token；`--host 0.0.0.0` 时将链接中的主机换成服务器 IP。
-launcher 统一加载 Workspace/provider 环境和可信本地 Codex headless sandbox 策略。
-显式传入 `--read-only` 可禁用写操作。standalone 直接运行 `zf web` 时，各监听地址默认使用授权链接，显式配置的 Token、Passcode 或可信本地会话继续生效。云端实例经 Gateway 登录后即可使用工作台和受控操作。
+在 **Overview** 检查项目，再进入 **Chat**。请先检查 Git 状态和初始配置，保留项目运行目录的隔离。
 
-首次安装引导固定为：
+## 8. 从意图到工作流
 
-1. Provider：选择 Codex 或 Claude Code 作为 primary provider；两者都可用时可启用
-   Mixed team，由另一 provider 承担独立 verify lane。
-2. Environment：检查宿主依赖。
-3. Access：授权当前浏览器的 Web action session/token。
-4. Ready：完成并进入 Workspace。
+- **对话**。在 **Chat → More chat actions → View requirements** 发布草稿，审阅后点击 **Confirm & match**。检查创建或关联的任务编号。参见[完整示例](getting-started/first-verified-delivery.md)。
+- **频道**。使用 [New Channel](workflows/channel-to-prd.md) 讨论，先确认 PRD 版本，再交给已有任务或审阅创建任务的提案。
+- **执行方案**。选择路线，先点 **Preview Workflow**，核对范围，再点 **Prepare execution plan**。从 **Work items → Workflows** 重新打开方案。审阅启动影响和配置差异，单独批准执行。参见[启动审批](workflows/controlled-workflow-start.md)。
 
-此流程不要求创建第一个 Project。空 Workspace 是正常状态。
+[![生成方案后的配置审批界面](assets/tour/workflow-plan.png)](assets/tour/workflow.mp4)
 
-加入 Project 时点击 `Add Project`：
-
-1. 输入服务端上的 Project path。
-2. 点击 `Inspect`。
-3. 审核后端给出的唯一动作和 diagnostics。
-4. 当动作为 `initialize_project` 时，确认 Project Name、可选 Project Brief、
-   自动探测或声明的 Project Stack、Primary Provider 与 Mixed team。其他动作不会
-   显示或改写这些字段。
-5. 执行 `Open Project`、`Add & Open`、`Initialize & Open` 或
-   `Create Project`。
-
-![Add/Open Project 当前创建表单](assets/project-add-open-current.png)
-
-![Add/Open Project 动态演示](assets/quickstart-project.webp)
-
-对话框不再要求选择 Existing/Create、YAML、preset、controller、kind、scale、lane
-或 role，也不接收初始 task prompt。Stack 只用于确认项目语言与命令，不决定 workflow。
-已有合法配置按其
-`project.state_dir` 判定并保持不变；无配置目录内部生成默认 multi-kind Project；
-无效配置或残缺非空 state 会显示 `blocked`，不会调用 init/register。
-
-Project Brief 是长期项目元数据，保存在 `zf.yaml` 的
-`project.description`，显示在 Project Overview，并写入 `AGENTS.md` 的 Project
-Context 托管段。技术栈及 build/test/gate 命令写入独立 Profile 托管段。`CLAUDE.md`
-只引用 `AGENTS.md` 并保留 Claude 专属规则，不复制项目上下文；初始化也不会创建
-Task。Task Prompt 仍在 Project 打开后输入 Kanban Agent。Mixed team 不是
-`backend: mixed`：生成配置保留 primary backend，并把另一 provider 编译到 verify
-lane 的 backend。
-
-Web greenfield、CLI `project init` 与 `tools/init-project.sh` 的 Project 容器语义
-一致：三者复用 `init_flow_project`；Web 对不存在/空目录生成 seed 与 Git HEAD，
-脚本还负责已有目录的交互式 Git readiness、validate 与 startup dry-run。它们创建并
-注册 Project，但不自动创建 Task、workflow intake 或 workflow invoke。打开 Project
-后，可以从 Kanban Agent chat、Channel 或 CLI 讨论需求；只有
-明确创建/确认 Task 并完成 Workflow Plan/Approve 后，Task-bound Workflow 才点火。
-
-## 8. Kanban Agent、Channel 与 Research 的受控点火
-
-### 8.1 先选需求入口，不在创建 Project 时选 Workflow
-
-| 入口 | 是否需要已有 Task | 是否直接点火 |
-|---|---:|---:|
-| Kanban Agent 普通 Coding | 否 | 否，按普通 provider session 工作 |
-| `Create Task` | 否 | 否，只创建可追踪 Task |
-| Channel setup/discussion | 否 | 否，只创建协作空间；默认 conversation 等待定向交互 |
-| Research Workflow | 是 | Plan 后还需 Approve |
-| PRD/Issue/Refactor/Planning Workflow | 是 | Plan 后还需 Approve |
-
-Kanban Agent 在 Project 打开后基于具体需求判断业务类型、复杂度和验收目标。它只能
-推荐当前 `zf.yaml` route catalog 中 active 的 route，不得从聊天文本发明 topology、
-pattern、lane 或 role。
-
-### 8.2 Channel 只形成协作产物
-
-Channel setup Plan 选择后可直接执行 `channel-create-and-start`，一次创建 Channel、
-模板 Members、投递原始需求并初始化 discussion mode：
-
-![Channel setup Plan](assets/kanban-channel-plan.png)
-
-这是 Plan direct-apply 的受控例外，不代表 Channel 可以点火 Workflow。默认
-`conversation` 不自动 fanout；只有显式 Discuss / `multi_lens` 才运行有界多视角讨论。
-显式 Finalize 产生 PRD draft，只有 Owner confirm 的 revision 才是 canonical PRD。
-任何 synthesis 或 confirmed PRD 都不会自动创建 Task。人需要明确要求并确认
-`Create Task` proposal；PRD 拆分、planning artifact 和 `task_map` 在后续 Workflow
-planning 阶段生成。
-
-### 8.3 Task-bound Workflow 是 Plan 与 Approve 两步
-
-已有 Task 后，所有 surface 使用同一服务：
-
-```text
-zf workflow routes --task TASK-ID
--> semantic planner 推荐 active route
--> Plan 选择 route / 参数
--> workflow start proposal
--> 独立 Approve exact proposal
--> workflow.invoke.requested
-```
-
-![Task-bound Workflow Plan](assets/kanban-task-workflow-plan.png)
-
-![Workflow exact proposal Approve](assets/kanban-task-workflow-approve.png)
-
-![Task 创建、Workflow Plan、独立批准与点火动态演示](assets/quickstart-direct-workflow.webp)
-
-Plan 允许 `Chat about` 和 `Customize`，用于补齐 source/input refs、expected output、
-scope 或会改变 route 的参数。选择 route 只生成 proposal，不等于已经运行。
-
-CLI 使用相同的 surface-neutral 服务：
-
-```bash
-zf workflow routes --task TASK-ID --format json
-
-zf workflow start \
-  --task TASK-ID \
-  --route research:fixed \
-  --objective "调研账号恢复方案并形成证据化建议" \
-  --parameters-json '{"expected_output":"research synthesis plus PRD inputs"}' \
-  --propose \
-  --format json
-```
-
-只有 operator 持有授权时才 apply exact proposal：
-
-```bash
-zf workflow start \
-  --proposal-event-id EVENT-ID \
-  --authorization-ref APPROVAL-REF \
-  --authorization-token "$ZF_WORKFLOW_ACTION_TOKEN" \
-  --apply \
-  --format json
-```
-
-Provider/Coding Agent 不应接收或读取 `ZF_WORKFLOW_ACTION_TOKEN`。
-
-### 8.4 Research 是一种注册 Workflow route
+### 研究路线
 
 固定 Research route 为 `research:fixed`，只有当前 Project catalog 提供且可用时才可
 选择。它需要 Task，固定角色为 `source_researcher`、`product_analyst`、
@@ -465,7 +337,7 @@ open questions 与 PRD/Refactor prompt inputs。
 
 ### Channel 已经输出 PRD，为什么没有 Task？
 
-这是预期边界。Channel 输出是协作产物，不能自动承诺执行。明确要求 Kanban Agent
+这是预期边界。Channel 输出是协作产物，不能自动承诺执行。明确要求 Main Agent
 生成 `Create Task` proposal，确认后再为该 Task 选择 Workflow。
 
 ### `zf start` 后为什么所有 pane 都 idle？

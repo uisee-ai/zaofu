@@ -20,9 +20,9 @@
 不等于外部 collector 已成功接收每一条数据；collector 成功、backoff 和 backlog 由 Operations
 中的 exporter health 另行回读。
 
-[![点击打开 Provider capability、OTLP exporter 与 Delivery 边界的 WebM 动态演示](assets/provider-telemetry-operations.png)](assets/provider-telemetry-operations.webm)
+从 **Traces** 列表打开 **Operations**，核对 Runtime、OTLP Exporter 和 Provider Telemetry。下方录屏展示本地服务上的只读检查。示例未启用遥测导出。
 
-上图是 WebM 动态演示的首帧；点击打开原始录像。
+[![查看服务状态和遥测设置](assets/tour/operations-status.png)](assets/tour/operations.mp4)
 
 ## 2. 启用 Claude 受管 telemetry
 

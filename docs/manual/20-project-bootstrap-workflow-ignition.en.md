@@ -1,10 +1,6 @@
-# 20 Project Creation, Bootstrap, and Workflow Ignition
+# Project initialization and workflow start
 
-> Audience: operators creating a ZaoFu Project from an empty directory or an
-> existing repository, then safely igniting the first Workflow through Kanban
-> Agent, Channel, Research, or CLI.
->
-> Last verified against the CLI and Web UI: 2026-07-29.
+[简体中文](20-project-bootstrap-workflow-ignition.md) · [Dashboard setup](01-quickstart.en.md) · [Installation](getting-started/install.en.md)
 
 ## 1. Project, Request, and Run are different lifecycles
 
@@ -40,7 +36,7 @@ New Projects still default to multi-kind and no ignition.
 
 For a typed Flow intake, ignition is `zf flow submit --apply`, or the explicit
 `zf project init ... --apply` fast path. The unified Task-bound entry for
-Kanban Agent, Channel members, Coding Agents, and CLI is `zf workflow start`:
+Main Agent, Channel members, Coding Agents, and CLI is `zf workflow start`:
 first `--propose`, then an operator applies the exact proposal with
 authorization.
 
@@ -302,139 +298,23 @@ Use them only for a bounded Project that will not carry another request kind.
 Long-lived products should stay multi-kind. Features use a light PRD route;
 Issues default to one lane.
 
-## 7. Web global onboarding and Add/Open Project
+## 7. Add a project from the Dashboard
 
-Enable controlled Web mutations and start the workspace shell:
+[First setup](01-quickstart.en.md) selects an assistant on the host and checks the environment. In **Add Project**, enter the server path and select **Inspect**. Open or register an existing project, or select the stack and assistant before **Initialize & Open**. The Web example creates a PRD configuration. For a multi-kind project check the CLI templates above.
 
-```bash
-"$ZAOFU_ROOT/tools/start-webkanban.sh" \
-  --host 127.0.0.1 \
-  --port 8001 \
-  --workspace-only
-```
+[![Adding an existing Git repository](assets/tour/project-inspect.png)](assets/tour/project.mp4)
 
-The launcher reuses or creates the action token and consistently loads the
-Workspace/provider environment and trusted-local Codex headless sandbox
-policy. Direct `zf web` is a low-level debugging entry point, not the default
-Channel or Kanban Agent launcher.
+Check the project in **Overview**, then open **Chat**. Review the generated configuration and Git status. Keep runtime data separate.
 
-In first-run onboarding:
+## 8. Choose an entry point
 
-1. Select Codex or Claude Code as the primary provider, and optionally enable
-   Mixed team when both providers are detected.
-2. Pass the environment preflight.
-3. Authorize the browser action session.
-4. Complete onboarding into the Workspace. Zero Projects is valid.
+- **Chat**. Publish a draft through **Chat → More chat actions → View requirements**. Review it and select **Confirm & match**. Check the linked or newly created task ID in the [walkthrough](getting-started/first-verified-delivery.en.md).
+- **Channel**. Use [New Channel](workflows/channel-to-prd.en.md) to discuss scope. Confirm the PRD revision before attaching an existing task or reviewing a task creation proposal.
+- **Execution plan**. Select a route and **Preview Workflow**. Check scope before **Prepare execution plan**. Reopen it in **Work items → Workflows**, review the launch impact and configuration diff and authorize execution separately. See [workflow start](workflows/controlled-workflow-start.en.md).
 
-To add a Project, enter its server path and inspect it. The backend returns one
-action: open, register, initialize state, initialize Project, or block. Only
-Project initialization asks for a name, optional Project brief, detected or
-declared stack, primary provider, and Mixed team policy.
+[![Configuration approval after preparing the proposal](assets/tour/workflow-plan.png)](assets/tour/workflow.mp4)
 
-![Current Add/Open Project form](assets/project-add-open-current.png)
-
-![Animated Add/Open Project flow](assets/quickstart-project.webp)
-
-The brief remains canonical as `project.description`, appears in Project
-Overview, and is projected into the managed Project Context section in
-`AGENTS.md`. The detected or declared stack and build/test/gate commands enter
-the managed Profile section. `CLAUDE.md` points to `AGENTS.md` instead of
-duplicating that provider-neutral context.
-
-Web greenfield creation, CLI `project init`, and `tools/init-project.sh` reuse
-`init_flow_project`. Web creates the seed and Git HEAD for a missing or empty
-target; the script additionally handles interactive Git readiness for existing
-directories, validation, and startup dry-run. These paths create and register
-the Project but do not ignite a Workflow. Requirements may be discussed
-through Kanban Agent, Channel, or CLI. A Task-bound Workflow starts only after a
-Task is explicitly created/confirmed and its Plan and Approve steps complete.
-
-## 8. Controlled ignition from Kanban Agent, Channel, and Research
-
-### 8.1 Choose the requirement entry after Project creation
-
-| Entry | Existing Task required | Direct ignition |
-|---|---:|---:|
-| Normal Kanban Agent coding | No | No; ordinary provider-session work |
-| `Create Task` | No | No; creates tracking only |
-| Channel setup/discussion | No | No; creates collaboration, while default conversation waits for directed interaction |
-| Research Workflow | Yes | Separate Approve after Plan |
-| PRD/Issue/Refactor/Planning Workflow | Yes | Separate Approve after Plan |
-
-After the Project opens, Kanban Agent classifies the concrete requirement,
-complexity, and acceptance target. It may recommend only active routes from the
-current `zf.yaml` catalog and must not invent topology, pattern, lanes, or roles
-from chat text.
-
-### 8.2 Channel produces collaboration artifacts only
-
-Selecting a Channel setup Plan may directly execute
-`channel-create-and-start`, atomically creating the Channel and template
-Members, posting the original requirement, and initializing the discussion mode:
-
-![Channel setup Plan](assets/kanban-channel-plan.png)
-
-This is the bounded Plan direct-apply exception. It does not allow Channel to
-ignite a Workflow. Default `conversation` does not fan out; only explicit
-Discuss / `multi_lens` runs bounded multi-perspective work. Explicit Finalize
-creates a PRD draft, and only an Owner-confirmed revision is the canonical PRD.
-Neither synthesis nor a confirmed PRD automatically creates a Task. The
-operator explicitly requests and confirms a `Create Task` proposal. PRD
-decomposition, the planning artifact, and `task_map` are produced later by the
-selected Workflow planning stage.
-
-### 8.3 Task-bound Workflow uses Plan then Approve
-
-All surfaces use the same service for an existing Task:
-
-```text
-zf workflow routes --task TASK-ID
--> semantic planner recommends an active route
--> Plan selects route and parameters
--> workflow start proposal
--> separate approval of the exact proposal
--> workflow.invoke.requested
-```
-
-![Task-bound Workflow Plan](assets/kanban-task-workflow-plan.png)
-
-![Exact Workflow proposal approval](assets/kanban-task-workflow-approve.png)
-
-![Animated Task creation, Workflow Plan, independent approval, and ignition](assets/quickstart-direct-workflow.webp)
-
-Plan supports `Chat about` and `Customize` for source/input refs, expected
-output, scope, or another route-changing parameter. Selecting a route creates a
-proposal; it does not mean the Workflow is running.
-
-CLI uses the same surface-neutral service:
-
-```bash
-zf workflow routes --task TASK-ID --format json
-
-zf workflow start \
-  --task TASK-ID \
-  --route research:fixed \
-  --objective "Research account recovery and produce evidence-backed advice" \
-  --parameters-json '{"expected_output":"research synthesis plus PRD inputs"}' \
-  --propose \
-  --format json
-```
-
-Only an authorized operator applies the exact proposal:
-
-```bash
-zf workflow start \
-  --proposal-event-id EVENT-ID \
-  --authorization-ref APPROVAL-REF \
-  --authorization-token "$ZF_WORKFLOW_ACTION_TOKEN" \
-  --apply \
-  --format json
-```
-
-Provider and Coding Agent processes must not receive or inspect
-`ZF_WORKFLOW_ACTION_TOKEN`.
-
-### 8.4 Research is a registered Workflow route
+### Research routes
 
 The fixed route is `research:fixed` and is selectable only when available in
 the current Project catalog. It requires a Task and uses
@@ -459,7 +339,7 @@ Workflow Plan and Approve steps, then verify that the running watcher consumed
 ### Channel produced a PRD but no Task exists
 
 This is the intended boundary. Channel output is a collaboration artifact, not
-an execution commitment. Ask Kanban Agent for a `Create Task` proposal, confirm
+an execution commitment. Ask Main Agent for a `Create Task` proposal, confirm
 it, and then select a Workflow for that Task.
 
 ### `zf start` produced idle panes

@@ -1,35 +1,18 @@
-# 08 创建 Task、Assignment Intent 与 Agent 协作
+# 从需求查看任务和分工
 
-ZaoFu 当前不使用独立的 `New Task` 表单直接创建并派发 Worker。可追踪 Task 由
-Kanban Agent 或 Channel 中的 PRD 结论生成 exact `Create Task` proposal，经过人工确认
-后，通过受控 action 写入当前 Project。创建、分配意图和运行态派发是三个独立步骤。
+[English](08-new-task-agent-squad.en.md) · [PRD 示例](getting-started/first-verified-delivery.md) · [Team 与 Swarm](workflows/team.md)
 
-## 创建可追踪 Task
+在 **Tasks** 页面点击 **New task** 会转到 **Chat**。先说明目标、范围和验收标准。也可以在对话里发布 PRD 并使用 **Confirm & match**，或从[频道中已确认的 PRD](workflows/channel-to-prd.md)发起任务交接。若出现任务提案，先检查标题、路径、优先级和验收条件再确认。
 
-1. 在 Web 左侧选择目标 Project。
-2. 打开 Kanban Agent，说明目标、范围、验收标准和优先级；也可以先在 Channel Group
-   中讨论，再从确认的 PRD 选择 `Create Task from PRD`。
-3. 信息不完整时继续对话，不要确认一个范围含糊的 proposal。
-4. 核对 `Create Task` proposal 中的 title、objective、acceptance criteria 和 priority，
-   然后人工确认创建。
-5. 回到 `Tasks` Board，按 Task ID 打开详情。
+## 检查任务详情
 
-确认 proposal 只会通过受控 `create-task` action 更新当前 Project 的 TaskStore 和事件账本，
-不会因为聊天文本、Channel 结论或页面选择而直接启动 Agent。
+1. 从 **Tasks → Board** 找到对应任务。使用 **List** 或 **Table**、筛选和排序缩小范围。切换项目后请重新核对任务编号。
+2. 打开 **Word counter**，核对两条验收条件、来源和最近进展。打开「交接单分栏、依据与恢复条件」，查看内核已核验事实、缺失的证据和智能体备忘。
+3. 在 **Work items → Workflows** 中搜索同一编号，查看提案或运行状态。若仍在 **Awaiting approval**，当前只有待审方案。不要仅凭一条任务会话回复就判定已完成。
 
-## 从一个 Task 读回完整上下文
+[![单词计数器任务中的验收条件和交接单](assets/tour/task-handoff.png)](assets/tour/task.mp4)
 
-Task 详情将长期任务需要的状态分成四个视图：
-
-- `Summary`：当前 contract、依赖、assignee、handoff 和 assignment intent；
-- `Activity`：事件时间线、当前 route、运行 DAG 和等待原因；
-- `Evidence`：artifact ledger、最终 Task Map、Git refs 和测试证据；
-- `Advanced`：attempt/session、provider、context、skills 和更细的运行信息。
-
-`Agents` 页面补充展示 Worker health、context/token、provider、cost 和当前 Task。操作者应以
-Task/Run/attempt identity 关联两边信息，而不是只凭 Agent 名称判断执行状态。
-
-![Task 的上下文、活动、证据与 Agent 资源动态演示](assets/task-context-handoff.webp)
+[录屏中的任务](assets/tour/task.mp4)来自 Chat 中的 PRD 确认。它仍在 Todo，尚无验收证据。要在 Chat 内给助手安排工作，请看 [Team](workflows/team.md)。以下是运行时开发者使用的分工意向接口。
 
 ## 提出 Assignment Intent
 
@@ -61,27 +44,3 @@ Task/Run/attempt identity 关联两边信息，而不是只凭 Agent 名称判�
 `dispatches=false` 是硬约束。这条事件记录可审计的分配意图，不改变当前 Worker，也不等于
 `task.dispatched`。真正启动工作仍需经过已批准的 Task-bound Workflow 或 Kernel 控制的
 dispatch action。
-
-## Agent、Kanban Agent 与 Channel Group
-
-- `Agent` 是执行代码、测试、评审或研究工作的 Worker；其输出必须形成 artifact、evidence
-  或受控 action 请求。
-- `Kanban Agent` 是 Project 内的通用 Coding Agent 和操作入口；它澄清需求、生成 proposal，
-  但不绕过确认和 Kernel 状态机。
-- `Channel Group` 让人和多个角色 Agent 围绕模糊问题讨论并收敛 PRD；对话正文是协作上下文，
-  不是 Task truth。
-
-推荐协作顺序是：讨论与澄清 -> exact Task proposal -> 人工确认 -> Task contract ->
-assignment/workflow proposal -> 受控批准 -> Kernel 派发 -> evidence 回写。
-
-## 验证要点
-
-- Project A 创建的 Task 或 assignment intent 不能出现在 Project B 的 state dir。
-- 未经人工确认的 `Create Task` proposal 不应产生 canonical Task。
-- `assignment.intent.proposed` 必须通过 schema 校验、保留原始 request，并固定
-  `dispatches=false`。
-- 提出 Assignment Intent 后，不应出现由该 proposal 直接产生的 `task.dispatched`。
-- Task 的 Summary、Activity、Evidence、Advanced 应能读回同一 Task/Run 的 current facts。
-
-真实 provider smoke 优先使用临时 Project 和临时 state dir。没有可用 provider 时，至少验证
-Web/API action、事件 schema、Project 隔离和无直接 dispatch 不变量。

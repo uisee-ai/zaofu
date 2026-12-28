@@ -1,46 +1,23 @@
-# Web Terminal：在浏览器运行真实 Coding Agent CLI
+# Web Terminal 使用指南
 
-[English](24-web-terminal.en.md)
+[English](24-web-terminal.en.md) · [首次设置](01-quickstart.md) · [安装与登录](getting-started/install.md)
 
-> 本页面面向使用者与安装者，覆盖安装、协议边界和常见恢复路径；生产资格仍由具体部署环境验证。
+在 **Chat** 确认项目和分支，点击工作台顶部的 **Toggle Terminal**。终端通过 Herdr 在服务器上运行原生 CLI，输入的命令会在那台机器上执行。
 
-Web Terminal 把真实 Claude Code、Codex（以及完成宿主资格后可扩展的 OpenCode/Pi）运行在
-服务端 Herdr PTY 中，并用 xterm.js 显示在 Dashboard。它不是 headless Kanban Agent，关闭
-Drawer 或浏览器也不会停止 CLI；只有 `Stop CLI` 才终止对应 Session。
+1. 在终端工具栏点击 **+**（**New terminal**），选择当前项目提供的助手。录像选择 **New Claude Code terminal**。
+2. 等到终端出现 CLI 版本和项目路径。先确认目录，再输入命令。终端可以启动时，模型账号仍有可能需要重新登录。
+3. 打开 **Terminal actions**。使用 **Observe** 旁观，使用 **Control** 请求输入权。**Take over control** 会替换其他控制端，请先协调。
+4. 关闭抽屉只会断开显示。需要结束会话时，对照标签名后选择 **Stop CLI**。
 
-## 分享演示
+[![Claude Code 终端的输入权和停止菜单](assets/tour/terminal-controls.png)](assets/tour/terminal.mp4)
 
-[![ZaoFu Web Terminal：跨终端控制与离线恢复](assets/web-terminal-introduction-poster.png)](assets/web-terminal-introduction-zh-1080p.mp4)
-
-[在线播放页](assets/web-terminal-showcase.html) ·
-[下载 1080p](assets/web-terminal-introduction-zh-1080p.mp4) ·
-[下载 4K](assets/web-terminal-introduction-zh-4k.mp4) ·
-[案例与证据](showcases/web-terminal.md) ·
-[字幕](assets/web-terminal-introduction-zh.vtt) ·
-[录制来源与断言](assets/web-terminal-showcase-provenance.v1.json)
-
-116.96 秒中文讲解来自一次真实 Docker Chromium + Herdr + Codex 运行。除 Project 自动
-Provider 菜单、真实 PTY、多 Tab、主题与用量外，它重点证明三个隔离浏览器客户端对同一个
-Session 的 Observe、显式 Take over，以及控制端离线后 Agent 继续运行、全新客户端恢复完整
-历史。它证明客户端断线/换设备重连，不声明 Dashboard 或宿主机宕机恢复；准确边界和哈希见
-provenance。Claude Code 菜单由 mixed Project 真实派生，但本视频未启动 Claude Code。
-
-另保留[52.8 秒无旁白短版](assets/web-terminal-demo.mp4)及其
-[旧版 provenance](assets/web-terminal-demo-provenance.v1.json)，适合快速预览基础交互。
+[观看打开终端和检查控制权](assets/tour/terminal.mp4)。本次使用 Herdr 0.9.5 打开真实 Claude Code 终端，未提交模型请求。早期的[跨客户端演示](showcases/web-terminal.md)保留了另一版本的多端测试记录。
 
 ## 1. 安装依赖
 
-根目录 `./install.sh` 已集成 Herdr：缺失时安装固定版本 0.9.5 并核对 SHA256，已有版本则
-复用 ZaoFu adapter 检查兼容性。`--skip-deps` 也会检查能力，缺失/不兼容会阻止安装报告成功。
-详细行为见[安装说明](getting-started/install.md)。脚本不自动登录 Provider 或修改其 hooks。
-
-若采用 [Quickstart](01-quickstart.md) 的手动安装路径，额外安装 Herdr：
+运行[安装器](getting-started/install.md)时会检查已有 Herdr。若缺少 Herdr，安装器会下载 0.9.5 并核对 SHA256。`--skip-deps` 也会执行协议检查。将 `~/.local/bin` 加入 `PATH` 后可以单独复查。
 
 ```bash
-curl -fsSL https://herdr.dev/install.sh | sh
-# macOS/Linuxbrew: brew install herdr
-# mise: mise use -g herdr
-
 herdr --version
 herdr api schema --json >/dev/null
 herdr terminal session observe --help
@@ -70,7 +47,7 @@ hook 增强 native session identity 与恢复信息；它不会替代 Codex/Clau
 
 Web Terminal 在 Dashboard host 上默认启用。默认开启只表示路由和能力探测可用，不会自动
 安装 Herdr、启动 Provider CLI 或绕过 mutation auth；Herdr 不可用时返回 typed unavailable，
-Board/Kanban Agent 等其他产品面不受影响。无需修改 v4 或其他目标 Project YAML。
+Board/Main Agent 等其他产品面不受影响。无需修改 v4 或其他目标 Project YAML。
 
 只有需要覆盖宿主路径、安全或资源策略时，才在启动 Dashboard 的 ZaoFu `zf.yaml` 中配置：
 

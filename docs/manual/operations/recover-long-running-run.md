@@ -55,11 +55,7 @@ events + stores + artifacts
 Operation identity 绑定 run、generation、scope、checkpoint 和 failure fingerprint。相同
 event replay 复用同一 identity；有效进展或 generation 改变后才产生新的 operation。
 
-下面的 `playgroud` 动画展示同一个 Run 从 blocker、recovery planned、action applied 到
-post-verify passed 的变化。恢复后 Delivery 继续进入 Verify，而不是把“恢复成功”误报为
-“整个 Goal 已完成”。
-
-![playgroud 长期 Run 的受控恢复与恢复后验证](../assets/recover-long-running-run.webp)
+在 **Loop → Recovery** 查看失败与恢复的配对情况。先确认是否真的启动了运行。[启动前的示例](../assets/tour/loop.mp4)只有提案记录，时间线为空，此时无需恢复。
 
 ## 手工恢复 Pending Handoff
 
