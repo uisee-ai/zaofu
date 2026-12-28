@@ -406,3 +406,38 @@ test("a stale approval stays visible inside the plan dialog and locks the resolv
   await expect(dialog.getByPlaceholder("reject reason")).toBeDisabled();
   expect(attempts).toBe(1);
 });
+
+test("owner notices retain rejection feedback and link to one run without granting a decision", async ({ page }) => {
+  const wait = {
+    event_id: "notice", task_id: "QA-3", request_id: "REQ+7", run_id: "r/1", owner: "run_manager",
+    reason: "No capture receipt", next_step: "inspect_evidence", reject_reason: "Use <input> from the revision",
+  };
+  await page.route("**/api/projects/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = path.endsWith("/operator/inbox")
+      ? { items: [], pending: [], summary: { action_required_pending: 0 }, policy: {},
+        workflow_waits: path.includes("/a/") ? [wait, { ...wait, event_id: "next", reason: "Missing field mapping" }] : [] }
+      : { ok: true, fields: {} };
+    await route.fulfill({ json });
+  });
+  await page.goto("/tests/inbox-workflow.html?surface=inbox");
+  const notice = page.getByTestId("workflow-waits");
+  for (const text of ["Run Manager", wait.task_id, wait.reason, wait.reject_reason]) {
+    await expect(notice).toContainText(text);
+  }
+  await expect(notice.locator("input, button")).toHaveCount(0);
+  await expect(page.locator(".operator-inbox-empty")).toHaveCount(0);
+  await expect(page.locator(".inbox-reader-empty")).toHaveCount(0);
+  const href = await notice.getByRole("link").getAttribute("href");
+  expect(Object.fromEntries(new URL(href!, page.url()).searchParams)).toEqual({
+    project: "a", page: "workflows", request: wait.request_id, expected_run: wait.run_id,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: /Missing field mapping/ }).click();
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("Missing field mapping");
+  await expect(notice).not.toContainText(wait.reason);
+  await page.setViewportSize({ width: 1280, height: 920 });
+  await page.getByRole("button", { name: "Switch project" }).click();
+  await expect(notice).toHaveCount(0);
+});

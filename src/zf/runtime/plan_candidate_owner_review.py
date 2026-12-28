@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from zf.runtime.plan_candidate_ports import read_plan_port_bytes
+from zf.runtime.plan_candidate_ports import check_plan_port_size, read_plan_port_bytes
 from zf.runtime.plan_synth_feedback import normalize_plan_synth_owner_decision_items
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_map import resolve_artifact_file, validate_source_index_payload
@@ -37,18 +37,19 @@ def diagnosis_only_writer_error(task_count: int) -> dict[str, str]:
         "field": "task_map.tasks",
         "message": (
             f"candidate_diagnosis_only: submitted tasks={task_count}, authorized Writers=0. "
-            "Blocking choice: candidate_kind=owner_review, owner_decision_items"
+            "Blocker: candidate_kind=owner_review, owner_decision_items"
             "[{decision_id,question,blocking:true}]. Otherwise candidate_kind=diagnosis_review, "
             "finding_results, exact operator_feedback. Both: execution_status=completed, "
             "result_semantics=artifact_production, recommendation=abstain, summary, "
+            "review_draft={markdown,source_index} or "
             "plan_artifact_ref + plan_artifact_sha256, source_index_ref + source_index_sha256. "
-            "New work needs separate authority."
+            "No dispatch."
         ),
     }
 
 
 def owner_review_preflight(
-    candidates: list[dict[str, Any]], *, state_dir: Path, project_root: Path,
+    candidates: list[dict[str, Any]], *, state_dir: Path, project_root: Path, inline_review: bool = False,
 ) -> dict[str, Any] | None:
     """Only an explicit typed declaration selects the draft review route."""
     if not any(row.get("candidate_kind") == "owner_review" for row in candidates):
@@ -87,7 +88,7 @@ def owner_review_preflight(
             error("owner_decision_items", "requires a blocking question")
         if len({item["decision_id"] for item in items}) != len(items):
             error("owner_decision_items", "question IDs must be unique")
-        for field, message in _draft_artifact_issues(candidate, state_dir, project_root):
+        for field, message in _draft_artifact_issues(candidate, state_dir, project_root, inline_review=inline_review):
             error(field, message)
     return {"schema_version": "plan-candidate-preflight.v1",
             "status": "failed" if errors else "passed", "errors": errors,
@@ -95,10 +96,67 @@ def owner_review_preflight(
             "summary": "Draft review only; independent Critic must assess the proposed Owner questions."}
 
 
+def _draft_documents(candidate: Mapping[str, Any]) -> dict[str, str]:
+    """Validate the exact bytes without creating files during result validation."""
+    from zf.runtime.call_result_envelope import canonical_json_bytes
+
+    draft = candidate["review_draft"]
+    if not isinstance(draft, dict) or set(draft) != {"markdown", "source_index"}:
+        raise ValueError("supply only markdown and source_index")
+    if any(candidate.get(key) for key in (
+        "plan_md", "artifact_refs", "plan_artifact_ref", "plan_artifact_sha256", "plan_ref", "source_index",
+        "source_index_ref", "source_index_sha256", "task_map", "task_map_ref", "tasks", "plan_ports",
+        "backlog_ref", "output_artifacts", "execution_ready",
+    )):
+        raise ValueError("inline review cannot mix artifact bindings or dispatchable work")
+    text, index = draft["markdown"], draft["source_index"]
+    if not isinstance(text, str) or not text.strip() or not isinstance(index, dict):
+        raise ValueError("requires a nonempty Markdown draft and a source index object")
+    documents = {"plan_artifact": text, "source_index": canonical_json_bytes(index).decode("utf-8")}
+    for name, body in documents.items():
+        check_plan_port_size(name, len(body.encode("utf-8")))
+    validation = validate_source_index_payload(index)
+    if not validation.passed:
+        raise ValueError("; ".join(validation.errors))
+    return documents
+
+
+def materialize_review_draft(state_dir: Path, candidate: Mapping[str, Any]) -> dict[str, Any]:
+    """Bind a validated review to durable content without granting reader filesystem writes."""
+    from zf.runtime.sidecar_refs import sidecar_path, write_sidecar_text
+
+    result = dict(candidate)
+    result.pop("review_draft")
+    for name, body in _draft_documents(candidate).items():
+        raw = body.encode("utf-8")
+        digest = hashlib.sha256(raw).hexdigest()
+        suffix = "md" if name == "plan_artifact" else "json"
+        ref = f"artifacts/plan-review-drafts/{digest}.{suffix}"
+        target = sidecar_path(state_dir, ref)
+        if target != state_dir.resolve() / ref or (target.exists() and read_plan_port_bytes(target, name) != raw):
+            raise ValueError("review draft binding changed")
+        if not target.exists():
+            write_sidecar_text(state_dir, ref, body, kind=name, schema_version="plan-review-draft.v1",
+                               created_by="result-submit", required=True,
+                               content_type="text/markdown" if suffix == "md" else "application/json")
+        result[f"{name}_ref"] = ref
+        result[f"{name}_sha256"] = digest
+    return result
+
+
 def _draft_artifact_issues(
     candidate: Mapping[str, Any], state_dir: Path, project_root: Path, *, bounded: bool = False,
+    inline_review: bool = False,
 ) -> Iterator[tuple[str, str]]:
     """Check the actual Markdown and source-index bytes used in the Critic handoff."""
+    if "review_draft" in candidate:
+        try:
+            if not inline_review:
+                raise ValueError("requires a signed zero-Writer diagnosis operation")
+            _draft_documents(candidate)
+        except (TypeError, ValueError, UnicodeError) as exc:
+            yield "review_draft", str(exc)
+        return
     for name in ("plan_artifact", "source_index"):
         field = f"{name}_ref"
         ref = candidate.get(field)
@@ -150,6 +208,7 @@ def diagnosis_request_matches(request: Mapping[str, Any], profile_id: str) -> bo
 
 def diagnosis_review_preflight(
     candidates: list[dict[str, Any]], *, trigger: Mapping[str, Any], state_dir: Path, project_root: Path,
+    inline_review: bool = False,
 ) -> dict[str, Any] | None:
     """Admit only the explicitly scoped diagnosis for an independent review."""
     if not any(c.get("candidate_kind") == "diagnosis_review" for c in candidates):
@@ -185,7 +244,8 @@ def diagnosis_review_preflight(
         for err in workflow_read_finding_issues(candidate.get("findings", [])):
             issues.append((err["field"], err["message"]))
         issues.extend(_diagnosis_finding_issues(candidate, trigger, state_dir))
-        issues.extend(_draft_artifact_issues(candidate, state_dir, project_root, bounded=True))
+        issues.extend(_draft_artifact_issues(candidate, state_dir, project_root, bounded=True,
+                                           inline_review=inline_review))
     return {"schema_version": "plan-candidate-preflight.v1", "candidate_kind": "diagnosis_review",
             "execution_ready": False, "status": "failed" if issues else "passed",
             "summary": "Diagnosis artifact for independent Critic review.",

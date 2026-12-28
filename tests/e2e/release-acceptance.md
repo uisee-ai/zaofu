@@ -87,3 +87,23 @@ Also inspect `goal.dossier.inconsistent` on the same run separately from
 with the recorded events to check source freshness and delivery readiness.
 Keep any recorded inconsistency in the live result even if a later projection
 successfully replays the same evidence.
+
+## Cross-module acceptance and owner waits
+
+Run `bash scripts/dev-premerge-gate.sh` first. It includes the filtered-test,
+Python quoting, stage routing, snapshot and scoped waiting regressions.
+On the Docker host also run
+`python -m pytest tests/test_host_verification.py -m host -q --no-cov`.
+Keep the standard optional dependency list for the authorized browser run.
+
+| Journey | Independent release evidence |
+| --- | --- |
+| Handover list | Split filtering and rendering. Include both endpoints of a 15-minute window. Compare HTML and downloaded CSV, including empty rows, quotes, duplicate IDs and absence of private fields. The assembly must select a test owned by a producer or a declared existing file. |
+| Order and inventory | Assign demand and shortage to separate tasks. Verify the combined result on one frozen commit. Reject a broken nested Python command before approving the Plan. |
+| Browser receipt | Use independent projects with collection disabled and authorized. Require zero unauthorized executions, one authorized receipt, the original reviewer's reassessment and a separate product verdict. |
+| Owner handoff | Observe the same pending event in the Inbox, originating conversation and workflow. Check the owner, next step and operator rejection reason. No action can be inferred from a notice. Verify a different thread cannot read that feedback. |
+| Timeouts | Hold an assigned failed discovery child through its timeout. Release the hold and observe a fresh timeout. Check a separate dispatch and a different generation remain eligible for orphan detection. |
+
+A fresh run that does not enter a negative branch cannot prove recovery from that
+branch. Report recorded-event replay, simulated process interruption, browser
+fixtures and real-model delivery separately. Keep the original blocked runs.

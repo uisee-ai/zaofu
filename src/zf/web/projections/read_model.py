@@ -1261,6 +1261,7 @@ def operator_inbox(
         HUMAN_ESCALATION_REQUESTED,
         HUMAN_ESCALATION_SENT,
         HUMAN_ESCALATION_ACKNOWLEDGED,
+        "prd.plan.failed", "orchestrator.semantic.decision.admitted",
         RUN_MANAGER_HUMAN_DECISION_APPLIED,
         RUN_MANAGER_HUMAN_DECISION_REJECTED,
         INBOX_ITEM_READ,
@@ -1278,7 +1279,10 @@ def operator_inbox(
         "kanban.agent.plan.requested",
         "kanban.agent.plan.answered",
     ]
-    types.extend([RUN_COMPLETED, "run.goal.updated", *_POST_TERMINAL_WORK_EVENTS, *_PROGRESS_SUCCESS_EVENTS])
+    from zf.runtime.run_admission import RUN_ADMISSION_EVENT_TYPES
+
+    types.extend([*RUN_ADMISSION_EVENT_TYPES, "run.paused", "run.resumed", "workflow.invoke.requested",
+                  RUN_COMPLETED, "run.goal.updated", *_POST_TERMINAL_WORK_EVENTS, *_PROGRESS_SUCCESS_EVENTS])
     events = hydrate_events(
         state_dir,
         types=types,

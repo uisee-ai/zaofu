@@ -1,3 +1,5 @@
+import type { WorkflowWait } from "../../api/types";
+
 export interface Decision {
   id: string; thread_id: string; turn_id: string; revision: number; digest: string;
   kind: string; question: string; scope: string; created_at: string;
@@ -17,7 +19,7 @@ export interface Worker {
 
 export interface Recovery {
   project_id: string; thread_id: string; pending: Decision[]; workers: Worker[];
-  runs: Array<{ run_id: string; status: string; request_id: string; request_revision: number }>;
+  runs: Array<{ activity?: { owner_waits?: WorkflowWait[] }; run_id: string; status: string; request_id: string; request_revision: number }>;
   requirements: Array<{ task_id: string; title: string; status: string; blocked: string;
     commit?: string; files: string[]; event_id?: string; run_id?: string; contract_ref?: string; contract_revision?: string }>;
   reviews: Array<{ checkout_id: string; branch: string; head: string; workspace_tree: string;

@@ -213,6 +213,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Delivery review": "交付前核对",
   "Copy delivery summary": "复制交付摘要",
   "Needs your decision": "待我处理",
+  "Workflow blocker": "运行阻塞",
   "No pending decisions": "暂无待办",
   "Execution in this thread": "本会话执行进度",
   "No linked operations": "暂无关联执行记录",

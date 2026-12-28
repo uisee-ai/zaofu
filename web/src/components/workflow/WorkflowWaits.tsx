@@ -1,0 +1,35 @@
+import type { WorkflowWait } from "../../api/types";
+import { useUiPreferences } from "../../app/UiPreferences";
+import { resolvedLanguage } from "../../lib/uiPreferences";
+import "./workflowWaits.css";
+
+interface Props {
+  projectId: string;
+  waits?: WorkflowWait[];
+  inline?: boolean;
+}
+
+export function WorkflowWaits({ projectId, waits, inline }: Props) {
+  const { preferences } = useUiPreferences();
+  const zh = resolvedLanguage(preferences) === "zh-CN";
+  const text = (cn: string, en: string) => zh ? cn : en;
+  if (!waits?.length) return null;
+  return <section className="wf-holds" aria-label={text("运行阻塞", "Workflow blockers")} data-testid="workflow-waits">
+    <header>{text("运行阻塞", "Workflow blockers")} · {waits.length}</header>
+    {waits.map(wait => <article key={wait.event_id}>
+      <strong>{wait.owner === "run_manager" ? "Run Manager" : text("工作流负责人", "Workflow owner")}</strong>
+      <small>{wait.task_id || wait.run_id}</small>
+      <p>{wait.reason || text("等待负责人核对本次运行", "Waiting for the owner to review this run")}</p>
+      {wait.reject_reason && <p><b>{text("退回理由", "Reason for return")}</b>　{wait.reject_reason}</p>}
+      <p>{wait.next_step === "inspect_evidence"
+        ? text("核对采集环境和已有回执，确认执行结果后再决定是否重新授权。", "Check the environment and prior receipts before authorizing another probe.")
+        : wait.next_step === "review_request"
+          ? text("核对原始请求，使用当前可用的审批入口。", "Check the original request for available review actions.")
+          : text("核对失败记录，补齐所需输入。此记录未附审批操作。", "Check the failed step and supply missing inputs. This notice carries no approval action.")}</p>
+      {wait.resume_condition && <small>{wait.resume_condition}</small>}
+      {inline ? <small>{wait.event_id}</small> : wait.request_id && <a href={`/?${new URLSearchParams({
+        project: projectId, page: "workflows", request: wait.request_id, expected_run: wait.run_id,
+      })}`}>{text("查看待决工作流", "Review pending workflow")} ↗</a>}
+    </article>)}
+  </section>;
+}

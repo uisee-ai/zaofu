@@ -511,8 +511,9 @@ def build_workflow_request_router(
             except (ValueError, TypeError, OSError):
                 pass
         from zf.runtime.candidate_recovery_decision import recovery_view
-
+        from zf.runtime.workflow_owner_wait import owner_waits
         body = redact_obj({
+            "workflow_waits": owner_waits(events, run_id=str(lifecycle["run_id"])) if lifecycle.get("run_id") else [],
             "candidate_recovery": recovery_view(context.state_dir, context.project_root, context.config, events,
                                                 str(lifecycle.get("run_id") or "")),
             "previous_proposal": previous,

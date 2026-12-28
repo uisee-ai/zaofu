@@ -123,19 +123,22 @@ def write_task_pipeline_briefing(
             cli_command=zf_cli_cmd(),
         )
         display = compact_stage_context(payload)
+        # The template already routes frozen-only and later obligations with
+        # the same predicate used to validate a submitted verdict.
+        requirements = success_payload["verification_result"]["requirement_results"]
+        here = [r["acceptance_id"] for r in requirements if r["status"] != "not_applicable"]
+        later = [r["acceptance_id"] for r in requirements if r["status"] == "not_applicable"]
         stage_instructions = [
             "Independently verify only this Task Contract against target_commit.",
             "Do not edit product files or substitute another branch/HEAD.",
             f"Run only checks owned by this task's {verification_owner} layer; "
             "a command produced by another Task or owned by another layer is "
             "retained evidence and must not be rerun by this stage.",
-            "Adjudicate acceptance criteria owned by earlier layers (such as "
-            "impl_self_check) from their retained passing receipts for this "
-            "target_commit (mark passed with those evidence_refs, or rejected "
-            "if retained evidence is missing or failing); keep only downstream "
-            "verification layers (candidate_verify, human) as not_applicable "
-            "and do not claim they passed or reject/block this Task for "
-            "evidence those downstream layers will produce.",
+            "Adjudicate here: " + (", ".join(here) or "none"),
+            "Defer as not_applicable: " + (", ".join(later) or "none"),
+            "Use retained target_commit receipts for earlier checks such as impl_self_check. "
+            "Reject missing or failing evidence for required rows. Leave deferred rows to their owners. "
+            "A test command selecting zero tests supplies no passing evidence.",
             "Attach durable evidence to every result adjudicated by this stage.",
             "For a product gap, submit verdict=rejected with exact rework_items.",
             "Rework allowed_scope must cover the fix and its required evidence "

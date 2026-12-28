@@ -54,6 +54,7 @@ def evaluate_plan_candidate_preflight(
     writer_policy: Mapping[str, Any] | None = None,
     review_input_limits: Mapping[str, Any] | None = None,
     ports_materialized: bool = False,
+    inline_review: bool = False,
 ) -> dict[str, Any]:
     """Return structured, deterministic readiness facts for one plan candidate."""
 
@@ -73,9 +74,11 @@ def evaluate_plan_candidate_preflight(
 
     handoff_errors = handoff_json_errors(candidates, state_dir=state_dir, project_root=project_root,
                                          ports_materialized=ports_materialized)
-    review = diagnosis_review_preflight(candidates, trigger=trigger, state_dir=state_dir, project_root=project_root)
+    review = diagnosis_review_preflight(candidates, trigger=trigger, state_dir=state_dir,
+                                        project_root=project_root, inline_review=inline_review)
     if review is None:
-        review = owner_review_preflight(candidates, state_dir=state_dir, project_root=project_root)
+        review = owner_review_preflight(candidates, state_dir=state_dir, project_root=project_root,
+                                        inline_review=inline_review)
     if review is not None:
         if handoff_errors:
             review["errors"].extend(handoff_errors)

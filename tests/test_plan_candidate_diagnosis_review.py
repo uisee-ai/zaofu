@@ -227,6 +227,7 @@ def test_canonical_preflight_and_brief_preserve_review_only_boundary(active):
     for required in (
         "zero Writers",
         "candidate_kind=diagnosis_review",
+        "review_draft",
         "finding_results",
         "result validate",
         "result submit",
@@ -323,3 +324,54 @@ def test_issue_triage_pins_artifact_semantics_only_for_bound_diagnosis(active):
         project_root=runtime.project_root,
     )
     assert result["status"] == "passed" and result["execution_ready"] is False
+
+
+@pytest.mark.parametrize("kind", ["diagnosis_review", "owner_review"])
+def test_only_the_kernel_materializes_inline_review_inputs_for_a_signed_reader(active, monkeypatch, kind):
+    import hashlib
+    import json
+    from pathlib import Path
+
+    from zf.runtime.plan_synth_handoff import build_plan_candidate_input_refs
+
+    runtime, prepared, service, token, req, sem = active
+    monkeypatch.chdir(runtime.project_root)
+    if kind == "owner_review":
+        sem = candidate(runtime.project_root)
+    draft = {
+        "markdown": Path(sem.pop("plan_artifact_ref")).read_text(),
+        "source_index": json.loads(Path(sem.pop("source_index_ref")).read_text()),
+    }
+    sem.pop("plan_artifact_sha256")
+    sem.pop("source_index_sha256")
+    sem["review_draft"] = draft
+    path = runtime.state_dir / "artifacts" / "plan-review-drafts"
+    invalid = validate_plan_candidate_semantic(
+        state_dir=runtime.state_dir, request={**req, "active_attempt_id": ""},
+        semantic=sem, profile_id="workflow-read", project_root=runtime.project_root)
+    assert invalid["status"] == "failed"
+    kwargs = dict(operation_id=prepared.operation_id, role_instance="planner", credential=token)
+    for change in ({"review_draft": {**draft, "markdown": "  "}},
+                   {"review_draft": {**draft, "source_index": {}}},
+                   {"plan_artifact_ref": "arbitrary.md"}, {"task_map_ref": "task_map.json"}):
+        result = service.validate_plan_candidate(
+            **kwargs, semantic_result={**sem, **change}, project_root=runtime.project_root)
+        assert result["status"] == "failed", (change, result)
+    validation = service.validate_plan_candidate(**kwargs, semantic_result=sem, project_root=runtime.project_root)
+    assert validation["status"] == "passed" and validation["execution_ready"] is False, validation
+    assert not path.exists()
+    service.submit(**kwargs, semantic_result=sem)
+    events = runtime.event_log.read_all()
+    admit = next(e for e in events if e.type == "workflow.call.result.admitted")
+    report = hydrate_sidecar_ref(runtime.state_dir, admit.payload["control_result_ref"]).payload
+    assert report["candidate_kind"] == kind and "review_draft" not in report
+    refs, _ = build_plan_candidate_input_refs(
+        state_dir=runtime.state_dir, project_root=runtime.project_root,
+        reports=[{"child_id": req["child_id"], "report": report}])
+    for name in ("plan_artifact", "source_index"):
+        source = runtime.state_dir / report[name + "_ref"]
+        assert source.is_relative_to(path)
+        sha = hashlib.sha256(source.read_bytes()).hexdigest()
+        assert sha == report[name + "_sha256"]
+        assert sha in {ref["sha256"] for ref in refs}
+    assert not any(e.type in {"task_map.ready", "plan.approved", "candidate.ready", "task.dispatched"} for e in events)

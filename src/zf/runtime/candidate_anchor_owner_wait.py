@@ -114,6 +114,20 @@ class CandidateAnchorWaits:
                 return event
         return None
 
+    @cached_property
+    def _discovery_gates(self) -> set[str]:
+        from zf.runtime.workflow_owner_wait import owner_waits
+
+        return {g["event_id"] for g in owner_waits(self.events) if g["scope"] == "run"}
+
+    def discovery_holds(self, run_id: str, task_id: str) -> bool:
+        from zf.runtime.workflow_owner_wait import discovery_wait
+
+        if not run_id or not task_id or not any(e.type == "flow.discovery.failed"
+                                               for e in self._kernel_events.get(run_id, [])):
+            return False
+        return discovery_wait(self.events, run_id, task_id, self._discovery_gates)
+
     def holds(self, run_id: str, task_id: str) -> bool:
         if not run_id or not task_id:
             return False

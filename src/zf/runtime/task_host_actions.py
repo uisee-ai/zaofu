@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 
+from zf.runtime.verification_command_safety import empty_test_run
 from zf.core.events import ZfEvent
 from zf.core.state.locks import locked_path
 from zf.runtime.environment_exec import resource_locks
@@ -74,7 +75,10 @@ def _verify(root: Path, manifest: dict) -> tuple[dict, str]:
     stable = (git(root, "rev-parse", "HEAD") == manifest["head"]
               and source_files(root) == manifest["files"]
               and not git(root, "status", "--porcelain", "--untracked-files=all"))
-    return {"status": "completed" if code == 0 and stable else "failed",
+    empty = empty_test_run(command["command"], text)
+    if empty:
+        text += "\nVerification failed: selected zero tests.\n"
+    return {"status": "completed" if code == 0 and stable and not empty else "failed",
             "exit_code": code, "source_stable": stable, "target_commit": manifest["head"],
             "command_id": command["command_id"], "command": command["command"],
             "command_digest": command["command_digest"],

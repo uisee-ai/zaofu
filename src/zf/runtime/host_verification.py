@@ -13,11 +13,12 @@ import shutil
 import subprocess
 import tempfile
 
+from zf.runtime.verification_command_safety import empty_test_run
 from zf.core.state.locks import locked_path
 from zf.runtime.pause_lifecycle import is_dispatch_paused
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref, write_sidecar_json
 from zf.runtime.task_host_actions import apply
-from zf.runtime.task_host_manifest import binding, dependency_digest, digest, git, preview, source_files
+from zf.runtime.task_host_manifest import binding, dependency_digest, dependency_sources, digest, git, preview, source_files
 from zf.runtime.workflow_operation import reduce_workflow_operations
 
 
@@ -70,19 +71,20 @@ def verify_in_container(service, root: Path, manifest: dict, policy) -> tuple[di
         # dependency_digest rejects escaping links before any directory copy.
         if dependency_digest(service, root) != manifest['dependency_digest']:
             raise ValueError('dependency changed before snapshot')
-        cfg = service.config.runtime.workdirs
-        for relative in sorted(set(cfg.required_paths + cfg.provision_paths)):
+        for relative, original in dependency_sources(service, root):
+            if original is None:
+                continue
             target = source / relative
             if target.exists():
                 raise ValueError('dependency overlaps tracked source; separate its provisioning scope')
-            for item in (root / relative).rglob('*') if (root / relative).is_dir() else [root / relative]:
+            for item in original.rglob('*') if original.is_dir() else [original]:
                 if item.is_symlink() and Path(os.readlink(item)).is_absolute():
                     raise ValueError('dependency snapshot requires relative internal symlinks')
-            if (root / relative).is_dir():
-                shutil.copytree(root / relative, target, symlinks=True)
+            if original.is_dir():
+                shutil.copytree(original, target, symlinks=True)
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(root / relative, target)
+                shutil.copy2(original, target)
         if dependency_digest(service, source) != manifest['dependency_digest']:
             # Dereferenced links have a different digest; preserving relative,
             # internal symlinks is required for an identical dependency snapshot.
@@ -109,9 +111,12 @@ def verify_in_container(service, root: Path, manifest: dict, policy) -> tuple[di
                 created_by=service.actor, required=True)
     stable = (git(root, 'rev-parse', 'HEAD') == manifest['head'] and source_files(root) == manifest['files']
               and not git(root, 'status', '--porcelain', '--untracked-files=all'))
-    raw_output = text.encode('utf-8')
     output_limit = 1024 * 1024
-    return {'status': 'completed' if code == 0 and stable and collection_error is None else 'failed',
+    empty = empty_test_run(command["command"], text)
+    if empty:
+        text += "\nVerification failed: selected zero tests.\n"
+    raw_output = text.encode('utf-8')
+    return {'status': 'completed' if code == 0 and stable and not empty and collection_error is None else 'failed',
         'evidence_status': 'collection_failed' if collection_error else 'collected',
         'collection_error': collection_error,
         'output_bytes': len(raw_output), 'output_truncated': len(raw_output) > output_limit,

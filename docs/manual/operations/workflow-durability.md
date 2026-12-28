@@ -270,3 +270,42 @@ the same causal identity as Run Manager. Acknowledgement puts the decision
 in processing. Once applied, it and directly linked notices for the same Run
 and Task appear in history. Unrelated alerts remain open. Legacy alerts
 without a controlled action still require verification at their source.
+
+## Inspect a blocked workflow
+
+Check **Workflow blockers** in the Inbox or the progress panel of the original
+conversation. Open the linked workflow and match the run, task and rejection
+feedback. A notice can require attention without carrying approval authority.
+Use the original review action only when it is available. For an unresolved
+verification probe, inspect the retained execution and its evidence before
+authorizing another attempt. A return reason remains available on the processed
+Plan. The local Main Agent can use its read-only `workflow_status` tool for runs
+accepted from this project and thread. It cannot use this tool to retry or approve.
+
+A pending discovery failure pauses the orphan timer for its specific failed child
+only when the current generation, fanout, task and failed attempt agree. Other
+tasks retain their own clocks. A released wait starts a fresh timeout interval.
+Active work takes precedence in the execution phase, even with outstanding notices.
+
+## Check acceptance commands before approving
+
+Prefer a test file with a named owner to nested shell quoting. Name the test in
+the writing task when a read-only assembly selects a specific unittest method.
+List a pre-existing test file under `verification_read_paths`. Review the reported
+test count. Selecting zero tests provides no evidence even when the process exits
+successfully. Both local and container probes retain the original exit code.
+Use a project script as the entry point. The container starts with an empty
+`ZF_EVIDENCE_DIR` for outputs. Scripts in Plan text are not installed there.
+
+A missing optional `provision_paths` entry stays absent from the reviewed
+snapshot. Required paths must exist. Any change in the reviewed dependency digest
+requires a new review.
+
+A Planner bound to a signed zero-Writer diagnosis can submit an `owner_review`
+or `diagnosis_review` draft in the existing result scratch file. Use
+`review_draft.markdown` and `review_draft.source_index` together when the
+review inputs are unavailable as files. The index uses `source-index.v1`.
+Leave executable work, alternative artifact references and their hashes out
+of that submission. Validation checks the contents without persisting them.
+Authenticated submission binds the two documents by digest for independent
+Critic review. The draft cannot approve a Plan or authorize a Writer.

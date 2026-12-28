@@ -28,6 +28,7 @@ import { getOperatorInbox, getPlanPreview, postAction } from "../../api/client";
 import type { OperatorInboxItem, OperatorInboxProjection, PlanPreview } from "../../api/types";
 import { LatestRequestGate } from "../../app/latestRequestGate";
 import { planEvidenceIncomplete, resolvePlanPreviewItem } from "./planReviewModel";
+import { WorkflowWaits } from "../workflow/WorkflowWaits";
 import { INBOX_VIEWS as VIEW_OPTIONS, inboxItemsForView, inboxStatusLabel, type InboxView } from "./inboxViewModel";
 
 type InboxKindFilter = "all" | "plan_approval" | "approval";
@@ -366,6 +367,10 @@ function OperatorInboxPanel(
 
   const listRef = useListPosition("inbox:" + view, filteredItems.length > 0 && !query && !unreadOnly && kindFilter === "all");
   const initialLoading = !hasLoadedInbox && !inbox;
+  const [waitId, setWaitId] = useState("");
+  const waits = hasLoadedInbox && view === "decisions" && !query && kindFilter === "all" && !unreadOnly
+    ? inbox?.workflow_waits : undefined;
+  const activeWait = !selectedItem && waits?.length ? waits.find(w => w.event_id === waitId) ?? waits[0] : null;
   const pendingCount = inbox?.summary.action_required_pending ?? inbox?.pending.filter((item) => item.actionability === "human_required").length ?? 0;
   const unreadCount = inbox?.summary.unread ?? inbox?.items.filter((item) => item.unread).length ?? 0;
 
@@ -405,7 +410,7 @@ function OperatorInboxPanel(
       <div className="inbox-workspace-grid">
       <div className="inbox-queue">
       <div className="plan-approval-head operator-inbox-head">
-        <div className="inbox-title-row"><h3>{t("Inbox")}</h3>{!initialLoading && inbox && <span className="inbox-pending-count" title={`${pendingCount} ${t("pending decisions")}`}>{pendingCount}</span>}
+        <div className="inbox-title-row"><h3>{t("Inbox")}</h3>{!initialLoading && inbox && !activeWait && <span className="inbox-pending-count" title={`${pendingCount} ${t("pending decisions")}`}>{pendingCount}</span>}
           <label className="inbox-unread-toggle"><input type="checkbox" checked={unreadOnly} onChange={event => { setRetainedReadId(""); setUnreadOnly(event.target.checked); }} /> {t("Unread")}</label>
           <button type="button" className="inbox-header-control" aria-label={t("Mark all read")} title={t("Mark all as read")} disabled={readOnly || Boolean(busy) || !unreadCount} onClick={() => void markRead()}><CheckCheck size={15} aria-hidden="true" /></button>
           <button type="button" className={`inbox-header-control ${query || kindFilter !== "all" ? "active" : ""}`} aria-label={t("Search inbox")} aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)}><Search size={15} aria-hidden="true" /></button>
@@ -450,13 +455,25 @@ function OperatorInboxPanel(
         </div>}
       </div>
 
+      {selectedItem && <WorkflowWaits projectId={projectId} waits={waits} />}
       {!preview && actionError ? <p className="error plan-approval-error">{actionError}</p> : null}
       {actionNotice ? <p className="muted plan-approval-notice">{actionNotice}</p> : null}
       {loadError ? <p className="error plan-approval-error">{t("Inbox refresh failed:")} {loadError}</p> : null}
 
       {initialLoading ? (
         <LoadingStatus>{t("Loading inbox...")}</LoadingStatus>
-      ) : loadError && !inbox ? null : filteredItems.length === 0 ? (
+      ) : loadError && !inbox ? null : activeWait ? (
+        <div className="operator-inbox-list wf-wait-list">
+          {waits?.map(wait => (
+            <button key={wait.event_id} type="button" aria-pressed={activeWait.event_id === wait.event_id}
+              onClick={() => { setWaitId(wait.event_id); setMobileDetail(true); }}>
+              <strong>{t("Workflow blocker")}</strong>
+              <small>{wait.task_id || wait.run_id}</small>
+              <span>{wait.reason}</span>
+            </button>
+          ))}
+        </div>
+      ) : filteredItems.length === 0 ? (
         <p className="muted plan-approval-empty operator-inbox-empty">
           {t(query || kindFilter !== "all" ? "No matching inbox items." : "No inbox items in this view.")}
         </p>
@@ -469,7 +486,9 @@ function OperatorInboxPanel(
       </div>
       <aside className="inbox-reading-pane" ref={detailPane} tabIndex={-1} aria-label={t("Inbox")}>
         <button type="button" className="workbench-control inbox-back" onClick={() => { setMobileDetail(false); requestAnimationFrame(() => queueFocus.current?.focus()); }}><ArrowLeft size={15} />{t("Back to inbox")}</button>
-        {selectedItem ? renderRow(selectedItem, true) : <div className="inbox-reader-empty"><Bell size={26} /><p>{t("Select an item to read its details.")}</p></div>}
+        {selectedItem ? renderRow(selectedItem, true) : activeWait ? (
+          <WorkflowWaits projectId={projectId} waits={[activeWait]} />
+        ) : <div className="inbox-reader-empty"><Bell size={26} /><p>{t("Select an item to read its details.")}</p></div>}
       </aside>
       </div>
       {preview || previewLoading ? (
@@ -586,6 +605,7 @@ function InboxRow({
           {item.verification_required && item.status === "pending" ? (
             <p className="muted">{t("Review the original context to determine the available action.")}</p>
           ) : null}
+          {item.reject_reason && <p><strong>{t("Rejection reason")}</strong>　{item.reject_reason}</p>}
           {item.resolution ? <p>{t("Decision result")}: {item.resolution}</p> : null}
           {item.execution_status ? <p>{t("Launch record")}{item.execution_status === "running" ? t("started") : t("Submitted")}。授权通过不代表任务完成，最新结果请查看 Workflow。</p> : null}
           <details className="operator-inbox-source"><summary>{t("Source and records")}</summary><div className="operator-inbox-meta-line">

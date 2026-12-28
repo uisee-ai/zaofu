@@ -13,6 +13,7 @@ import { WorkflowClarificationPanel } from "./WorkflowClarificationPanel";
 import { WorkflowProposalDetail } from "./WorkflowProposalDetail";
 import { useWorkflowRequests } from "./useWorkflowRequests";
 import { startWorkflow, workflowRecoveryPayload, workflowStartActions } from "./workflowStartModel";
+import { WorkflowWaits } from "./WorkflowWaits";
 import { WorkflowExecutionPlan, WorkflowPlanActions, usePlanText } from "./WorkflowExecutionPlan";
 import { executionState, sameWorkflowVersion, type StageQuote } from "./executionPlanModel";
 import { defaultQuery, duration, metrics, statusInfo } from "./workflowIndexModel";
@@ -454,6 +455,7 @@ function WorkflowProposalWorkbench({
         {acceptance.length > 0 && <details><summary>{uiText("Acceptance criteria ·")} {acceptance.length}</summary><ul>{acceptance.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
         {runId && <a href={`/?${loopUrl}`}>{t("查看循环时间线", "View loop timeline")} ↗</a>}</div>
     </section>}
+    {runId && <WorkflowWaits inline projectId={projectId} waits={detail?.workflow_waits?.filter(wait => wait.run_id === runId)} />}
     {runId && detail?.candidate_recovery?.status && <Suspense fallback={null}>
       <CandidateRecoveryReview key={[projectId, runId, detail.candidate_recovery.plan_id, detail.candidate_recovery.revision].join("/")}
         plan={detail.candidate_recovery} disabled={!actionReady || Boolean(error || busyAction)}
