@@ -1200,7 +1200,8 @@ class KanbanHeadlessAgent:
                     and permission_profile == "project_writer"
                     and backend in {"codex-headless", "claude-headless"}
                     and eligible(context, effective_cwd, self.project_root))
-        from zf.web.project_command_tools import MODE as LOCAL_MODE, ProjectCommandTools, local_scope
+        from zf.web.main_agent_skills import for_turn, skill_chat
+        from zf.web.project_command_tools import MODE as LOCAL_MODE, SKILL_MODE, ProjectCommandTools, local_scope
 
         isolated = not reviewed and local_scope(context, backend)
         active_workdir_hint = str(effective_cwd) if resolved_cwd.is_worktree else ""
@@ -1267,7 +1268,7 @@ class KanbanHeadlessAgent:
                 base_snapshot["main_agent_tools"] = MODE
                 base_snapshot["write_policy"] = {"mode": MODE, "approval": "once", "root": str(effective_cwd)}
             elif isolated:
-                base_snapshot["main_agent_tools"] = LOCAL_MODE
+                base_snapshot["main_agent_tools"] = SKILL_MODE if skill_chat(context, scope, task_id) else LOCAL_MODE
                 base_snapshot["directory_policy"] = "checkout-only; external reads require approval"
             if checkout_id:
                 base_snapshot["chat_checkout_id"] = checkout_id
@@ -1357,10 +1358,12 @@ class KanbanHeadlessAgent:
             from zf.web.main_agent_history import TurnPrompt
             from zf.web.provider_context_bridge import record_bridged_turn
 
+            skills = for_turn(effective_cwd, self.state_dir, backend, context, message,
+                              scope=scope, task_id=task_id, isolated=isolated, reviewed=reviewed)
             prompts = TurnPrompt(
                 thread, backend, context, self._build_prompt, message=message,
                 task_id=task_id, reviewed=reviewed, isolated=isolated, active_workdir=active_workdir_hint,
-                permission_profile=permission_profile,
+                permission_profile=permission_profile, skills=skills,
             )
             prompt = prompts.build(fresh=not provider_session_id)
             telemetry_launch = self._prepare_telemetry(
@@ -1441,6 +1444,7 @@ class KanbanHeadlessAgent:
                         effective_cwd, self.state_dir, approvals, thread_key or "main",
                         project_id=str(context.get("project_id") or ""), project_root=self.project_root,
                     )
+                    tools.skills = skills
                     approvals.project_tools = tools
                     system_prompt += "\n\n" + tools.guidance()
                 extra_turn_kwargs["on_permission_request"] = approvals
@@ -1538,6 +1542,9 @@ class KanbanHeadlessAgent:
                 result.provider_session_id,
             )
             merged_telemetry = dict(result.telemetry or {})
+            merged_telemetry.pop("main_agent_skills", None)
+            if skills:
+                merged_telemetry["main_agent_skills"] = skills.evidence()
             if resolved_cwd.is_worktree:
                 merged_telemetry["task_worktree_cwd"] = {
                     "cwd": str(effective_cwd),
@@ -1758,6 +1765,7 @@ class KanbanHeadlessAgent:
         task_id: str,
         context: dict[str, Any],
         context_prelude: str = "",
+        skills=None,
         reviewed: bool = False,
         isolated: bool = False,
         active_workdir: str = "",
@@ -1793,7 +1801,7 @@ class KanbanHeadlessAgent:
             "zaofu agent turn",
             *task_guidance,
             turn_action_guidance(task_id, context, isolated=isolated),
-            turn_document_guidance(message, context, isolated=isolated),
+            turn_document_guidance(message, context, isolated=isolated, skills=skills),
             *prd_turn_guidance(context, profile),
             f"project_root: {self.project_root}",
             *workdir_lines,
@@ -1806,6 +1814,7 @@ class KanbanHeadlessAgent:
             *prelude_lines,
             *memory_lines,
             *continuity,
+            *([skills.guidance] if skills and skills.guidance else []),
             "",
             "User message:",
             message,

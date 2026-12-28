@@ -59,7 +59,7 @@ def _same_package(source: Path, mirror: Path) -> bool:
     return True
 
 
-def skill_catalog(project_root: Path, provider: str) -> list[dict[str, str]]:
+def skill_catalog(project_root: Path, provider: str, *, include_delivery: bool = False) -> list[dict[str, str]]:
     """Report sources and discovery locations only. Neither proves a provider read."""
     root = project_root.resolve()
     publication = read_publication(root)
@@ -107,4 +107,16 @@ def skill_catalog(project_root: Path, provider: str) -> list[dict[str, str]]:
             "provider_source": entry.relative_to(root).as_posix() if entry else "",
             "mirror_source": mirror.relative_to(root).as_posix() if mirror else "",
         })
+    if include_delivery:
+        from zf.web.main_agent_skill_sources import delivery_suggestions
+
+        existing = {row["id"] for row in rows}
+        for method in delivery_suggestions(root, provider):
+            name = method.name
+            if name not in existing:
+                rows.append({
+                    "id": name, "name": f"${name}", "kind": "skill", "description": method.description,
+                    "source": f"builtin:{name}", "publication": "role_or_on_demand",
+                    "mirror_status": "not_applicable", "provider_source": "", "mirror_source": "",
+                })
     return rows

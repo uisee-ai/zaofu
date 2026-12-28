@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -46,21 +45,22 @@ _DISCUSSION_GUIDE = {
 
 def _document_invocation(message: str) -> bool:
     """Accept a leading command or a trailing selector. Prose mentions stay lazy."""
-    token = re.escape(f"${_METHOD}")
-    return bool(re.search(rf"^(?:{token})(?=\s|$)|\s{token}[.。]?$", message.strip()))
+    from zf.web.main_agent_skills import selectors
+
+    return _METHOD in selectors(message)
 
 
-def turn_document_guidance(message: str, context: dict[str, Any], *, isolated: bool = False) -> str:
+def turn_document_guidance(message: str, context: dict[str, Any], *, isolated: bool = False, skills=None) -> str:
     """Inline explicit bindings only. The agent decides applicability for free text."""
     profile = context.get("agent_profile")
-    skills = profile.get("skills") if isinstance(profile, dict) else None
+    bound = profile.get("skills") if isinstance(profile, dict) else None
     if (
         any(context.get(key) for key in ("source_documents", "plan_context", "plan_discussion", "plan_artifact_review"))
         or context.get("intent_type") == "plan_repair"
-        or (isinstance(skills, list) and _METHOD in skills)
+        or (isinstance(bound, list) and _METHOD in bound)
         or _document_invocation(message)
     ):
-        return document_method_context()
+        return document_method_context(skills=skills)
 
     source = resolve_builtin_skill_source(_METHOD)
     if source is None or source.stat().st_size > _MAX_BYTES:
@@ -74,7 +74,7 @@ def turn_document_guidance(message: str, context: dict[str, Any], *, isolated: b
     )
 
 
-def document_method_context() -> str:
+def document_method_context(*, skills=None, mode: str = "inline") -> str:
     name = _METHOD
     source = resolve_builtin_skill_source(name)
     if source is None:
@@ -83,6 +83,8 @@ def document_method_context() -> str:
         raw = stream.read(_MAX_BYTES + 1)
     if len(raw) > _MAX_BYTES:
         raise ValueError(f"built-in document method exceeds 64 KiB: {name}")
+    if skills:
+        skills.record_document(name, raw, mode)
     return (
         "When authoring or reviewing a PRD/Plan, apply this supplied method. "
         "It grants no additional permissions or actions. Otherwise it is not applicable.\n"
@@ -145,10 +147,10 @@ def _action_sections() -> dict[str, str]:
     return dict(block.split("\n", 1) for block in blocks)
 
 
-def read_builtin_guide(name: str) -> str:
+def read_builtin_guide(name: str, *, skills=None) -> str:
     """Resolve fixed installation resources without accepting a path or project Skill."""
     if name == _METHOD:
-        return document_method_context()
+        return document_method_context(skills=skills, mode="tool")
     if name not in {"Task", "Workflow", "PRD", "Handoff", "Channel"}:
         raise ValueError("Unknown action guide")
     return f"## {name}\n{_action_sections()[name].strip()}"

@@ -873,7 +873,7 @@ def build_main_bot_router(
         root = checkout_path(resolve_ctx(project_id).project_root, checkout_id)
         error = ""
         try:
-            skills = skill_catalog(root, provider)
+            skills = skill_catalog(root, provider, include_delivery=True)
         except (OSError, ValueError, RuntimeError):
             # A broken project catalog must not disable the built-in slash commands.
             skills = []

@@ -40,7 +40,7 @@ def check_directory(path: Path, *, external_to: Path | None = None) -> Path:
 @contextmanager
 def pinned(path: Path) -> Iterator[int]:
     """Open every component without following links, including after operator review."""
-    flags = os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY
+    flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_NOFOLLOW | os.O_DIRECTORY
     fd = os.open("/", flags)
     try:
         for part in path.parts[1:]:

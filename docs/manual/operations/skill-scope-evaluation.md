@@ -22,9 +22,32 @@
 启用独立规划评审的旧版流程由 plan-critic 审查任务图和交付责任。外部项目不需要复制控制器的代码布局和运维流程。
 内核仍然校验授权、来源、版本与证据。用户为项目配置的方法由其配置决定。
 
-主对话中需要明确带入文档方法时，把 `$zf-document-reading` 作为首个独立词或末尾选择器。
-句中提及和引号内的名称只保留按需定位提示。末尾选择器有歧义时，用反引号引用该名称。
-绑定来源、计划上下文或角色声明仍会携带完整方法。没有因此授予新权限。
+### Main Agent skill delivery
+
+Use `$living-scenarios Design a braking simulation` or `Design a braking simulation $living-scenarios` to include the method in the current turn. Separate selectors with spaces. Quote a name in backticks to discuss it. Mid-sentence mentions, conversation history and summaries do not select methods. The existing `$zf-document-reading` binding still supplies the document method for sources, plans and role requirements.
+
+Local Codex and Claude SDK project chats see a short description index. The model may skip every optional method. It can use `list_skills` to see additional descriptions and `read_skill` with a name to request a method. After that it can request a Markdown guide such as `references/driving.md` with the same name and a relative `path`. Other native project providers receive explicit text only through this mechanism. Text-only chat, reviewed cloud files, Team, task, Channel and Workflow sessions keep their existing boundaries.
+
+The selected checkout takes priority. Only methods opted into `main_agent_delivery` in the installation's `yoke/publication.json` are available across projects. This subset of `role_or_on_demand` currently contains `living-scenarios`. It does not install developer mirrors, change role bindings or grant permissions. A missing or invalid selection is reported to the model. The composer can find a delivery method by typing the beginning of its name after `$`.
+
+### Evaluate observed reads
+
+Export one project's events or reply payloads as JSONL. Keep raw exports private. Label the expected methods per turn before looking at reads. Use an empty list for an unrelated request. Review the resulting work independently before adding optional helpfulness judgments.
+
+```json
+{
+  "turn-a": {"expected": ["living-scenarios"], "helpful": {"living-scenarios": true}},
+  "turn-b": {"expected": []}
+}
+```
+
+```bash
+python scripts/eval-main-agent-skills.py replies.jsonl --labels review.json
+```
+
+The evaluator uses `kanban.agent.reply` payloads with `telemetry.main_agent_skills`. It separates index exposure, inline methods, on-demand reads and reference reads. Multiple reads of a method in one turn count once for relevance. Automatic precision excludes inline selections. The false-positive rate uses labeled negative turns. Failed turns and unlabeled outcomes cannot count as successful matches. Missing denominators produce `null`.
+
+Estimated skill tokens use one token per four UTF-8 bytes for guidance and successful tool payloads. The estimate excludes tool definitions and provider overhead. Provider-reported turn input includes other context. A read proves delivery to a prompt or tool response. Assess task impact separately with reviewed outputs or matched ablations.
 
 普通计划讨论仍会携带文档方法。只有主对话中未回答、全部选项仅用于继续讨论、没有其他绑定的有效计划，才会缩短 Channel 与 Handoff 两节，并保留完整指南路径。空通道投影允许走这条路径。已有任务、通道 PRD、修订动作、已提交答案或无法识别的结构沿用完整指南。短稿不改变确认和权限。
 

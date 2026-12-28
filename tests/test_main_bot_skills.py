@@ -44,18 +44,19 @@ def test_checkout_and_provider_control_discovery(repo, monkeypatch):
     with TestClient(create_app(state, project_root=root)) as client:
         api = "/api/projects/default/main-bot/skills-commands"
         assert client.get(api, params={"checkout_id": "gone"}).status_code == 409
-        assert [s["name"] for s in client.get(api).json()["skills"]] == ["$root-only"]
+        assert [s["name"] for s in client.get(api).json()["skills"]] == ["$root-only", "$living-scenarios"]
         data = client.get(api, params={"checkout_id": branch, "provider": "codex-headless"}).json()
         assert "/plan" in {c["name"] for c in data["commands"]}
         assert "Private body" not in str(data) and str(other) not in str(data)
         rows = {s["id"]: s for s in data["skills"]}
-        assert set(rows) == {"review", "agent-local"}
+        assert set(rows) == {"review", "agent-local", "living-scenarios"}
+        assert rows["living-scenarios"]["source"] == "builtin:living-scenarios"
         assert rows["agent-local"]["provider_source"] == ".agents/skills/agent-local/SKILL.md"
         assert rows["review"]["description"] == "Linked checkout"
         assert rows["review"]["mirror_status"] == "matched"
         assert not rows["review"]["provider_source"]  # .codex mirror alone is not a native project entry
         data = client.get(api, params={"checkout_id": branch, "provider": "claude-headless"}).json()
-        assert [s["id"] for s in data["skills"]] == ["review"]
+        assert [s["id"] for s in data["skills"]] == ["review", "living-scenarios"]
         assert data["skills"][0]["provider_source"] == ".claude/skills/review/SKILL.md"
         assert data["skills"][0]["source"] == "skills/review/SKILL.md"
         assert "loaded" not in data["skills"][0]
@@ -138,3 +139,62 @@ def test_explicit_method_cannot_also_be_implicit(tmp_path):
     path.write_text(json.dumps(dict(data, explicit_only=["shared"])))
     with pytest.raises(ValueError, match="duplicate"):
         read_publication(tmp_path)
+
+
+def test_main_chat_reads_from_selected_checkout_and_logs_receipts_only(repo, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from zf.core.events.log import EventLog
+    from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
+
+    root, state = repo
+    monkeypatch.setenv("ZF_WORKSPACE_HOME", str(root.parent / "workspace-home"))
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "local-test")
+    # The recording backend has no dependency on a local Codex login or installation.
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD", sys.executable)
+    branch = select_branch(root, state, source=checkout_catalog(root)["default_id"],
+                           branch="feature/topic", create=False)
+    other = resolve_checkout(root, branch)
+    write_skill(root, "skills", "only-root", "Root method")
+    folder = write_skill(other, "skills", "selected", "Selected method")
+    calls = []
+
+    def run(**kw):
+        assert kw["cwd"] == other
+        tools = kw["on_permission_request"].project_tools
+        assert not tools.execute("read_skill", {"name": "only-root"})[0]
+        assert kw["prompt"].count("Private body") == 1
+        if calls:
+            (folder / "SKILL.md").write_text("removed during resume")
+            assert kw["on_fresh_prompt"]().count("Private body") == 1
+        calls.append(kw["provider_session_id"])
+        kw["on_session_id"]("native")
+        return HeadlessTurnResult(True, "completed", "codex-headless", kw["thread_id"], "native", "ok", [], {},
+                                  telemetry={"main_agent_skills": {"forged": "ignore"}})
+
+    def agent(**kwargs):
+        return KanbanHeadlessAgent(state_dir=state, project_root=kwargs["project_root"], backends={
+            "codex-headless": SimpleNamespace(available=lambda: True, run_turn=run),
+        })
+
+    monkeypatch.setattr("zf.web.observability.create_observed_headless_agent", agent)
+    with TestClient(create_app(state, project_root=root)) as client:
+        pid = client.get("/api/workspace/projects").json()["active_project_id"]
+        for i in range(2):
+            response = client.post(f"/api/projects/{pid}/actions/chat-orchestrator",
+                                   headers={"x-zf-web-token": "local-test"},
+                                   json={"project_id": pid, "idempotency_key": f"skill-{i}", "payload": {
+                                       "source": "main-bot", "backend": "codex-headless", "thread_key": "demo",
+                                       "message": "$selected verify", "permission_profile": "read_only",
+                                       "sync": True, "checkout_id": branch}})
+            assert response.status_code == 200, response.text
+    assert calls == ["", "native"]
+    replies = [event.payload for event in EventLog(state / "events.jsonl").read_all()
+               if event.type == "kanban.agent.reply"]
+    assert len(replies) == 2
+    for reply in replies:
+        evidence = reply["telemetry"]["main_agent_skills"]
+        assert [r["name"] for r in evidence["reads"]] == ["selected"]
+        assert evidence["denied"] == 1 and "forged" not in evidence
+        assert "Private body" not in json.dumps(reply)

@@ -11,7 +11,7 @@ import pytest
 from zf.web.agent_turn_store import AgentTurnStore
 from zf.web.headless_agent import HeadlessTurnResult, KanbanHeadlessAgent
 from zf.web.main_bot_runtime import TOOL_APPROVAL_BROKER as broker
-from zf.web.project_command_tools import MODE, ProjectCommandTools
+from zf.web.project_command_tools import SKILL_MODE, ProjectCommandTools
 from zf.web.provider_approvals import ProviderApprovals
 
 PROVIDERS = ["codex-headless", "claude-headless"]
@@ -56,7 +56,7 @@ def test_main_dispatch_binds_host_tools_and_profile(tmp_path, backend, profile):
         tools = kw["on_permission_request"].project_tools
         assert isinstance(tools, ProjectCommandTools)
         assert tools.writable == (profile in ("workspace_writer", "dangerous_full"))
-        assert {s["name"] for s in tools.specs()} == ({"project_shell", "read_directory", "read_guide"} |
+        assert {s["name"] for s in tools.specs()} == ({"project_shell", "read_directory", "read_guide", "list_skills", "read_skill"} |
             ({"project_write"} if profile == "project_writer" else set()))
         assert "Never search the host" in kw["system_prompt"]
         shell = next(spec for spec in tools.specs() if spec["name"] == "project_shell")
@@ -79,7 +79,7 @@ def test_main_dispatch_binds_host_tools_and_profile(tmp_path, backend, profile):
     for ctx in (dict(main_agent=True), dict(operation_kind="kanban_turn", requested_action="webchat-queue-dispatch")):
         result = agent.run_turn(backend=backend, thread_key="t", permission_profile=profile, message="test",
                                 context=dict(ctx, turn_id="turn", process_run_id="attempt"))
-        assert result.ok and result.permission_snapshot["main_agent_tools"] == MODE
+        assert result.ok and result.permission_snapshot["main_agent_tools"] == SKILL_MODE
         assert result.permission_snapshot["security"] == (
             {"sandbox": "read-only", "approvalPolicy": "never"} if backend == "codex-headless"
             else {"permission_mode": "default"})

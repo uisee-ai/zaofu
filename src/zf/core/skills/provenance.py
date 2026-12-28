@@ -120,6 +120,11 @@ def project_skill_path(root: Path, name: str) -> Path:
     return legacy / "SKILL.md"
 
 
+def builtin_yoke_root() -> Path:
+    """Return the installation's method directory, independent of the selected project."""
+    return _zaofu_repo_root() / "yoke"
+
+
 def resolve_builtin_skill_source(name: str) -> Path | None:
     """Resolve one ZaoFu-shipped Skill for a built-in runtime template.
 

@@ -19,7 +19,12 @@ def read_publication(root: Path) -> dict[str, str] | None:
         return None
     if not path.resolve().is_relative_to(root.resolve()) or not path.is_file() or path.stat().st_size > 256_000:
         raise ValueError("Invalid skill publication path")
-    data = json.loads(path.read_text(encoding="utf-8"))
+    return parse_publication(path.read_text(encoding="utf-8"))[0]
+
+
+def parse_publication(text: str) -> tuple[dict[str, str], tuple[str, ...]]:
+    """Delivery is an opt-in subset. It never changes role bindings or mirrors."""
+    data = json.loads(text)
     if not isinstance(data, dict) or data.get("schema_version") != "zf-skill-publication.v1":
         raise ValueError("Invalid skill publication version")
     entries: dict[str, str] = {}
@@ -31,4 +36,9 @@ def read_publication(root: Path) -> dict[str, str] | None:
             if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) or name in entries:
                 raise ValueError("Invalid or duplicate skill in publication declaration")
             entries[name] = group
-    return entries
+    delivery = data.get("main_agent_delivery", [])
+    if (not isinstance(delivery, list)
+            or any(not isinstance(name, str) or entries.get(name) != "role_or_on_demand" for name in delivery)
+            or len(set(delivery)) != len(delivery)):
+        raise ValueError("Invalid Main Agent delivery methods")
+    return entries, tuple(delivery)

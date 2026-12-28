@@ -20,6 +20,7 @@
     "zf-dynamic-workflow",
     "zf-research-fanout-trigger"
   ],
+  "main_agent_delivery": ["living-scenarios"],
   "role_or_on_demand": [
     "living-scenarios",
     "zaofu-bug-fix-cycle",
