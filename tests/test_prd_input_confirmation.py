@@ -32,37 +32,37 @@ OBJECTIVE = (
     "保持首页、原有接口及原有六项测试不变。仅修改 app 下的 Node 应用并新增测试，不引入依赖。"
     "新增自动化测试覆盖两个入口、过滤、状态优先级、时间倒序及同时间稳定排序。从项目根目录运行 npm test --prefix app，"
     "原有六项及新增测试全部通过。仅交付本地 sample 分支，不对外发布。需求来源与落地目录由 Owner 在工作流中确认。"
-    "保留 Plan 人工审批，批准前禁止实施。"
+    "保留 Plan 人工审批，批准前禁止实施。p95_budget_ms=650"
 )
 
 
-def pulse_candidate(request, questions):
+def pulse_candidate(request, questions, objective=OBJECTIVE):
     result = prd_candidate(request, questions)
     controller = "zaofu-prd-v5-2-production-codex"
     entry = controller_catalog()[controller]
-    result["short_flow_spec"].update(purpose=OBJECTIVE, parameters={
+    result["short_flow_spec"].update(purpose=objective, parameters={
         "controller_id": controller, "controller_digest": entry["digest"],
         "verification_commands": ["npm test --prefix app"],
-        "approval_requirements": {"plan": "required", "source_quotes": ["保留 Plan 人工审批"]},
+        "approval_requirements": {"plan": "required", "source_quotes": ["保留 Plan 人工审批" if objective == OBJECTIVE else "保留 Plan 审批"]},
     })
     result["completion_profile"] = entry["completion_profile"]
     return result
 
 
-def setup_pulse(root, monkeypatch, questions, target=""):
+def setup_pulse(root, monkeypatch, questions, target="", objective=OBJECTIVE):
     for args in (("init", "-b", "sample"), ("-c", "user.name=Test", "-c", "user.email=test@example.test",
                                            "commit", "--allow-empty", "-m", "test: initialize")):
         subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
     (root / "app").mkdir()
     client, state = _prd_client(root, monkeypatch)
-    intake = build_flow_intake(kind="auto", request_id=RID, objective=OBJECTIVE, target_root=target,
+    intake = build_flow_intake(kind="auto", request_id=RID, objective=objective, target_root=target,
                                backend="mock", project_id="demo", output=root / f"docs/intake/{RID}.md")
     writer = EventWriter(EventLog(state / "events.jsonl"))
     ready = revise_workflow_request(state, Path(intake["workflow_input_manifest_ref"]),
                                     actor="test", confirm=True, writer=writer)
     run_workflow_synthesis(state_dir=state, project_root=root, config=load_config(root / "zf.yaml"),
                            writer=writer, request_id=RID, actor="test",
-                           candidate_result=pulse_candidate(ready, questions))
+                           candidate_result=pulse_candidate(ready, questions, objective))
     return client, state, writer
 
 

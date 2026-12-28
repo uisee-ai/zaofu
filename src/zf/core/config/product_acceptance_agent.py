@@ -3,9 +3,12 @@
 PRODUCT_AGENT = "product-acceptance"
 
 PLAN_METHOD = (
-    "Declare product_acceptance_spec.independent_checks with entrypoint_id, journey_id (mandatory), "
+    "Declare product_acceptance_spec.independent_checks as a single JSON object (never an array) "
+    "with entrypoint_id, journey_id (mandatory), "
     "modules (ordered distinct components), resource_scope (tenant or process), "
     "metric, p95_budget_ms and min_samples (at least 3) from approved requirements. "
+    "Read the current bound requirement_spec_ref including clarification_answers. Use the exact "
+    "owner-approved p95_budget_ms for the mandatory journey, even if the original intake predates it. "
     "For a web journey include browser_url and visible_result (an observable final UI marker) "
     "for the real user-facing origin. For a non-browser product with no UI assertions, "
     "supply browser_not_applicable with the concrete reason. Never change targets or budgets "

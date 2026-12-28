@@ -89,11 +89,12 @@ def test_v5_approved_config_starts_from_clean_delivery_baseline(
             objective = "修复空列表导出缺少表头的问题" if kind == "issue" else "支持单文件 CSV 导出"
             requirement = f"# {objective}\nAC-1: 导出空列表也应包含 name 表头。通过 python -m unittest -q 验证。\n"
         if version == "5.2.0" and not first_writer:
-            objective = "保持 README 可读并验证缺失文件错误"
+            objective = "保持 README 可读并验证缺失文件错误；p95_budget_ms=1000"
             requirement = (
                 "# README 本地读取\nAC-1: README.md remains readable and missing files fail explicitly.\n"
                 "执行 cat README.md 必须逐字返回内容。缺失时应非零退出并给出错误。\n"
                 "使用 Python unittest 复核，范围仅 README.md 和 tests/test_readme.py。\n"
+                "独立验收从本地进程读取 README，至少采样 3 次；p95_budget_ms=1000。\n"
             )
         (root / "requirement.md").write_text(requirement)
         (root / ".gitignore").write_text(".test-state/\nartifacts/\ndocs/intake/\n")
@@ -241,6 +242,8 @@ def _submit_and_check_oa_plan(root, state, approved):
     assert authors == ["orchestrator"]
     assert not any(e.type.startswith(("prd.scan.", "fanout.synth.")) for e in events)
     assert plan is not None
+    spec, = [port["body"] for port in plan["plan_ports"] if port["logical_name"] == "product_acceptance_spec"]
+    assert spec["independent_checks"]["p95_budget_ms"] == 1000
     assert sum(e.type == "task_map.admitted" for e in events) == 1
     assert any(e.type == "task.pipeline.generation.admitted" for e in events), [
         e.type for e in events[-15:]

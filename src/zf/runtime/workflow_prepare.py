@@ -207,9 +207,7 @@ def prepare_request_revision(
     ):
         old_requirement = json.loads(Path(previous["requirement_ref"]).read_text())
         if old_requirement.get("kind") == "auto":
-            return (
-                None  # Explicit operator selection supersedes pending auto synthesis.
-            )
+            previous = {}  # Explicit operator selection supersedes pending auto synthesis.
 
     backend = str(payload.get("synthesis_backend") or previous.get("backend") or "")
     if (automatic or payload.get("author_program") is True) and not backend:
@@ -217,7 +215,27 @@ def prepare_request_revision(
             payload.get("backend") or config.runtime.run_manager.backend or "codex"
         )
     if not backend:
-        return None
+        if (request.get("kind") != "prd" or request.get("run_id")
+                or request.get("status") not in {"ready", "clarifying"}):
+            return None
+        from zf.core.workflow.flow_metadata import flow_metadata_for
+        from zf.runtime.workflow_acceptance_budget import approved_budget_ms
+        from zf.runtime.workflow_clarification import prd_questions
+        from zf.runtime.workflow_requests import hydrate_workflow_requirement, revise_workflow_request
+
+        metadata = flow_metadata_for(config, "prd")
+        if not (metadata.get("product_acceptance") or {}).get("independent_role"):
+            return None
+        requirement = hydrate_workflow_requirement(state_dir, request)
+        if approved_budget_ms(requirement) is not None:
+            return None
+        questions = prd_questions(request.get("open_questions") or [], requirement, registered=False, independent=True)
+        if questions != request.get("open_questions"):
+            request = revise_workflow_request(
+                state_dir, Path(request["workflow_input_manifest_ref"]), actor=actor, writer=writer,
+                open_questions=questions, expected_revision=request["revision"],
+                expected_requirement_digest=request["requirement_spec_digest"],
+            )
     common = {
         "ok": True,
         "request_id": request_id,

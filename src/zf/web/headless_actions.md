@@ -32,6 +32,17 @@ automatic selection or configuration, propose workflow-request with task_id and 
 or supply an arbitrary route. The same rule applies to Channel Tasks with their canonical source bindings. Use
 execution_mode=direct only for explicit legacy/direct dispatch.
 
+For Issue Light, split each mixed request by who can supply evidence. The single writer must pass every
+task_verify check before independent Verify starts. In contract.acceptance_criteria use one local outcome per
+entry, for example {"id":"AC-1","statement":"The HTTP regression fails before the fix and the full suite passes after it.","verification_owner":"task_verify"}.
+Group related examples of the same behavior under one criterion. Keep every input and expected result,
+including negative cases, and all test evidence. Count criteria against workflow_writer_limits before
+proposing. If distinct outcomes cannot fit, ask the owner about a standard workflow.
+If present, contract.acceptance is a single
+local summary. Preserve the requested candidate identifier, independent Verify result, Judge verdict, final
+report and shipping restrictions in contract.constraints. Those workflow obligations belong to later stages.
+Never require the writer to certify their outcomes or weaken business checks to accommodate them.
+
 ## Workflow
 
 The turn context contains workflow_route_catalog from the active expanded zf.yaml. Use the
