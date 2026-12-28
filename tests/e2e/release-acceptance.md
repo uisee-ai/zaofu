@@ -6,6 +6,11 @@ directories, workspaces, sessions and browser profiles. Resolve each state
 directory from that project's `zf.yaml`. Record the build revision and identify
 all retries. Never repair a fixture by editing a ledger or an approval.
 
+For the 5.2-only release track, use the [fixed acceptance plan](rc52/README.md).
+It pins the Product Pulse inputs, Main prompts, permissions, workflow variants
+and per-assertion comparisons. Follow its branch and delivery rules for those
+cases. Keep historical replays separate from independent provider trials.
+
 ## Automated checks
 
 Run from the application checkout with its Python 3.11 environment active.
