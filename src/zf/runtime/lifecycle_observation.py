@@ -242,6 +242,15 @@ class LifecycleObservationMixin:
         for role in self.config.roles:
             role_by_name.setdefault(role.name, role)
         try:
+            all_events = self.event_log.read_all()
+        except Exception:
+            all_events = []
+        if all_events:
+            from zf.runtime.delivery_phase import has_pending_pre_delivery_approval
+
+            if has_pending_pre_delivery_approval(all_events):
+                return []
+        try:
             tasks = self.task_store.list_all()
         except Exception:
             return []
@@ -265,6 +274,14 @@ class LifecycleObservationMixin:
             if terminal_dispatch and task.active_dispatch_id in {"", terminal_dispatch}:
                 # The provider operation has ended; the task may remain open
                 # for handoff/review without requiring an active worker turn.
+                continue
+            try:
+                fanout_state = self._fanout_task_state_for_instance(assignee, task.id)
+            except Exception:
+                fanout_state = ""
+            if fanout_state == "terminal":
+                # Completed fanout child (e.g. Light PRD dev-lane-0 awaiting
+                # verify/judge) is legitimately idle in downstream stages.
                 continue
             try:
                 worker_finished = self._heartbeat_worker_finished_current_dispatch(assignee)
