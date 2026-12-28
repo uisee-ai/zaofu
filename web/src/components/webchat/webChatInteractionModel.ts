@@ -1,6 +1,17 @@
 import type { WebChatInteraction } from "../../api/types";
 
+export interface OptionGuidance {
+  source: string;
+  fit: string;
+  benefit: string;
+  cost: string;
+  reconsider: string;
+  steps: string[];
+  evidence: string[];
+}
+
 export interface WebChatQuestionOption {
+  guidance?: OptionGuidance;
   id: string;
   label: string;
   description: string;
@@ -37,20 +48,28 @@ function bool(value: unknown): boolean | undefined {
 
 function normalizeOptions(value: unknown): WebChatQuestionOption[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((raw, index) => {
+  return value.flatMap<WebChatQuestionOption>((raw, index) => {
     if (typeof raw === "string") {
       const label = raw.trim();
-      return label ? [{ id: label, label, description: "", recommended: false }] : [];
+      return label ? [{ id: label, label, description: "", recommended: /\((?:recommended|推荐)\)/i.test(label) }] : [];
     }
     if (!raw || typeof raw !== "object") return [];
     const option = raw as Record<string, unknown>;
     const label = text(option.label) || text(option.value) || text(option.id);
     if (!label) return [];
+    const rawGuide = option.guidance && typeof option.guidance === "object"
+      ? option.guidance as Record<string, unknown> : {};
+    const lines = (value: unknown) => Array.isArray(value) ? value.map(text).filter(Boolean) : [];
     return [{
+      guidance: {
+        source: text(rawGuide.source), fit: text(rawGuide.fit), benefit: text(rawGuide.benefit),
+        cost: text(rawGuide.cost), reconsider: text(rawGuide.reconsider),
+        steps: lines(rawGuide.steps), evidence: lines(rawGuide.evidence),
+      },
       id: text(option.id) || text(option.value) || `option-${index + 1}`,
       label,
       description: text(option.description),
-      recommended: option.recommended === true || /\(recommended\)/i.test(label),
+      recommended: option.recommended === true || /\((?:recommended|推荐)\)/i.test(label),
     }];
   });
 }
@@ -85,7 +104,7 @@ export function interactionTitle(interaction: WebChatInteraction): string {
     || (interaction.kind === "ask_user" ? "Input required" : "Approval required");
 }
 
-export function normalizeWebChatQuestions(interaction: WebChatInteraction): WebChatQuestion[] {
+export function normalizeWebChatQuestions(interaction: Pick<WebChatInteraction, "request">): WebChatQuestion[] {
   const request = interaction.request ?? {};
   const rawQuestions = Array.isArray(request.questions)
     ? request.questions.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
@@ -161,6 +180,12 @@ export function questionAnswer(
   return draft.answers[questionId] ?? { optionIds: [], text: "" };
 }
 
+export function selectQuestionOption(current: string[], id: string, multi: boolean): string[] {
+  if (id === "other" || !multi) return [id];
+  const presets = current.filter(value => value !== "other");
+  return presets.includes(id) ? presets.filter(value => value !== id) : [...presets, id];
+}
+
 export function isQuestionAnswered(
   draft: WebChatInteractionDraft,
   question: WebChatQuestion,
@@ -180,7 +205,7 @@ export function buildQuestionResponse(
   const answers = questions.map((question) => {
     const value = questionAnswer(draft, question.id);
     const other = question.allowOther && value.optionIds.includes("other");
-    const optionIds = other && !question.multiSelect ? ["other"] : value.optionIds;
+    const optionIds = other ? ["other"] : value.optionIds;
     const labels = optionIds.flatMap((id) => {
       const option = question.options.find((option) => option.id === id);
       return option ? [option.label] : [];

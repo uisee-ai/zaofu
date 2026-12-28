@@ -97,6 +97,16 @@ def _secret_paths(value: Any, *, prefix: str = "request") -> list[str]:
     return found
 
 
+def validate_provider_tool_answer(request: dict, response: dict) -> None:
+    decision = response.get("decision")
+    if decision not in ("allow_once", "allow_session", "decline", "deny"):
+        raise AgentTurnConflict("unknown provider approval decision")
+    if "approved" in response and response["approved"] is not (decision in ("allow_once", "allow_session")):
+        raise AgentTurnConflict("contradictory provider approval decision")
+    if decision == "allow_session" and not request.get("session_allowed"):
+        raise AgentTurnConflict("session permission is unavailable")
+
+
 def validate_interaction_request(kind: str, request: dict[str, Any]) -> None:
     """Validate provider-neutral interaction payloads before they become actionable."""
 

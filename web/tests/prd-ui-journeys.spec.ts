@@ -122,7 +122,7 @@ async function answerRequirementQuestions(page: Page, request: APIRequestContext
       writeFileSync(`${evidence}/prd-endpoint-selection.json`, JSON.stringify({ selected, options }, null, 2));
       await question.getByTestId(`mb-plan-option-${selected}`).click();
       await submit.click();
-      if (!next) return;
+      if (!next) { await question.getByTestId("confirm-human-decision").click(); return; }
       continue;
     }
     const other = question.getByTestId("mb-plan-option-other");
@@ -139,13 +139,14 @@ async function answerRequirementQuestions(page: Page, request: APIRequestContext
     }
     // Resuming a durable answer reuses the turn ID of the earlier waiting_input event.
     const previousSeq = (await events(request, project)).at(-1)?.seq || 0;
+    await submit.click();
     const [answer] = await Promise.all([
       page.waitForResponse(r => {
         const path = new URL(r.url()).pathname;
         return r.request().method() === "POST" && (path === `/api/projects/${project}/actions/chat-orchestrator`
           || (path.startsWith(`/api/projects/${project}/webchat/interactions/`) && path.endsWith("/answer")));
       }, { timeout: turnTimeout }),
-      submit.click(),
+      question.getByTestId("confirm-human-decision").click(),
     ]);
     await capture(page, `01-submitted-${index}`);
     if (!answer.ok()) throw new Error(`Clarification rejected (HTTP ${answer.status()})`);
@@ -215,9 +216,10 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     const roster = setup.getByRole("radio", { checked: true }).getByTestId("mb-channel-roster");
     await expect(roster).toContainText("product_pm");
     await expect(roster).toContainText("synthesizer");
-    await expect(setup.getByTestId("mb-plan-submit-btn")).toHaveAccessibleName("Create & start");
+    await expect(setup.getByTestId("mb-plan-submit-btn")).toHaveAccessibleName("Review channel setup");
     await capture(page, "00-channel-confirm");
     await setup.getByTestId("mb-plan-submit-btn").click();
+    await setup.getByTestId("confirm-human-decision").click();
     await capture(page, "00-channel-submitted");
     const created = await waitEvent(request, project, "channel.created");
     // Navigation must not cancel the durable answer after the channel has already been created.
@@ -278,6 +280,7 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await expect(create).toBeVisible({ timeout: turnTimeout });
     await capture(page, "02-channel-create-option");
     await plan.getByTestId("mb-plan-submit-btn").click();
+    await plan.getByTestId("confirm-human-decision").click();
     await capture(page, "02-task-selected");
     await approveTask(page);
   }

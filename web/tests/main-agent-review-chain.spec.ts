@@ -3,7 +3,7 @@ import { installUiFixture, openThreadSidebar } from "./ui-alignment.fixture";
 
 test.use({ locale: "zh-CN", viewport: { width: 1440, height: 960 } });
 
-async function conversation(page: Page, initial: "draft" | "unmatched" | "approved") {
+async function conversation(page: Page, initial: "draft" | "unmatched" | "approved", recommended = true) {
   const { errors, writes } = await installUiFixture(page);
   const scope = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders" };
   const entry = { turn_id: "decision", revision: 2, title: "购物车金额计算", summary: "修改单价或数量时，立即更新小计与合计。",
@@ -15,7 +15,9 @@ async function conversation(page: Page, initial: "draft" | "unmatched" | "approv
   const requests: { op: string; body: Record<string, unknown> }[] = [];
   const options = ["delivery:prd", "research:fixed", ""].map((route, i) => ({
     id: route ? "route-" + (i + 1) : "defer-route",
-    label: ["按需求开发", "先做技术调研", "暂缓"][i], recommended: i === 0,
+    label: ["按需求开发", "先做技术调研", "暂缓"][i], recommended: recommended && i === 0,
+    guidance: i === 0 ? { source: "产品评审", evidence: ["购物车 PRD v2"], benefit: "覆盖撤销验收", cost: "增加测试时间",
+      steps: ["验证撤销时限"], reconsider: "验收条件变更" } : undefined,
     description: ["实现购物车计算，独立验证金额与撤销行为。", "确认当前价格更新机制，输出调研结论。", "保留需求与任务，稍后选择。"][i],
     submit_mode: route ? "propose" : "continue", submit_action: route ? "workflow-start" : undefined,
     submit_payload: route ? { route_id: route, task_id: "T-24", objective: entry.title } : undefined,
@@ -24,7 +26,7 @@ async function conversation(page: Page, initial: "draft" | "unmatched" | "approv
     ...scope, default_thread_id: scope.thread_id, counts: {}, child_activities: [], git_hooks: {},
     threads: [{ thread_id: "orders", title: "购物车小计", bucket: "active" }, { thread_id: "other", title: "订单历史", bucket: "active" }],
     pending_plan_requests: event && !deferred ? [{ request_id: event, request_event_id: event,
-      thread_key: "orders", subject_type: "task_workflow", task_id: "T-24", options, question: "选择工作流", reason: "需求已确认，有两条可用路线。" }] : [],
+      allow_other: true, revision: 2, request_digest: "proof-2", thread_key: "orders", subject_type: "task_workflow", task_id: "T-24", options, question: "选择工作流", reason: "需求已确认，有两条可用路线。" }] : [],
   }}));
   await page.route("**/webchat/runtime?**", r => r.fulfill({ json: {
     ...scope, interactions: [], queue: [], threads: [], turn_parts: {}, artifacts: [],
@@ -92,6 +94,7 @@ test("deferring and restoring the same route never sends chat or starts a workfl
   await plan.getByTestId("mb-plan-option-defer-route").click();
   await expect(plan.getByTestId("mb-preview-workflow-btn")).toHaveCount(0);
   await plan.getByTestId("mb-plan-submit-btn").click();
+  await plan.getByTestId("confirm-human-decision").click();
   await expect(reply.getByTestId("mb-rematch")).toBeVisible();
   await page.reload();
   await expect(reply.getByTestId("mb-rematch")).toBeVisible();
@@ -112,4 +115,33 @@ test("no match keeps the decision and permits another match without approving ag
   await expect(reply.getByTestId("mb-prd-receipt")).toContainText("T-24");
   expect(requests.map(r=>r.op)).toEqual(["rematch"]);
   expect(errors).toEqual([]);
+});
+
+test("review an open workflow decision and submit an exclusive custom direction", async ({ page }, info) => {
+  const { reply, writes } = await conversation(page, "approved", false);
+  const card = reply.getByTestId("mb-workflow-plan-card");
+  await expect(card.getByText("尚无推荐方向")).toBeVisible();
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
+  await card.getByText("比较方案与依据").click();
+  await expect(card.getByText("购物车 PRD v2")).toBeVisible();
+  await card.getByTestId("mb-plan-option-route-1").click();
+  await expect(card.getByText("验证撤销时限")).toBeVisible();
+  await card.screenshot({ path: info.outputPath("review-options.png") });
+  await card.getByTestId("mb-plan-option-other").click();
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(1);
+  await card.locator("textarea").fill("  ");
+  await expect(card.getByTestId("mb-plan-submit-btn")).toBeDisabled();
+  const answer = "先拟定金额舍入的验收标准，再决定是否开发。";
+  await card.locator("textarea").fill(answer);
+  await card.getByTestId("mb-plan-submit-btn").click();
+  const review = card.getByRole("region", { name: "确认本次决定" });
+  await expect(review).toContainText(answer);
+  await expect(review).toContainText("仅请求澄清或拟案");
+  expect(writes.filter(w => w.path.includes("/actions/"))).toHaveLength(0);
+  await card.screenshot({ path: info.outputPath("review-direction.png") });
+  const sent = page.waitForRequest(r => r.method() === "POST" && r.url().includes("/actions/chat-orchestrator"));
+  await review.getByTestId("confirm-human-decision").click();
+  const body = (await sent).postDataJSON();
+  expect((body.payload ?? body).plan_response).toMatchObject({ option_id: "other", answer, revision: 2 });
+  expect(writes.some(w => w.path.includes("kanban-plan-apply"))).toBe(false);
 });

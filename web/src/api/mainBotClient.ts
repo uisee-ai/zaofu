@@ -49,6 +49,7 @@ export async function mbFetch<T>(
 
 export type ThreadAttentionBucket =
   | "needs_you"
+  | "attention"
   | "working"
   | "pinned"
   | "active"

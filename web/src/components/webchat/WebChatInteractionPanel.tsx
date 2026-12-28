@@ -1,3 +1,4 @@
+import { DecisionAdvice, DecisionConfirmation, DecisionSteps } from "./DecisionReview";
 import {
   Check,
   CheckCircle2,
@@ -21,6 +22,7 @@ import {
   isQuestionAnswered,
   normalizeWebChatQuestions,
   questionAnswer,
+  selectQuestionOption,
   type WebChatInteractionDraft,
 } from "./webChatInteractionModel";
 
@@ -59,6 +61,7 @@ export function WebChatInteractionPanel({
   onRespond: (response: Record<string, unknown>) => void;
 }) {
   const questions = useMemo(() => normalizeWebChatQuestions(interaction), [interaction]);
+  const [reviewing, setReviewing] = useState(false);
   const [step, setStep] = useState(() => draft.questionIndex ?? 0);
   useEffect(() => {
     setStep(Math.min(draft.questionIndex ?? 0, Math.max(questions.length - 1, 0)));
@@ -68,6 +71,7 @@ export function WebChatInteractionPanel({
   const askUser = interaction.kind === "ask_user";
 
   const setQuestionDraft = (questionId: string, optionIds: string[], text: string) => {
+    setReviewing(false);
     onDraftChange({
       answers: {
         ...draft.answers,
@@ -79,12 +83,17 @@ export function WebChatInteractionPanel({
 
   const setQuestionStep = (next: number) => {
     const bounded = Math.min(Math.max(next, 0), Math.max(questions.length - 1, 0));
+    setReviewing(false);
     setStep(bounded);
     onDraftChange({ ...draft, questionIndex: bounded });
   };
 
   const allAnswered = questions.length > 0
     && questions.every((item) => isQuestionAnswered(draft, item));
+  function submitQuestions() {
+    if (questions.some(q => questionAnswer(draft, q.id).optionIds.includes("other"))) setReviewing(true);
+    else onRespond(buildQuestionResponse(draft, questions));
+  }
   const locationLabel = mode === "composer" ? "Move question to conversation" : "Move question to composer";
 
   return (
@@ -140,6 +149,7 @@ export function WebChatInteractionPanel({
             <p>{question.question}</p>
             {question.description ? <span>{question.description}</span> : null}
           </div>
+          <DecisionAdvice question={question} />
           {question.options.length ? (
             <div
               aria-label={question.question}
@@ -161,11 +171,7 @@ export function WebChatInteractionPanel({
                     type="button"
                     onClick={() => {
                       const current = questionAnswer(draft, question.id);
-                      const optionIds = question.multiSelect
-                        ? selected
-                          ? current.optionIds.filter((id) => id !== option.id)
-                          : [...current.optionIds, option.id]
-                        : [option.id];
+                      const optionIds = selectQuestionOption(current.optionIds, option.id, question.multiSelect);
                       setQuestionDraft(question.id, optionIds, current.text);
                     }}
                   >
@@ -186,12 +192,7 @@ export function WebChatInteractionPanel({
                   type="button"
                   onClick={() => {
                     const current = questionAnswer(draft, question.id);
-                    const optionIds = question.multiSelect
-                      ? current.optionIds.includes("other")
-                        ? current.optionIds.filter((id) => id !== "other")
-                        : [...current.optionIds, "other"]
-                      : ["other"];
-                    setQuestionDraft(question.id, optionIds, current.text);
+                    setQuestionDraft(question.id, ["other"], current.text);
                   }}
                 >
                   {questionAnswer(draft, question.id).optionIds.includes("other") ? <CheckCircle2 size={17} /> : <Circle size={17} />}
@@ -214,6 +215,9 @@ export function WebChatInteractionPanel({
               }}
             />
           ) : null}
+          <DecisionSteps question={question} selected={questionAnswer(draft, question.id).optionIds} />
+          {reviewing && <DecisionConfirmation questions={questions} draft={draft} revision={interaction.revision}
+            disabled={busy} onEdit={() => setReviewing(false)} onConfirm={() => onRespond(buildQuestionResponse(draft, questions))} />}
           <footer>
             <button className="secondary" disabled={busy} type="button" onClick={() => onRespond({ answer: "", skipped: true })}>
               Skip
@@ -240,13 +244,13 @@ export function WebChatInteractionPanel({
                     Next <ChevronRight size={15} />
                   </button>
                 ) : (
-                  <button className="primary" disabled={busy || !allAnswered} type="button" onClick={() => onRespond(buildQuestionResponse(draft, questions))}>
+                  <button className="primary" disabled={busy || !allAnswered || reviewing} type="button" onClick={submitQuestions}>
                     <Check size={15} /> {busy ? "Submitting" : "Submit"}
                   </button>
                 )}
               </>
             ) : (
-              <button className="primary" disabled={busy || !allAnswered} type="button" onClick={() => onRespond(buildQuestionResponse(draft, questions))}>
+              <button className="primary" disabled={busy || !allAnswered || reviewing} type="button" onClick={submitQuestions}>
                 <Check size={15} /> {busy ? "Submitting" : "Submit"}
               </button>
             )}

@@ -659,6 +659,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Loading…": "加载中…",
   "Work Queue": "工作队列",
   "Active runs": "活跃运行",
+  "Decision receipt": "决策回执",
   "Needs attention": "待处理",
   "Delivery progress": "交付进展",
   "Active workers": "当前执行", "Latest progress": "最近进展", "Latest output": "最近产出", "Waiting for": "等待条件",

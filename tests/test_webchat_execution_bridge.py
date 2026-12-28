@@ -35,7 +35,7 @@ def test_implicit_dispatch_keeps_effective_write_policy(tmp_path, monkeypatch, s
         context = SimpleNamespace(state_dir=state, project_root=tmp_path, config=None)
         bridge.resume_durable_webchat_turn(context, turn, {"response": {"answer": "continue"}}, chat_handler=handler)
     elif surface == "recovery":
-        store = SimpleNamespace(list_turns=Mock(return_value=[turn]))
+        store = SimpleNamespace(list_turns=Mock(return_value=[turn]), list_interactions=Mock(return_value=[]))
         monkeypatch.setattr(bridge, "AgentTurnStore", lambda _: store)
         assert bridge.schedule_durable_webchat_recovery(
             state_dir=state, project_root=tmp_path, config=None, chat_handler=handler,

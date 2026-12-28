@@ -728,6 +728,7 @@ def approve_main_bot_prd(
         catalog = workflow_route_catalog(config)
         routes = list(catalog.get("routes") or [])
         plan_options: list[dict[str, Any]] = []
+        delivery_options: list[dict[str, Any]] = []
         # Prefer PRD delivery route first for approved PRDs, then other eligible routes
         sorted_routes = sorted(
             routes,
@@ -775,7 +776,6 @@ def approve_main_bot_prd(
             if missing:
                 route_blockers.append(f"{route_id}: missing {', '.join(missing)}")
                 continue
-            is_recommended = len(plan_options) == 0
             label = str(route.get("label") or route_id)
             kind_label = str(route.get("kind") or "workflow")
             if is_fast_prd:
@@ -797,11 +797,25 @@ def approve_main_bot_prd(
                 "id": f"route-{len(plan_options) + 1}",
                 "label": f"{label} ({kind_label})",
                 "description": desc,
-                "recommended": is_recommended,
+                "recommended": False,
+                "guidance": {
+                    "source": "Approved PRD route matching",
+                    "evidence": [f"PRD v{latest['revision']} · {canonical_ref} · {canonical_digest}",
+                                 f"zf.yaml · {route_id} · {catalog['config_digest']}"],
+                    "fit": (f"Deliver the approved acceptance criteria for {bound_task.id}." if kind_label == "prd"
+                            else f"Use {label} for {objective}."),
+                    "benefit": ("Prepare a delivery plan bound to the approved PRD." if kind_label == "prd"
+                                else str(route.get("description") or desc)),
+                    "cost": desc,
+                    "steps": ["Preview this route and check its parameters.", "Review the launch proposal before starting."],
+                    "reconsider": "Recheck this route if the approved PRD, task scope or registered configuration changes.",
+                },
                 "route_id": route_id,
                 "objective": objective,
                 "parameters": params,
             })
+            if kind_label == "prd":
+                delivery_options.append(plan_options[-1])
             matched_routes.append(route_id)
             # `build_task_workflow_plan_request` strictly accepts 2..3 total options;
             # reserve 1 slot for the safe `defer` ("Hold for now") option so 3+ route
@@ -810,12 +824,21 @@ def approve_main_bot_prd(
                 break
 
         if plan_options:
+            if len(delivery_options) == 1:
+                delivery_options[0]["recommended"] = True
             plan_options.append({
                 "id": "defer-route",
                 "label": "Hold for now",
                 "description": "Keep PRD approved and Task created without selecting a Workflow route yet.",
                 "recommended": False,
                 "mode": "defer",
+                "guidance": {
+                    "fit": "The owner wants to decide later.",
+                    "benefit": "Preserve the approved requirements and existing task.",
+                    "cost": "Delivery waits for a new route selection.",
+                    "steps": ["Record the deferral.", "Reopen the approved PRD to match routes again."],
+                    "reconsider": "Return when the owner is ready to choose a workflow.",
+                },
             })
             raw_workflow_plan = {
                 "question": f"Approved PRD '{title}' ({bound_task.id}) — which Workflow route should we preview & run?",

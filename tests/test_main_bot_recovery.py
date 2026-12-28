@@ -274,3 +274,62 @@ def test_two_live_workers_and_delivery_checks_are_version_bound(tmp_path):
     assert changed["reviews"][0]["checks"][0]["stale"]
     git(tmp_path, "commit", "-qm", "change", "--", "test_total.py")
     assert view(web)["ci"][0]["stale"]
+
+
+def test_custom_answer_has_one_versioned_receipt_after_restart(tmp_path, monkeypatch):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    (state / "events.jsonl").touch()
+    monkeypatch.setattr("zf.web.server.resume_durable_webchat_turn", lambda *a, **kw: {"status": "accepted"})
+    store = AgentTurnStore(state)
+    turn = store.submit(project_id="default", conversation_id="kanban-agent:default", thread_id="orders",
+                        backend="codex-headless", permission_profile="workspace_writer", idempotency_key="direction")[0]
+    question = {"id": "q", "question": "Which workflow?", "options": ["Research", "Deliver"], "allow_other": True}
+    item, _ = store.request_interaction(turn_id=turn["turn_id"], kind="ask_user", revision=2,
+        request={"questions": [question], "subject_type": "task_workflow"}, currentness={"thread_id": "orders"})
+    card_id, proof = item["interaction_id"], item["request_digest"]
+    web = app(state)
+    links_url = "/api/projects/default/main-bot/decision-links"
+    original = web.get(links_url, headers=AUTH).json()["pending"][0]["deep_link"]
+    def submit(answer):
+        return web.post(f"/api/projects/default/webchat/interactions/{card_id}/answer", headers=AUTH,
+                        json={"revision": 2, "request_digest": proof, "currentness": item["currentness"], "response": answer})
+    user_text = "Compare two small samples first."
+    answer = {"answer": user_text, "option_id": "other", "question_id": "q", "option_ids": ["other"]}
+    assert submit({**answer, "answer": "  "}).status_code == 409
+    assert submit({**answer, "option_ids": ["deliver", "other"]}).status_code == 409
+    assert submit({**answer, "applied_action": "workflow-start"}).status_code == 409
+    assert submit(answer).json()["consumed"] is True and submit(answer).json()["consumed"] is False
+    restarted = app(state)
+    links = restarted.get(links_url, headers=AUTH).json()
+    assert not links["pending"] and links["recent"][0]["deep_link"] == original
+    assert user_text not in str(links) and links["recent"][0]["subject_type"] == "task_workflow"
+    url = "/api/projects/default/main-bot/threads/orders/decision-receipts"
+    binding = {"decision": card_id, "rev": 2, "proof": proof}
+    def read(path, params):
+        return restarted.get(path, params=params, headers=AUTH).json()["receipts"]
+    assert restarted.get(url, params=binding).status_code == 403
+    assert read(url, binding)[0]["answer"] == user_text and read(url, binding)[0]["custom"]
+    assert not read(url, {**binding, "rev": 1}) and not read(url, {**binding, "proof": "expired"})
+    assert not read(url.replace("/orders/", "/foreign/"), binding)
+
+
+def test_standalone_plan_receipt_links_to_the_answered_revision(tmp_path):
+    from zf.runtime.kanban_plan_requests import PLAN_ANSWERED_EVENT, PLAN_REQUESTED_EVENT
+    from zf.web.main_bot_decision_receipts import decision_receipts
+
+    state = tmp_path / "state"
+    state.mkdir()
+    ctx = SimpleNamespace(state_dir=state)
+    request = {"project_id": "default", "thread_key": "orders", "revision": 3, "request_digest": "version-three",
+               "question": "Which route?", "subject_type": "task_workflow"}
+    events = [ZfEvent(type=PLAN_REQUESTED_EVENT, id="original", payload={"request": request}),
+              ZfEvent(type=PLAN_ANSWERED_EVENT, payload={"request_event_id": "original", "request_digest": "version-three",
+                      "revision": 3, "answer": "Clarify storage costs", "option_id": "other"})]
+    recent = decision_receipts(ctx, events, "default")
+    assert recent[0]["id"] == "original" and recent[0]["custom"] and "answer" not in recent[0]
+    binding = dict(decision="original", revision=3, digest="version-three")
+    assert decision_receipts(ctx, events, "default", thread="orders", **binding)[0]["answer"] == "Clarify storage costs"
+    assert not decision_receipts(ctx, events, "default", thread="elsewhere", **binding)
+    assert not decision_receipts(ctx, events, "default", thread="orders", **{**binding, "revision": 4})

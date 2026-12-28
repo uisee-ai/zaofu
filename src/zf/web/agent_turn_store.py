@@ -30,8 +30,10 @@ from zf.web.agent_turn_contract import (
     lease_expiry as _lease_expiry,
     new_runtime_id as _id,
     validate_interaction_request,
+    validate_provider_tool_answer,
 )
 from zf.web.agent_turn_lifecycle import AgentTurnLifecycleMixin
+from zf.web.decision_answer import validate_custom_direction
 
 
 class AgentTurnStore(AgentTurnLifecycleMixin):
@@ -555,6 +557,8 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
             if str(item["status"]) != "pending":
                 raise AgentTurnConflict(f"interaction is {item['status']}")
             request = loads(item["request_json"], {})
+            if item["kind"] == "ask_user":
+                validate_custom_direction(request, response, resume=resume)
             live_tool = item["kind"] == "tool_approval" and request.get("origin") == "provider_tool"
             if live_tool:
                 turn = conn.execute(
@@ -564,13 +568,7 @@ class AgentTurnStore(AgentTurnLifecycleMixin):
                 if (not turn or turn["state"] != "waiting_input" or turn["pending_interaction_id"] != interaction_id
                         or turn["current_attempt_id"] != item["attempt_id"]):
                     raise AgentTurnConflict("provider approval is no longer current")
-                decision = response.get("decision")
-                if decision not in ("allow_once", "allow_session", "decline", "deny"):
-                    raise AgentTurnConflict("unknown provider approval decision")
-                if "approved" in response and response["approved"] is not (decision in ("allow_once", "allow_session")):
-                    raise AgentTurnConflict("contradictory provider approval decision")
-                if decision == "allow_session" and not request.get("session_allowed"):
-                    raise AgentTurnConflict("session permission is unavailable")
+                validate_provider_tool_answer(request, response)
             currentness = loads(item["currentness_json"], {})
             if expected_currentness is not None and digest_json(expected_currentness) != digest_json(currentness):
                 raise AgentTurnConflict("interaction currentness mismatch")
