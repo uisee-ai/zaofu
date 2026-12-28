@@ -66,7 +66,7 @@ zf trace export --run-id run-20260724-001 --format completion-json
 
 Web 使用同一投影在 Delivery、Graph、Loop 与 Observability 间逐层下钻：
 
-![Delivery Trace、Graph、Loop 与 Observability 动态演示](assets/observe-delivery.webp)
+[从待审批记录到 Loop 和提案事件](assets/tour/loop.mp4)
 
 `delivery` 表格输出示例：
 

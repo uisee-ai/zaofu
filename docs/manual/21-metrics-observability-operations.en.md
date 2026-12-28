@@ -23,11 +23,9 @@ and authority boundary:
 opt-in Prometheus operations endpoint. Neither replaces the other, and a green panel never proves
 delivery acceptance on its own.
 
-[![Open the WebM recording from delivery facts to operations diagnosis](assets/observability-signal-routing.png)](assets/observability-signal-routing.webm)
+Open **Operations** from the **Traces** list and check Runtime, OTLP Exporter and Provider Telemetry. The recording shows a read-only inspection with export disabled.
 
-The image is the first frame of the WebM recording. The recording is made by Docker Playwright
-against local ZaoFu Web. It shows read-only navigation and never contains a real credential, prompt,
-or raw provider transcript.
+[![Inspect service and telemetry status](assets/tour/operations-status.png)](assets/tour/operations.mp4)
 
 ## 2. Minimum Safe Configuration
 

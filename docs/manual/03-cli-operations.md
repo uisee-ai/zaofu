@@ -225,7 +225,7 @@ uv run zf metrics snapshot
 | `zf goal ...` | goal/evaluation 状态操作 |
 | `zf failure ...` | failure signal/诊断入口 |
 
-Channel / Kanban Agent 的正常本地运行应使用 launcher，避免直接 `zf web` 漏掉
+Channel / Main Agent 的正常本地运行应使用 launcher，避免直接 `zf web` 漏掉
 `ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX`、`ZF_KANBAN_AGENT_CLAUDE_HEADLESS_PERMISSION_MODE`、
 Workspace provider token 或 action token。Provider 进程默认全权限，但 role 的
 write-policy、artifact 边界和 controlled action gate 仍然生效。`0.0.0.0` 只应在可信网络或本地 Docker 测试中使用。

@@ -1,16 +1,21 @@
 # ZaoFu 使用手册
 
-[English](00-index.en.md)
+[English](00-index.en.md) · [15 段操作视频](showcases/README.md) · [架构](architecture.md) · [CLI 命令索引](reference/cli-command-index.md)
 
-> 面向 ZaoFu 使用者和操作者。本文按“你要完成什么”路由，不要求先阅读架构或
-> CLI 全量目录。实现边界以当前代码、测试和本手册的可执行检查为准。
+第一次使用时，按下面的路线完成一次可以回看的需求评审。示例从单词计数器的 README 出发，最后在工作台找到一个等待审批的方案。没有可用的模型账号时，也可以直接手写 PRD 练习。
 
-## 选择你的路径
+| 从这里开始 | 看到什么再继续 |
+| --- | --- |
+| 1. [安装和远程连接](getting-started/install.md) | `/readyz` 返回 `{"ok":true}`，浏览器能打开工作台 |
+| 2. [接入项目，使用 Main Agent](01-quickstart.md) | 已改密，Chat 显示正确的项目和分支，能够引用文件 |
+| 3. [讨论需求](workflows/channel-to-prd.md) 或 [给 Team 分工](workflows/team.md) | 选择频道成员、权限和预算。单人练习可以直接跳过 |
+| 4. [发布 PRD 并准备工作流](getting-started/first-verified-delivery.md) | 能从已确认版本找到任务编号、路线、范围和配置差异 |
+| 5. [核对 Work items、Loop 和 Traces](06-web-observability-e2e.md) | 清楚区分等待审批、已在执行和完成验证 |
 
-| 你现在要做什么 | 从这里开始 | 完成标志 |
-|---|---|---|
-| 第一次安装并完成一次可验证交付 | [首个可验证交付](getting-started/first-verified-delivery.md) | Task 进入 Workflow，Delivery 能解释结果和证据 |
-| 用多人和 Agent 把模糊需求聊成 PRD | [Channel 到 PRD](workflows/channel-to-prd.md) | Owner 确认 canonical PRD，并得到来源回执 |
+## 更多任务
+
+| 我想做什么 | 操作指南 | 完成标志 |
+| --- | --- | --- |
 | 把 PRD 与设计交给开发并评估阅读效果 | [PRD 与设计交接](workflows/prd-design-review.md) | 同版设计/AC/任务可追溯，方法验证与真实产品效果分别报告 |
 | 为已有 Task 选择并启动 Workflow | [受控 Workflow 启动](workflows/controlled-workflow-start.md) | exact proposal 获批并产生 `workflow.invoke.requested` |
 | 签收 PRD、Issue、Refactor、General、Research 五类真实 Workflow | [五类 Workflow 真实 E2E](18-product-fanout-real-e2e.md) | exact Run 到达 family 对应终态，identity、artifact 和 evidence 全程可回读 |
@@ -25,33 +30,6 @@
 | 开发、评审或验证 ZaoFu 本身 | [架构总览](architecture.md) | 能区分 Kernel、Agent、Store、Artifact、Projection 和两种编排模式 |
 | 区分开发与交付方法 | [Skill 分发与评估](operations/skill-scope-evaluation.md) | 能核对角色和实装引用，区分模型决策和读到方法 |
 | 修改审查技能并验证效果 | [审查技能对照评估](operations/review-skill-evaluation.md) | 质量无回退、分发兼容，并有真实轨迹支持效率结论 |
-
-## 一个产品心智
-
-```text
-Requirement
-  -> confirmed Goal and Claims
-  -> approved Workflow and Task Map
-  -> contracted Agent attempts
-  -> independent verification and evidence
-  -> Goal Closure and owner-visible delivery
-  -> bounded recovery or explicit terminal blocker
-```
-
-ZaoFu 的一级产品对象是 Project、Channel、Task、Workflow、Run 和 Delivery。Graph、
-Trace、Loop、SQLite、Web summary 是这些对象的查询和表达方式，不是第二套调度状态机。
-
-## 当前演进边界
-
-150-168 号设计带来的 Web 归属、Artifact/Handoff、统一 Workflow Start、Role 级
-Provider/session、Orchestrator Agent checkpoint、Channel-to-PRD 和 Research generation
-已经进入当前实现。发布状态必须分开理解：v3 仍是默认 Product Flow；Task Pipeline v4
-只在 `preferred: false` 的 default-off canary 中提供，当前 rollout 为 NO-GO；OA
-`semantic_control` 只在显式 profile/pilot 中启用，未配置时仍是 `exception_advisor`；
-Recovery Coordinator 收敛和 OpenCode Provider SPI 仍是候选设计。配置见
-[控制面](02-zf-yaml-control-plane.md)，调度边界见
-[Plan、Task Map 与调度](13-plan-task-map-orchestrator-dispatch.md)，真实签收见
-[五类 Workflow 真实 E2E](18-product-fanout-real-e2e.md)。
 
 ## 按主题浏览
 

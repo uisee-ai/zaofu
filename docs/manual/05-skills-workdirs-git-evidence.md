@@ -129,7 +129,7 @@ Git evidence 让 review/test/judge/recovery 不只依赖 agent 自述,而是能�
 Web 的 Task `Evidence` / `Advanced` 与 `Agents` 视图可把 artifact、Task Map、
 session、context、token 和 cost 放回同一 Task 身份下核对：
 
-![Task evidence、运行上下文与 Agent 资源动态演示](assets/task-context-handoff.webp)
+[查看任务条件与交接单中的证据缺口](assets/tour/task.mp4)
 
 ## 7. Review Git Log 的建议
 

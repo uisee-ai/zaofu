@@ -1,17 +1,21 @@
-# ZaoFu User Manual
+# ZaoFu user manual
 
-[中文](00-index.md)
+[简体中文](00-index.md) · [15 videos](showcases/README.en.md) · [Architecture](architecture.en.md) · [CLI index](reference/cli-command-index.en.md)
 
-> For ZaoFu users and operators. This page routes by the outcome you need; it
-> does not require reading the architecture or the full CLI catalog first.
-> Current behavior is verified against code, tests, and this manual's executable checks.
+Start with a word counter repository and finish with a proposal you can reopen and inspect. If you do not have a working model account, paste the sample PRD directly.
 
-## Choose Your Path
+| Start here | What to check |
+| --- | --- |
+| 1. [Install and connect](getting-started/install.en.md) | `/readyz` returns `{"ok":true}` and the Dashboard opens |
+| 2. [Add a project and use the Main Agent](01-quickstart.en.md) | Change the password, verify the project and branch, reference a file in Chat |
+| 3. [Discuss in a channel](workflows/channel-to-prd.en.md) or [assign a team](workflows/team.en.md) | Check members, permissions and budget. Skip this step for a solo walkthrough |
+| 4. [Publish a PRD and prepare a workflow](getting-started/first-verified-delivery.en.md) | Follow a confirmed revision to the task ID, route, scope and configuration diff |
+| 5. [Check Work items, Loop and Traces](06-web-observability-e2e.en.md) | Distinguish pending approval, active execution and verified work |
 
-| You want to... | Start here | You are done when... |
-|---|---|---|
-| Install ZaoFu and complete one verified delivery | [First verified delivery](getting-started/first-verified-delivery.en.md) | A Task enters a Workflow and Delivery explains its result and evidence |
-| Turn an unclear request into an owner-confirmed PRD with people and agents | [Channel to PRD](workflows/channel-to-prd.en.md) | The owner confirms the canonical PRD and receives a source receipt |
+## More tasks
+
+| Goal | Guide | Check |
+| --- | --- | --- |
 | Select and start a Workflow for an existing Task | [Controlled Workflow start](workflows/controlled-workflow-start.en.md) | The exact proposal is approved and emits `workflow.invoke.requested` |
 | Accept real PRD, Issue, Refactor, General, and Research Workflows | [Five-Workflow real E2E](18-product-fanout-real-e2e.en.md) | The exact Run reaches its family terminal with readable identity, artifacts, and evidence |
 | Decide whether a long-running goal is actually complete | [Observe a delivery](operations/observe-delivery.en.md) | Goal, Claims, Tasks, Evidence, Gaps, and Closure explain the result |
@@ -23,36 +27,6 @@
 | Connect Feishu, Automations, or a provider | [Integrations](integrations/README.en.md) | External surfaces use projections and controlled actions without creating another truth |
 | Look up commands, configuration, or stable contracts | [Reference](reference/README.en.md) | The generated command inventory or a focused reference gives the current entrypoint |
 | Develop, review, or validate ZaoFu itself | [Architecture overview](architecture.en.md) | You can separate Kernel, Agent, Store, Artifact, Projection, and orchestration modes |
-
-## One Product Model
-
-```text
-Requirement
-  -> confirmed Goal and Claims
-  -> approved Workflow and Task Map
-  -> contracted Agent attempts
-  -> independent verification and evidence
-  -> Goal Closure and owner-visible delivery
-  -> bounded recovery or explicit terminal blocker
-```
-
-Project, Channel, Task, Workflow, Run, and Delivery are first-class product
-objects. Graph, Trace, Loop, SQLite, and Web summaries are query and presentation
-surfaces, not another scheduler.
-
-## Current Evolution Boundary
-
-Designs 150-168 brought Web ownership, Artifact/Handoff, unified Workflow Start,
-role-scoped Provider/session configuration, Orchestrator Agent checkpoints,
-Channel-to-PRD, and Research generations into the current implementation. Their
-release states differ: v3 remains the default Product Flow; Task Pipeline v4 is
-available only through `preferred: false`, default-off canaries and remains
-rollout NO-GO; OA `semantic_control` is enabled only by explicit profiles or
-pilots, while the unspecified default remains `exception_advisor`; Recovery
-Coordinator convergence and the OpenCode Provider SPI remain candidate designs.
-See the [`zf.yaml` control plane](02-zf-yaml-control-plane.en.md),
-[Plan, Task Map, and dispatch](13-plan-task-map-orchestrator-dispatch.en.md), and
-[Five-Workflow real E2E](18-product-fanout-real-e2e.en.md).
 
 ## Browse By Subject
 

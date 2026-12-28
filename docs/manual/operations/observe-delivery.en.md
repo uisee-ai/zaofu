@@ -8,25 +8,13 @@
 > means they do not change canonical Task, Run, or Event truth; a query may
 > incrementally refresh rebuildable SQLite or JSON projections.
 
-## Choose The Right Object First
+## Start from the current Dashboard
 
-| Question | Open first |
-|---|---|
-| What work exists and who owns it? | `Tasks` |
-| Is the overall goal deliverable? | `Delivery` |
-| How did stages, attempts, and retries advance? | `Delivery -> Runs` |
-| Is every Goal Claim covered by a Task with current evidence? | `Delivery -> Graph` |
-| What are a Task's tries, gates, results, and evidence? | `Delivery -> Runs -> Inspector` or the canonical Task |
-| What happened in exact causal order? | `Traces` |
-| How do behaviors, evaluations, and improvements converge? | `Loop` |
-| What is the human-readable package for one Run? | `Monitoring -> Observability -> Runs -> Goal Dossier` |
-| What needs a human decision or attention? | `Inbox` |
+Select a project and search **Work items → Workflows** by goal or task ID. Pending proposals show **Awaiting approval** and **Not started**. After launch inspect the **Execution graph**, **Activity** and **Artifacts**. Check acceptance criteria under **Tasks** and pending decisions under **Inbox**.
 
-The `playgroud` animation is a historical UI example. For current operation,
-follow `Overview -> Runs/Graph -> Task/Traces/Loop`. Every surface still reads
-the same Feature, Run, and Event chain.
+[Watch the walkthrough](../assets/tour/work-items.mp4) · [Check Loop and Traces](../06-web-observability-e2e.en.md)
 
-![Observe one playgroud delivery through Overview, Runs, Graph, Loop, and Observability](../assets/observe-delivery.webp)
+The sections below describe delivery projections. Available detail links depend on the run, the artifacts it produced and the project's views.
 
 ## Delivery Overview
 

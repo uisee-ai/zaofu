@@ -1,125 +1,84 @@
-# First Verified Delivery
+# From a written PRD to a workflow awaiting approval
 
-[中文](first-verified-delivery.md) · [Getting-started index](README.en.md)
+[简体中文](first-verified-delivery.md) · [Add a project first](../01-quickstart.en.md) · [Work items and Loop](../06-web-observability-e2e.en.md)
 
-> Goal: start from a source checkout and a target repository, create a real
-> Task, approve its Workflow, and use Delivery to inspect execution, evidence,
-> and terminal state. The complete branching path remains in the
-> [Quick Start](../01-quickstart.en.md).
+Use the word counter to prepare a proposal from Markdown without waiting for a model to write the requirement. The example has a scope discrepancy. **Stop at Awaiting approval** and check the paths in your own project.
 
-## 1. Prepare
+## 1. Publish a revision
 
-You need Python 3.11+, `uv`, Git, `tmux`, and an authenticated Codex CLI or
-Claude Code CLI.
+Start a new project conversation in **Chat**. Open the **More chat actions** menu at the top right and choose **View requirements**. Select **Publish** in the **PRD** panel. A blank title uses the first heading. Paste this into **PRD Markdown**, then select **Publish revision**.
+
+```markdown
+# Word counter
+
+## Goal
+Count words on standard input using Python 3. Print one integer and a newline.
+
+## Acceptance criteria
+- AC-1. Empty input prints 0.
+- AC-2. Two words separated by repeated spaces print 2.
+
+## Scope
+Use src/counter.py and tests/test_counter.py. No new dependencies.
+
+## Verification
+python3 -m unittest discover -s tests
+```
+
+[![PRD publication form with optional path and Markdown body](../assets/tour/prd-publish.png)](../assets/tour/prd.mp4)
+
+For an existing `docs/prd/*.md` file, use **Preview and pin** from the list. Look for a numbered draft. If you leave the page, return to the original thread through **Conversations**. Each conversation keeps its own review history.
+
+## 2. Confirm the requirement and check the task
+
+Open **Reviews in this chat → Review requirements**. Inspect the input, output, acceptance criteria and allowed paths using **Full text** or **Source**. Choose **Request changes** to revise the draft. If approval is unavailable, refresh the PRD list and review the latest draft again.
+
+[![PRD reader showing the revision, acceptance criteria and Confirm & match](../assets/tour/prd-review.png)](../assets/tour/match.mp4)
+
+On this project **Confirm & match** changed the card to **Approval recorded** and returned a `TASK-PRD-…` ID and **Workflow Route Match**. Open the matching card in **Tasks → Todo** to read both criteria. The workflow is still unstarted.
+
+[Watch confirmation](../assets/tour/match.mp4) · [See the route choices](../assets/tour/match-matched.png) · [Inspect the task and handoff](../assets/tour/task.mp4)
+
+## 3. Preview a route and prepare a proposal
+
+| Choice | When to use it |
+| --- | --- |
+| **Implement the approved requirements** | The goal and acceptance criteria are clear. This project recommends `delivery:prd:standard`. |
+| **Research first** | You need to investigate risks or existing behavior. Check the research route and its expected report. |
+| **Hold for now** | Keep the task and choose a route later. |
+
+Select the first option and click **Preview Workflow**. Verify the task ID, objective, scope, executors, acceptance and reviewers. Expand **Nodes, triggers and roles** to inspect how the stages fit together. Available routes depend on the project's `zf.yaml`.
+
+[![Route preview showing scope, executors and stages](../assets/tour/workflow-preview.png)](../assets/tour/workflow.mp4)
+
+**Check the scope in this example.** The PRD names `src/counter.py` and `tests/test_counter.py`. The preview shows `docs/prd/` under **Scope**. The video uses **Prepare execution plan** to inspect the diff and stops before **Approve config and start**. Use **Ask Agent to revise** to correct the paths. Recheck the task scope and configuration diff in the new revision and confirm both criteria survived.
+
+## 4. Resume review outside Chat
+
+Open **Work items → Workflows → Needs attention** and select the goal. Look for **Awaiting approval**, **Not started** and two acceptance criteria. Check **Execution plan**, **Execution graph**, **Raw YAML** and the launch impact. **Commits zf.yaml to local Git** means starting will commit the configuration locally. Review `git status --short` and keep unrelated changes separate.
+
+[![Proposed stages, launch impact and approval control](../assets/tour/work-items-proposal.png)](../assets/tour/work-items.mp4)
+
+To cross-check from a terminal, substitute the displayed ID and run these commands at the project root.
 
 ```bash
-git clone https://github.com/uisee-ai/zaofu /path/to/zaofu
-cd /path/to/zaofu
-uv sync --extra dev --extra web --extra stream-json
-uv run zf --version
+zf workflow routes --task TASK-ID
+zf status
+zf events --last 3
 ```
 
-Start the Workspace Dashboard:
+In [Loop and Traces](../06-web-observability-e2e.en.md), `workflow.request.proposed` records a proposal. Zero worker attempts is expected at this stage.
+
+## 5. Verify an authorized delivery
+
+This part needs correct scope, a working model account, budget and authorization. The recordings stop before execution.
+
+1. Review the latest revision and complete the project's start approval. Follow actual execution under **Activity** and answer pending questions in **Inbox**. Check any subsequent plan approval separately.
+2. Inspect outputs and checks under **Artifacts**. Confirm that the checks ran against the candidate you are reviewing. For projects requiring local integration, review [merge approval](../workflows/controlled-workflow-start.en.md) separately.
+3. Run the following checks on the candidate. Expect `0` and `2` from the first two commands and tests covering both cases. On failure keep the command, observed output and revision for [recovery](../operations/recover-long-running-run.en.md).
 
 ```bash
-export ZAOFU_ROOT=/path/to/zaofu
-"$ZAOFU_ROOT/tools/start-webkanban.sh" \
-  --host 127.0.0.1 \
-  --port 8001 \
-  --workspace-only
+python3 src/counter.py </dev/null
+printf 'red  blue' | python3 src/counter.py
+python3 -m unittest discover -s tests
 ```
-
-Open `http://127.0.0.1:8001/`. Bind to `0.0.0.0` only on a trusted network.
-
-## 2. Establish The Project
-
-1. Complete the first-run Bootstrap.
-2. Select `Add Project` and enter the target repository's real absolute path.
-3. Review Project Name, Brief, Stack, Primary Provider, and Mixed Team.
-4. Initialize and open the Project.
-
-This creates the Project container, `zf.yaml`, and state directory. It does not
-create a Task or start a Workflow.
-
-## 3. Start The Runtime
-
-From the target Project root:
-
-```bash
-cd /path/to/project
-uv run --project "$ZAOFU_ROOT" zf validate --cold-start
-uv run --project "$ZAOFU_ROOT" zf start
-```
-
-`validate` refreshes last-known-good and validation-report caches under the
-state directory; it does not change Task, Run, or event facts.
-
-Workers being idle before an approved Workflow exists is expected.
-
-## 4. Create A Task And Approve A Workflow
-
-Open Kanban Agent and provide an objective with an acceptance outcome:
-
-```text
-Add structured failure reasons and regression tests for login audit events.
-Create a tracked Task first, then recommend a delivery Workflow and let me
-approve it before execution.
-```
-
-The product path is fixed:
-
-```text
-Create Task proposal
-  -> human confirms the Task
-  -> Task-bound Workflow Plan
-  -> choose a route, or Chat about / Customize
-  -> exact Workflow proposal
-  -> independent Approve
-  -> workflow.invoke.requested
-```
-
-A Plan fixes the selection; it is not authorization. Only `Start workflow`
-starts the Run.
-
-![Task proposal, Workflow Plan, independent approval, and ignition in playgroud](../assets/quickstart-direct-workflow.webp)
-
-## 5. Observe And Accept
-
-Inspect the Web surfaces in this order:
-
-1. `Tasks`: Task status, owner, contract, and current stage.
-2. `Delivery -> Graph`: whether each mandatory Claim has a covering Task and closes across Plan,
-   Implementation, Verification, and Closure, including Gaps and generation/currentness.
-3. `Delivery -> Runs`: the Run graph plus Task attempts, gates, events, evidence, and regression actions
-   in the Inspector.
-4. `Traces`: drill down from a verified canonical Trace reference only when temporal or Span causation is needed.
-5. `Monitoring -> Runs`: the terminal Goal Dossier.
-6. `Inbox`: approvals, blockers, and owner-visible delivery.
-
-The CLI reads the same facts:
-
-```bash
-uv run --project "$ZAOFU_ROOT" zf kanban --board
-uv run --project "$ZAOFU_ROOT" zf task trace TASK-ID
-uv run --project "$ZAOFU_ROOT" zf events --last 50
-```
-
-## Definition Of Done
-
-A first delivery is complete only when:
-
-- the Task is bound to an approved Workflow and Run;
-- implementation and verification results have traceable evidence refs;
-- mandatory Claims are closed or have an explicit blocker and next action;
-- the Run converges to completed, blocked, failed, or cancelled instead of remaining active indefinitely;
-- a completed Goal Dossier agrees with the owner receipt.
-
-An agent's final “done” message is not one of these mechanical conditions.
-
-## Stop
-
-```bash
-uv run --project "$ZAOFU_ROOT" zf stop
-```
-
-Do not run `tmux kill-server` on a shared host.

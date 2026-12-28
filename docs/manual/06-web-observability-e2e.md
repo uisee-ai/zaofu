@@ -1,259 +1,62 @@
-# Web Dashboard 使用指南
+# 在工作台查找任务、工作流和运行证据
 
-[English](06-web-observability-e2e.en.md) · [手册首页](00-index.md)
+[English](06-web-observability-e2e.en.md) · [手册首页](00-index.md) · [PRD 操作示例](getting-started/first-verified-delivery.md) · [视频目录](showcases/README.md)
 
-> 面向使用 ZaoFu 管理 Project、Task、Workflow、Agent 和交付证据的操作者。
-> 浏览器测试、真实 Provider smoke 与发布验证已拆到[维护者验证指南](operations/web-maintainer-validation.md)。
+用同一个单词计数器项目，沿着已确认的需求找到待审批方案。此时任务已经存在，工作者尚未执行。在不同页面之间切换时，用项目名和任务编号核对是否仍在看同一项工作。
 
-## 1. 启动与选择 Project
+## 从哪里查起
 
-安装依赖并使用 canonical launcher：
+| 想知道什么 | 打开 | 核对内容 |
+| --- | --- | --- |
+| 需求从哪里来 | **Chat → Conversations** | 原始需求、版本和审阅卡片 |
+| 哪些问题等我确认 | **Inbox** | 请求的动作、涉及版本和待答问题 |
+| 改动需要满足什么要求 | **Tasks** | 编号、状态、验收条件、交接单和证据 |
+| 问题、功能与流程提案在哪里 | **Work items** | 先选标签页，再搜索或筛选 |
+| 哪次尝试失败 | **Loop** | 运行、角色、时间区间和恢复记录 |
+| 服务端记录了哪些动作 | **Traces** | 请求、频道或任务相关的事件 |
+| 服务和提供方状态怎样 | **Traces → Operations** | 进程、遥测状态和告警 |
 
-```bash
-uv sync --extra dev --extra web
-tools/start-webkanban.sh --host 127.0.0.1 --port 8001
-```
+## Tasks 和 Work items
 
-launcher 统一处理 Web build、action token、Workspace/provider 环境、Codex headless sandbox、
-tmux 和重启。只在可信网络为了容器或远程浏览器改用 `--host 0.0.0.0`。
+打开 **Tasks → Board**，点 **Todo** 列的 **Word counter**，核对两条验收条件。展开交接单可以区分内核核验结果、缺失的证据和智能体备忘。点 **New task** 会进入对话补充目标。[观看任务详情操作](assets/tour/task.mp4)。
 
-常用生命周期：
+打开 **Work items**。**Issues** 包含本地和同步的问题记录。**Manage sources** 和 **Sync** 用来管理已连接的来源。**Features** 单独列出功能。Issues 为空时，仍可能有工作流等待审批。
 
-```bash
-tools/start-webkanban.sh --port 8001 --status
-tools/start-webkanban.sh --host 127.0.0.1 --port 8001 --no-build
-tools/start-webkanban.sh --port 8001 --stop
-```
+1. 选 **Workflows**。按 **Needs attention**、**Running**、**Paused** 或 **Completed** 筛选，也可以搜索目标、任务或编号。示例只有一条待审批记录。
+2. 点开目标，核对任务编号、状态、验收条件和启动影响。**Execution plan** 是计划中的角色与步骤，**Execution graph** 展示它们的关系。看到并行角色时，还需要检查它们是否已执行。
+3. 启动前查看 **Raw YAML** 和 **Details**。**Approve config and start** 可能会写入配置并启动执行。范围或验证有误时，选 **Ask Agent to revise**。
+4. 授权启动后，在 **Activity** 和 **Artifacts** 核验实际发生的操作。验收时找到候选版本、该版本的检查结果和未解决的阻塞项。
 
-如果只需查看指定 state dir，可以使用低层入口：
+[![Workflows 中按 Needs attention 筛出的待审批方案](assets/tour/work-items-workflows.png)](assets/tour/work-items.mp4)
 
-```bash
-uv run zf web --state-dir /tmp/zf-run/.zf --host 127.0.0.1 --port 8002
-```
+[查看执行图](assets/tour/work-items-graph.png) · [观看路线预览与方案生成](assets/tour/workflow.mp4) · [启动审批](workflows/controlled-workflow-start.md)
 
-低层入口不会补齐 launcher 的 trusted-local provider 环境。需要 Channel/Kanban Agent 的真实
-Provider 操作时优先使用 launcher。
+## Loop 和 Traces
 
-页面顶部先选择 Project。Project 是所有 Task、Run、Channel 和 projection 的作用域；切换后
-确认 Project 名称、Live 状态和 URL query 同时变化，再开始操作。
+从 **Monitoring** 打开 **Loop**，先核对选中的运行。示例中 **Timeline** 显示 **No matching intervals**，**Conditions** 正在等待证据。因为提案仍在等待审批，此时无须仅因时间线为空就重启服务。
 
-按 `Ctrl+K` 或 `Cmd+K` 打开命令面板并搜索。按 `Esc` 关闭面板，焦点回到之前的控件。
-从任务详情打开命令面板时，退出面板后仍显示该任务。
+| 视图 | 操作与判断 |
+| --- | --- |
+| **Timeline** | 按任务或角色筛选，用 **Failures** 或 **Next failure** 找失败区间，选中后查看 **Attempt inspector**。找不到记录时先清空筛选。 |
+| **Recovery** | 对照失败尝试和相应的恢复记录。缺少配对时查事件。 |
+| **Plans** | 对照准入记录、计划修订和实际执行。部分准入记录可能省略仍在进行的任务。 |
+| **Conditions** | 检查每一项等待的完成信号。没有自定义完成条件时，界面会注明使用通用条件。 |
+| **Business loops** | 查看交付和恢复计数。历史计数可包含未配对的事件。 |
+| **Event links** | 沿已记录的关系查因果。事件先后顺序本身无法证明因果关系。 |
 
-## 2. Workspace：完成日常操作
+[![首次执行前 Conditions 等待证据的状态](assets/tour/loop-conditions.png)](assets/tour/loop.mp4)
 
-左侧 Workspace 是“我要处理什么”：
+打开 **Traces**，搜索同一任务编号或 `prepare-…` 请求。点开记录，选择 **Events**，再点具体事件查看证据。示例停在 `workflow.request.proposed`。即使已有启动请求，也需要对应的运行与验证记录。状态不明确时，先在项目中对照 `zf status`、`zf status --dispatch` 和 `zf events --last 20`。
 
-| 页面 | 主要用途 | 关键判断 |
-|---|---|---|
-| Overview | 任务进度、执行动态、待确认请求和已上报 Token | 哪个实例正在执行，哪一步需要关注 |
-| Inbox | 需要 owner 裁决的 proposal、异常和通知 | 哪个项目语义或动作需要人决定 |
-| Tasks | Kanban、Task contract 和详情 | Goal/PRD/Issue/Refactor 现在在哪一步 |
-| Workflows | Needs decision、Active、History | 哪个 exact proposal 可批准，哪个 Run 在执行 |
-| 自动化（Automations） | 全部任务、Agent 任务、Workflow 任务、模板中心、执行记录 | 下次触发时间、执行结果、下游和通知回执 |
+[查看事件详情](assets/tour/loop-events.png) · [运行恢复](operations/recover-long-running-run.md) · [运行诊断与指标](21-metrics-observability-operations.md)
 
-在 **自动化** 中，「新建任务」默认打开 Agent 配置。在「Workflow 任务」中点击则直接配置 Workflow。需要日报、每周复盘或项目监控时，进入 **模板中心**，点击「使用模板」。草稿默认停用且不发送通知。选择间隔或 Cron 和 IANA 时区，核对未来三次，勾选启用，预览变更再确认保存。仅需手动运行时可选择「手动」。
+## 工作区的其他操作
 
-项目日报默认每天 09:00，每周复盘默认周五 17:00，项目监控默认每 60 分钟。保存前可以切换常用周期，并按任务时区核对计划。**执行记录** 支持按任务、计划日期和状态组合筛选，概览统计全部筛选结果。成功率仅统计完成和失败，待批准和派发另列。无用量上报时显示「—」。
+- [Channels](workflows/channel-to-prd.md) 用于共同讨论，[Team](workflows/team.md) 用于派工。[Web Terminal](24-web-terminal.md) 可以启动独立的 CLI。
+- **Automations → Templates** 提供定期报告模板。先核对时区、接收人和 **Enable after saving**，再检查变更。关闭浏览器后服务端的定时配置仍然保留。[观看模板选择](assets/tour/automations.mp4)。
+- 实时状态无法确认时，刷新并核对项目和后端状态。重试写操作之前先确认上次的回执。
 
-已保存的报告任务仍在「全部任务」中。暂停后在途工作继续，恢复从当前时间计时。立即执行不会重置原周期。删除保留历史。**执行记录 → 历史报告** 按需读取近 14 天由其他入口生成的已存摘要，定时任务产生的记录只在执行列表中显示。原链接 `page=automations` 继续可用。
-
-执行详情显示每个时刻的 UTC 偏移量。秋季回拨时，可以通过偏移量区分重复的本地时间。未来 24 小时统计只计入计划生效后的时间槽。
-
-可写 Dashboard 提供项目定时器。关掉网页后仍然有效。需要独立于 Web 时在项目中运行 `zf workflow schedule --serve`，单次对账用 `zf workflow schedule --tick`。两个入口共用认领记录。服务均停止时不会触发，恢复时按设置合并漏跑。检查「执行记录」中的回执、合并时段及任务修订。遇到结果未知，先核对外部结果。通知失败时只重试通知。
-
-项目所有者通过 `zf.yaml` 的 `workflow.schedule_policy` 授予提示词身份、模板、Bot 和限时流程权限。默认只创建提案，不跳过工作流原审批。执行记录中的用量以执行器回执为准，输出验收上限无法约束供应商实际计费。工作流内的绑定等待仍由原运行时负责。
-
-推荐操作顺序：Overview 识别状态 -> Inbox 处理必要裁决 -> Tasks 进入具体交付 -> Workflows
-确认启动或运行状态 -> 需要定位执行者时进入「概览 → 执行监控」。
-
-在**项目概览**中，时间线展示当前工作实例最近 30 分钟内的执行区间。缺少开始或等待时间时只显示状态。
-列表包含空闲实例，事件视图展示最近的项目事件。选择实例可查看本次尝试的用量并进入任务或 Trace。
-在「概览」的**执行监控**页签中，可管理实例，查看上下文、运行信号和心跳历史。
-点击实例名称可查看管理操作，点击「本次 Token」数值可查看对应的用量明细并进入 Trace。
-旧链接 `page=agents` 和 `page=roles` 会自动打开 `page=project&overview=agents`。
-展开「项目详情」可查看任务流、交付、成本与运行健康。
-
-**Token 用量**默认汇总含今天在内的 7 个 UTC 自然日，可按工作流运行、阶段或实例查看。
-「当前执行」只统计能精确匹配实例、运行、操作和尝试编号的上报。历史重试仍计入七日总量。
-缺少匹配上报时显示「—」。当前状态无法确认时，不将上次记录计作实时运行。
-
-## 3. Tasks：从看板读到证据
-
-Tasks 默认展示 Kanban。选择一张 Task 后，详情按以下层次阅读：
-
-| Tab | 查看内容 |
-|---|---|
-| Summary | objective、contract、owner、依赖、当前 stage/status |
-| Activity | Task timeline、attempt、dispatch、rework 和关键事件 |
-| Evidence | artifact refs、测试、git evidence、verdict 和完成依据 |
-| Advanced | 原始合同、诊断、引用和低层运行时信息 |
-
-Task 卡片状态不是完成证明。至少把 Goal/Claim、当前 attempt、required artifacts、verification、
-terminal verdict 和 git evidence 串起来。需要全链路时从 Task 进入 Delivery 或执行：
-
-```bash
-uv run zf kanban show TASK-ID
-uv run zf task trace TASK-ID
-uv run zf runs for-task TASK-ID
-```
-
-新建 Task、选择 Workflow、批准 proposal 是不同动作。Task 存在不代表 Workflow 已启动；
-Plan/route 选定也不等于 Approve。
-
-## 4. Workflows：只批准 exact proposal
-
-Workflows 将生命周期分为：
-
-- **Needs decision**：等待 operator 查看 objective、route、parameters 和风险；
-- **Active**：已批准的 Run、当前 stage 和等待原因；
-- **History**：已关闭、拒绝、失败或被替换的 proposal/Run。
-
-批准前核对 Task、route、objective、input refs 和参数是否与当前需求一致。Approve 只能绑定 exact
-proposal；修改任何语义后应生成新 proposal。外部副作用必须通过 action token/trusted session
-的受控路径，Provider Agent 不能接触 token。
-
-Workflow 页显示当前 Requirement、已绑定 Task 和 Run；从 Task 链接进入时，优先选择与 Task
-身份精确匹配的 Request。大图默认只展示重点节点并明确提示省略数量，可展开完整图；缩略
-结构可能隐藏中间关系，不应解读为不存在依赖。节点详情的 Loop 链接携带 Request 和 Run；
-Loop 当前只展示最近 Run，若不匹配会提示，不会把它冒充所选 Run。
-
-## 5. Delivery：读完整 Workflow
-
-Monitoring 下的 **Delivery** 以 Feature/交付为作用域，页内有三个 mode：
-
-| Mode | 回答的问题 |
-|---|---|
-| Overview | 当前 ship readiness、Task/Run 总览和主要 blocker 是什么 |
-| Runs | Run graph 如何推进，Task 的 attempt、gate、event、evidence 和 regression 是什么 |
-| Graph | Goal -> Claim -> canonical Task 是否在 Plan、Implementation、Verification、Closure 四轴闭合，还有哪些 Gap/currentness 问题 |
-
-先选择正确 Feature，再看状态/ship/drift/replan 指标。Runs 中区分 transport delivery、Worker result、
-gate verdict 和 closure；它们不是同一件事。Runs 只有单 Run + Inspector，不再复制
-Stage Heatmap 或 delivery synthetic Span waterfall。Graph 只有单一轻量 coverage surface，
-不以节点数量代替完成质量。需要 Span Tree/Waterfall 时进入 `Traces`；只有 verified
-canonical Trace ref 才会从 Runs 显示深链。
-
-Overview 的 ship readiness 由现有 graph/drift/ship 投影计算。Runs 中的 ship 是
-`not_evaluated / summary_only`，即使 Task 全部 done 也不猜测 ready。Delivery v2 不提供
-Latest Loop 摘要；查看 behavior/eval/improvement 时直接进入顶层 `Loop`。
-
-Goal Dossier 把 Goal -> Claim -> Task -> Evidence -> Verdict 汇总为 owner 可验收结论。关闭交付前，
-重点查看 mandatory Claim 覆盖、terminal Task、缺失 evidence、最新 generation 和 owner decision。
-
-## 6. Loop、Traces 与 Operations
-
-**Loop** 展示系统如何围绕反馈收敛，而不只是事件列表。它可包括 plan/execute/verify/rework、
-GAN/critic、recovery、autoresearch 或 profile 定义的其他 loop。判断重点是每轮 gap 是否缩小、
-证据是否增加，以及是否命中 no-progress/budget/replan 边界。
-
-Loop 只加载自身的 scoped projection，不会为了这个页面额外读取 Delivery feature 列表。Task 有大量
-attempt 时，drawer 首批展示 100 条并通过 **Load more** 继续展开；计数、Timeline、Completion
-Promise 和 Business Loops 仍基于完整投影，不会把首窗误报成完整历史。semantic event 会有界刷新，
-heartbeat/tick 等机械 pump 不触发页面请求。
-
-Timeline 的 Observed attempts 只计入有 `attempt_id` 的内核或历史开始记录，终态按 Task 和
-Attempt 身份配对；未经配对或其他运行时事件单独展示，不等同任务失败。历史事件窗口可能
-缺少开始记录，数值是已观测下界，不是完整次数。旧版接口无该投影时显示 Legacy records。
-Plan vs actual 仅比较当前 Run 中有引用和摘要的内核准入 Task Map 与已观察尝试；没有可信的
-计划耗时和成本基线时，不计算进度偏差、ETA 或费用预测。
-
-**Traces** 是低层因果诊断的 canonical 入口。列表按 Task、actor、status、duration、role 或
-backend 筛选；选择一行后才并行读取 bounded detail 与 lifecycle spans。宽幅详情先显示可证明
-的 Span Tree/Waterfall 和选中 Span Inspector，再保留 ZaoFu 的 Execution Route 与 Event
-evidence；Raw 只在选中 evidence 后按需读取。当前 Span 仅来自 allowlisted kernel/runtime
-started/terminal lifecycle pair，并明确 source、truth class、coverage 与 degraded 原因；它不把
-Event、stage、causation 或 Delivery synthetic span 伪装成 provider-native LLM/tool Span。没有
-可信 pair 时页面会说明 coverage 并回退到 Execution/Events。直接打开
-`?page=traces&project=...&trace_id=...&span_id=...` 时，请求保持 project scoped，不会先加载
-完整 dashboard snapshot；首窗外 Span 由同一 bounded response 定位，列表中的 `Load earlier
-spans` 再按 cursor 展开历史。
-
-Events、Event Logs、Runs、Fanouts、Candidates、Integration 和 Repair 是低频兼容诊断页。
-Operations 继续提供 provider capability、OTLP exporter、SSE 与运行健康摘要，旧链接可用
-`?page=observability&obs_tab=operations` 打开。Runtime Logs 不再有独立 Web panel，但已脱敏、
-轮转的 store 和有界 HTTP API 保留；Raw 只在具体对象详情中按需展开。
-
-正常验收优先使用 Tasks、Delivery 和 Goal Dossier；Traces/Operations 用于解释“为什么没继续”
-或“哪个 projection/attempt 出了问题”。
-
-### 可选的 OTLP、Provider telemetry 与 Operations
-
-OTLP exporter 默认关闭，只有 `zf start` 的 runtime tick 会调度它；单独运行 `zf web` 只读取
-已有状态，不会创建 exporter、collector 或额外后台线程。启用时只把环境变量名写进 `zf.yaml`
-的 `ZfConfig.spec`（legacy 单文档则在根级）中：
-
-```yaml
-observability:
-  otlp_exporter:
-    enabled: true
-    endpoint_env: ZF_OTLP_ENDPOINT
-    headers_env: ZF_OTLP_HEADERS  # 可选：JSON object 的环境变量名
-    batch_size: 64
-    healthy_sample_rate: 0.1
-  alerts:
-    enabled: true
-    cooldown_seconds: 300
-```
-
-endpoint/header 值只由受控 runtime 环境提供，例如 `ZF_OTLP_ENDPOINT` 与
-`ZF_OTLP_HEADERS`；不要把 URL、Bearer token 或 header JSON 提交到 YAML、事件或截图。Operations
-显示 health、backlog、上次成功/失败、采样/丢弃/脱敏计数和 SSE gap 摘要。它导出的是 ZaoFu
-synthetic、脱敏 span，不在 Web 中回读 provider 原文 waterfall，也不改变 Delivery Graph、Gate 或
-Task 状态。完整的操作、metrics token gate、Runtime Logs API、Provider 支持矩阵、canary 与回退见
-[Metrics、Observability 与 Operations](21-metrics-observability-operations.md) 和
-[Provider Native Telemetry 与 OTLP](22-provider-native-telemetry.md)。
-
-![同一 playgroud 交付在 Delivery、Graph、Loop 与 Observability 间的观测路径](assets/observe-delivery.webp)
-
-## 7. Channels：讨论不等于执行
-
-从 Project rail 的 Channel 入口打开群组协作。Channel 支持人、Provider Agent、persona、
-owner delegate 和 observer 在同一上下文中澄清模糊需求。
-
-- 普通消息保持 conversation，不自动 fanout；
-- 显式 Discuss 才进入 multi-lens relay/critique/synthesis；
-- Finalize 生成 draft/canonical candidate，Owner confirm 才成为 Task/PRD 来源；
-- 只有具备 `propose_workflow` 能力的 exact leader 可以提出 Workflow handoff；
-- handoff 仍需独立审批，不会因讨论结束自动执行。
-
-完整合同见 [Channel 协作](15-channel-collaboration.md)和
-[Channel 到 PRD](workflows/channel-to-prd.md)。
-
-## 8. Live、Degraded 与写操作
-
-Web 是读取投影和受控动作表面，不是 canonical state owner：
-
-- **Live**：SSE/轮询与当前 Project 正常同步；
-- **Reconnecting**：保留已知快照，等待补齐 gap；
-- **Degraded**：明确显示 projection/sidecar 缺失，不把旧数据伪装成实时；
-- freshness 不满足时，先执行 projection/refs/doctor，再决定是否恢复 Run。
-
-创建 Task、Channel member、Workflow apply、maintenance prepare、runtime resume 等写操作必须走
-token/passcode/trusted-session gated controlled action，并留下审计事件。UI 成功 toast 之后仍应从
-Task/Event/Workflow readback 确认动作已生效。
-
-## 9. 交付签收路线
-
-```text
-Tasks: contract and current state
-  -> Delivery: stages, attempts, and dependencies
-  -> Goal Dossier: Claim coverage and evidence
-  -> Inbox: unresolved owner decisions
-  -> Observability: only when diagnosis is needed
-```
-
-终端交叉核验：
-
-```bash
-uv run zf kanban --board
-uv run zf task trace TASK-ID
-uv run zf refs verify
-uv run zf metrics snapshot
-uv run zf doctor
-```
-
-浏览器功能验证和真实 E2E 见[Web 维护与 E2E 验证](operations/web-maintainer-validation.md)。
+## 对话进阶操作
 
 ### 新建与切换对话
 

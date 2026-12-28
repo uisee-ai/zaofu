@@ -360,7 +360,7 @@ Memory 和 skills 是 worker 上下文材料,不是第二控制面。修改 work
 | `uv run zf feishu cron-template` | 生成每日 Automation + 每小时 Kanbanboard cron 示例 |
 | `uv run zf hook-recv --event EVENT` | 从 stdin 接 Claude Code hook JSON |
 
-Web 里的写动作应走 token-gated action path。Channel / Kanban Agent 的常规本地
+Web 里的写动作应走 token-gated action path。Channel / Main Agent 的常规本地
 启动必须优先使用 launcher：
 
 ```bash
@@ -372,7 +372,7 @@ headless sandbox 策略、tmux 与重启。直接 `zf web` 只继承当前 shell
 Project `.env`；专用 state-dir 调试可以使用，但不会自动采用 launcher 的
 trusted-local 默认值。重启且不需要重新构建时使用 `--no-build`。
 
-如需固定本地 Web/Kanban Agent action token,在仓库 `.env` 写入
+如需固定本地 Web/Main Agent action token,在仓库 `.env` 写入
 `ZF_WEB_ACTION_TOKEN=...`。不要提交 `.env`。
 
 该 gate 不只覆盖任务 action。以下会探测主机路径或修改 host-global

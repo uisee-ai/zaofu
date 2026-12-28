@@ -7,7 +7,10 @@
 
 | 能力 | 状态 | 用户手册 | 实现 | 测试 |
 |---|---|---|---|---|
-| `project-bootstrap`<br>Project 初始化与 Bootstrap | `implemented` | [`20-project-bootstrap-workflow-ignition.md`](../20-project-bootstrap-workflow-ignition.md)<br>[`20-project-bootstrap-workflow-ignition.en.md`](../20-project-bootstrap-workflow-ignition.en.md) | `src/zf/cli/project.py`<br>`src/zf/core/workspace/project_admission.py` | `tests/test_cli_project_init_source.py`<br>`tests/test_project_admission.py` |
+| `standalone-dashboard`<br>独立安装、登录和项目命令检查 | `implemented` | [`install.md`](../getting-started/install.md)<br>[`install.en.md`](../getting-started/install.en.md) | `install.sh`<br>`tools/install_herdr.py`<br>`src/zf/web/project_sandbox.py` | `tests/test_install_script.py`<br>`tests/test_install_herdr.py`<br>`tests/test_cli_web_access.py` |
+| `project-bootstrap`<br>Project 初始化与 Bootstrap | `implemented` | [`01-quickstart.md`](../01-quickstart.md)<br>[`20-project-bootstrap-workflow-ignition.md`](../20-project-bootstrap-workflow-ignition.md)<br>[`01-quickstart.en.md`](../01-quickstart.en.md)<br>[`20-project-bootstrap-workflow-ignition.en.md`](../20-project-bootstrap-workflow-ignition.en.md) | `src/zf/cli/project.py`<br>`src/zf/core/workspace/project_admission.py` | `tests/test_cli_project_init_source.py`<br>`tests/test_project_admission.py` |
+| `main-agent-prd-review`<br>主智能体对话、PRD 审阅与路线匹配 | `implemented` | [`01-quickstart.md`](../01-quickstart.md)<br>[`first-verified-delivery.md`](../getting-started/first-verified-delivery.md)<br>[`01-quickstart.en.md`](../01-quickstart.en.md)<br>[`first-verified-delivery.en.md`](../getting-started/first-verified-delivery.en.md) | `web/src/components/main-bot/MainBotPrdPanel.tsx`<br>`src/zf/web/main_bot_prd_actions.py` | `tests/test_main_bot_spec009.py` |
+| `team-swarm`<br>Team 派工与 Swarm 评审 | `implemented` | [`team.md`](../workflows/team.md)<br>[`team.en.md`](../workflows/team.en.md) | `web/src/components/main-bot/SwarmLaunch.tsx`<br>`src/zf/web/main_bot_providers.py`<br>`src/zf/web/main_bot_swarm_evidence.py` | `tests/test_main_bot_swarm_board.py`<br>`tests/test_main_bot_swarm_evidence.py` |
 | `channel-to-prd`<br>Channel 多 Agent 澄清到 PRD | `implemented` | [`channel-to-prd.md`](../workflows/channel-to-prd.md)<br>[`15-channel-collaboration.md`](../15-channel-collaboration.md)<br>[`channel-to-prd.en.md`](../workflows/channel-to-prd.en.md)<br>[`15-channel-collaboration.en.md`](../15-channel-collaboration.en.md) | `src/zf/runtime/channel_contracts.py`<br>`src/zf/runtime/channel_discussion.py` | `tests/test_channel_templates.py`<br>`tests/test_channel_discussion_driver.py` |
 | `controlled-workflow-start`<br>Task 绑定的受控 Workflow 启动 | `implemented` | [`controlled-workflow-start.md`](../workflows/controlled-workflow-start.md)<br>[`controlled-workflow-start.en.md`](../workflows/controlled-workflow-start.en.md) | `src/zf/runtime/workflow_start.py`<br>`src/zf/cli/workflow.py` | `tests/test_workflow_start_service.py` |
 | `task-map-kernel-dispatch`<br>Task Map 编译与 Kernel 调度 | `implemented` | [`13-plan-task-map-orchestrator-dispatch.md`](../13-plan-task-map-orchestrator-dispatch.md)<br>[`13-plan-task-map-orchestrator-dispatch.en.md`](../13-plan-task-map-orchestrator-dispatch.en.md) | `src/zf/runtime/task_map.py`<br>`src/zf/runtime/product_delivery.py`<br>`src/zf/runtime/orchestrator_dispatch.py` | `tests/test_task_map.py`<br>`tests/test_product_delivery.py` |
@@ -32,12 +35,33 @@
 
 ## 发布 Smoke 元数据
 
+### `standalone-dashboard` - 独立安装、登录和项目命令检查
+
+- **Activation**: Run the standalone installer in its source checkout.
+- **Readback**: Check readiness, sign in and probe project isolation separately from model access.
+- **Rollback**: Stop the owned Dashboard session or review the removal plan in the original checkout.
+- **Authority**: Local login grants a workspace session. Provider access and project permissions are checked separately.
+
 ### `project-bootstrap` - Project 初始化与 Bootstrap
 
-- **Activation**: Use Add Project or `zf project init`, then run bootstrap explicitly.
+- **Activation**: Inspect the server path in Add Project, or use `zf project init` with the chosen project template.
 - **Readback**: Verify the Project registry, generated context, and cold-start validation.
 - **Rollback**: Remove only the newly registered Project through sanctioned workspace actions; preserve its source tree and configured state for audit.
 - **Authority**: Initialization creates Project/control-plane state only; it does not create a Task or start a Workflow.
+
+### `main-agent-prd-review` - 主智能体对话、PRD 审阅与路线匹配
+
+- **Activation**: Publish a draft in Chat and review the latest revision before Confirm & match.
+- **Readback**: Check the approval, task ID, route preview and pending proposal in Work items.
+- **Rollback**: Request a revision, withdraw an eligible draft or defer the route before launch.
+- **Authority**: Confirmation can bind a task and match routes. Launch requires its own approval.
+
+### `team-swarm` - Team 派工与 Swarm 评审
+
+- **Activation**: Check the Team provider, shared goal, member count and selected checkouts before confirming dispatch.
+- **Readback**: Inspect board posts, handoffs and verifier evidence for the intended revision.
+- **Rollback**: Close the form before dispatch or withhold subsequent write approval and inspect existing worktrees.
+- **Authority**: The selected provider must support Team permissions. Writes require separate worktrees and explicit checks.
 
 ### `channel-to-prd` - Channel 多 Agent 澄清到 PRD
 

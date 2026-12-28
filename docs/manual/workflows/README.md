@@ -1,12 +1,11 @@
-# 工作流
+# 协作与工作流
 
-[English](README.en.md) · [手册首页](../00-index.md)
+[English](README.en.md) · [手册首页](../00-index.md) · [视频目录](../showcases/README.md)
 
-- [Channel 到 PRD](channel-to-prd.md): 自然群聊、按需多视角、Owner 定稿和受控交接。
-- [受控 Workflow 启动](controlled-workflow-start.md): route catalog、Plan、Approve 和 Run freeze。
-- [完整快速开始](../01-quickstart.md): Kanban Agent、Research 和普通交付路线。
-- [Plan、Task Map 与调度](../13-plan-task-map-orchestrator-dispatch.md): 计划产物、准入和 Kernel 调度。
-- [Project、Bootstrap 与点火](../20-project-bootstrap-workflow-ignition.md): Project、Request、Task、Workflow 和 Run 的边界。
-
-PRD、Issue、Refactor、Research 与 Generic Workflow 共享受控启动边界，但其 planning、
-artifact 和验收语义由所选 route/profile/skills 决定。
+- [频道讨论、成员和 PRD 交接](channel-to-prd.md)
+- [Team 单人派工与 Swarm 并行复核](team.md)
+- [在 Chat 中发布 PRD，生成方案并检查范围](../getting-started/first-verified-delivery.md)
+- [跟踪任务和交接单](../08-new-task-agent-squad.md)
+- [为已有任务选择路线和授权启动](controlled-workflow-start.md)
+- [理解计划、任务图和调度](../13-plan-task-map-orchestrator-dispatch.md)
+- [按工作流类型检查交付结果](../18-product-fanout-real-e2e.md)

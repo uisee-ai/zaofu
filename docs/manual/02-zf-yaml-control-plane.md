@@ -18,7 +18,7 @@ Web `Add/Open Project` 不再让用户选择 YAML、Controller、kind、lane 或
 - 目录没有配置时，Initialize 生成一份默认 multi-kind `zf.yaml`；
 - Project Brief、Stack 和 Provider 只补充项目上下文、命令 Profile 与 provider
   policy，不直接选择 Workflow；
-- Kanban Agent 为已有 Task 推荐 Workflow 时，只能使用该 Project 当前
+- Main Agent 为已有 Task 推荐 Workflow 时，只能使用该 Project 当前
   `zf.yaml` 展开的 route catalog。
 
 因此一个 Project 始终只有一份 canonical `zf.yaml`。需要显式采用单一 Controller

@@ -22,7 +22,7 @@ Task Summary, Activity, Evidence, Advanced, and Agent resources are different
 read-only slices of the same delivery context; changing views does not mutate
 canonical state:
 
-![Animated Task context, artifacts, handoff, and Agent resources](../assets/task-context-handoff.webp)
+[Inspect the task criteria and missing handoff evidence](../assets/tour/task.mp4)
 
 ## Attempt Source Manifest
 

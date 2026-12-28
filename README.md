@@ -1,6 +1,6 @@
 # ZaoFu / 造父
 
-[简体中文](README.zh-CN.md) · [Install](#install) · [CLI walkthrough](#preview-a-workflow) · [Run](#run-and-inspect-work) · [Dashboard](#use-the-dashboard) · [Architecture](#architecture) · [Manage installation](#manage-the-installation) · [Development](#development)
+[简体中文](README.zh-CN.md) · [User manual](docs/manual/00-index.en.md) · [Video walkthroughs](docs/manual/showcases/README.en.md) · [Install](#install) · [CLI walkthrough](#preview-a-workflow) · [Run](#run-and-inspect-work) · [Dashboard](#use-the-dashboard) · [Architecture](#architecture) · [Manage installation](#manage-the-installation) · [Development](#development)
 
 ZaoFu coordinates coding agents on a Git project. Give it a requirement, a bug
 report or a migration goal. Review the proposed work, let agents implement and
@@ -44,7 +44,8 @@ checkout in place. The installer links `~/.local/bin/zf` to its virtual
 environment when the name is free.
 
 Open [http://127.0.0.1:8001/](http://127.0.0.1:8001/). On a fresh standalone
-installation the username and password are both `zaofu`. **Change the password
+installation the username and password are both `zaofu`. Complete or skip the
+[setup wizard](docs/manual/01-quickstart.en.md). **Change the password
 immediately in Settings → Security → Password.** Keep the listener on loopback.
 A writable session can control a terminal. Existing installations may retain a
 token or passcode.
@@ -190,11 +191,13 @@ human input. A report-only workflow can finish without updating a target branch.
 
 ## Use the Dashboard
 
+[Follow the word counter from PRD to proposal](docs/manual/getting-started/first-verified-delivery.en.md) · [Watch the walkthrough](docs/manual/showcases/README.en.md)
+
 1. **Add/Open Project → Inspect** checks a path on the Dashboard host. Open or
    register an existing project, or choose a name and assistant to initialize a
    new one. With no `zf.yaml`, the wizard defaults to the PRD controller. A fresh
    empty directory gets a Git baseline.
-2. In **Chat**, describe the goal and acceptance criteria. Try “Plan a Python CLI
+2. From **Overview**, open **Chat** and describe the goal and acceptance criteria. Try “Plan a Python CLI
    that counts words from stdin. Cover empty input and repeated spaces. Show me
    the workflow before starting.” Answer any clarification questions.
 3. On a suggested route, select **Preview Workflow**. Choose **Prepare execution
@@ -205,7 +208,7 @@ human input. A report-only workflow can finish without updating a target branch.
    and **Artifacts** to follow stages, inspect failed checks and review outputs.
    Check **Inbox** for decisions and **Loop** or **Traces** for recovery history.
 
-For parallel review in a project chat, open **Team → New Swarm**. A coordinator
+For parallel review with Codex or Antigravity, open [Team → New Swarm](docs/manual/workflows/team.en.md) in a project chat. A coordinator
 assigns work to authors and a verifier checks their results in a Channel. Start
 with read-only collaboration. For writes, give each author a separate linked
 worktree, exact file paths and an existing Python or Node regression test. Pick
@@ -313,7 +316,7 @@ approval and input binding. The [host tests](tests/e2e/test_workflow_runtime_aut
 use real tmux and mock providers. Live provider tests require separate credentials
 and can incur costs.
 
-[Apache License 2.0](LICENSE) · [Disclaimer](DISCLAIMER.md) · [Changelog](CHANGELOG.md) · [Earlier product demo](assets/readme/zaofu-v1-github-720p-small.mp4?raw=1)
+[Apache License 2.0](LICENSE) · [Disclaimer](DISCLAIMER.md) · [Changelog](CHANGELOG.md)
 
 <details>
 <summary>Community</summary>

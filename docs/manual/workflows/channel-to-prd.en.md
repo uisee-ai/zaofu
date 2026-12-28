@@ -1,110 +1,37 @@
-# Channel To PRD
+# From a channel discussion to a PRD
 
-[中文](channel-to-prd.md) · [Workflow index](README.en.md)
+[简体中文](channel-to-prd.md) · [Workflows](README.en.md) · [Team and Swarm](team.en.md)
 
-> Current contract: a Channel is a requirement discussion room for people and
-> agents. Natural conversation is the default; clarification and multi-lens work
-> are explicit. Creating a Channel does not automatically fan out, and confirming
-> a PRD does not create a Task or start a Workflow.
+## Start a conversation
 
-## When To Use It
+In the selected project choose **New Channel** under **Channels**. Enter a display name such as `Counter review`, optionally supply an ID such as `counter-review` and select **Create Channel**. If you see **Open Channels**, use it to see the existing channels. Keep related questions in the same thread.
 
-Use a Channel when:
+[![Creating a local channel with a name and optional ID](../assets/tour/channel-create.png)](../assets/tour/channel.mp4)
 
-- a request has several plausible interpretations and needs owner, product, architecture, security, or critical perspectives;
-- the result must return exactly to its Web, Feishu, or Kanban Agent origin;
-- the team wants a canonical PRD before deciding whether to start delivery.
+Ask “Should whitespace-only input print 0?” and send it. On the newly created channel the message persisted after refresh and showed **Recorded · No member was notified**. Check the member count and default responder before waiting for a reply.
 
-Do not use it when:
+[Watch channel creation and posting](../assets/tour/channel.mp4) · [See the message receipt](../assets/tour/channel-discussion.png)
 
-- a clear, small problem fits one agent session;
-- a Task already exists and only needs a Workflow selection;
-- chat members are expected to modify the Project or bypass approval.
+## Choose members and a discussion mode
 
-## Three Product Modes
+Open **Members → Add role / member**. Select the type of participant, provider, role, context and permissions. For a review start with read-only access. Check who can read, message, summarize or propose a workflow before **Add to Channel**. Use **@** for a specific member. For a group of product, architecture and review roles, you can also ask the Main Agent to propose a PRD discussion group. Check its roster and budget before confirming creation.
 
-| Mode | Use it when... | Behavior |
-|---|---|---|
-| `conversation` | Default natural discussion and targeted mentions | The user or Leader chooses who responds; no automatic fanout |
-| `clarification` | Fields, boundaries, or owner decisions are missing | Resolve open questions one by one |
-| `multi_lens` | Several independent views and synthesis are explicitly needed | An explicit Discuss action runs bounded fanout and synthesis |
+[![Channel settings with discussion mode and start controls](../assets/tour/members-settings.png)](../assets/tour/members.mp4)
 
-Compatibility engine names such as `manual_mention`, `mention_relay`, and
-`fanout_then_synthesis` map into these modes. They are not additional top-level
-product choices.
+Open **More → Channel settings → Discussion Mode**. The recording shows configuration only. Actual agent replies require available providers.
 
-## Create A Channel
+| Mode | What to do |
+| --- | --- |
+| `conversation` | Discuss naturally. Mention an appropriate member or configure a default responder. |
+| `clarification` | Collect missing constraints and owner decisions one question at a time. |
+| `multi_lens` | Check participating roles and budget. Let pending replies settle and explicitly select **Start discussion** for independent perspectives and synthesis. |
 
-Ask Kanban Agent:
+## Review and hand off the result
 
-```text
-Create a PRD discussion Channel for the login-security change.
-Start with natural conversation and invite product, architecture, and security
-perspectives. Do not create a Task or start a Workflow automatically.
-```
-
-Review the setup Plan for:
-
-- template, Channel name, and Owner;
-- required and optional members;
-- provider/model overrides;
-- discussion mode and budget;
-- Leader, permissions, and allowed handoff;
-- source/origin receipt target.
-
-Creation materializes the Channel, Members, skills, permissions, and original
-request. A default `conversation` does not fan out to all members merely because
-the Channel now exists.
-
-## Discuss And Converge
-
-The normal path is:
-
-```text
-origin request
-  -> durable message ACK
-  -> natural conversation
-  -> optional clarification
-  -> optional explicit Discuss / multi_lens
-  -> explicit Finalize
-  -> PRD draft
-  -> Continue | Revise | Owner confirm
-  -> channel.consensus.reached(ref, digest, revision)
-  -> exact-origin PRD receipt
-```
-
-![Animated Channel journey from natural discussion to multi-role convergence](../assets/quickstart-channel-discussion.webp)
-
-Inside the discussion you can:
-
-- mention one member for a focused answer;
-- add constraints and continue the same thread;
-- explicitly start multi-lens discussion;
-- inspect member identity, provider, status, and permissions;
-- request Finalize to create a PRD draft;
-- continue, revise, or let the Owner confirm a revision.
-
-Only an Owner-confirmed revision is the canonical PRD. A synthesis, an agent
-summary, or verbal majority agreement does not replace Owner authority.
-
-## Move From PRD To Delivery
-
-The confirmed PRD still needs a separate handoff:
-
-```text
-confirmed PRD
-  -> existing Task
-     or Create Task from PRD proposal -> human confirm
-  -> Task-bound Workflow Plan
-  -> exact Workflow proposal
-  -> Approve
-  -> Kernel starts Workflow
-  -> read-only Task/Run/Delivery receipt back to the original Channel
-```
-
-Only the exact `leader_member_id` with `propose_workflow` permission may create
-the handoff proposal. The Leader still cannot approve its own proposal and must
-not receive `ZF_WORKFLOW_ACTION_TOKEN`.
+1. Ask the group to resolve the edge case, for example “Empty and whitespace-only input must both produce 0. Provide one test for each.” Review the synthesis, remaining disagreements and constraints.
+2. When a PRD is available, use **Preview** and check the text and revision. Request changes as needed. The owner approves the chosen PRD revision. Check its source receipt in the original discussion.
+3. Open **More → Workflow** to review handoff options. For a confirmed channel PRD, select an existing task or use **Create Task from PRD** when available. Review the proposed task and verify that it refers to the approved revision. A workflow proposal from the channel requires its authorized leader and `propose_workflow` permission.
+4. Check the task, route and exact proposal before a separate [workflow start](controlled-workflow-start.en.md). The [Chat PRD walkthrough](../getting-started/first-verified-delivery.en.md) shows a different entry where **Confirm & match** can create a task and offer routes immediately.
 
 ## Add A Message From CLI
 
@@ -118,7 +45,7 @@ zf channel say CHANNEL-ID \
 ```
 
 Finalize, Owner confirm, member authority, and Workflow handoff currently use
-Web/Kanban Agent, Feishu, or controlled-action surfaces. Do not simulate them by
+Web/Main Agent, Feishu, or controlled-action surfaces. Do not simulate them by
 editing `events.jsonl`.
 
 ## Observe And Diagnose

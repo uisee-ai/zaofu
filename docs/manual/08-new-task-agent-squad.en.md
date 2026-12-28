@@ -1,42 +1,18 @@
-# Create Tasks, Assignment Intent, and Agent Collaboration
+# Inspect tasks and assignments
 
-ZaoFu does not use a standalone **New Task** form to create and immediately
-dispatch a Worker. A tracked Task starts as an exact **Create Task** proposal
-from Kanban Agent or from a confirmed Channel PRD. An operator approves that
-proposal before a controlled action writes it into the selected Project.
-Creation, assignment intent, and runtime dispatch are separate steps.
+[简体中文](08-new-task-agent-squad.md) · [PRD walkthrough](getting-started/first-verified-delivery.en.md) · [Team and Swarm](workflows/team.en.md)
 
-## Create a Tracked Task
+**Tasks → New task** opens **Chat**. Describe the objective, scope and acceptance criteria. Other entry points include **Confirm & match** on a published Chat PRD and handoff from an [approved channel PRD](workflows/channel-to-prd.en.md). If a task proposal appears, check the title, paths, priority and criteria before confirming.
 
-1. Select the target Project in the Web sidebar.
-2. Open Kanban Agent and state the objective, scope, acceptance criteria, and
-   priority. Alternatively, converge a requirement in a Channel Group and use
-   **Create Task from PRD**.
-3. Continue the conversation when inputs are incomplete; do not approve an
-   ambiguous proposal.
-4. Review the exact title, objective, acceptance criteria, and priority in the
-   **Create Task** proposal, then approve it.
-5. Return to the **Tasks** Board and open the resulting Task by ID.
+## Inspect task details
 
-Approval invokes the controlled `create-task` action for the current Project's
-TaskStore and event ledger. Chat text, a Channel conclusion, or a UI selection
-does not directly launch an Agent.
+1. Find the task under **Tasks → Board**. Use **List**, **Table**, filters or sorting to narrow the results. Recheck the task ID after switching projects.
+2. Open **Word counter**. Check the two criteria, source and latest progress. Expand the handoff section to distinguish kernel checks, missing evidence and agent notes.
+3. Search **Work items → Workflows** for the same ID to inspect the proposal or run. **Awaiting approval** means the proposal still needs review. A reply in the task conversation alone cannot establish delivery.
 
-## Read Complete Context from a Task
+[![Acceptance criteria and the task handoff](assets/tour/task-handoff.png)](assets/tour/task.mp4)
 
-Task detail separates long-running delivery state into four views:
-
-- **Summary** shows the current contract, dependencies, assignee, handoff, and
-  assignment intent;
-- **Activity** shows the event timeline, current route, execution DAG, and wait reason;
-- **Evidence** shows the artifact ledger, final Task Map, Git refs, and test evidence;
-- **Advanced** shows attempts, sessions, provider, context, skills, and deeper runtime data.
-
-The **Agents** page adds Worker health, context and token usage, provider, cost,
-and current Task. Correlate both views by Task, Run, and attempt identity rather
-than inferring execution state from an Agent name.
-
-![Animated Task context, activity, evidence, and Agent resources](assets/task-context-handoff.webp)
+The [recorded task](assets/tour/task.mp4) came from confirming the PRD in Chat. It is still in Todo and has no acceptance evidence. Use [Team](workflows/team.en.md) to assign work from Chat. The section below explains the assignment intent interface for runtime developers.
 
 ## Propose Assignment Intent
 
@@ -70,32 +46,3 @@ Selecting **Propose Assignment** appends `assignment.intent.proposed`:
 does not replace the current Worker and is not `task.dispatched`. Work starts
 only through an approved Task-bound Workflow or a kernel-controlled dispatch
 action.
-
-## Agent, Kanban Agent, and Channel Group
-
-- An **Agent** performs implementation, testing, review, or research and reports
-  artifacts, evidence, or controlled-action requests.
-- **Kanban Agent** is the Project's general Coding Agent and operator surface. It
-  clarifies requests and prepares proposals without bypassing approval or the
-  kernel state machine.
-- A **Channel Group** lets people and multiple Agent roles turn an ambiguous
-  question into a confirmed PRD. Its transcript is collaboration context, not
-  Task truth.
-
-The recommended flow is: discuss and clarify -> exact Task proposal -> operator
-approval -> Task contract -> assignment/workflow proposal -> controlled
-approval -> kernel dispatch -> evidence writeback.
-
-## Verification Checklist
-
-- A Task or assignment intent created in Project A must not appear in Project B's state directory.
-- An unapproved **Create Task** proposal must not create a canonical Task.
-- `assignment.intent.proposed` must pass schema validation, retain the original
-  request, and keep `dispatches=false`.
-- The assignment proposal must not directly produce `task.dispatched`.
-- Summary, Activity, Evidence, and Advanced must resolve current facts for the
-  same Task and Run.
-
-Use a temporary Project and state directory for real-provider smoke tests. If
-no provider is available, at minimum verify the Web/API action, event schema,
-Project isolation, and no-direct-dispatch invariant.

@@ -4,31 +4,30 @@
 
 > For operators and contributors who need runtime boundaries. First-time users
 > should begin with the
-> [first verified delivery](getting-started/first-verified-delivery.en.md).
+> [PRD walkthrough](getting-started/first-verified-delivery.en.md).
 > This page follows current code and tests and does not generalize the
 > historical three-layer safe-team model.
 
-## 1. Product Position
+## 1. Follow a request from the Dashboard to the runtime
 
-ZaoFu is an AI Agent Delivery Control Plane and Coding Harness for long-horizon
-software delivery. It brings Goal, Task, Agent, code, tests, evidence, recovery,
-and human decisions into one observable, recoverable, auditable delivery system.
+The Dashboard and CLI can operate on the same project. Its `zf.yaml` defines roles, workflows and `project.state_dir`. The workspace handles registration and project selection. The kernel owns dispatch, retries and state transitions. The diagram follows the PRD walkthrough.
 
-ZaoFu does not replace Codex, Claude Code, or another provider agent. Providers
-keep semantic judgment, code implementation, and tool execution. ZaoFu owns the
-deterministic runtime boundary and team delivery state.
-
-```text
-idea / PRD / issue / refactor
-  -> intake / confirmed goal
-  -> approved workflow / task map
-  -> contracted agent attempts
-  -> independent verification
-  -> goal closure / completion gate
-  -> owner delivery or bounded terminal blocker
+```mermaid
+flowchart LR
+  A["PRD in Chat"] --> B["Confirm and match a task"]
+  B --> C["Choose and preview a route"]
+  D["zf workflow run"] --> C
+  C --> E["Pending proposal"]
+  E -->|Authorized start| F["WorkflowStartService"]
+  F --> G["WorkflowRuntimeCoordinator"]
+  G --> H["Roles and isolated worktrees"]
+  H --> I["Verification and candidate"]
+  G --> J["Events and state stores"]
+  I --> J
+  J --> K["Work items / Loop / Traces"]
 ```
 
-![Animated overview of Project, Workflow, Delivery, and the Recovery Loop](assets/concept-delivery-control-loop.webp)
+The [recorded proposal](assets/tour/workflow.mp4) stops before approval. The [start service](../../src/zf/runtime/workflow_start.py) checks bindings and authorization. The [runtime coordinator](../../src/zf/runtime/orchestrator.py) handles dispatch during execution. See [Dashboard navigation](06-web-observability-e2e.en.md) and the [storage overview](../../README.md#architecture) for the resulting state.
 
 ## 2. Five Architecture Pillars
 
@@ -80,7 +79,7 @@ flowchart LR
     direction TB
     CONFIG["zf.yaml<br/>topology / roles / policy / budget / state_dir"]
     PREFLIGHT["Load / Validate / Preflight<br/>Frozen Effective Config"]
-    SURFACE["CLI / Web / Feishu / Channel / Kanban Agent"]
+    SURFACE["CLI / Web / Feishu / Channel / Main Agent"]
     INTENT["Requirement / PRD / Issue / Refactor"]
     SEMANTIC["Agent + Skill<br/>Goal / Plan / FlowSpec / Task Map"]
     PROPOSAL["Typed Proposal / Artifact"]

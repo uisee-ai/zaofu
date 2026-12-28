@@ -6,24 +6,13 @@
 > 证据是什么、谁继续处理”。这些页面是只读 projection，不拥有调度权。这里的“只读”
 > 指不改 canonical Task/Run/Event；查询可以增量刷新可删除重建的 SQLite/JSON projection。
 
-## 先选正确对象
+## 从当前工作台进入
 
-| 你要回答的问题 | 先打开 |
-|---|---|
-| 当前有哪些工作，谁负责 | `Tasks` |
-| 一次目标整体是否可交付 | `Delivery` |
-| 某轮 stage/attempt/retry 如何推进 | `Delivery -> Runs` |
-| Goal 的 Claim 是否被 Task 覆盖并有当前证据 | `Delivery -> Graph` |
-| 某个 Task 的 try、gate、result 和 evidence | `Delivery -> Runs -> Inspector` 或 canonical Task |
-| 事件因果和精确发生顺序 | `Traces` |
-| behavior、eval 和 improvement 如何收敛 | `Loop` |
-| 一个 Run 的人类可读过程包 | `Monitoring -> Observability -> Runs -> Goal Dossier` |
-| 等待人工决定或需要关注什么 | `Inbox` |
+先选项目，在 **Work items → Workflows** 中按目标或任务编号查找。待审批方案会显示 **Awaiting approval** 和 **Not started**。运行后从 **Execution graph**、**Activity** 和 **Artifacts** 查实际进度。在 **Tasks** 里查看任务验收条件。需要决策时查看 **Inbox**。
 
-下面的 `playgroud` 动画是历史界面示例；当前操作路线以本文的
-`Overview -> Runs/Graph -> Task/Traces/Loop` 为准。所有页面仍读取同一 Feature/Run/Event 链。
+[查看操作录屏](../assets/tour/work-items.mp4) · [核对 Loop 与 Traces](../06-web-observability-e2e.md)
 
-![playgroud 交付观测：Overview、Runs、Graph、Loop 与 Observability](../assets/observe-delivery.webp)
+下面介绍交付视图中的数据。不同项目能打开的详情取决于是否启动了运行、是否有产物，以及是否提供了对应链接。
 
 ## Delivery Overview
 

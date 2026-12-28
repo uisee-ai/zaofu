@@ -20,10 +20,9 @@
 `zf metrics snapshot` 仍是 ZaoFu 的业务/评估快照；`/metrics` 是另一个 opt-in 的
 Prometheus 运维入口。两者不能互相替代，也不能单凭绿色面板宣布交付成功。
 
-[![点击打开从交付事实到运维诊断的 WebM 动态演示](assets/observability-signal-routing.png)](assets/observability-signal-routing.webm)
+从 **Traces** 列表打开 **Operations**，核对 Runtime、OTLP Exporter 和 Provider Telemetry。下方录屏展示本地服务上的只读检查。示例未启用遥测导出。
 
-上图是 WebM 动态演示的首帧；点击打开原始录像。演示由 Docker Playwright 针对本地运行的
-ZaoFu Web 录制；它只展示读取和切换，不包含真实凭证、Prompt 或 Provider 原始转录。
+[![查看服务状态和遥测设置](assets/tour/operations-status.png)](assets/tour/operations.mp4)
 
 ## 2. 最小安全配置
 
