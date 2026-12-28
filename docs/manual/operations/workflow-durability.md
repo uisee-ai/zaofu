@@ -215,13 +215,22 @@ case active again. Elapsed time alone cannot close a case.
 ## Check Antigravity usage after a handoff
 
 When a new worker uses the previous worker's directory, check that the first
-worker was suspended before launch. An unidentified active peer still blocks
-observation. For a suspended, unbound peer, the observer needs one eligible
+worker was suspended before launch. An unidentified active peer blocks
+directory-only observation. For a suspended, unbound peer, the observer needs one eligible
 conversation and a fresh initial input referencing the new role's instruction
 file. A delayed transcript can be observed during the polling window. The
 registry checks ownership again when binding. If the evidence is missing or
 ambiguous, treat missing usage as unknown. Never assign a cost by directory
 or recency alone.
+
+Parallel fanout readers can share a candidate directory. A fresh Antigravity
+launch retires the previous session handle or rotation placeholder. The kernel
+checks the delivered briefing path against the dispatch ID and role. Exactly
+one eligible conversation must reference both that briefing and the role's
+instruction file in its first user input after launch. If the binding changes
+during the lookup, the observer discards the result. When another reader is
+still unbound, a cached observer handle also needs its original role instructions
+and an existing fanout briefing for that role in its initial input to resume.
 
 ## Check remaining recovery obligations
 

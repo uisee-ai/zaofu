@@ -221,11 +221,7 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
                 )
 
         adapter = get_adapter(role.backend)
-        spawn_cwd = (
-            Path(cwd).resolve()
-            if cwd is not None
-            else Path(self.project_root).resolve()
-        )
+        spawn_cwd = Path(cwd if cwd is not None else self.project_root).resolve()
         if role.backend == "antigravity" and is_respawn:
             from zf.runtime.antigravity_session_observer import resolve_antigravity_respawn
 
@@ -351,6 +347,9 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             except Exception:  # noqa: BLE001 — launch artifact is best-effort telemetry
                 pass
         self.transport.spawn(role, argv, cwd=cwd)
+        if role.backend == "antigravity" and not is_respawn and self.registry.get_native_session_id(role.instance_id):
+            # A fresh CLI process owns neither a rotation placeholder nor the archived handle.
+            self.registry.clear(role.instance_id)
         self.registry.mark_spawned(role.instance_id)
 
     def _apply_runner_policy(self, role: RoleConfig) -> RoleConfig:
@@ -641,16 +640,17 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
     def _codex_sessions_root(self, role: RoleConfig) -> Path:
         return self._codex_home(role) / "sessions"
 
-    def notify_first_dispatch(self, role: RoleConfig) -> None:
+    def notify_first_dispatch(
+        self, role: RoleConfig, *, briefing_path: Path | None = None, dispatch_id: str = "",
+    ) -> None:
         """Schedule post-dispatch session observation for Codex and Antigravity workers."""
         if role.backend == "antigravity":
             from zf.runtime.antigravity_session_observer import schedule_antigravity_observation
 
             schedule_antigravity_observation(
-                registry=self.registry,
-                inflight=self._antigravity_observe_inflight,
-                instance_id=role.instance_id,
-                since_ts=self._spawn_ts.get(role.instance_id, 0.0),
+                registry=self.registry, inflight=self._antigravity_observe_inflight,
+                briefing_path=briefing_path, dispatch_id=dispatch_id,
+                instance_id=role.instance_id, since_ts=self._spawn_ts.get(role.instance_id, 0.0),
                 target_cwd=self._spawn_cwd.get(role.instance_id) or Path(self.project_root).resolve(),
                 on_warning=lambda code, msg: self._emit_warning(role, code, msg),
             )

@@ -2367,7 +2367,12 @@ class WorkflowRuntimeCoordinator(
             pass
         try:
             if role is not None:
-                self._get_spawn_coordinator().notify_first_dispatch(role)
+                coordinator = self._get_spawn_coordinator()
+                dispatch_id = getattr(context, "dispatch_id", None) or ""
+                if dispatch_id.startswith("run-fanout-") and getattr(role, "backend", None) == "antigravity":
+                    coordinator.notify_first_dispatch(role, briefing_path=briefing_path, dispatch_id=dispatch_id)
+                else:
+                    coordinator.notify_first_dispatch(role)
         except Exception:
             pass
         return delivery_context
