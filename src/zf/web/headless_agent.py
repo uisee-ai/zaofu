@@ -1437,7 +1437,10 @@ class KanbanHeadlessAgent:
                 if reviewed:
                     approvals.project_tools = ProjectTools(effective_cwd, self.state_dir, approvals)
                 elif isolated:
-                    tools = ProjectCommandTools(effective_cwd, self.state_dir, approvals, thread_key or "main")
+                    tools = ProjectCommandTools(
+                        effective_cwd, self.state_dir, approvals, thread_key or "main",
+                        project_id=str(context.get("project_id") or ""), project_root=self.project_root,
+                    )
                     approvals.project_tools = tools
                     system_prompt += "\n\n" + tools.guidance()
                 extra_turn_kwargs["on_permission_request"] = approvals

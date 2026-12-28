@@ -250,9 +250,11 @@ class LifecycleManagerMixin(
                 created_at=datetime.fromtimestamp(epoch, timezone.utc),
                 now=datetime.fromtimestamp(now, timezone.utc), run_id=task_run)
             was_waiting = task.id in self._orphan_owner_waits
-            if was_waiting or (not assignee and elapsed >= role.orphan_warning_seconds):
-                waiting = (not assignee and self.config.runtime.run_manager.resident_agent.enabled
-                           and owner_waits.holds(task_run, task.id))
+            if was_waiting or elapsed >= role.orphan_warning_seconds:
+                # A settled discovery failure can retain its previous assignee.
+                waiting = (owner_waits.discovery_holds(task_run, task.id)
+                           or (not assignee and self.config.runtime.run_manager.resident_agent.enabled
+                               and owner_waits.holds(task_run, task.id)))
                 if waiting:
                     self._orphan_owner_waits.add(task.id)
                 else:

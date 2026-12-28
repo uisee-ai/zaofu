@@ -200,6 +200,8 @@ def validate_task_map_payload(
             command = str(item["command"])
             for error in _verification_command_errors(command):
                 errors.append(f"{task_id}.{field_name} {error}")
+            for error in verification_command_safety.selected_test_errors(raw, command, tasks_raw):
+                errors.append(f"{task_id}.{field_name} {error}")
             for error in verification_scope_errors(
                 raw,
                 command,
@@ -552,6 +554,7 @@ def _verification_command_errors(command: str) -> list[str]:
         ]
     early_errors = [
         *_single_quoted_bash_c_errors(text),
+        *verification_command_safety.inline_python_errors(text),
         *verification_command_safety.escape_sensitive_inline_eval_errors(text),
         *_unquoted_glob_filter_errors(text),
         *_unquoted_path_glob_errors(text),

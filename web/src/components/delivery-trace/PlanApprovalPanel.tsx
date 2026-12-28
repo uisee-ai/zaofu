@@ -28,6 +28,7 @@ import { getOperatorInbox, getPlanPreview, postAction } from "../../api/client";
 import type { OperatorInboxItem, OperatorInboxProjection, PlanPreview } from "../../api/types";
 import { LatestRequestGate } from "../../app/latestRequestGate";
 import { planEvidenceIncomplete, resolvePlanPreviewItem } from "./planReviewModel";
+import { WorkflowWaits } from "../workflow/WorkflowWaits";
 import { INBOX_VIEWS as VIEW_OPTIONS, inboxItemsForView, inboxStatusLabel, type InboxView } from "./inboxViewModel";
 
 type InboxKindFilter = "all" | "plan_approval" | "approval";
@@ -404,6 +405,7 @@ function OperatorInboxPanel(
     >
       <div className="inbox-workspace-grid">
       <div className="inbox-queue">
+      <WorkflowWaits projectId={projectId} waits={hasLoadedInbox ? inbox?.workflow_waits : undefined} />
       <div className="plan-approval-head operator-inbox-head">
         <div className="inbox-title-row"><h3>{t("Inbox")}</h3>{!initialLoading && inbox && <span className="inbox-pending-count" title={`${pendingCount} ${t("pending decisions")}`}>{pendingCount}</span>}
           <label className="inbox-unread-toggle"><input type="checkbox" checked={unreadOnly} onChange={event => { setRetainedReadId(""); setUnreadOnly(event.target.checked); }} /> {t("Unread")}</label>
@@ -586,6 +588,7 @@ function InboxRow({
           {item.verification_required && item.status === "pending" ? (
             <p className="muted">{t("Review the original context to determine the available action.")}</p>
           ) : null}
+          {item.reject_reason && <p><strong>{t("Rejection reason")}</strong>　{item.reject_reason}</p>}
           {item.resolution ? <p>{t("Decision result")}: {item.resolution}</p> : null}
           {item.execution_status ? <p>{t("Launch record")}{item.execution_status === "running" ? t("started") : t("Submitted")}。授权通过不代表任务完成，最新结果请查看 Workflow。</p> : null}
           <details className="operator-inbox-source"><summary>{t("Source and records")}</summary><div className="operator-inbox-meta-line">

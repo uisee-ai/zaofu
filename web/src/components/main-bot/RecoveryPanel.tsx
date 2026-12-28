@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ClipboardCopy, RefreshCw, RotateCcw } from "lucide-react";
+import { WorkflowWaits } from "../workflow/WorkflowWaits";
 import { mbFetch } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { decisionChange, deliverySummary, type Decision, type Recovery, type Retry, type Worker } from "./mainBotRecovery";
@@ -225,7 +226,8 @@ export function RecoveryPanel({ projectId, threadId, checkoutId, onThread, onDra
         {item.scope && <div>{item.scope}</div>}
         <small>{item.created_at} · {item.digest?.slice(0, 12) || item.id}</small>
       </button>)}
-      {!view.pending.length && <small>{t("No pending decisions")}</small>}
+      <WorkflowWaits projectId={projectId} waits={view.runs.flatMap(run => run.activity?.owner_waits || [])} />
+      {!view.pending.length && !view.runs.some(run => run.activity?.owner_waits?.length) && <small>{t("No pending decisions")}</small>}
       <Delivery view={view} key={threadId} />
       <strong>{t("Execution in this thread")} · {view.workers.length}</strong>
       {view.runs.map(run => <small key={run.run_id}>

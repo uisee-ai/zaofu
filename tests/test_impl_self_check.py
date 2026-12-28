@@ -330,7 +330,7 @@ def test_impl_self_check_defers_command_to_declared_producer_task(
 @pytest.mark.parametrize("owner", ["impl_self_check", "task_verify"])
 @pytest.mark.parametrize(
     "mutation",
-    ["missing_ac", "failed_ac", "missing_receipt", "failed_receipt", "bad_digest", "bad_target"],
+    ["missing_ac", "failed_ac", "missing_receipt", "failed_receipt", "zero_tests", "bad_digest", "bad_target"],
 )
 def test_impl_self_check_rejects_incomplete_or_stale_evidence(
     tmp_path: Path,
@@ -348,6 +348,8 @@ def test_impl_self_check_rejects_incomplete_or_stale_evidence(
     elif mutation == "missing_receipt":
         body["command_receipts"] = []
         body["acceptance_results"][0]["command_receipt_ids"] = []
+    elif mutation == "zero_tests":
+        body["command_receipts"][0]["tests_run"] = 0
     elif mutation == "failed_receipt":
         body["command_receipts"][0]["status"] = "failed"
         body["command_receipts"][0]["exit_code"] = 1

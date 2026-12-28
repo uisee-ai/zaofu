@@ -340,7 +340,11 @@ def build_operator_inbox(
     state_dir: Path, events: Iterable[Any], *, project_root: Path | None = None,
 ) -> dict[str, Any]:
     """Project human review/authorization only; source state is never mutated."""
-    ordered = [item for item in _project_operator_requests(state_dir, events, project_root=project_root)
+    from zf.runtime.workflow_owner_wait import owner_waits
+
+    typed = [ZfEvent.from_dict(e) if isinstance(e, dict) else e for e in events]
+    waits = owner_waits(typed)
+    ordered = [item for item in _project_operator_requests(state_dir, typed, project_root=project_root)
                if _is_review_request(item)]
     pending = [item for item in ordered if item.get("status") == "pending"]
     return {
@@ -357,6 +361,7 @@ def build_operator_inbox(
                             "decisions", "decisions_pending", "channel_decisions", "kanban_questions",
                             "run_deliveries", "suppressed_acknowledged"), 0),
         },
+        **({"workflow_waits": waits} if waits else {}),
         "items": ordered, "pending": pending, "views": _build_views(ordered),
         "policy": {
             "truth_source": "events.jsonl", "mutation_path": "controlled-action",

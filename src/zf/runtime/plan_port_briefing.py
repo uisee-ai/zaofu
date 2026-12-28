@@ -91,6 +91,9 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
         "Every required matrix body must set top-level `status: ready` and "
         "`metadata.enrichment_contract.status: fulfilled`; do not overwrite "
         "kernel state or claim an unadapted draft as ready.",
+        "Prefer test files to nested inline programs. For filtered discovery, assign the named test "
+        "to the task writing that file or declare the existing verification_read_paths. "
+        "A selection running zero tests cannot satisfy acceptance.",
         "Test Matrix has exactly one command registry: `test_matrix.commands[]`; never redefine commands under `tests[]`.",
         "Bind local behavior to task_verify commands that Impl can run now. Independent verification "
         "reruns them after handoff. Keep candidate_verify and human checks separate and mandatory. "

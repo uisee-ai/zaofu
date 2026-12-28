@@ -184,3 +184,41 @@ def test_active_provider_turn_defers_probe_without_escalating(case, monkeypatch)
     active[0] = False
     assert reconcile_host_verification(service) == 1
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("optional", [[".venv", "web/node_modules"], ["web/node_modules"]])
+def test_snapshot_pins_absent_provisioned_paths(case, monkeypatch, optional):
+    service, root = prepare(case)
+    cfg = service.config.runtime.workdirs
+    cfg.provision_paths = optional
+    manifest = preview(service, operation_id="op-1", kind="verify", command_id="contract-verification")
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "OK", "")
+
+    monkeypatch.setattr("zf.runtime.host_verification._run_container", run)
+    assert verify_in_container(service, root, manifest, policy())[0]["status"] == "completed"
+    (root / optional[0]).mkdir(parents=True)
+    with pytest.raises(ValueError, match="dependency changed before snapshot"):
+        verify_in_container(service, root, manifest, policy())
+    (root / optional[0]).rmdir()
+    cfg.required_paths = [optional[0]]
+    with pytest.raises(ValueError, match="missing"):
+        verify_in_container(service, root, manifest, policy())
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("text,expected", [("Ran 0 tests in 0.000s\n\nOK", "failed"),
+                                          ("Ran 11 tests in 0.101s\n\nOK", "completed")])
+def test_zero_tests_cannot_complete_a_probe(case, monkeypatch, text, expected):
+    service, root = prepare(case)
+    p = policy()
+    p.commands = ["python3 -m unittest discover -s tests -v"]
+    manifest = preview(service, operation_id="op-1", kind="verify", command_id="contract-verification")
+    manifest["command"]["command"] = p.commands[0]
+    monkeypatch.setattr("zf.runtime.host_verification._run_container",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", text))
+    receipt, _ = verify_in_container(service, root, manifest, p)
+    assert receipt["status"] == expected and receipt["exit_code"] == 0

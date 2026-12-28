@@ -300,7 +300,20 @@ export interface CandidateRecovery {
   outcome_id?: string;
 }
 
+export interface WorkflowWait {
+  run_id: string;
+  request_id: string;
+  event_id: string;
+  task_id: string;
+  owner: "run_manager" | "workflow_owner";
+  reason: string;
+  resume_condition?: string;
+  reject_reason?: string;
+  next_step: "inspect_evidence" | "review_blocker" | "review_request";
+}
+
 export interface WorkflowRequestDetail {
+  workflow_waits?: WorkflowWait[];
   candidate_recovery?: CandidateRecovery;
   input_confirmation?: { source: string; digest: string; target: string; project: string } | null;
   light_delivery?: boolean;
@@ -3557,6 +3570,7 @@ export interface OperatorInboxItem {
 }
 
 export interface OperatorInboxProjection {
+  workflow_waits?: WorkflowWait[];
   schema_version: string;
   is_derived_projection: boolean;
   summary: {

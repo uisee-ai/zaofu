@@ -166,6 +166,7 @@ def operation_failed(op: dict) -> bool:
 def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None) -> tuple[dict, list[dict]]:
     """Separate dispatch authority from live work, independent blockers and recovery."""
     from zf.runtime.candidate_anchor_owner_wait import CandidateAnchorWaits
+    from zf.runtime.workflow_owner_wait import owner_waits
     from zf.runtime.thread_pipeline_retry import _receipt
 
     scoped = [e for e in events if e.origin in {"kernel", ""} and run
@@ -193,13 +194,15 @@ def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None
     cases = build_recovery_case_projection(e for e in scoped if e.origin == "kernel")["cases"]
     recovering = [c["recovery_case_id"] for c in cases
                   if c["status"] in {"action_planned", "applied", "diagnosing", "verifying"}]
+    waits = (owner_waits(events, run_id=run, admission=admission)
+             if status in {"running", "paused"} and any(e.type == "human.escalate" for e in scoped) else [])
     phase = status
     if status == "running":
         if active:
             phase = "running"
         elif any(c.get("recovery_status") in {"approved", "executing"} for c in cases):
             phase = "recovering"
-        elif any(e.type == "human.escalate" for e in scoped) and CandidateAnchorWaits(events).run_waiting(run):
+        elif waits or (any(e.type == "human.escalate" for e in scoped) and CandidateAnchorWaits(events).run_waiting(run)):
             phase = "waiting_human"
         elif recovering or retry:
             phase = "recovering"
@@ -207,6 +210,6 @@ def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None
             phase = "blocked"
         else:
             phase = "waiting"
-    return {"phase": phase, "admission": status, "task_map_generation": generation, "active_operation_ids": active,
+    return {**({"owner_waits": waits} if waits else {}), "phase": phase, "admission": status, "task_map_generation": generation, "active_operation_ids": active,
             "blocked_operation_ids": blocked, "retry_operation_ids": retry,
             "recovery_case_ids": recovering if status == "running" else []}, operations

@@ -232,7 +232,8 @@ def test_real_writer_handoff_accepts_local_proof_and_retains_pending_candidate(t
     assert len(completed) == 1
 
 
-def test_task_verify_briefing_aligns_impl_self_check_adjudication_with_validator(tmp_path):
+@pytest.mark.parametrize("stage", ["task_verify", "candidate_verify"])
+def test_task_verify_briefing_aligns_impl_self_check_adjudication_with_validator(tmp_path, stage):
     """Task Verify briefing must match acceptance_required_for_stage for impl_self_check vs downstream layers."""
     from types import SimpleNamespace
     from zf.core.config.schema import RoleConfig
@@ -268,7 +269,7 @@ def test_task_verify_briefing_aligns_impl_self_check_adjudication_with_validator
         "acceptance_ids": ["AC-COMPILE"],
         "producer_task_id": "TASK-1",
     })
-    contract["verification_owner"] = "task_verify"
+    contract["verification_owner"] = stage
     descriptor = write_task_contract_snapshot(state, contract)
     target = build_target_snapshot(descriptor, target_commit="target-1", contract_snapshot=contract)
     target_descriptor = write_target_snapshot(state, target)
@@ -276,7 +277,7 @@ def test_task_verify_briefing_aligns_impl_self_check_adjudication_with_validator
     by_id = {row["acceptance_id"]: row["status"] for row in template["requirement_results"]}
     assert by_id["AC-COMPILE"] == "passed"
     assert by_id[local_ac["acceptance_id"]] == "passed"
-    assert by_id["AC-CANDIDATE"] == "not_applicable"
+    assert by_id["AC-CANDIDATE"] == ("passed" if stage == "candidate_verify" else "not_applicable")
     assert by_id["AC-HUMAN"] == "not_applicable"
 
     runtime = SimpleNamespace(state_dir=state, project_root=tmp_path)
@@ -317,6 +318,11 @@ def test_task_verify_briefing_aligns_impl_self_check_adjudication_with_validator
     )
     briefing = briefing_path.read_text(encoding="utf-8")
     assert "impl_self_check" in briefing
-    assert "only downstream verification layers (candidate_verify, human) as not_applicable" in briefing
+    if stage == "candidate_verify":
+        assert "candidate_verify, human) as not_applicable" not in briefing
+        assert "Adjudicate here: AC-COMPILE" in briefing
+        assert "Defer as not_applicable: AC-HUMAN" in briefing
+    else:
+        assert "Defer as not_applicable: AC-CANDIDATE, AC-HUMAN" in briefing
     assert "owned by another verification layer, keep the requirement row as not_applicable" not in briefing
 
