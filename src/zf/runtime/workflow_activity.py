@@ -3,7 +3,12 @@
 from zf.core.events import ZfEvent
 from zf.runtime.recovery_case import build_recovery_case_projection
 from zf.runtime.run_admission import build_run_admission_projection
-from zf.runtime.task_pipeline_contexts import admitted_workflow_versions
+from zf.runtime.task_pipeline_contexts import (
+    TASK_PIPELINE_GENERATION_ADMITTED,
+    TASK_PIPELINE_GENERATION_SCHEMA,
+    admitted_workflow_versions,
+    task_pipeline_generation_contexts,
+)
 from zf.runtime.task_pipeline_failure_accounting import is_semantic_failure
 from zf.runtime.workflow_operation import reduce_workflow_operations
 
@@ -113,6 +118,44 @@ def _reworked_reviews(events: list[ZfEvent], operations: dict[str, dict], indexe
     }
 
 
+def _task_generations(events: list[ZfEvent], run: str, indexes: dict[str, int]) -> dict[str, str] | None:
+    """Keep independently admitted Tasks across partial replans in this Run."""
+    admissions = []
+    retired = {}
+    for event in events:
+        if event.origin != "kernel":
+            continue
+        data = event.payload
+        if event.type == TASK_PIPELINE_GENERATION_ADMITTED:
+            if data.get("workflow_run_id") != run or not data.get("task_map_generation"):
+                continue
+            tasks = data.get("task_ids")
+            if (data.get("schema_version") != TASK_PIPELINE_GENERATION_SCHEMA
+                    or not isinstance(tasks, list) or not tasks):
+                # An unscoped legacy admission fences the whole Run.
+                admissions.clear()
+            else:
+                admissions.append(event)
+        elif event.type == "task.status_changed" and data.get("source") == "plan_completion_reuse":
+            admissions.append(event)
+        elif event.type in {"task.done", "task.cancelled"} or (
+            event.type == "task.superseded" and data.get("status") == "cancelled"
+        ):
+            task = event.task_id or data.get("task_id")
+            retired[task, data.get("task_map_generation") or ""] = indexes[event.id]
+
+    contexts = task_pipeline_generation_contexts(admissions)
+    if not contexts:
+        return None
+    generations = {}
+    for task, context in contexts.items():
+        generation = context["task_map_generation"]
+        terminal = max(retired.get((task, generation), -1), retired.get((task, ""), -1))
+        if not context.get("completion_reuse_ref") and terminal < indexes[context["generation_admitted_event_id"]]:
+            generations[task] = generation
+    return generations
+
+
 def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int], current: str) -> list[dict]:
     """Reduce each Run separately so an operation ID cannot cross thread boundaries."""
     # A request receipt is not an executing attempt. Do not synthesize progress
@@ -120,6 +163,7 @@ def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]
     reduced = reduce_workflow_operations(events, workflow_run_id=run)
     replaced = _replaced_readers(events, reduced, run)
     replaced.update(_reworked_reviews(events, reduced, indexes))
+    generations = _task_generations(events, run, indexes) if current else None
     pipeline = {}
     writers = {}
     others = []
@@ -129,7 +173,14 @@ def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]
     for op in reduced.values():
         if op["operation_id"] in replaced:
             continue
-        if current and op["task_map_generation"] and op["task_map_generation"] != current:
+        if op["task_pipeline_stage"]:
+            expected = current if generations is None else generations.get(op["task_id"])
+            # Keep settled steps of the current map in delivery history.
+            if op["status"] == "settled" and expected is None:
+                expected = current
+            if current and op["task_map_generation"] != expected:
+                continue
+        elif current and op["task_map_generation"] and op["task_map_generation"] != current:
             continue
         if op["operation_type"] == "fanout_writer_child" and not op["task_pipeline_stage"]:
             slot = (op["parent_stage_id"], op["task_id"], op["role_instance"], op["task_map_generation"])
@@ -139,12 +190,22 @@ def _current_operations(events: list[ZfEvent], run: str, indexes: dict[str, int]
         if not op["task_pipeline_stage"]:
             others.append(op)
             continue
-        if current and op["task_map_generation"] != current:
-            continue
         key = (op["task_id"], op["task_pipeline_stage"])
         if key not in pipeline or op["operation_generation"] >= pipeline[key]["operation_generation"]:
             pipeline[key] = op
-    operations = [*pipeline.values(), *writers.values(), *others]
+    # Filter after choosing the newest operation so a superseded attempt
+    # cannot make an older operation for the same stage visible again.
+    superseded = {
+        (event.task_id or event.payload.get("task_id"), event.payload.get("operation_id"), event.payload["attempt_id"])
+        for event in events if event.origin == "kernel" and event.type == "task.attempt.superseded"
+        and event.payload.get("attempt_id")
+    }
+    operations = [
+        op for op in pipeline.values()
+        if op["status"] != "running" or (op["task_id"], op["operation_id"], op["active_attempt_id"]) not in superseded
+    ]
+    operations.extend(writers.values())
+    operations.extend(others)
     # A shadow decision can settle after a writer starts. Keep the live
     # delivery attempt visible even while an auxiliary review is running.
     operations.sort(key=lambda op: (

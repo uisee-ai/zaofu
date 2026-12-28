@@ -104,6 +104,15 @@ Use `activity.phase` on the delivery and workflow views. The kernel and Web
 consume the same event projection. `activity.admission` retains the Run's
 scheduling state. A paused or terminal Run takes precedence over old attempts.
 
+A partial replan can leave several Task Map versions in flight.
+`activity.task_map_generation` identifies the latest map admitted for the Run.
+Each Task Pipeline stage follows the latest admission for its own Task.
+For example, if a new map replaces A while B is verifying, the graph shows
+both the replacement and B. When the replacement finishes, B keeps the
+phase at `running`. A superseded attempt cannot restore an earlier attempt.
+A budget stop leaves the Run `blocked` even if a Task still says
+`in_progress`. Check the Run's budget event before considering a retry.
+
 | Phase for an admitted Run | Evidence |
 | --- | --- |
 | `running` | At least one current execution attempt has started. A failed sibling remains in `blocked_operation_ids`. |
