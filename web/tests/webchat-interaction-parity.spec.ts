@@ -34,6 +34,7 @@ test("Ask User keeps one active surface and preserves its multi-question draft",
   await composer.getByRole("checkbox", { name: "Browser verification" }).click();
   await composer.getByRole("button", { name: /Submit/ }).click();
 
+  await composer.getByTestId("confirm-human-decision").click();
   const response = page.getByTestId("webchat-interaction-response");
   await expect(response).toContainText("Keep the public contract");
   await expect(response).toContainText('"option_ids":["tests","browser"]');

@@ -33,6 +33,8 @@ export function inboxStatusLabel(item: OperatorInboxItem): string {
 }
 
 export function isInboxReview(item: OperatorInboxItem): boolean {
+  if (item.kind === "agent_question") return item.reviewable === true && Boolean(item.deep_link);
+  if (item.kind === "decision_receipt") return item.status === "answered" && Boolean(item.deep_link);
   if (item.kind === "plan_approval") return true;
   return item.kind === "approval" && (item.reviewable === true
     || item.owner_route === "workflow_proposal"

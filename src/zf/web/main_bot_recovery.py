@@ -16,6 +16,7 @@ from zf.runtime.thread_pipeline_retry import thread_retry, thread_runs
 from zf.web.agent_runtime_db import utc_now
 from zf.web.agent_turn_store import AgentTurnStore
 from zf.web.main_bot_run_status import run_status
+from zf.web.main_bot_decision_receipts import decision_receipts
 from zf.web.projections.request_util import _request_json
 
 __all__ = ["build_recovery_router", "thread_runs"]
@@ -38,6 +39,7 @@ def _decision(request: dict, *, item_id, kind, thread, revision, digest, created
         "id": item_id, "kind": kind, "thread_id": thread, "revision": revision, "digest": digest,
         "created_at": created, "turn_id": turn.get("turn_id") or request.get("turn_id") or "",
         "question": redact_text(str(question or kind))[:2000],
+        "subject_type": request.get("subject_type", ""),
         "scope": redact_text(" · ".join(str(field) for field in scope if field))[:600],
     }
 
@@ -117,19 +119,40 @@ def build_recovery_router(*, resolve_ctx, mutation_auth_error, session_cookie) -
             if not thread:
                 continue
             origin = origins.get(row["turn_id"], {}) if parent else {}
-            params = urlencode({"page": "chat", "focusThread": thread, "decision": row["id"],
+            params = urlencode({"project": project_id, "page": "chat", "focusThread": thread, "decision": row["id"],
                                 "rev": row["revision"], "proof": row["digest"], **origin})
             # Keep private questions and tool arguments in the original chat.
             links.append({
-                "id": f"agent-review:{row['id']}:{row['revision']}", "kind": "approval",
-                "status": "pending", "reviewable": True, "source_role": "agent",
+                "id": f"agent-review:{row['id']}:{row['revision']}", "kind": "agent_question" if row["kind"] in {"plan", "ask_user"} else "approval",
+                "status": "pending", "subject_type": row["subject_type"], "reviewable": True, "source_role": "agent",
                 "actionability": "human_required", "category": "action_required",
                 "title": ("团队成员 · " if parent else "Agent · ") + labels.get(row["kind"], "待确认"),
                 "summary": f"在原对话核对内容和范围 · v{row['revision']} · {row['id'][-8:]}",
                 "created_ts": row["created_at"], "actions": [], "unread": False,
                 "deep_link": f"/?{params}", "deep_link_label": "回父聊天审批" if parent else "在对话中查看",
             })
-        return JSONResponse({"pending": links}, headers={"Cache-Control": "no-store"})
+        recent = []
+        for row in decision_receipts(ctx, events, project_id):
+            params = urlencode({"project": project_id, "page": "chat", "focusThread": row["thread_id"],
+                                "decision": row["id"], "rev": row["revision"], "proof": row["digest"]})
+            recent.append({
+                "id": f"agent-receipt:{row['id']}:{row['revision']}", "kind": "decision_receipt",
+                "status": "answered", "category": "resolved", "actionability": "resolved", "actions": [],
+                "source_role": "agent", "subject_type": row["subject_type"], "created_ts": row["created_at"],
+                "title": "自定义方向已记录" if row["custom"] else "决定已记录",
+                "summary": f"v{row['revision']} · {row['id'][-8:]}", "deep_link": f"/?{params}",
+                "deep_link_label": "查看原对话回执",
+            })
+        return JSONResponse({"pending": links, "recent": recent}, headers={"Cache-Control": "no-store"})
+
+    @router.get("/api/projects/{project_id}/main-bot/threads/{thread_id}/decision-receipts")
+    def receipts(project_id: str, thread_id: str, request: Request, decision: str = "", rev: int = 0, proof: str = ""):
+        if (error := denied(request)) is not None:
+            return error
+        ctx = resolve_ctx(project_id)
+        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+        rows = decision_receipts(ctx, events, project_id, thread=thread_id, decision=decision, revision=rev, digest=proof)
+        return JSONResponse({"receipts": rows}, headers={"Cache-Control": "no-store"})
 
     @router.get(path)
     def view(project_id: str, thread_id: str, request: Request, checkout_id: str = ""):

@@ -12,6 +12,7 @@ from zf.runtime.kanban_plan_requests import (
     PLAN_DIRECT_APPLY_ACTIONS,
     PLAN_PROPOSAL_ACTIONS,
     PLAN_REQUEST_SCHEMA_VERSION,
+    option_guidance,
     plan_request_digest,
     plan_request_id,
 )
@@ -266,7 +267,7 @@ def normalize_plan_request(
                 label = str(item.get("label") or "").strip()
                 description = str(item.get("description") or "").strip()
                 explicit_id = str(item.get("id") or "").strip()
-                recommended = bool(item.get("recommended")) or (
+                recommended = (item.get("recommended") is True) or (
                     "(Recommended)" in label or "(推荐)" in label
                 )
             else:
@@ -285,6 +286,7 @@ def normalize_plan_request(
                 "label": label,
                 "description": description,
                 "recommended": recommended,
+                **option_guidance(item),
             }
             option_submit_action = submit_action
             option_submit_mode = submit_mode or "continue"
@@ -640,7 +642,7 @@ def _normalize_clarification_question(
                 label = str(item.get("label") or "").strip()
                 description = str(item.get("description") or "").strip()
                 explicit_id = str(item.get("id") or "").strip()
-                recommended = bool(item.get("recommended")) or (
+                recommended = (item.get("recommended") is True) or (
                     label_is_recommended(label)
                 )
                 has_effect = any(
@@ -677,6 +679,7 @@ def _normalize_clarification_question(
                 "label": label,
                 "description": description,
                 "recommended": recommended,
+                **option_guidance(item),
                 "submit_mode": "continue",
             })
     if not 2 <= len(options) <= 3:
@@ -716,7 +719,6 @@ def _normalize_recommended_options(
         if bool(option.get("recommended"))
     ]
     if not recommended:
-        options[0]["recommended"] = True
         return
     if len(recommended) > 1:
         validation_errors.append(

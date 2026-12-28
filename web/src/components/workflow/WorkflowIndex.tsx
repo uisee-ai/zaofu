@@ -1,3 +1,4 @@
+import { ProjectDecisionLinks } from "../main-bot/ProjectDecisionLinks";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpDown, ChevronRight, GitBranch, CircleCheck, CircleAlert, CircleDashed, CirclePause, CircleX, LoaderCircle, MessageSquarePlus, RefreshCw, Search, X } from "lucide-react";
 import { getBoardSnapshot } from "../../api/client";
@@ -80,6 +81,7 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
         </button>
       </div>
     </header>
+    <ProjectDecisionLinks key={project} project={project} workflow />
     <div className="wfi-tools">
       <div className="wi-quick">{filters.map(([key, label]) => {
         const count = key === "all" ? searched.length : searched.filter(row => row.group === key).length;

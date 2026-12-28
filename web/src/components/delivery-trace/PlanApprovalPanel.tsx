@@ -779,6 +779,8 @@ function inboxActionPayload(item: OperatorInboxItem, reason = ""): Record<string
 }
 
 function kindLabel(kind: string): string {
+  if (kind === "agent_question") return "Question";
+  if (kind === "decision_receipt") return "Decision receipt";
   if (kind === "plan_approval") return "Plan Ready";
   if (kind === "approval") return "Approval";
   return kind.replace(/_/g, " ");

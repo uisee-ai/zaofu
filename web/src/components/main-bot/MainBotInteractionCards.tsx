@@ -1,3 +1,4 @@
+import { DecisionAdvice, DecisionSteps, DecisionConfirmation } from "../webchat/DecisionReview";
 import { taskCreationImpact } from "../agent-session/previewRegistry";
 import { prepareChatPlan, previewChatPlan } from "./prepareChatPlan";
 import type { ChatWorkflowScope } from "./mainBotWorkflowModel";
@@ -30,6 +31,7 @@ import {
   isQuestionAnswered,
   normalizeWebChatQuestions,
   questionAnswer,
+  selectQuestionOption,
   type WebChatInteractionDraft,
 } from "../webchat/webChatInteractionModel";
 import type {
@@ -166,10 +168,11 @@ function AskUserPlanCard({
   const isWorkflowPlan = subjectType === "task_workflow";
   const questions = useMemo(() => normalizeWebChatQuestions(interaction), [interaction]);
   const [step, setStep] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
   const [draft, setDraft] = useState<WebChatInteractionDraft>(() => {
     const initial = emptyInteractionDraft();
     for (const q of questions) {
-      const recOpt = q.options.find((o) => o.recommended) || (isWorkflowPlan ? q.options.find(o => optionRouteMeta(req, o.id).routeId) : undefined);
+      const recOpt = q.options.find((o) => o.recommended);
       if (recOpt) {
         initial.answers[q.id] = { optionIds: [recOpt.id], text: "" };
       }
@@ -187,6 +190,7 @@ function AskUserPlanCard({
   const taskId = text(req.task_id);
 
   const setAnswer = (qId: string, optionIds: string[], freeText: string) => {
+    setReviewing(false);
     setPrepareError("");
     setDraft((prev) => ({
       ...prev,
@@ -270,6 +274,7 @@ function AskUserPlanCard({
         {reason && <small className="mb-muted">{reason}</small>}
       </div>
 
+      <DecisionAdvice question={currentQuestion} />
       {currentQuestion.options.length > 0 && (
         <div
           className="mb-plan-options"
@@ -307,12 +312,7 @@ function AskUserPlanCard({
                 data-option-id={opt.id}
                 data-submit-action={meta.submitAction || undefined}
                 onClick={() => {
-                  const nextIds = currentQuestion.multiSelect
-                    ? selected
-                      ? currentAns.optionIds.filter((id) => id !== opt.id)
-                      : [...currentAns.optionIds, opt.id]
-                    : [opt.id];
-                  setAnswer(currentQuestion.id, nextIds, currentAns.text);
+                  setAnswer(currentQuestion.id, selectQuestionOption(currentAns.optionIds, opt.id, currentQuestion.multiSelect), "");
                 }}
               >
                 <Icon size={15} className="mb-plan-option-icon" />
@@ -335,7 +335,7 @@ function AskUserPlanCard({
             );
           })}
 
-          {currentQuestion.allowOther && !prdTitle && (
+          {currentQuestion.allowOther && (
             <button
               type="button"
               role={currentQuestion.multiSelect ? "checkbox" : "radio"}
@@ -344,12 +344,7 @@ function AskUserPlanCard({
               className={`mb-plan-option ${currentAns.optionIds.includes("other") ? "selected" : ""}`}
               data-testid="mb-plan-option-other"
               onClick={() => {
-                const nextIds = currentQuestion.multiSelect
-                  ? currentAns.optionIds.includes("other")
-                    ? currentAns.optionIds.filter((id) => id !== "other")
-                    : [...currentAns.optionIds, "other"]
-                  : ["other"];
-                setAnswer(currentQuestion.id, nextIds, currentAns.text);
+                setAnswer(currentQuestion.id, ["other"], currentAns.text);
               }}
             >
               {currentAns.optionIds.includes("other") ? (
@@ -358,8 +353,8 @@ function AskUserPlanCard({
                 <Circle size={15} className="mb-plan-option-icon" />
               )}
               <span className="mb-plan-option-body">
-                <strong>{t("Other")}</strong>
-                <small className="mb-plan-option-desc">{t("Provide a custom answer")}</small>
+                <strong>{l("其他方向", "Other direction")}</strong>
+                <small className="mb-plan-option-desc">{l("描述你希望 Agent 拟定的方案。", "Describe the direction for the agent to develop.")}</small>
               </span>
             </button>
           )}
@@ -372,11 +367,18 @@ function AskUserPlanCard({
             className="mb-inline-textarea"
             rows={2}
             disabled={busy}
+            aria-label={question}
             placeholder={t("Type your answer…")}
             value={currentAns.text}
             onChange={(e) => setAnswer(currentQuestion.id, currentAns.optionIds, e.target.value)}
           />
         )}
+
+      <DecisionSteps question={currentQuestion} selected={currentAns.optionIds} />
+      {reviewing && <DecisionConfirmation questions={questions} draft={draft} revision={interaction.revision}
+        onEdit={() => setReviewing(false)} disabled={busy}
+        action={prdTitle && pickedId === "defer-route" ? pickedId : pickedMeta.submitAction} mode={pickedMeta.mode}
+        onConfirm={() => void onSubmit(buildQuestionResponse(draft, questions))} />}
 
       {prepareError && <div className="mb-interaction-error" role="alert">{prepareError}</div>}
       {error && (
@@ -421,15 +423,15 @@ function AskUserPlanCard({
             type="button"
             className="mb-btn-primary mb-btn-sm"
             data-testid="mb-plan-submit-btn"
-            disabled={busy || !allAnswered}
-            onClick={() => void onSubmit(buildQuestionResponse(draft, questions))}
+            disabled={busy || !allAnswered || reviewing}
+            onClick={() => setReviewing(true)}
           >
             <Check size={13} />
             {busy ? t("Confirming…") : pickedId === "defer-route" ? t("Hold for now")
-              : createsChannel ? l("创建并开始讨论", "Create & start") : t("Submit Answer")}
+              : createsChannel ? l("审阅建群方案", "Review channel setup") : l("审阅答案", "Review answer")}
           </button>
         )}
-        {!isWorkflowPlan && (
+        {!isWorkflowPlan && !reviewing && (
           <button
             type="button"
             className="mb-btn-ghost mb-btn-sm"
@@ -519,7 +521,7 @@ export function MainBotInteractionCards({
       {askUserItems.map((item) => (
         <AskUserPlanCard
           prdTitle={prdTitle}
-          key={item.key}
+          key={JSON.stringify([planScope, item.key, item.interaction.request_digest])}
           item={item}
           busy={busyKey === item.key}
           error={errorsByKey[item.key] || ""}

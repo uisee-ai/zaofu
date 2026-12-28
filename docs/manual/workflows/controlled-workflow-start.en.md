@@ -42,3 +42,11 @@ Check the local target branch, candidate commit and test results. Fill in **Appr
 When either automatic delivery setting is enabled, check the preview for automatic merging. The `report_only` policy skips the merge. Complete any `post_delivery` checks after delivery. If sign-off is required, verify each claim before selecting **Confirm delivery**.
 
 [Verify the shipped commit](../getting-started/first-verified-delivery.en.md) · [Project setup](../20-project-bootstrap-workflow-ignition.en.md) · [Task maps and dispatch](../13-plan-task-map-orchestrator-dispatch.en.md)
+
+### Reviewing a Main Agent decision
+
+Home and Inbox link to the original decision in chat. Workflows lists decisions about workflow routes. Open the link to check the request version, compare any supplied evidence and tradeoffs, and inspect the steps for the selected route. A request can offer several choices without recommending one. Historical requests may have a recommendation without recorded evidence.
+
+For an open question, select **Other direction** to request clarification or a revised plan. Review the wording and scope, then confirm. The agent receives the answer on the originating conversation. A custom direction grants no authority to apply a preset action. Fixed approvals retain their original choices.
+
+Open **Recorded decisions** in chat or the receipt link in Inbox to inspect the saved answer and version. Workflow execution has its own run status. A thread with a failed turn appears under **Needs attention** unless it has an actionable decision.

@@ -13,6 +13,7 @@ from zf.core.task.schema import Task
 from zf.core.workflow.request_policy import missing_fields_for_kind
 from zf.runtime.kanban_plan_requests import (
     PLAN_REQUEST_SCHEMA_VERSION,
+    option_guidance,
     plan_request_digest,
     plan_request_id,
 )
@@ -176,7 +177,8 @@ def build_task_workflow_plan_request(
             "id": option_id,
             "label": label,
             "description": str(raw_option.get("description") or "").strip(),
-            "recommended": bool(raw_option.get("recommended")),
+            "recommended": raw_option.get("recommended") is True,
+            **option_guidance(raw_option),
         }
         if not route_id:
             option["submit_mode"] = "continue"
@@ -290,8 +292,6 @@ def build_task_workflow_plan_request(
         for option in options
     ):
         return None, "workflow_plan requires at least one active workflow route"
-    if not any(bool(option.get("recommended")) for option in options):
-        options[0]["recommended"] = True
     recommended_seen = False
     for option in options:
         if not option.get("recommended"):
