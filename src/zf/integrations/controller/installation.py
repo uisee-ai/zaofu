@@ -44,6 +44,13 @@ class Installation:
 
     @contextmanager
     def locked(self):
+        with self._locked_target() as target:
+            if target != self.config.target():
+                raise ValueError("installation target changed; explicit migration is required")
+            yield
+
+    @contextmanager
+    def _locked_target(self):
         self.path.mkdir(parents=True, exist_ok=True, mode=0o700)
         info = self.path.lstat()
         if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
@@ -55,13 +62,12 @@ class Installation:
         with locked_path(self.path / "state", timeout_seconds=15):
             target = self.path / "target.json"
             if target.exists():
-                if json.loads(private_read(target)) != self.config.target():
-                    raise ValueError("installation target changed; explicit migration is required")
+                yield json.loads(private_read(target))
             else:
                 if any((self.path / name).exists() for name in ("private.pem", "binding.json")):
                     raise ValueError("installation target is missing")
                 self.write("target.json", self.config.target())
-            yield
+                yield self.config.target()
 
     def write(self, name: str, value: object) -> None:
         destination = self.path / name
@@ -198,12 +204,18 @@ class Installation:
                 or body['workspace_id'] != self.config.workspace_id
                 or not all(isinstance(value, str) and value for value in body.values())):
             raise ValueError('trusted launcher identity is incomplete or targets a different installation')
-        with self.locked():
+        from zf.integrations.controller import cpa_bootstrap
+
+        with self._locked_target() as target:
+            prior = (cpa_bootstrap.prior_installation(self, target)
+                     if target != self.config.target() else None)
             key = self.key(create=True)
             with WorkspaceTransport(self.config, body) as transport:
                 hello = transport.request('GET', '/internal/v1/me')
                 body['generation'] = hello.get('generation')
                 transport.handshake()
+                if prior is not None:
+                    cpa_bootstrap.authorize(transport, prior, body)
             if (self.path / 'binding.json').exists():
                 old = self.decode(json.loads(private_read(self.path / 'binding.json')))
                 if any(old[name] != body[name] for name in ('deployment_id', 'generation')):
@@ -218,6 +230,8 @@ class Installation:
                     mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))).decode(),
                 'body': Fernet(symmetric).encrypt(json.dumps(body).encode()).decode()}}
             self.decode(result)
+            if prior is not None:
+                cpa_bootstrap.commit_pins(self)
             self.write('binding.json', result)
         # Provider subprocesses do not inherit a raw Controller machine secret.
         os.environ.pop('ZF_CONTROLLER_CLIENT_SECRET', None)
