@@ -15,6 +15,7 @@
 
 ## 第一方方法
 
+- `living-scenarios` — Create reproducible, interactive simulations from natural-language briefs. Use for what-if experiments, photoreal or cinematic 3D driving shots, braking films and perception demos, traffic, robotics, ecosystems and logistics with state-driven decisions or consequences. Skip static illustrations and purely decorative motion.
 - `zaofu-bug-fix-cycle` — Manual operator recovery after zaofu.bug.detected in a managed project, only when automatic repair has not taken ownership.
 - `zf-advisor` — Request an independent read-only second opinion from a different provider before a risky decision.
 - `zf-backlog-batch-closeout` — Execute or close an approved ZaoFu task batch. Link implementation commits and verification before archiving the task.
