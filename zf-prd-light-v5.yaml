@@ -126,7 +126,6 @@ spec:
       mode: on_demand
     stuck_threshold_seconds: 900
     spawn_ready_timeout_seconds: 240
-    budget_usd: 25
     skills:
     - zf-research-adaptive-root
   - name: source_researcher
@@ -141,7 +140,6 @@ spec:
       mode: on_demand
     stuck_threshold_seconds: 900
     spawn_ready_timeout_seconds: 240
-    budget_usd: 25
     skills:
     - source-verification
   - name: product_analyst
@@ -156,7 +154,6 @@ spec:
       mode: on_demand
     stuck_threshold_seconds: 900
     spawn_ready_timeout_seconds: 240
-    budget_usd: 25
     skills:
     - zf-project-suggest
   - name: technical_analyst
@@ -171,7 +168,6 @@ spec:
       mode: on_demand
     stuck_threshold_seconds: 900
     spawn_ready_timeout_seconds: 240
-    budget_usd: 25
     skills:
     - zf-project-suggest
   - name: risk_critic
@@ -186,7 +182,6 @@ spec:
       mode: on_demand
     stuck_threshold_seconds: 900
     spawn_ready_timeout_seconds: 240
-    budget_usd: 25
     skills:
     - zf-project-suggest
     skill_loading:
@@ -203,7 +198,6 @@ spec:
       mode: on_demand
     stuck_threshold_seconds: 900
     spawn_ready_timeout_seconds: 240
-    budget_usd: 25
     skills:
     - zf-project-suggest
   - name: orchestrator
@@ -292,10 +286,11 @@ spec:
           timeout_seconds: 0
           max_usage_samples: 0
           token_budget: 0
-          cost_budget_usd: 8
+          cost_budget_usd: 0
     run_limits:
       timeout_seconds: 0
       token_budget: 0
+      cost_budget_usd: 0
     harness_profile: strict
     plan_approval: false
     candidate_quality_source: task_contract_required

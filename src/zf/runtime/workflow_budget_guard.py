@@ -318,6 +318,25 @@ def _trip_run(
     return emitted
 
 
+def _live_operation_cost(event: ZfEvent, run: str, admission_id: str) -> float | None:
+    """Accept only an audited, cost-only change bound to this exact admission."""
+    body = event.payload
+    if (not run or not admission_id or event.causation_id != admission_id
+            or event.correlation_id != run or event.origin != "kernel" or event.actor != "operator"
+            or body.get("source") != "zf_goal_cli" or body.get("operation_budget_scope") != "run"
+            or body.get("workflow_run_id") != run or body.get("run_id") != run
+            or not isinstance(body.get("reason"), str) or not body["reason"].strip()
+            or any(k in body for k in ("status", "operation_budget_id", "run_limits_patch", "objective"))):
+        return None
+    patch = body.get("operation_limits_patch")
+    if not isinstance(patch, Mapping) or set(patch) != {"cost_budget_usd"}:
+        return None
+    value = patch["cost_budget_usd"]
+    if type(value) not in (int, float) or not 0 <= value <= 10_000:
+        return None
+    return float(value)
+
+
 def _operation_limits(
     state_dir: Path,
     operation: Mapping[str, Any],
@@ -349,14 +368,26 @@ def _operation_limits(
 
     operation_id = str(operation.get("operation_id") or "")
     workflow_run_id = str(operation.get("workflow_run_id") or "")
+    pinned_cost = limits["cost_budget_usd"]
+    admission_id = ""
     for index, event in enumerate(events):
+        if event.type not in {"workflow.operation.redrive_admitted", "run.admission.admitted", "run.goal.updated"}:
+            continue
         payload = event.payload if isinstance(event.payload, Mapping) else {}
-        if (
-            event.type != "workflow.operation.redrive_admitted"
-            or event.origin != "kernel"
-            or payload.get("workflow_run_id") != workflow_run_id
-            or payload.get("recovery_decision_owner") != "operator_budget_amendment"
-        ):
+        if payload.get("workflow_run_id") != workflow_run_id:
+            continue
+        if event.type == "run.admission.admitted":
+            if event.origin == "kernel" and event.id != admission_id:
+                admission_id = event.id
+                limits["cost_budget_usd"] = pinned_cost
+            continue
+        if event.type == "run.goal.updated":
+            cost = _live_operation_cost(event, workflow_run_id, admission_id)
+            if cost is not None:
+                limits["cost_budget_usd"] = cost
+            continue
+        if (event.origin != "kernel"
+                or payload.get("recovery_decision_owner") != "operator_budget_amendment"):
             continue
         before_redrive = events[:index]
         redrive_operation_id = str(payload.get("operation_id") or "")
@@ -371,6 +402,8 @@ def _operation_limits(
             continue
         patch = amendment.payload.get("operation_limits_patch")
         if isinstance(patch, Mapping):
+            if "cost_budget_usd" in patch:
+                limits["cost_budget_usd"] = float(patch["cost_budget_usd"])
             if "max_usage_samples" in patch:
                 limits["max_usage_samples"] = int(patch["max_usage_samples"])
             if redrive_operation_id == operation_id and "token_budget" in patch:

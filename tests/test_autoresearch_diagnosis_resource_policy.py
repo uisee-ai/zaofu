@@ -106,10 +106,10 @@ def test_real_resident_command_replaces_only_template_metering(tmp_path, monkeyp
     args = parser.parse_args(argv)
     template = _load_config_template(Path(__file__).resolve().parents[1] / DEFAULT_CONTROLLER_TEMPLATE)
     limits = template["workflow"]["execution_profiles"]["bounded-direct-v1"]["limits"]
-    assert limits["max_usage_samples"] == 0 and limits["cost_budget_usd"] == 8
+    assert limits["max_usage_samples"] == 0 and limits["cost_budget_usd"] == 0
     advisor = next(role for role in template["roles"] if role["name"] == "orchestrator")
     assert advisor["execution"]["profile_allowlist"] == ["bounded-direct-v1"]
-    limits["max_usage_samples"] = 60  # Exercise a stricter deployment override.
+    limits.update(max_usage_samples=60, cost_budget_usd=8)  # Exercise stricter deployment overrides.
 
     def materialize(child):
         _apply_autoresearch_controller_overrides(template, cfg=child, run_id="inner")

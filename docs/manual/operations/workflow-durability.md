@@ -98,6 +98,36 @@ and the outstanding case before using any controlled recovery action. Missing
 state, unobserved external effects and decisions requiring approval still need
 operator attention. Do not edit the ledger or Task store to force progress.
 
+## Select workflow budgets
+
+The production PRD, PRD Light, Issue, general and refactor templates have
+no default Run or operation spending, time, token or usage-sample ceiling.
+This includes non-cache tokens. Usage accounting continues. Shared research
+roles have no default USD allocation. Omit a role or global USD allocation
+to leave it unlimited. A **role or global value of zero blocks spending**.
+
+To opt in, set positive values in the project's workflow run limits or
+execution profile limits before admission. Zero disables the corresponding
+workflow dimension. A named bounded workflow, explicit project limits,
+provider controls, approval gates, concurrency and liveness rules retain
+their own policies. Existing projects retain their copied settings.
+
+To remove the per-operation USD ceiling on an already running Run, obtain
+owner approval and use the exact Run ID.
+
+```sh
+zf goal set --run-id "$RUN_ID" --all-run-operations --operation-cost-budget-usd 0 --reason "$APPROVAL"
+```
+
+The audited amendment applies to current and subsequent operations in that
+admission. A later positive value restores a ceiling against the original
+usage baseline. The change leaves Run limits, status and dispatch untouched.
+The running kernel must support this amendment. For an operation already
+blocked on cost, use `zf goal set --operation "$OPERATION_ID" --status active
+--operation-cost-budget-usd 0 --reason "$APPROVAL"` and review the recovery
+checkpoint before applying it. Additional exceeded dimensions must be
+covered separately.
+
 ## Resume Task stages after a Run budget stop
 
 Check `zf goal show --json` against the intended Run. A Run-scoped

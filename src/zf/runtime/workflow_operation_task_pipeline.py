@@ -387,6 +387,13 @@ def find_task_pipeline_budget_amendment(
         patch = payload.get("operation_limits_patch")
         if not isinstance(patch, Mapping):
             continue
+        if "cost_budget_usd" in patch:
+            cost = patch["cost_budget_usd"]
+            if (event.actor != "operator" or event.origin not in {"", "kernel"}
+                    or not isinstance(payload.get("reason"), str) or not payload["reason"].strip()
+                    or type(cost) not in (float, int) or not 0 <= cost <= 10_000
+                    or (payload.get("operation_budget_scope") == "run" and len(patch) != 1)):
+                continue
         if _budget_patch_covers_exceeded_dimensions(patch, budget_payload):
             candidate = event
     return candidate
