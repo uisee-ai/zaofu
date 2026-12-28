@@ -40,14 +40,18 @@ def _explicit_limit(text: str, *, answer: bool = False) -> float | None:
     return None
 
 
+def is_budget_question(question: str) -> bool:
+    return question in _BUDGET_QUESTIONS
+
+
 def valid_clarification(row: Mapping[str, str]) -> bool:
-    return row["question"] not in _BUDGET_QUESTIONS or _explicit_limit(row["answer"], answer=True) is not None
+    return not is_budget_question(row["question"]) or _explicit_limit(row["answer"], answer=True) is not None
 
 
 def approved_budget_ms(requirement: Mapping[str, Any]) -> float | None:
     answers = normalize_clarification_answers(requirement.get("clarification_answers"))
     replies = {_explicit_limit(row["answer"], answer=True) for row in answers
-               if row["question"] in _BUDGET_QUESTIONS}
+               if is_budget_question(row["question"])}
     if replies:
         return replies.pop() if len(replies) == 1 else None
     # Only a standalone declaration or an answer to the dedicated question can

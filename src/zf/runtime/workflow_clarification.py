@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from zf.runtime.workflow_acceptance_budget import approved_budget_ms, budget_question, valid_clarification
+from zf.runtime.workflow_acceptance_budget import approved_budget_ms, budget_question, is_budget_question, valid_clarification
 from zf.runtime.workflow_inputs import hydrate_request_workflow_input_manifest
 from zf.runtime.workflow_paths import project_path
 from zf.runtime.workflow_request_concurrency import WorkflowRequestConflict
@@ -71,10 +71,14 @@ def continue_input_review(
     answers: list[dict[str, str]],
 ) -> None:
     """Keep business answers separate from the operator's source authorization."""
-    if prior.get("selected_flow_family") != "PrdFlow" or prior.get("status") != "clarifying":
+    if prior.get("status") != "clarifying":
+        return
+    previous = review_questions(prior)
+    # Explicit PRD requests reach this form without a synthesis-selected family.
+    direct_budget = prior.get("kind") == "prd" and any(map(is_budget_question, previous))
+    if prior.get("selected_flow_family") != "PrdFlow" and not direct_budget:
         return
     # A partial reply cannot discharge questions omitted from the client-side remainder.
-    previous = review_questions(prior)
     answered = {row["question"] for row in normalize_clarification_answers(answers) if valid_clarification(row)}
     remaining = [q for q in previous if q not in answered]
     pending = merge_questions([*remaining, *projection["open_questions"]], "prd")
