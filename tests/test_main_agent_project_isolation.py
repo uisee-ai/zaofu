@@ -59,6 +59,15 @@ def test_main_dispatch_binds_host_tools_and_profile(tmp_path, backend, profile):
         assert {s["name"] for s in tools.specs()} == ({"project_shell", "read_directory", "read_guide"} |
             ({"project_write"} if profile == "project_writer" else set()))
         assert "Never search the host" in kw["system_prompt"]
+        shell = next(spec for spec in tools.specs() if spec["name"] == "project_shell")
+        if tools.writable:
+            assert "read and write" in shell["description"]
+            assert "native sandbox" in kw["system_prompt"]
+            assert "verify the saved files" in kw["system_prompt"]
+        else:
+            assert "read-only" in shell["description"]
+            assert "verify the saved files" not in kw["system_prompt"]
+            assert ("Use project_write" in kw["system_prompt"]) == (profile == "project_writer")
         assert "read_guide" in kw["prompt"] and "SKILL.md" not in kw["prompt"]
         assert "headless_actions.md" not in kw["prompt"]
         assert not tools.execute("project_write", {"path": "code.py", "content": "bad"})[0]

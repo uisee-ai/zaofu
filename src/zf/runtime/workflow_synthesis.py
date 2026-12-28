@@ -854,7 +854,8 @@ def _admit_result(
     questions = _strings(result.get("open_questions"))
     if flow_family == "PrdFlow":
         from zf.runtime.workflow_clarification import prd_questions
-        questions = prd_questions(questions, requirement, registered=bool(selected))
+        role = selected.get("independent_product_role") if selected else catalog.get("project_prd_product_role")
+        questions = prd_questions(questions, requirement, registered=bool(selected), independent=bool(role))
     short_spec_body = {
         "schema_version": "workflow-short-flow-spec.v1",
         "request_id": request_id,

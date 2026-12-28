@@ -329,6 +329,7 @@ def evaluate_plan_candidate_preflight(
     if isinstance(product_acceptance, Mapping):
         errors.extend(_product_acceptance_spec_errors(
             product_acceptance,
+            state_dir=state_dir,
             task_map=task_map,
             manifest=manifest,
             flow_kind=flow_kind,
@@ -388,6 +389,7 @@ def _product_acceptance_spec_errors(
     task_map: Mapping[str, Any],
     manifest: Mapping[str, Any],
     flow_kind: str,
+    state_dir: Path | None = None,
     candidate_team: Mapping[str, Any] | None = None,
     flow_metadata: Mapping[str, Any] | None = None,
     port_bodies: Mapping[str, Any] | None = None,
@@ -456,8 +458,8 @@ def _product_acceptance_spec_errors(
         )
         from zf.runtime.candidate_reader_assignments import bind_reader_obligations, validate_candidate_reader_inputs
         if ((flow_metadata or {}).get("product_acceptance") or {}).get("independent_role"):
-            from zf.runtime.product_acceptance_agent import check_policy
-            check_policy(normalized)
+            from zf.runtime.product_acceptance_agent import check_plan_policy
+            check_plan_policy(normalized, state_dir, workflow_run_id)
         teams = (flow_metadata or {}).get("stage_teams") or {}
         bind_reader_obligations(normalized, teams.get("candidate_verify") or candidate_team or {})
         if port_bodies is not None:

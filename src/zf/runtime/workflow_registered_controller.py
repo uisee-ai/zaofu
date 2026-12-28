@@ -134,6 +134,7 @@ def controller_catalog(
             "flow_family": flow["kind"], "version": flow.get("metadata", {}).get("version", ""),
             "lanes": flow["spec"].get("lanes"),
             "topology": config.workflow.flow_metadata.get("topology", "fanout"),
+            "independent_product_role": (config.workflow.flow_metadata.get("product_acceptance") or {}).get("independent_role"),
             "tier": getattr(config.workflow.kind_routes.get(config.workflow.flow_metadata["flow_kind"]), "default_tier", ""),
             "normal_frontier_owner": config.workflow.orchestration.normal_frontier_owner,
             "task_pipeline": flow["spec"].get("taskPipeline", {}),

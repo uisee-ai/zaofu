@@ -121,6 +121,7 @@ def admission_catalog(
         "configured_role_skills": {str(role.instance_id or role.name): list(role.skills)
                                   for role in getattr(config, "roles", []) or []},
         "configured_completion_by_family": completion_by_family,
+        "project_prd_product_role": (metadata_by_kind.get("prd", {}).get("product_acceptance") or {}).get("independent_role"),
         "issue_topology": metadata_by_kind.get("issue", {}).get("topology"),
         "registered_controllers": controller_catalog(project_path=project_root / "zf.yaml", requirement=requirement),
         "project_topologies": {kind: meta.get("topology", "fanout") for kind, meta in metadata_by_kind.items()},
@@ -146,6 +147,7 @@ def admission_contract(catalog: Mapping[str, Any]) -> dict[str, Any]:
         "allowed_completion_profiles": sorted(catalog["completion_profiles"]),
         "configured_role_skills": catalog.get("configured_role_skills", {}),
         "configured_completion_by_family": catalog.get("configured_completion_by_family", {}),
+        "project_prd_product_role": catalog.get("project_prd_product_role"),
         "registered_controllers": catalog.get("registered_controllers", {}),
     }
 
@@ -226,6 +228,8 @@ def synthesis_prompt(
         "that is already registered. Project identity, PRD/target paths and Git baseline are "
         "bound by the compiler, followed by explicit Apply config and Approve & Run. "
         "In open_questions ask each unresolved decision once, in the owner's language. "
+        "The system asks for missing p95 limits for independent product acceptance. "
+        "Do not invent a budget, duplicate that question or switch controllers to avoid it. "
         "Use existing Requirement fields and clarification_answers. Do not repeat answered "
         "questions or ask for paths that are already bound. The system prompts for missing "
         "required directories. For PrdFlow without a source, task binding or target, the owner "
