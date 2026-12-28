@@ -243,9 +243,9 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         if role.backend == "codex" and is_respawn and session_id:
             resume_index = argv.index("resume")
             argv[resume_index:resume_index] = ["-C", str(spawn_cwd)]
+        from zf.runtime.browser_runner import browser_environment
         env_prefix = [
-            "env",
-            "PYTHONDONTWRITEBYTECODE=1",
+            "env", "PYTHONDONTWRITEBYTECODE=1", *browser_environment(role.instance_id),
             f"ZF_PROJECT_ROOT={Path(self.project_root).resolve()}",
             f"ZF_STATE_DIR={self.state_dir.resolve()}",
             f"ZF_ROLE_NAME={role.name}",

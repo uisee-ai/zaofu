@@ -380,6 +380,10 @@ def _run_manager_tick_unlocked(
         events = _read_events(state_dir, event_log=event_log)
     if auto_execute and reconcile_recovery_receipts(state_dir, writer, config, events, action_filter):
         events = _read_events(state_dir, event_log=event_log)
+    if auto_execute and (action_filter is None or "child-rebuild" in action_filter):
+        from zf.runtime.browser_recovery import reconcile_browser_recovery
+        if reconcile_browser_recovery(state_dir, project_root, writer, config, events):
+            events = _read_events(state_dir, event_log=event_log)
     if _settle_pending_action_effects(events, writer):
         events = _read_events(state_dir, event_log=event_log)
     from zf.runtime.worker_assistance import reconcile_assistance
@@ -508,6 +512,7 @@ def _run_manager_tick_unlocked(
     ) = (
         _consume_agent_recommendations(
             state_dir=state_dir,
+            browser_enabled=auto_execute and (action_filter is None or "child-rebuild" in action_filter),
             writer=writer,
             config=config,
             project_root=project_root,
@@ -4932,6 +4937,7 @@ def emit_human_escalation_package(
 
 def _consume_agent_recommendations(
     *,
+    browser_enabled: bool = False,
     state_dir: Path,
     writer: EventWriter,
     config: ZfConfig,
@@ -5016,6 +5022,10 @@ def _consume_agent_recommendations(
                     "status": "superseded", "reason": "operation_precondition_changed"})
             consumed += 1
             continue
+        if browser_enabled and route == "human":
+            from zf.runtime.browser_recovery import browser_retry_queued
+            if browser_retry_queued(state_dir, config, events, payload):
+                continue
         if route in {"autoresearch", "reflect", "repair"}:
             current_events = writer.event_log.read_all()
             gate = action_gate_reason(state_dir, current_events, action, _pending_human_decisions(current_events))

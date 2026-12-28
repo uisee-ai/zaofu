@@ -3,7 +3,7 @@
 > Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.
 > Regenerate with `uv run python scripts/manual-docs.py generate`.
 
-The parser currently exposes **73** top-level families and **376** addressable command paths.
+The parser currently exposes **73** top-level families and **377** addressable command paths.
 Descriptions come directly from argparse help text.
 
 ## `zf agents`
@@ -595,6 +595,7 @@ Recover deterministic runtime state from append-only events
 | `zf recover` | Recover deterministic runtime state from append-only events |
 | `zf recover assistance` | Attempt-bound read-only guidance |
 | `zf recover associate` | Admit evidence-bound recovery case relationships |
+| `zf recover browser` | Preview or pin isolated Agent Browser retries for a supervised incident |
 | `zf recover candidate-registration` | Retry an untouched frozen Reader roster on its original Run |
 | `zf recover candidate-repair` | Recheck a Candidate repair rejected by the cap or legacy summary validation |
 | `zf recover fanout-terminal` | Preview or append a narrow fanout child terminal recovery |

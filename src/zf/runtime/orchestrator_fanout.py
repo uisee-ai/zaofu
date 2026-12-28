@@ -6876,6 +6876,8 @@ class FanoutCoordinationMixin(
             briefing_path,
             prompt_kind="fanout_child",
         )
+        from zf.runtime.browser_runner import browser_retry_guidance
+        prompt += browser_retry_guidance(role.instance_id)
         if manifest.get("topology") == "fanout_reader" and not fresh_operation:
             from zf.runtime.reader_respawn_continuation import reader_transport_retry_guidance
 

@@ -232,6 +232,84 @@ during the lookup, the observer discards the result. When another reader is
 still unbound, a cached observer handle also needs its original role instructions
 and an existing fanout briefing for that role in its initial input to resume.
 
+## Recover a browser verification environment
+
+Run Manager can repeat a settled candidate Reader that could not execute an
+Agent Browser check. The retry uses the original frozen command and candidate.
+The browser probe only establishes that two sessions can coexist. Only the
+Reader can supply a new verification result. A rejected product check remains
+with its existing recovery owner, including any failed performance threshold.
+
+### Provision an isolated runner
+
+Install `scripts/agent-browser-recovery` as the executable `agent-browser` under
+`~/.local/share/zaofu/browser/recovery` on a Linux host with Docker. Use a
+private directory owned by the service user (mode 0700), regular files only,
+and an immutable locally available Chromium image. The companion files are
+
+| File | Content |
+| --- | --- |
+| `image` | Local Docker image ID including the `sha256:` prefix |
+| `chromium-path` | Absolute path of Chrome inside that image |
+| `chrome` | Executable sandbox-preserving launcher that uses `ZF_CHROME` |
+| `seccomp.json` | Reviewed browser sandbox policy for the image |
+| `agent-browser.native` | Executable Linux Agent Browser binary |
+
+Check the complete bundle before approving its digest. Use the service user's
+ZaoFu environment and keep the bundle outside all worker checkouts.
+
+```bash
+python -c 'from zf.runtime.browser_runner import probe_browser, runner_digest
+value = runner_digest()
+print(value)
+raise SystemExit(0 if probe_browser(value) else 1)'
+```
+
+Each named session gets a separate short-lived container with its own PID,
+memory and CPU limits. The launcher uses host networking for loopback tests,
+restricts browser origins to loopback, and mounts only its tools and the
+retry's output directory. A session close stops only the labelled container
+bound to that session. Abandoned containers expire after 20 minutes.
+The kernel never runs project test commands in this preflight.
+
+### Authorize future runs
+
+In the runtime section of `zf.yaml`, opt in to exact command strings approved
+for the isolated runner. For example, a project whose contract contains
+`bash scripts/verify-ui` can use the following settings after replacing both
+placeholders.
+
+```yaml
+browser_recovery:
+  enabled: true
+  approval_ref: "<operator approval reference>"
+  runner_sha256: "<reviewed bundle digest>"
+  commands:
+    - "bash scripts/verify-ui"
+```
+
+The policy defaults to disabled. After a browser execution abstention with
+evidence, Run Manager waits for live siblings, probes the approved runner,
+then requests one controlled `child-rebuild`. Subsequent ticks serialize the
+remaining eligible Readers to protect fixed ports. The original result, the
+probe, the request and the new operation remain separate. A failed probe,
+changed bundle, stale inputs, a pending human gate or a narrower admission
+grant prevents dispatch. An interrupted handoff reuses the probe and request.
+One browser recovery per child per fanout prevents retry loops.
+
+### Recover an existing supervised incident
+
+For a Run with a pinned configuration, inspect an open, review-only Run
+Manager escalation using `zf recover browser --escalation EVENT --command-id ID`.
+Check the Run, candidate commit, isolated runner digest and exact list of
+failed Readers. An authorized operator can repeat the command with
+`--approve --preview-digest DIGEST` and supply the current decision token
+on standard input. The command probes the runner and records a grant for
+those failure IDs only. Acknowledge the same review in the operator Inbox
+after validating that receipt. A dismissal by itself grants no retry.
+The original human-decision consumer must apply the acknowledgment before
+Run Manager can begin. Keep source and system changes under separate review.
+
 ## Check remaining recovery obligations
 
 When mixed Candidate verification leads to a failed replan, only a pending
