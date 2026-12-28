@@ -29,10 +29,8 @@ def derive_thread_bucket(
     if pending_interactions:
         return ("needs_you", 0)
     latest_state = str(latest.get("state") or "")
-    if latest_state in {"waiting_input", "waiting_user", "waiting_approval"}:
-        return ("needs_you", 0)
-    if latest_state in {"failed", "interrupted"}:
-        return ("needs_you", 1)
+    if latest_state in {"waiting_input", "waiting_user", "waiting_approval", "failed", "interrupted"}:
+        return ("attention", 1)
     if latest_state in TURN_ACTIVE_STATES:
         return ("working", 2)
     if meta.get("settled"):

@@ -1,3 +1,4 @@
+import { ProjectDecisionLinks } from "../main-bot/ProjectDecisionLinks";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { workFeatureHref } from "../../app/pageCompatibility";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
@@ -91,6 +92,7 @@ export function OverviewDashboard({ overview, projectId, snapshot, metrics, focu
               onClick={() => key === "usage" ? openUsage() : setView(key)}>{text(`overview.${key}`)}</button>)}
         </div>
       </header>
+      {view === "home" && projectId && <ProjectDecisionLinks key={projectId} project={projectId} />}
       {!snapshot && pulse}
       {view !== "agents" && (error || stale) && <div className="ov-notice" role="status">{unavailable}
         <button type="button" className="ov-link" onClick={retry}>{t("Retry")}</button>

@@ -310,7 +310,7 @@ def build_main_bot_router(
             plans_by_thread.setdefault(plan_tid, []).append(plan)
 
         enriched: list[dict[str, Any]] = []
-        counts = {"needs_you": 0, "working": 0, "pinned": 0, "active": 0, "settled": 0, "archived": 0}
+        counts = {"needs_you": 0, "attention": 0, "working": 0, "pinned": 0, "active": 0, "settled": 0, "archived": 0}
         for meta in threads:
             if meta.get("scope_kind") in {"subagent", "side_chat"}:
                 continue

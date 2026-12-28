@@ -358,7 +358,7 @@ export function useMainBotInteractions({
         const isSkipped = response.skipped === true;
         const isCustomOther =
           optionId === "other"
-          || rawAnswers.some((a) => text(asRecord(a).option_id) === "other");
+          || rawAnswers.some(a => a.option_id === "other" || (Array.isArray(a.option_ids) && a.option_ids.includes("other")));
 
         const matchedOpt = findMatchingOption(req, optionId);
         const effect = asRecord(matchedOpt?.effect);

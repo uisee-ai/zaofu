@@ -1499,13 +1499,14 @@ export async function getOperatorInbox(projectId?: string, signal?: AbortSignal)
   const links = fetch(prefix + "/main-bot/decision-links", { headers: webActionAuthHeaders(), signal, cache: "no-store" })
     .then(res => res.ok ? res.json() : null).catch(() => null);
   const [inbox, personal] = await Promise.all([base, links]);
-  if (!Array.isArray(personal?.pending) || !personal.pending.length) return inbox;
+  if (!Array.isArray(personal?.pending)) return inbox;
   const existing = new Set(inbox.items.map(item=>item.id));
   const extra = personal.pending.filter((item: {id:string})=>!existing.has(item.id));
+  const recent = (Array.isArray(personal.recent) ? personal.recent : []).filter((item: {id:string}) => !existing.has(item.id));
   const pending = [...inbox.pending, ...extra];
-  const summary = { ...inbox.summary, total: inbox.summary.total + extra.length,
-    approvals: (inbox.summary.approvals || 0) + extra.length, pending: pending.length, action_required_pending: pending.length };
-  return { ...inbox, summary, pending, items: [...inbox.items, ...extra] };
+  const summary = { ...inbox.summary, total: inbox.summary.total + extra.length + recent.length,
+    approvals: (inbox.summary.approvals || 0) + extra.filter((item: {kind: string}) => item.kind === "approval").length, pending: pending.length, action_required_pending: (inbox.summary.action_required_pending ?? inbox.pending.length) + extra.length };
+  return { ...inbox, summary, pending, items: [...inbox.items, ...extra, ...recent] };
 }
 
 export function getPlanPreview(planId: string, projectId?: string, summary = false, signal?: AbortSignal): Promise<PlanPreview> {

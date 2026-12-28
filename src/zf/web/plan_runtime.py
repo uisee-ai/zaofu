@@ -390,6 +390,8 @@ def prepare_web_plan_response(
             status="plan_context_mismatch",
         )
     prepared = {**payload, **context_patch}
+    if any(row.get("option_id") == "other" for row in gate.get("answers", [])):
+        prepared["decision_draft_only"] = True
     originating_message_event_id = str(
         source_request.get("originating_message_event_id") or ""
     )
@@ -677,7 +679,10 @@ def _plan_response_message(gate: dict[str, Any]) -> str:
         for item in answers
         if isinstance(item, dict)
     }
-    lines = [f"Plan: {str(request.get('header') or 'Decision').strip()}"]
+    lines = []
+    if any(isinstance(row, dict) and row.get("option_id") == "other" for row in answers):
+        lines.append("Draft a revised plan for review using the owner's direction.")
+    lines += [f"Plan: {str(request.get('header') or 'Decision').strip()}"]
     for question in questions:
         if not isinstance(question, dict):
             continue
