@@ -77,9 +77,16 @@ export function useAgentModelPicker(project: string, thread: string, defaults: {
   const blocked = reason && label + " · " + reason;
   const catalogs = loaded.scope === scope ? loaded.catalogs : {};
   const catalog = blocked ? undefined : catalogs[provider];
-  const model = catalog?.models.find((item) => item.model === (manual?.model || catalog.session_defaults?.model))
-    ?? catalog?.models.find((item) => item.default) ?? catalog?.models[0];
   const sessionDefaults = catalog?.session_defaults;
+  // A local Codex default can be absent from model/list. Keep it without changing the advertised choices.
+  const configured = provider === "codex-headless" && sessionDefaults?.source === "provider_config"
+    && sessionDefaults.model && !manual?.model ? sessionDefaults.model : undefined;
+  const model = catalog?.models.find((item) => item.model === (manual?.model || sessionDefaults?.model))
+    ?? (configured ? {
+      model: configured, label: configured, default: true,
+      default_effort: sessionDefaults?.effort || "", efforts: sessionDefaults?.effort ? [sessionDefaults.effort] : [],
+    } : undefined)
+    ?? catalog?.models.find((item) => item.default) ?? catalog?.models[0];
   const effortKey = (agent: string, name: string) =>
     "zf.chat.effort.v1:" + JSON.stringify([project, thread, agent, name]);
   function storedEffort(agent: MainBotProviderId, name: string) {

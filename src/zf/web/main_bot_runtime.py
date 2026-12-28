@@ -38,7 +38,8 @@ from zf.web.main_bot_threads import (
 
 _CATALOG_TTL_SECONDS = 180.0
 _CATALOG_CACHE_LOCK = threading.Lock()
-_CATALOG_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_CATALOG_CACHE: dict[tuple[str, str, str, str], tuple[float, dict[str, Any]]] = {}
+_CODEX_DEFAULT_MODEL = "gpt-6.3-astra"
 
 _CURATED_CATALOGS: dict[str, list[dict[str, Any]]] = {
     "claude-headless": [
@@ -47,7 +48,8 @@ _CURATED_CATALOGS: dict[str, list[dict[str, Any]]] = {
         {"model": "claude-haiku-4-5", "label": "Claude Haiku 4.5", "default": False, "default_effort": "low", "efforts": ["low", "medium", "high"]},
     ],
     "codex-headless": [
-        {"model": "gpt-5.4", "label": "GPT-5.4", "default": True, "default_effort": "high", "efforts": ["low", "medium", "high", "xhigh"]},
+        {"model": _CODEX_DEFAULT_MODEL, "label": "GPT-6.3 Astra", "default": True, "default_effort": "high", "efforts": ["low", "medium", "high", "xhigh"]},
+        {"model": "gpt-5.4", "label": "GPT-5.4", "default": False, "default_effort": "high", "efforts": ["low", "medium", "high", "xhigh"]},
         {"model": "gpt-5.3-codex", "label": "GPT-5.3 Codex", "default": False, "default_effort": "high", "efforts": ["low", "medium", "high", "xhigh"]},
         {"model": "gpt-5.3-codex-mini", "label": "GPT-5.3 Codex Mini", "default": False, "default_effort": "medium", "efforts": ["low", "medium", "high"]},
     ],
@@ -139,7 +141,9 @@ def provider_model_catalog(
         if managed is not None:
             return {**managed, "schema_version": "kanban-model-catalog.v1", "supported": True,
                     "source": "runtime_profile", "cached": False}
-    cache_key = (str(project_root.resolve()), canonical)
+    # Codex returns session-specific defaults alongside the model list.
+    scope = (thread_key, task_id) if canonical == "codex-headless" else ("", "")
+    cache_key = (str(project_root.resolve()), canonical, *scope)
     now = time.monotonic()
     if not refresh:
         with _CATALOG_CACHE_LOCK:
@@ -157,13 +161,16 @@ def provider_model_catalog(
                 project_root, state_dir=state_dir, thread_key=thread_key, task_id=task_id,
             )
             if isinstance(live, dict) and live.get("models"):
+                defaults = live.get("session_defaults") or {"effort": None, "source": "provider_config"}
+                if defaults.get("source") == "provider_config" and not defaults.get("model"):
+                    defaults = {**defaults, "model": _CODEX_DEFAULT_MODEL}
                 result = {
                     "schema_version": "kanban-model-catalog.v1",
                     "backend": canonical,
                     "supported": True,
                     "source": "provider_live",
                     "models": list(live["models"]),
-                    "session_defaults": live.get("session_defaults") or {"model": None, "effort": None, "source": "provider_config"},
+                    "session_defaults": defaults,
                 }
                 source = "provider_live"
         except Exception:
