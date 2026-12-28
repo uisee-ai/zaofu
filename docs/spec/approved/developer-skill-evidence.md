@@ -2,7 +2,7 @@
 
 > 状态: done · [任务与验证](../../../tasks/done/2026-12-18-1608-approved-developer-skill-evidence.md)
 
-本轮承接[既有评估](skill-marginal-value.md)，由 ZaoFu 维护者验收。执行方法见[评估手册](../../manual/operations/skill-scope-evaluation.md)。
+本轮承接[既有评估](skill-marginal-value.md)，由 ZaoFu 维护者验收。执行方法见[评估手册](../../../scripts/skill-scope-evaluation.md)。
 
 ## 范围和决策
 

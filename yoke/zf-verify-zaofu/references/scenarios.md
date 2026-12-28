@@ -47,8 +47,9 @@ real-process and real-provider checks. Bind evidence to the same candidate,
 Run, action and result. Document missing prerequisites and never emit
 synthetic success events.
 
-For additional capabilities, start with
-`docs/manual/reference/capability-coverage.yaml` and
-`docs/manual/reference/command-validation-matrix.yaml`, then check the
+For real-provider requirement checks and shutdown of individual test projects,
+see `tests/e2e/five-workflow-real-e2e.md`. For additional capabilities, start with
+`scripts/manual/capability-coverage.yaml` and
+`scripts/manual/command-validation-matrix.yaml`, then check the
 implementation and actual tests. The three journeys cover a subset of ZaoFu.
 Release verification still requires acceptance coverage for each capability.

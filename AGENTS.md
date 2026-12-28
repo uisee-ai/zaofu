@@ -36,7 +36,7 @@ State material assumptions. Clarify consequential ambiguity if no safe default e
 - Compare against the batch start or target branch. Use `--base HEAD` only for uncommitted changes. Report coverage and gaps. Separate host and real-provider results.
 - Test behavior for configuration, runtime, schema, and Web/API changes. Wire new orchestration into a real entry point or registered service and test its caller.
 - On macOS, prefer the Codex in-app browser for interactive checks. Run Playwright automation in Docker.
-- [Evaluate instruction changes](docs/manual/operations/skill-scope-evaluation.md) with positive and negative cases. Distinguish visibility, reads, and behavior.
+- [Evaluate instruction changes](scripts/skill-scope-evaluation.md) with positive and negative cases. Distinguish visibility, reads, and behavior.
 - Analysis alone does not authorize commits. Keep unapproved candidates local in `backlogs/`. Start approved tasks at `tasks/active/YYYY-MM-DD-HHMM-approved-<slug>.md`. Before replying, verify and commit the implementation. Record the commit and evidence, move the file to `tasks/done/` without renaming it, and commit the status separately.
 
 ## Git and concurrency

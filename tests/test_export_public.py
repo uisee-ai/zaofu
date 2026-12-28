@@ -184,10 +184,15 @@ def test_export_includes_disclaimer_and_accepts_no_private_matches(tmp_path: Pat
         assert (target / "LICENSE").is_file()
         assert (target / "install.sh").is_file()
         assert os.access(target / "install.sh", os.X_OK)
-        for language in ("en", "zh"):
-            for suffix in ("gif", "mp4"):
-                tour = target / "assets" / "readme" / f"tour-{language}.{suffix}"
-                assert tour.is_file() and tour.stat().st_size > 0
+        for folder in ("assets/readme", "docs/manual"):
+            tracked = subprocess.check_output(
+                ["git", "ls-tree", "-r", "--name-only", "HEAD", "--", folder],
+                cwd=ROOT,
+                text=True,
+            ).splitlines()
+            assert tracked
+            for path in tracked:
+                assert (target / path).is_file() and (target / path).stat().st_size > 0
         expected_disclaimer = subprocess.run(
             ["git", "show", "HEAD:DISCLAIMER.md"],
             cwd=ROOT,
@@ -207,7 +212,6 @@ def test_export_includes_disclaimer_and_accepts_no_private_matches(tmp_path: Pat
                 check=True,
             ).stdout
             assert (target / readme).read_text(encoding="utf-8") == expected_readme
-        assert (target / "docs" / "manual" / "00-index.en.md").is_file()
         assert (target / "AGENTS.md").is_file()
         assert (target / "CLAUDE.md").is_file()
         assert (target / "zf.yaml").is_file()

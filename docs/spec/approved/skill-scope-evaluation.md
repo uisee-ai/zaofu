@@ -24,4 +24,4 @@
 
 本批限定的分发、引用、准备和回放验收通过。开发默认和显式方法各 8 项，两个配置的角色绑定数保持不变。两端实际生成的对应角色包一致，六个模板在外部项目中均可安装。旧评估保留历史回放，新评估通过双语三组对照的离线核对。
 
-[实施记录](../../../tasks/done/2026-12-13-0109-approved-skill-scope-evaluation.md)保留批次验证中起点已出现的 20 项失败。真实模型质量与成本仍未知。后续试验见[操作手册](../../manual/operations/skill-scope-evaluation.md)。
+[实施记录](../../../tasks/done/2026-12-13-0109-approved-skill-scope-evaluation.md)保留批次验证中起点已出现的 20 项失败。真实模型质量与成本仍未知。后续试验见[操作手册](../../../scripts/skill-scope-evaluation.md)。

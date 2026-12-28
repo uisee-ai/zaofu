@@ -4,7 +4,7 @@
 
 ## Source Link · 来源
 
-[用户批准的 P0–P2 专项](codex://threads/01a22f2a-9cd4-7062-b8b0-13b0d3e369cf) · [原功能 07–22](main-agent-operations.md) · [操作与升级说明](../../manual/06-web-observability-e2e.md#从原对话恢复和交接)
+[用户批准的 P0–P2 专项](codex://threads/01a22f2a-9cd4-7062-b8b0-13b0d3e369cf) · [原功能 07–22](main-agent-operations.md) · [交接实现](../../../src/zf/web/main_bot_handoff.py)
 
 ## Problem · 问题
 

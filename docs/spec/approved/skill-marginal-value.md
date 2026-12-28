@@ -23,4 +23,4 @@
 
 ## 落地
 
-实际采用 quick-change 的分阶段投递，保留本地契约与 AGENTS.md。原题与新增题各三轮复测均维持改前的组内覆盖，未证明观点多样性提高。其余方法保持原发布范围。执行入口见[评估手册](../../manual/operations/skill-scope-evaluation.md)，分组成绩见本页任务记录。
+实际采用 quick-change 的分阶段投递，保留本地契约与 AGENTS.md。原题与新增题各三轮复测均维持改前的组内覆盖，未证明观点多样性提高。其余方法保持原发布范围。执行入口见[评估手册](../../../scripts/skill-scope-evaluation.md)，分组成绩见本页任务记录。

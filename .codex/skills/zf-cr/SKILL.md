@@ -24,7 +24,7 @@ if explicitly requested.
 Use current entry points, owners and tests. Start with targeted searches and
 `git log -20 -- <target>`. Check `docs/design/00-index.md` and
 `docs/design/142-layered-runtime-authority-and-orchestration-modes.md` if present.
-In exports, consult `docs/manual/00-index.md` and `docs/manual/architecture.md` and report
+In exports, consult `docs/manual/quickstart.md` and `docs/manual/architecture.md` and report
 missing context. Missing local documents alone are not defects. Remember that
 doc 44 is only a historical scoring snapshot.
 
