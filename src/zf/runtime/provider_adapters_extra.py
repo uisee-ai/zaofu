@@ -303,15 +303,32 @@ def prepare_provider_launch_argv(
     backend: object,
     argv: list[str],
     cwd: Path | None,
+    *,
+    project_root: Path | None = None,
+    state_dir: Path | None = None,
 ) -> list[str]:
     """Attach per-launch flags that depend on the resolved execution cwd.
 
-    For Antigravity CLI (`agy`), inject an ephemeral `--settings` payload
-    authorizing `trustedWorkspaces: [cwd]` so unattended tmux workers skip the
-    first-run folder trust modal without mutating the user's host settings.json.
+    Expands ``${ZF_PROJECT_ROOT}`` / ``${ZF_STATE_DIR}`` placeholders before
+    shell quoting (which would otherwise pass them as literal strings to
+    ``--add-dir``). For Antigravity CLI (`agy`), also inject an ephemeral
+    `--settings` payload authorizing `trustedWorkspaces: [cwd]` so unattended
+    tmux workers skip the first-run folder trust modal without mutating the
+    user's host settings.json.
     """
     canonical = canonical_backend_id(backend)
-    out = list(argv)
+    resolved_root = str(Path(project_root).resolve()) if project_root is not None else (
+        str(Path(cwd).resolve()) if cwd is not None else ""
+    )
+    resolved_state = str(Path(state_dir).resolve()) if state_dir is not None else ""
+    out: list[str] = []
+    for token in argv:
+        item = str(token)
+        if resolved_root and "${ZF_PROJECT_ROOT}" in item:
+            item = item.replace("${ZF_PROJECT_ROOT}", resolved_root)
+        if resolved_state and "${ZF_STATE_DIR}" in item:
+            item = item.replace("${ZF_STATE_DIR}", resolved_state)
+        out.append(item)
     if canonical == "antigravity" and cwd is not None and "--settings" not in out:
         settings_json = json.dumps(
             {"trustedWorkspaces": [str(Path(cwd).resolve())]},

@@ -177,6 +177,59 @@ def approval_hold(events: list[ZfEvent], claim_id: str) -> ZfEvent | None:
                  and e.payload.get("blockers") == ["pre_delivery_human_approval"]), None)
 
 
+def has_pending_pre_delivery_approval(events: list[ZfEvent], *, run_id: str = "") -> bool:
+    """Return True when a run is paused solely on an active pre-delivery human approval hold."""
+    from zf.runtime.run_admission import fold_terminal_run_scope
+
+    aliases, terminal = fold_terminal_run_scope(events)
+    target_run = aliases.get(run_id, run_id) if run_id else ""
+    if target_run and target_run in terminal:
+        return False
+
+    hold_index = -1
+    hold_event: ZfEvent | None = None
+    for idx in range(len(events) - 1, -1, -1):
+        event = events[idx]
+        if event.origin not in {"", "kernel"} or event.type != "run.goal.completion.blocked":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if payload.get("blockers") != ["pre_delivery_human_approval"]:
+            continue
+        ev_run = str(
+            payload.get("run_id")
+            or payload.get("workflow_run_id")
+            or event.correlation_id
+            or ""
+        )
+        canonical_run = aliases.get(ev_run, ev_run) if ev_run else ""
+        if target_run and canonical_run != target_run:
+            continue
+        if canonical_run and canonical_run in terminal:
+            return False
+        hold_index = idx
+        hold_event = event
+        break
+
+    if hold_event is None:
+        return False
+    claim_id = str((hold_event.payload or {}).get("claim_id") or "")
+    for event in events[hold_index + 1 :]:
+        if event.origin not in {"", "kernel"}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if claim_id and payload.get("claim_id") not in ("", None, claim_id):
+            continue
+        if event.type in {
+            "run.delivery.approved",
+            "run.delivery.requested",
+            "run.delivery.settled",
+            "run.goal.completed",
+            "run.goal.completion.rejected",
+        }:
+            return False
+    return True
+
+
 def pre_delivery_gate(events: list[ZfEvent], contract: Mapping, shared: dict) -> str:
     """An existing hold survives a restart even if its contract is unavailable."""
     protocol = (contract.get("protocols") or {}).get("goal_closure") or {}
