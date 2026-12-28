@@ -213,38 +213,15 @@ Workflow 需要：
 
 1. 真实 Task；
 2. 用户明确要求 Research；
-3. `zf workflow routes --task TASK-ID` 返回 active Research route；
+3. 当前任务可以选择调研路线；
 4. Plan 选择 route；
 5. 独立 Approve exact proposal。
 
 Research 结果是可审计 artifact，不会自动变成 PRD Workflow。
 
-## 10. CLI 消息入口
+## 10. 观测和故障定位
 
-```bash
-zf channel say CHANNEL-ID \
-  --text "请补充失败场景，并由 @critic 复核。" \
-  --member-id reviewer \
-  --mention critic
-```
-
-该命令通过 `channel-post-message` ControlledAction 写入消息事实，不直接编辑
-`events.jsonl`。Finalize、Owner confirm、成员权限和 Workflow handoff 当前由 Web、
-Main Agent、Feishu 或其他 token-gated action 提供。
-
-## 11. 飞书关联
-
-飞书 chat 可路由到已有 Channel；入站消息保留 origin，出站 PRD/result receipt 精确返回
-同一来源。Bridge 只发布 message/intent/ref 或请求 controlled action，不直接修改 Task、
-Workflow 或 Run。配置和验证见
-[19 Feishu AI-Native Bridge](19-feishu-ai-native-direct-bridge.md)。
-
-## 12. 观测和故障定位
-
-```bash
-zf events --last 100
-zf status --workers
-```
+打开 [Loop 和 Traces](06-web-observability-e2e.md#loop-和-traces)，按任务或请求编号查找记录。
 
 重点检查：
 

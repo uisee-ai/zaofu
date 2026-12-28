@@ -1,6 +1,6 @@
 # Find a task, workflow or execution trace
 
-[简体中文](06-web-observability-e2e.md) · [Manual](00-index.en.md) · [PRD walkthrough](getting-started/first-verified-delivery.en.md) · [Videos](showcases/README.en.md)
+[简体中文](06-web-observability-e2e.md) · [Manual](00-index.en.md) · [Word counter delivery](getting-started/first-verified-delivery.en.md) · [Videos](showcases/README.en.md)
 
 Compare three word counter examples. A written proposal awaits approval, `counter-lab` shows task verification, and `counter-proof` shows the complete delivery. Verify the project, run and task IDs when switching views.
 
@@ -17,6 +17,18 @@ Compare three word counter examples. A written proposal awaits approval, `counte
 | Can the service and provider run? | **Traces → Operations** | Process status, telemetry and warnings |
 
 When you return to **Inbox**, **Work items** or **Automations** within 15 seconds, the last list can appear immediately at your previous scroll position. ZaoFu checks for updates in the background. Actions on the restored data become available after the check succeeds. Switching projects or accounts clears the saved lists.
+
+## When work stalls
+
+Start with the last attempt in **Loop**. Match the project, task and run ID before taking action.
+
+| Last thing you can see | What to do next |
+| --- | --- |
+| A channel message with no reply | Check the receipt and designated responder. [Mention a member](workflows/channel-to-prd.en.md) if nobody was notified. |
+| A confirmed PRD with no run | Reopen the review in the original chat. [Select a route](workflows/quick-search.en.md) and check whether a proposal needs approval. |
+| A pending decision | Open **Inbox**. Check the exact revision, affected files and [delivery policy](workflows/controlled-workflow-start.en.md). |
+| A failed attempt | Expand the attempt and its checks. Look for an existing retry. A provider error, a test failure and an expired budget each need a different response. |
+| A passing task with no shipped commit | Check the parent in **Loop**, then the target branch and receipt in **Artifacts**. Check whether the route is report-only or waiting for merge approval. |
 
 ## Tasks and Work items
 
@@ -35,7 +47,7 @@ Open **Work items**. **Issues** includes local and synced records. **Manage sour
 
 ## Follow a running PRD
 
-In the [light PRD example](getting-started/first-verified-delivery.en.md#6-run-the-light-prd-example), open **Work items → Workflows → Running**. Select **Count words on stdin (counter.md)**. You may see another row labeled **Draft** from project initialization. Look for `PRD-COUNTER`, the CLI source and the request ID returned at launch.
+In the [light PRD example](getting-started/first-verified-delivery.en.md#read-a-task-in-progress), open **Work items → Workflows → Running**. Select **Count words on stdin (counter.md)**. You may see another row labeled **Draft** from project initialization. Look for `PRD-COUNTER` and the request ID returned at launch.
 
 1. Select **Activity**. Look for the accepted request and a started operation. A running workflow may still be waiting for the provider to accept input. For instance, Codex asked whether to trust this new folder. Inspect the path, files and hooks in the provider session before deciding.
 2. Open **Loop → Timeline** for the same run. Select an attempt to open **Attempt inspector**. An open attempt can show **No verified event** while work is in progress.
@@ -45,7 +57,7 @@ In the [light PRD example](getting-started/first-verified-delivery.en.md#6-run-t
 
 [Find the running request](assets/tour/running.mp4) · [Inspect Activity](assets/tour/running-activity.png) · [Watch the two attempts](assets/tour/verified.mp4) · [Read the evidence IDs](assets/tour/verified-evidence.png)
 
-**Check the parent separately.** In `counter-lab` the task passed and the parent reached candidate verification. A 720-second limit set for that demonstration interrupted the parent. In **Traces**, `workflow.budget.exceeded` followed by `run.goal.blocked` explains why. Check `zf goal show` and `zf recover workflow --dry-run --json`. Restoring an active goal alone does not prove that a cancelled operation resumed. In this run there were no resumable checkpoints. In the separate [completed run](getting-started/first-verified-delivery.en.md#7-verify-the-delivered-commit), `counter-proof` used the generated defaults and delivered to its local `main`.
+**Check the parent separately.** In `counter-lab` the task passed and the parent reached candidate verification. A 720-second limit set for that demonstration interrupted the parent. In **Traces**, `workflow.budget.exceeded` followed by `run.goal.blocked` explains why. Check the parent goal in **Activity** and its last attempt in **Loop**. Restoring an active goal alone does not prove that a cancelled operation resumed. In this run there were no resumable checkpoints. In the separate [completed run](getting-started/first-verified-delivery.en.md#verify-the-delivered-commit), `counter-proof` used the generated defaults and delivered to its local `main`.
 
 ## Loop and Traces
 
@@ -62,13 +74,13 @@ Open **Loop** under **Monitoring**. Check the selected run. In the recorded exam
 
 [![Conditions before the first execution attempt](assets/tour/loop-conditions.png)](assets/tour/loop.mp4)
 
-Open **Traces** and search for the same task ID or the `prepare-…` request. Open the matching trace, select **Events** and choose a row to inspect the evidence. The example ends at `workflow.request.proposed`. A launch request would still need corresponding run and verification evidence. If the state is unclear, compare `zf status`, `zf status --dispatch` and `zf events --last 20` in the project before taking action.
+Open **Traces** and search for the same task ID or the `prepare-…` request. Open the matching trace, select **Events** and choose a row to inspect the evidence. The example ends at `workflow.request.proposed`. A launch request would still need corresponding run and verification evidence. If the state is unclear, compare the run ID in **Activity** with recent **Traces** events before taking action.
 
 [See the event inspector](assets/tour/loop-events.png) · [Recover a run](operations/recover-long-running-run.en.md) · [Operations and metrics](21-metrics-observability-operations.en.md)
 
 ## Other workspace controls
 
-- Use [Channels](workflows/channel-to-prd.en.md) for shared discussion and [Team](workflows/team.en.md) for assignments. [Web Terminal](24-web-terminal.en.md) starts a separate CLI.
+- Use [Channels](workflows/channel-to-prd.en.md) for shared discussion and [Team](workflows/team.en.md) for assignments. [Web Terminal](24-web-terminal.en.md) opens a separate terminal.
 - **Automations → Templates** offers recurring reports. Check the timezone, audience and **Enable after saving** before reviewing changes. Closing a browser leaves server schedules intact. [Watch template selection](assets/tour/automations.mp4).
 - When live status is unconfirmed, refresh and compare the current project and backend state. Recheck the receipt before retrying any write.
 
@@ -128,7 +140,7 @@ The composer has one primary button. Click ↑ to send. During a reply the empty
 ### Inspect a reply and its changes
 
 - Follow the status above a reply. Elapsed time starts with the first execution attempt and includes later waits and retries. Select the duration to inspect the operations. A request for approval, an interruption and a failure have distinct labels.
-- After a failed reply, choose **Add to draft** to put the previous question before any unsent text. Review the draft and send it when ready. If the Ask sandbox did not start, run `zf doctor provider --backend codex` on the host and resolve the reported issue first.
+- After a failed reply, choose **Add to draft** to put the previous question before any unsent text. Review the draft and send it when ready. If the Ask sandbox did not start, check the [installation warnings](getting-started/install.en.md) and assistant sign-in on the host.
 - Select **View changes** below a reply to compare the snapshots taken before and after that turn. Reading a file does not count as an edit. Binary changes contribute to file counts only. The summary requires both snapshots.
 - Hover the original question or focus its actions with the keyboard and select **Edit from here**. Without a matching snapshot you can only return the prompt to the composer. To save a snapshot manually, open **⋯ → Snapshot history**.
 - Expand **Workflow steps** on the delivery card to see up to 24 recent steps. Only role instances with evidence of execution count as active. The workflow may still be running when the reply ends.
@@ -177,7 +189,7 @@ Open the chat sidebar and choose **Operations**. Check the branch and worktree b
 - **Bug** accepts symptoms, expectations and known steps. You can opt in to sharing an attached screenshot or a page annotation. Remove sensitive material first. Review the draft, then authorize a test in Diff and compare the same test before and after the fix.
 - **Delivery review** in Run status separates requirements, independent tests, CI, open decisions and risks. Acceptance remains manual.
 
-Both people need project access. In the original conversation and worktree, open **Handoff** and identify each browser. The writer reserves writes, enters the recipient’s browser ID and describes the next step. Finish active turns, queues, terminals, services and tests before offering a handoff. The recipient refreshes and reviews the goal, directory, changes and checks before accepting. Refresh the offer after changes. The lock covers controlled Web writes. Approval rights stay separate. External editors and CLIs remain independent. Release or transfer ownership before switching browsers or clearing site data.
+Both people need project access. In the original conversation and worktree, open **Handoff** and identify each browser. The writer reserves writes, enters the recipient’s browser ID and describes the next step. Finish active turns, queues, terminals, services and tests before offering a handoff. The recipient refreshes and reviews the goal, directory, changes and checks before accepting. Refresh the offer after changes. The lock covers controlled Web writes. Approval rights stay separate. External editors and terminals remain independent. Release or transfer ownership before switching browsers or clearing site data.
 
 For an IssueFlow handoff, check the files and task type before confirming. After the task is created, the original composer becomes a read-only notice. Open the task from that notice to prepare the workflow for review. Transferring the changes does not approve execution. For uncommitted changes, set `runtime.workdirs.enabled` to `true` and `runtime.workdirs.mode` to `worktree` in `zf.yaml`. Preparation checks these settings before requesting a proposal so the writer can restore the patch in an isolated checkout.
 

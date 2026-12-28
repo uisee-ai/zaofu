@@ -1,152 +1,44 @@
-# 受控 Workflow 启动
+# 审批一次工作流
 
-[English](controlled-workflow-start.en.md) · [工作流索引](README.md)
+[English](controlled-workflow-start.en.md) · [工作流](README.md) · [跟做快捷搜索](quick-search.md)
 
-> 一个 Task-bound Workflow 产品能力，跨 Web、Main Agent、Channel、Feishu、CLI
-> 复用同一 route catalog、proposal 和 approval 合同。
-
-## 前置条件
-
-启动 Workflow 前必须存在：
-
-- 一个真实、可追踪 Task；
-- 当前 Project 的 `zf.yaml` 和 active route catalog；
-- 能说明 objective、输入和预期输出的 Task/PRD/issue/refactor 来源；
-- 对应 route 所需的 artifact、profile、role 和 provider 能力；
-- operator 授权，只有真正 apply 时需要。
-
-Project、Channel 或一段聊天本身都不是 Task。
-
-## 查询可用 Route
-
-```bash
-zf workflow routes --task TASK-ID --format json
-```
-
-Route 只能来自当前 Project 的 active catalog。Planner 可以根据需求推荐 route 和参数，
-但不能从聊天文本发明 stage、role、writer 或 Kernel primitive。
-
-常见 family 包括 PRD、Issue、Refactor、Research，以及已注册的 Generic Workflow。
-具体可用项以当前命令输出为准。
-
-## Preview、Propose、Apply
-
-只读预览：
-
-```bash
-zf workflow start \
-  --task TASK-ID \
-  --route ROUTE-ID \
-  --objective "本次运行的明确目标" \
-  --parameters-json '{"expected_output":"verified delivery"}' \
-  --preview \
-  --format json
-```
-
-生成 durable proposal：
-
-```bash
-zf workflow start \
-  --task TASK-ID \
-  --route ROUTE-ID \
-  --objective "本次运行的明确目标" \
-  --parameters-json '{"expected_output":"verified delivery"}' \
-  --propose \
-  --format json
-```
-
-Operator 审核 exact proposal 后 apply：
-
-```bash
-zf workflow start \
-  --proposal-event-id EVENT-ID \
-  --authorization-ref APPROVAL-REF \
-  --authorization-token "$ZF_WORKFLOW_ACTION_TOKEN" \
-  --apply \
-  --format json
-```
-
-Provider Agent 不得读取或接收 `ZF_WORKFLOW_ACTION_TOKEN`。
-
-Apply 成功后自动拉起当前 Project 的 `zf start`，已有运行器会复用。
-CLI、Main Agent 与 Channel Group 共用此行为；Preview/Propose 不拉起运行器。
-响应 `runtime_start.status=running` 表示 watcher 已就绪，可以接收派发事件。
-启动失败或超时会返回诊断和 `<state_dir>/logs/workflow-runtime-start.log` 路径；
-修复后重试原提案即可，已提交 Request 和 invoke 会复用。
+**确认需求、允许启动、批准合并是三个不同的决定。** 审阅时，先用任务编号找对方案，再看这次操作会改变什么。
 
 ## 在工作台审阅
 
-从 [Chat 中的 PRD](../getting-started/first-verified-delivery.md) 确认需求后，先核对任务编号和路线。已有任务的可选路线也可以通过上面的命令查询。选择 **Preview Workflow**，检查任务范围、角色和验收条件。点击 **Prepare execution plan** 后，再审阅具体方案。
+1. 在 **Chat** 审阅当前 PRD，点 **Confirm & match**。记下任务编号。已有任务时，从 **Work items → Workflows** 找到相应的请求。
+2. 选择项目提供的可用路线，点击 **Preview Workflow**。检查目标、输入、执行顺序、角色和验收条件。缺少路线时，先检查项目配置与必要输入。
+3. 点击 **Prepare execution plan**。在 **Needs attention** 找到相同的任务，打开 **Execution plan**。核对 **Revision**、**Scope** 和 **Launch impact**。预览和生成方案都不会启动开发。
+4. 范围有误时，点 **Ask Agent to revise**，明确要改的文件与需要补充的测试。新版本出现后重新检查。不要把访问令牌写进修订请求。
 
-[![路线预览与生成执行方案](../assets/tour/workflow-preview.png)](../assets/tour/workflow.mp4)
+[![预览角色分工和验证步骤，点击看生成方案的过程](../assets/tour/workflow-preview.png)](../assets/tour/workflow.mp4)
 
-在 **Work items → Workflows** 中点开目标。若显示 **Approve config and start**，先核对 **Raw YAML** 和 Git 基线。需要修改时点 **Ask Agent to revise**。获得授权才启动，并在 **Activity** 核对同一任务和运行的进展。
+## 启动前读懂按钮
 
-### 验收通过后批准本地合并
+| 页面提示 | 授权的影响 |
+| --- | --- |
+| **Run parameters only** · **Approve and start** | 使用当前方案的参数发起运行。先看交付策略，部分路线会自动合并。 |
+| **Approve config and start** | 还可能将 `zf.yaml` 提交到本地 Git。核对 **Raw YAML**、基线提交和目标分支。若页面提示配置已提交，先比较实际配置和请求状态。 |
+| **Merge requires separate approval after startup** | 验证通过后，合并仍需单独审批。 |
+| **Report only** | 保留报告和候选版本，不合并到目标分支。 |
 
-从 Task 发起 Issue Light 或 PRD Light 时，先查看预览中的产出方式。采用
-`ship_candidate` 且两个 Git 自动交付开关都关闭时，“批准并启动”只授权运行。
-Verify 和 Judge 通过后，从收件箱待办或工作流页面核对本地目标分支与候选提交，
-填写审批依据、勾选确认，再点“批准本地合并”。审批前候选保持独立。
-如决定暂不交付，可以保留待审批状态或取消运行。候选或审批记录变化后，请重新打开当前待办。
+只有有权启动的操作者才能批准当前版本。内核检查任务、路线、参数和方案的绑定。运行期间需要变更范围或步骤时，通过新的规划或方案重新审阅。自定义流程只能组合已注册的操作。
 
-候选交付启用了 `runtime.git.auto_ship_on_judge_passed` 或
-`runtime.git.auto_ship_on_candidate_complete` 时，预览会显示自动合并。
-如需在合并前单独批准，请关闭这两个开关。`report_only` 保留候选，不合并。
-标为 `post_delivery` 的检查仍须在交付后另行核验。
+## 怎样知道真的开始了
 
-## 动态 Workflow 的当前边界
+在 **Activity** 里查找同一任务的运行编号和首次尝试。若 [Traces](../06-web-observability-e2e.md) 里只有 `workflow.request.proposed`，说明已生成提案。`workflow.invoke.requested` 表示已请求执行。还要查看实际调度和验证记录。
 
-当前已支持：
+若页面报告启动失败，先解决诊断中列出的环境问题。出现 **Retry original request** 时可用它重试已审批的请求。已有运行记录时先检查进度，避免重复发起。
 
-- Requirement 到 immutable proposal/effective config/Run 的受控合成；
-- PRD、Issue、Refactor、Research 等注册 route；
-- Generic Workflow static-safe v1，对已注册、安全 primitive 做 DAG/barrier/artifact completion；
-- opt-in adaptive Research root 的有界、只读 provider-native 子任务；
-- Run 内通过 replan/proposal 演进 scope、Task、AC 或下一步。
+## 验收通过后批准本地合并
 
-当前不能宣称：
+以轻量 PRD 和 Issue 为例。交付方式为 `ship_candidate` 且下面两个开关都关闭时，先等 **Verify** 和 **Judge** 通过，再从收件箱或工作流打开合并审批。
 
-- 任意 Agent 代码可热插入 Kernel；
-- active Run 可以随意 hot-reload writer topology；
-- 任意动态 writer 或 partial checkpoint 已成为默认；
-- provider-native child graph 可以绕过根 TaskContract、Verify 或 completion gate。
+- `runtime.git.auto_ship_on_judge_passed`
+- `runtime.git.auto_ship_on_candidate_complete`
 
-当项目语义需要变化时，Agent 产出新的 plan/artifact/proposal；Kernel 只负责 schema、
-identity、准入、currentness、权限、replay 和副作用。
+核对本地目标分支、候选提交和测试结果。在 **Approval evidence** 记录批准依据，勾选确认后点 **Approve local merge**。候选或审批记录变化后，请重新打开待办。尚未决定时，可以保留待审批状态。
 
-## 观察与故障
+启用任一自动交付开关时，检查预览中的自动合并提示。`report_only` 不执行合并。标为 `post_delivery` 的检查要在交付后完成。需要签认时，逐项核验后再点 **Confirm delivery**。
 
-HTTP 202 表示请求已提交。运行进程仍可能在启动检查期间退出。页面显示“运行环境启动失败”时，
-先看项目启动日志并修复报错，再点击“重试原请求”复用已审批的请求。
-已运行或已结束的请求无法通过此操作重复启动。
-
-```bash
-zf workflow inspect
-zf workflow audit
-zf workflow gates
-zf task trace TASK-ID
-zf events --last 80
-```
-
-如果 start 被拒绝，优先检查：
-
-- Task 是否真实存在且 current；
-- route 是否 active；
-- proposal event 是否与 Task、route 和参数一致；
-- approval ref/token 是否只用于 exact proposal；
-- required input refs 和 provider capability 是否齐全；
-- Project 是否已有不允许并发的 active Run；
-- workflow admission 是否留下明确 diagnostics。
-
-## 完成定义
-
-Workflow Start 成功表示 exact proposal 已获授权，产生了与同一 Task/route/参数绑定的
-`workflow.invoke.requested`，且项目运行器已就绪。它不表示代码交付完成；后续结果由
-Run、Verify、Closure 和 Completion Gate 判断。
-
-## 相关
-
-- [Project、Bootstrap 与 Workflow 点火](../20-project-bootstrap-workflow-ignition.md)
-- [Plan、Task Map 与调度](../13-plan-task-map-orchestrator-dispatch.md)
-- [观察一次交付](../operations/observe-delivery.md)
+[核对已合入的版本](../getting-started/first-verified-delivery.md) · [项目接入](../20-project-bootstrap-workflow-ignition.md) · [任务图与调度](../13-plan-task-map-orchestrator-dispatch.md)

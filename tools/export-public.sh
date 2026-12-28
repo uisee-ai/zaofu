@@ -25,7 +25,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 out=$tmp/review
 mkdir "$out"
 allowed=(AGENTS.md CLAUDE.md zf.yaml feishu.yaml README.md README.zh-CN.md
-    CHANGELOG.md LICENSE DISCLAIMER.md assets/readme .python-version .env.example
+    CHANGELOG.md LICENSE DISCLAIMER.md install.sh assets/readme .python-version .env.example
     pyproject.toml uv.lock src web examples tests tools scripts skills yoke channel_roles
     .claude/rules .claude/commands/audit-backlogs.md .claude/skills .codex/skills docs/manual)
 if $legacy; then allowed+=(docs/releases); fi

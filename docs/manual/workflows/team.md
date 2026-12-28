@@ -6,7 +6,7 @@
 
 ## 检查执行条件
 
-在 **Provider** 查看实际可选项。当前[团队能力检查](../../../src/zf/web/main_bot_providers.py)支持 Codex 和 Antigravity 的团队操作。在只有 Claude Code 的设备上，项目对话可以选择 Claude，团队表单显示 **No available provider**。请先在运行工作台的机器上安装、登录受支持的 CLI，确认工作台进程能找到它，再重新检查。仅更改聊天模型无法补齐缺失的 CLI。
+在 **Provider** 查看实际可选项。当前[团队能力检查](../../../src/zf/web/main_bot_providers.py)支持 Codex 和 Antigravity 的团队操作。在只有 Claude Code 的设备上，项目对话可以选择 Claude，团队表单显示 **No available provider**。请先在运行工作台的机器上安装、登录受支持的助手，确认工作台进程能找到它，再重新检查。
 
 ## 指派一名评审者
 
@@ -35,6 +35,6 @@ Swarm 设置录像展示缺少可用助手和工作树时的提示。上方单�
 
 ## 允许写入前
 
-每位作者需要独立的 Git 工作树。先在项目仓库用 `git worktree list` 核对分支和路径。勾选写入后，给每位作者指定工作树、允许修改的确切文件和已有的 Python 或 Node 测试。多位作者写入还需选择组合测试。工作树数量不足时返回只读模式或补齐工作树。
+每位作者需要独立的 Git 工作树。先核对项目中各工作树的分支和路径。勾选写入后，给每位作者指定工作树、允许修改的确切文件和已有的 Python 或 Node 测试。多位作者写入还需选择组合测试。工作树数量不足时返回只读模式或补齐工作树。
 
 逐次检查写入审批中的目标版本、文件和测试。对照[测试证据检查](../../../src/zf/web/main_bot_swarm_evidence.py)核实版本与文件内容。若要交付到项目，继续走[工作流审批](controlled-workflow-start.md)。

@@ -2,21 +2,16 @@
 
 [中文](architecture.md) · [Concept index](concepts/README.en.md)
 
-> For operators and contributors who need runtime boundaries. First-time users
-> should begin with the
-> [PRD walkthrough](getting-started/first-verified-delivery.en.md).
-> This page follows current code and tests and does not generalize the
-> historical three-layer safe-team model.
+Follow the [Quick search walkthrough](workflows/quick-search.en.md) to see the first three steps of the diagram. A separate [completed run](getting-started/first-verified-delivery.en.md) shows verification and delivery.
 
 ## 1. Follow a request from the Dashboard to the runtime
 
-The Dashboard and CLI can operate on the same project. Its `zf.yaml` defines roles, workflows and `project.state_dir`. The workspace handles registration and project selection. The kernel owns dispatch, retries and state transitions. The diagram follows the PRD walkthrough.
+The workspace records which projects are available. Each project’s `zf.yaml` defines roles, workflows and `project.state_dir`. The Dashboard sends actions to the FastAPI service. The kernel checks authorization and controls dispatch, retries and state transitions.
 
 ```mermaid
 flowchart LR
   A["PRD in Chat"] --> B["Confirm and match a task"]
   B --> C["Choose and preview a route"]
-  D["zf workflow run"] --> C
   C --> E["Pending proposal"]
   E -->|Authorized start| F["WorkflowStartService"]
   F --> G["WorkflowRuntimeCoordinator"]
@@ -79,7 +74,7 @@ flowchart LR
     direction TB
     CONFIG["zf.yaml<br/>topology / roles / policy / budget / state_dir"]
     PREFLIGHT["Load / Validate / Preflight<br/>Frozen Effective Config"]
-    SURFACE["CLI / Web / Feishu / Channel / Main Agent"]
+    SURFACE["Dashboard / Channel / Main Agent"]
     INTENT["Requirement / PRD / Issue / Refactor"]
     SEMANTIC["Agent + Skill<br/>Goal / Plan / FlowSpec / Task Map"]
     PROPOSAL["Typed Proposal / Artifact"]
@@ -123,7 +118,7 @@ flowchart LR
     STORES["Canonical Stores"]
     ARTIFACTS["Artifacts / Sidecars"]
     PROJECTIONS["Trace / Graph / Loop / SQLite"]
-    DELIVERY["Web / CLI / Feishu Delivery"]
+    DELIVERY["Dashboard delivery"]
     STORES --> PROJECTIONS
     ARTIFACTS --> PROJECTIONS
     PROJECTIONS --> DELIVERY
@@ -166,7 +161,7 @@ EventWatcher reconciliation only through sanctioned event/artifact paths.
 | Run Manager | own operational liveness, choose bounded recovery, and require post-verification |
 | Autoresearch | reproduce repeated harness fingerprints and propose isolated diagnosis/repair |
 | ControlledActionService | apply approved, auditable deterministic side effects |
-| Web / CLI / Feishu | read projections, submit intent, and request token-gated controlled actions |
+| Dashboard | read projections, submit intent, and request token-gated controlled actions |
 
 The deterministic Python `WorkflowRuntimeCoordinator` and an Agent role named
 `orchestrator` are different objects. Current code keeps the former as the

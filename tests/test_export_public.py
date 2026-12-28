@@ -182,6 +182,12 @@ def test_export_includes_disclaimer_and_accepts_no_private_matches(tmp_path: Pat
 
         assert result.returncode == 0, result.stdout + result.stderr
         assert (target / "LICENSE").is_file()
+        assert (target / "install.sh").is_file()
+        assert os.access(target / "install.sh", os.X_OK)
+        for language in ("en", "zh"):
+            for suffix in ("gif", "mp4"):
+                tour = target / "assets" / "readme" / f"tour-{language}.{suffix}"
+                assert tour.is_file() and tour.stat().st_size > 0
         expected_disclaimer = subprocess.run(
             ["git", "show", "HEAD:DISCLAIMER.md"],
             cwd=ROOT,

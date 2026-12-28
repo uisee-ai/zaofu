@@ -13,7 +13,8 @@ use the [中文手册](00-index.md).
 
 | Goal | Current guide |
 |---|---|
-| install and prove one verified delivery | [First Verified Delivery](getting-started/first-verified-delivery.en.md) |
+| install and follow a sample requirement | [Installation](getting-started/install.en.md) · [Quick search](workflows/quick-search.en.md) |
+| check a shipped commit | [First Verified Delivery](getting-started/first-verified-delivery.en.md) |
 | understand truth, control, and evidence ownership | [Delivery Control Model](concepts/delivery-control-model.en.md) |
 | configure a project | [`zf.yaml` Control Plane](02-zf-yaml-control-plane.en.md) |
 | turn a Channel discussion into a PRD | [Channel to PRD](workflows/channel-to-prd.en.md) |
@@ -23,7 +24,7 @@ use the [中文手册](00-index.md).
 | recover a stalled long-running Run | [Recover a Long-Running Run](operations/recover-long-running-run.en.md) |
 | preserve context and handoff evidence | [Context, Handoff, and Artifacts](operations/context-handoff-artifacts.en.md) |
 | operate Supervisor and Autoresearch | [Supervisor](12-supervisor-inspection-usage.en.md) / [Autoresearch](10-autoresearch-usage.en.md) |
-| use Feishu integrations | [Integrations](integrations/README.en.md) |
+| schedule reports | [Automations](workflows/automations.en.md) |
 | validate Web and browser E2E | [Web and Observability](06-web-observability-e2e.en.md) |
 | diagnose a failure | [Troubleshooting](07-troubleshooting.en.md) |
 

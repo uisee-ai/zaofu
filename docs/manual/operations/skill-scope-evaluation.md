@@ -1,6 +1,10 @@
 # 核对开发与外部项目的 Skill
 
-[返回手册](../00-index.md) · [发布清单](../../../yoke/publication.json) · [分发范围](../../spec/approved/skill-scope-evaluation.md) · [阶段验收](../../spec/approved/skill-stage-alignment.md) · [闭环与独立评审](../../spec/approved/workflow-closure-and-channel-evaluation.md)
+[返回手册](../00-index.md) · [发布清单](../../../yoke/publication.json)
+
+需要查阅原始规格时，在完整开发检出的 `docs/spec/approved/` 中按文件名查找。公开导出包只包含操作说明。
+
+分发范围（`skill-scope-evaluation.md`） · 阶段验收（`skill-stage-alignment.md`） · 闭环与独立评审（`workflow-closure-and-channel-evaluation.md`）
 
 ## 统一源码和旧路径
 
@@ -36,7 +40,7 @@ zf project init --kind prd --name parcel --root ./parcel --create --git-init \
 项目初始化 API 支持同名 `controller_id`。仪表盘默认仍用 `zaofu-prd-v5-production-codex`（5.1）。
 已有项目沿用当前配置。切换已有工作流时，重新生成提案并核对版本、摘要及审批范围。
 
-[5.2 完整版](../../spec/approved/prd-oa-only-v52.md)收到 `prd.requested` 后直接进入 `prd-plan`。只有 OA（`orchestrator`）参与规划。
+5.2 完整版（`prd-oa-only-v52.md`）收到 `prd.requested` 后直接进入 `prd-plan`。只有 OA（`orchestrator`）参与规划。
 OA 读取绑定的需求，查阅相关代码、契约和测试，自查验收覆盖、文件归属、依赖和可执行的验证命令。规划失败仍交给 OA。
 原始需求按 `full` 生成完整计划和任务图。已批准且带验收编号的 PRD 默认按 `task_map_only` 编译。跳过扫描不代表已批准。
 新模板移除 `product-scan`、`tech-scan`、`planner` 和 `plan-critic`。包含研究角色在内共 25 个角色实例，绑定 8 种技能，
@@ -256,7 +260,7 @@ Light 写入角色使用本次派发的已验证目录。当前命令回执通�
 
 ## 从 Writer 自检到独立验收
 
-[取证和验收转化 Spec](../../spec/approved/bound-writer-delivery-and-channel-acceptance.md)。
+取证与验收的原始规格见 `bound-writer-delivery-and-channel-acceptance.md`。
 普通 Light 写入者完成必读项、提交改动并确认工作树干净后，使用简报给出的
 `zf result deliver --operation ID --command '字面命令' --accept ID --summary '实际结论'`。
 按冻结顺序逐个重复 `--command`，只对已核实的本地条件逐个指定 `--accept`。
@@ -338,7 +342,7 @@ python scripts/eval-skill-ablation.py score "$study" --plan-sha "$SHA" --labels 
 
 ## 单项消融与独立验收
 
-见[单项方法与讨论人数验收](../../spec/approved/independent-acceptance-and-panel-size.md)。沿用前节工具、计划摘要和预算约束。用下列参数替换历史对照的 `--old`，同一轮次内固定 `--current`、`--seed`、`--repeats`、`--model`。为每套题单独建目录。候选目录使用 `$CANDIDATE/yoke/<名称>/SKILL.md`，旧候选的 `skills/` 路径仍可读取。版本二自动评分，直接执行 `score`，不需要 `review` 或标签文件。
+见单项方法与讨论人数验收（`independent-acceptance-and-panel-size.md`）。沿用前节工具、计划摘要和预算约束。用下列参数替换历史对照的 `--old`，同一轮次内固定 `--current`、`--seed`、`--repeats`、`--model`。为每套题单独建目录。候选目录使用 `$CANDIDATE/yoke/<名称>/SKILL.md`，旧候选的 `skills/` 路径仍可读取。版本二自动评分，直接执行 `score`，不需要 `review` 或标签文件。
 
 | prepare 参数 | 每轮调用数 | 比较范围 |
 | --- | ---: | --- |
@@ -357,7 +361,7 @@ python scripts/eval-skill-ablation.py score "$study" --plan-sha "$SHA" --labels 
 
 ## 分开测量自研、主对话和工作流
 
-[逐项消融规格](../../spec/approved/skill-margins.md)规定了三层边界。先用 `python scripts/skill_margin_context.py` 查看本仓库的建议目录和主对话实际组装情况。用 `python scripts/probe-codex-skill-catalog.py --base HEAD --arm current --hide zf-cr` 在临时项目中核对单项隐藏。两步都不调用模型。
+逐项消融规格（`skill-margins.md`）规定了三层边界。先用 `python scripts/skill_margin_context.py` 查看本仓库的建议目录和主对话实际组装情况。用 `python scripts/probe-codex-skill-catalog.py --base HEAD --arm current --hide zf-cr` 在临时项目中核对单项隐藏。两步都不调用模型。
 
 选择下表的一行，在有开发依赖的干净检出中执行。每组使用一个新目录。`prepare` 打印计划摘要与调用数。只有 `run` 会使用当前 Codex 凭据发起模型请求。示例中的上限适用于自研必选题。
 
@@ -399,7 +403,7 @@ python scripts/eval-skill-margins.py score "$folder" --plan-sha "$sha" > "$folde
 
 ## 精简正文的交付对照
 
-[精简技能交付试验](../../spec/approved/skill-delivery-trial.md)比较原版、短稿和无目标方法。候选正文保存在 `tests/fixtures/skill-loading/lean/`，组装时沿用原名称、描述和绑定信息。不会安装或替换仓库中的包。对照组始终保留仓库规则。开发组通过任务直接提供目标正文，两种有方法的组均提供相同的参考文件，空白组不提供方法及其附件。三组都没有隐式目录。
+精简技能交付试验（`skill-delivery-trial.md`）比较原版、短稿和无目标方法。候选正文保存在 `tests/fixtures/skill-loading/lean/`，组装时沿用原名称、描述和绑定信息。不会安装或替换仓库中的包。对照组始终保留仓库规则。开发组通过任务直接提供目标正文，两种有方法的组均提供相同的参考文件，空白组不提供方法及其附件。三组都没有隐式目录。
 
 以包含历史提交的检出、隔离的 Python 环境和本地已有 Docker 镜像为前提。在仓库根执行。准备步骤不请求模型。默认 12 个实施任务、7 个评审任务，三组共 57 次调用。可在 `prepare` 添加可重复的 `--case bug-6` 只复测指定任务，每项仍含三组。
 
@@ -428,7 +432,7 @@ python scripts/eval-skill-delivery.py score "$folder" --plan-sha "$sig" --grades
 
 ## 审计当前工作区
 
-[审计规格](../../spec/approved/harness-prompt-skill-audit.md)将开发入口、主对话与角色正文分开。用改动前的提交设置 `BASE`。准备和评分仅本地执行。中间的 `run` 会请求真实模型，每组重复三次，可先核对冻结的计划和调用数。
+审计规格（`harness-prompt-skill-audit.md`）将开发入口、主对话与角色正文分开。用改动前的提交设置 `BASE`。准备和评分仅本地执行。中间的 `run` 会请求真实模型，每组重复三次，可先核对冻结的计划和调用数。
 
 ```bash
 export PYTHONPATH="$PWD/src"

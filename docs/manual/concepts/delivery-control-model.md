@@ -63,7 +63,7 @@ Requirement
 - Kernel/Orchestrator runtime：identity、准入、机械调度、schema、gate、replay、状态迁移和外部副作用。
 - Agent/Skills：需求理解、计划、实现、评审、诊断和产品判断。
 - Agent 通过 artifact、event 或 controlled-action proposal 报告事实和意图，不能直接写 canonical state。
-- Web、CLI 和 Feishu 是读取与受控动作入口，不是状态机。
+- 工作台读取运行状态，通过受控动作提交请求。
 
 当前支持两种明确模式：
 
@@ -86,7 +86,7 @@ Requirement
 
 ## 下一步
 
-- [从 PRD 到待审批工作流](../getting-started/first-verified-delivery.md)
+- [从 PRD 到待审批工作流](../workflows/quick-search.md)
 - [观察一次交付](../operations/observe-delivery.md)
 - [恢复长期 Run](../operations/recover-long-running-run.md)
 - [架构总览](../architecture.md)

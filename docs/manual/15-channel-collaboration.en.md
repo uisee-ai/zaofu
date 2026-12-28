@@ -415,40 +415,16 @@ to conversation. A real Research Workflow requires:
 
 1. a real Task;
 2. an explicit Research request;
-3. an active Research route returned by `zf workflow routes --task TASK-ID`;
+3. an active Research route available to this task;
 4. route selection in Plan;
 5. independent approval of the exact proposal.
 
 Research output is an auditable artifact and does not automatically become a
 PRD Workflow.
 
-## 10. CLI Message Entry
+## 10. Observation And Diagnosis
 
-```bash
-zf channel say CHANNEL-ID \
-  --text "Add failure cases and ask @critic to verify them." \
-  --member-id reviewer \
-  --mention critic
-```
-
-This uses the `channel-post-message` ControlledAction and does not edit
-`events.jsonl`. Finalize, Owner confirmation, member authority, and Workflow
-handoff currently use Web, Main Agent, Feishu, or another token-gated action.
-
-## 11. Feishu Binding
-
-A Feishu chat can route into an existing Channel. Inbound messages retain their
-origin, and PRD/result receipts return to the same source. The Bridge publishes
-messages, intent, refs, or controlled-action requests; it does not modify Task,
-Workflow, or Run state directly. See the
-[Feishu AI-Native Bridge](19-feishu-ai-native-direct-bridge.en.md).
-
-## 12. Observation And Diagnosis
-
-```bash
-zf events --last 100
-zf status --workers
-```
+Open [Loop and Traces](06-web-observability-e2e.en.md#loop-and-traces) and find the same task or request ID.
 
 Check:
 

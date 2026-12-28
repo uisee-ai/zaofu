@@ -16,7 +16,7 @@ ZaoFu 不是“一个 Agent 指挥其他 Agent”的单层系统。当前运行�
 | 查询投影 | SQLite、Web、Trace、Graph、Loop、摘要 | projector/read model；可诊断、可重建 |
 
 Worker 只能报告事实、证据或动作意图，不能直接修改 Kernel 管理的 canonical state。
-Web、Channel、Feishu 和 Main Agent 同样不能旁路这些入口。
+工作台、频道和 Main Agent 同样不能旁路这些入口。
 
 ZaoFu 同时支持两种明确配置的编排模式：
 

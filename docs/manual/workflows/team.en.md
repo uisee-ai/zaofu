@@ -6,7 +6,7 @@ Open **Chat → Team** in the intended project. Use **Assign** for one member or
 
 ## Check the prerequisites
 
-Check the actual choices under **Provider**. The [Team capability check](../../../src/zf/web/main_bot_providers.py) currently supports Codex and Antigravity. On a host with only Claude Code, Chat can offer Claude while Team displays **No available provider**. Install and sign in to a supported CLI on the Dashboard host, make it visible to the service process and check again. Changing the chat model alone cannot supply a missing CLI.
+Check the actual choices under **Provider**. The [Team capability check](../../../src/zf/web/main_bot_providers.py) currently supports Codex and Antigravity. On a host with only Claude Code, Chat can offer Claude while Team displays **No available provider**. Install and sign in to a supported assistant on the Dashboard host, make it visible to the service process and check again.
 
 ## Assign one reviewer
 
@@ -35,6 +35,6 @@ The Swarm setup video shows the unavailable-provider and missing-worktree checks
 
 ## Before allowing writes
 
-Each author needs a separate linked Git worktree. Run `git worktree list` in the project and check the paths and branches. Enable writes, then assign each author a worktree, exact file paths and an existing Python or Node regression test. Multiple writers also need a combined check. If there are too few worktrees, add them or return to read-only mode.
+Each author needs a separate linked Git worktree. Check the paths and branches in the project. Enable writes, then assign each author a worktree, exact file paths and an existing Python or Node regression test. Multiple writers also need a combined check. If there are too few worktrees, add them or return to read-only mode.
 
 Review the revision, paths and test for each write approval. Compare the resulting revision and file contents with the [test evidence checks](../../../src/zf/web/main_bot_swarm_evidence.py). For project delivery continue to [workflow approval](controlled-workflow-start.en.md).
