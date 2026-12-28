@@ -1,398 +1,325 @@
 # ZaoFu / 造父
 
-### Harness More. Yoke Less.
+[简体中文](README.zh-CN.md) · [Install](#install) · [CLI walkthrough](#preview-a-workflow) · [Run](#run-and-inspect-work) · [Dashboard](#use-the-dashboard) · [Architecture](#architecture) · [Manage installation](#manage-the-installation) · [Development](#development)
 
-> AI Agent Delivery Control Plane for long-horizon software delivery.
+ZaoFu coordinates coding agents on a Git project. Give it a requirement, a bug
+report or a migration goal. Review the proposed work, let agents implement and
+verify changes in separate worktrees, then inspect the candidate commit and the
+checks that ran against it.
 
-**Developer Preview · Python 3.11+ · Apache 2.0 · Codex + Claude Code**
+Use the **Dashboard** to discuss a requirement and approve a plan, or the **`zf` CLI**
+to preview a route from a file. You can try the [word counter example](#preview-a-workflow)
+without signing in to a model provider.
 
-[中文说明](README.zh-CN.md) · [Product Tour](#product-tour) ·
-[Quick Start](#quick-start) ·
-[Capabilities](#core-capabilities) · [How It Works](#how-it-works) ·
-[Product Surfaces](#product-surfaces) · [Documentation](#documentation) ·
-[Community](#community) · [Changelog](CHANGELOG.md)
+## Install
 
-ZaoFu turns isolated coding-agent sessions into a governed delivery team. It
-does not replace Codex, Claude Code, or other provider CLIs. It gives them
-roles, task contracts, runtime context, durable handoffs, evidence gates,
-recovery paths, and a deterministic control boundary.
-
-```text
-ordinary coding agent
-  prompt -> agent writes code -> agent says done
-
-ZaoFu delivery
-  idea / PRD / issue / refactor
-    -> intake / run goal
-    -> scan / plan / task map
-    -> multi-agent implementation + self-check
-    -> independent verification
-    -> Thin Judge / completion gate
-    -> scoped ship / rework / escalation
-
-task recovery
-  failure / stall
-    -> Supervisor sensing -> Run Manager bounded action
-    -> post-verify -> resume / owner escalation
-
-harness improvement
-  recurring failure fingerprint
-    -> Autoresearch reproduction / evidence-backed diagnosis
-    -> isolated repair proposal / backlog candidate
-    -> verify -> human or token-gated controlled apply
-```
-
-The promise is not that the model is smarter. The promise is that agentic
-delivery becomes **configurable, observable, recoverable, auditable, and
-evidence-gated**.
-
-## Product Tour
-
-<p align="center">
-  <a href="assets/readme/zaofu-v1-github-720p-small.mp4?raw=1">
-    <img src="assets/readme/zaofu-v1-github-720p-preview.png" alt="Open the ZaoFu product tour" width="900">
-  </a>
-</p>
-
-See the Dashboard, delivery-loop observability, multi-agent Channels, Kanban
-Agent, and Feishu interaction in one product walkthrough.
-[Open the video](assets/readme/zaofu-v1-github-720p-small.mp4?raw=1).
-
-## Quick Start
-
-### Install and start the Dashboard
-
-On Linux or macOS, run the installer as your normal user. Prerequisites are
-Bash, Python 3, curl, Git, tmux, and tar. On Ubuntu, install missing prerequisites
-with `sudo apt install python3 curl git tmux tar`.
+Start from a ZaoFu source checkout on Linux or macOS. The commands below use the
+branch with the features described here. If you already have the checkout, start
+at its root. Keep it separate from the project you want agents to work on.
 
 ```bash
-git clone https://github.com/uisee-ai/zaofu
+git clone --branch dev_nightly_1225 https://github.com/uisee-ai/zaofu.git
 cd zaofu
-./install.sh
 ```
 
-The installer uses English prompts and offers four choices:
+Choose one installation path. Both provide the `zf` command.
 
-| Menu option | Result |
+### Local Dashboard and CLI
+
+Run as your normal user with Bash, Python 3, Git, curl, tar and tmux on `PATH`.
+The Python package requires **Python 3.11+**. The installer uses an available
+compatible interpreter or lets uv provision one.
+
+```bash
+./install.sh --mode standalone
+source .venv/bin/activate
+zf --version
+curl -fsS http://127.0.0.1:8001/readyz
+```
+
+[install.sh](install.sh) sets up uv, Node.js 22 and Herdr for Web Terminal
+when needed, installs locked Python dependencies, builds the React UI and
+starts the Dashboard in tmux. Expect `{"ok":true}` from `/readyz`. Keep the
+checkout in place. The installer links `~/.local/bin/zf` to its virtual
+environment when the name is free.
+
+Open [http://127.0.0.1:8001/](http://127.0.0.1:8001/). On a fresh standalone
+installation the username and password are both `zaofu`. **Change the password
+immediately in Settings → Security → Password.** Keep the listener on loopback.
+A writable session can control a terminal. Existing installations may retain a
+token or passcode.
+
+### CLI for development
+
+To try the CLI without building the UI, install Git, uv and Python 3.11+.
+The `dev` extra includes `httpx`, which the CLI imports at startup.
+
+```bash
+uv sync --locked --extra dev
+source .venv/bin/activate
+zf --version
+```
+
+## Preview a workflow
+
+Keep the virtual environment active. This example creates a temporary Python
+project, makes its first local Git commit and leaves it out of the workspace
+registry. Run the remaining steps in the same shell.
+
+```bash
+demo="$(mktemp -d "${TMPDIR:-/tmp}/zf-counter-XXXXXX")"
+zf project init --root "${demo:?}" --name counter --create --git-init \
+  --stack python --backend codex --no-workspace-register
+cd "$demo"
+zf validate
+zf workflow inspect
+```
+
+`zf validate` checks the project configuration. `zf workflow inspect` shows roles,
+stages and diagnostics. Review any `WARN` entries and resolve `STOP` entries
+before starting work. Neither command proves that a provider is signed in.
+
+Write a small product requirements document (PRD) with two observable outcomes.
+
+```bash
+cat > counter.md <<'PRD'
+# Count words on stdin
+AC-1: python3 src/counter.py prints the number of whitespace-separated words.
+AC-2: Empty input prints 0. Test both cases in tests/test_counter.py.
+PRD
+
+zf workflow run --kind prd --from counter.md \
+  --scope src/counter.py --scope tests/test_counter.py \
+  --verification "python3 -m unittest discover -s tests" --format json
+```
+
+Look for `"status": "preview"`, `"task_id": "PRD-COUNTER"`, a PRD `route_id` and
+`acceptance_ids` containing `AC-1` and `AC-2`. The route lists the stages and roles.
+For a new task this checks route selection only. No task or run has been created.
+Keep `--from` files inside the project.
+
+### Use an existing repository
+
+Start on a named Git branch with a commit. Run `zf profile detect` at the target
+root to inspect the stack. Then choose the step that fits the repository.
+
+| Current state | Next step |
 | --- | --- |
-| **1) Install standalone** (default) | A complete local workspace; no Controller account or enrollment required. |
-| **2) Install and enroll with a Controller** | A local workspace with instance, authorized project, session, and token telemetry (`observed` mode). |
-| **3) Use a cloud workspace** | Instructions to request an instance in the Controller portal; provisioning follows approval. Nothing is installed locally. |
-| **4) Remove ZaoFu** | Stop this installation's services and remove its generated runtime files, preserving user data. |
+| No `zf.yaml` | Run `zf project init --name my-app --backend codex --workspace-register` with your project name. The default `multi` config includes Issue, PRD and Refactor routes. |
+| `zf.yaml` exists, runtime state is missing | Run `zf init --workspace-register` to initialize state from that configuration. |
+| Already initialized | Run `zf status` and `zf workflow inspect`. Use **Add/Open Project** in the Dashboard to register or reopen it. |
 
-The script installs missing uv, Node.js 22, and Herdr for Web Terminal in your
-user directory, syncs locked Python dependencies, builds the Dashboard, and
-checks service readiness. Install and sign in to Codex or Claude Code separately
-before starting agent work.
+For a dedicated flow, pass `--kind issue --tier light` or `--kind prd --tier standard`
+to `zf project init` when creating the configuration. Check the
+[controller selection](src/zf/cli/project_controller.py) and the resulting
+`deliveryPolicy`. The [Issue Light template](zf-issue-v5.2.yaml) uses
+`report_only`. The [standard PRD template](zf-prd-v5.yaml) uses `ship_candidate`.
 
-Open **http://127.0.0.1:8001/** and sign in with username `zaofu` and password `zaofu` on a new installation.
-Change your password under **Settings → Security → Password**, or sign out from the account menu at the top right of the Dashboard. Complete or skip the first-run wizard, then add a project.
-If you expose this address with the default password, anyone who can reach it can use the writable terminal. For a remote node, forward the
-default port with `ssh -L 8001:127.0.0.1:8001 user@your-node`.
+Initialization can add skills, update `AGENTS.md` and `CLAUDE.md`, and install a
+pre-commit hook. Review `git status` and exclude the configured `project.state_dir`
+from Git. Reserve `--git-init` for an empty directory. When it creates a repository,
+it commits all unignored files. Avoid `--force` on existing state because
+reinitialization can clear tasks and event history.
 
-```bash
-./install.sh --mode standalone                 # Non-interactive local installation
-./install.sh --yes --no-start                   # Install without starting services
-./install.sh --mode standalone --skip-deps --port 8002  # Reuse dependencies/build
-./install.sh --help                            # All options
-```
+## Run and inspect work
 
-Use `--workspace-home /path/to/workspace` for a custom data directory and
-`--host 0.0.0.0` for direct access on a trusted network. Repeated installation
-preserves configuration and data; it does not replace an existing service.
-Services run in user tmux sessions. Use `./install.sh --yes` for unattended
-standalone setup. The installer links `~/.local/bin/zf` to the checkout's CLI
-if available, leaving existing commands intact. Add that directory to PATH if
-needed. To start the local Dashboard at the next Linux user login, add
-`--autostart` (systemd, standalone, loopback only).
+Install and sign in to the selected provider CLI on the machine running ZaoFu.
+For example, Codex uses `--backend codex` and Claude Code uses `--backend claude-code`.
+You can select another provider for independent checks with `--verify-backend`
+during project initialization. Run **`zf preflight`** in the project root to check
+dispatch and provider login. For Codex, check local sandbox support with
+`zf doctor provider --backend codex --json`.
 
-Interrupted dependency downloads retry up to three attempts and reuse the
-uv and npm caches. For slow PyPI connections, pass `--pypi-mirror` with a
-trusted HTTPS simple index. Wheels must match the hashes in `uv.lock`.
-See the [installation guide](docs/manual/getting-started/install.md) for details.
+**Use a trusted machine and repository.** Agent work can run commands, edit
+files and spend model credits. The [Dashboard launcher](tools/start-webkanban.sh)
+sets permissive defaults for some headless sessions, including Codex
+`danger-full-access` with approval `never` and Claude Code `bypassPermissions`.
+Check [provider permissions](src/zf/runtime/provider_permissions.py) before
+granting access. Git worktrees separate file changes but do not sandbox processes.
 
-### Enroll a local node with a Controller
+### Start from the CLI
 
-First obtain an approved **external Workspace**, the Controller HTTPS origin,
-and the Keycloak realm issuer. Then run the interactive enrollment flow:
+`zf workflow run` accepts an objective or a project file. Choose a route your
+project provides. For a bug use `--kind issue` with a reproduction and a regression
+check. For a migration use `--kind refactor` with separate `--source-root` and
+`--target-root` paths. Use `--workflow` for a saved workflow package.
 
-```bash
-./install.sh --mode observed
-```
+| Invocation | Effect |
+| --- | --- |
+| No action flag | Preview route selection. |
+| `--propose` | Initialize state if needed, create the anchor task if missing and record a proposal for review. |
+| `--apply` | Propose and submit an authorized run. ZaoFu can reuse a live project runtime or launch one automatically. |
 
-Select the local registry project IDs to authorize; an empty selection reports
-only instance heartbeats. The first run prepares the installation public key.
-If no enrollment code is supplied, it exits with code **3** and leaves services
-stopped. Have the Controller owner issue a code for that key, save it in a
-user-owned file, and continue:
+If the goal still needs clarification, use `zf workflow prepare --objective "…"`
+to create a request. Preparation may call a provider. Answer pending questions
+using the printed command, then inspect the assembled plan with
+`zf workflow preview --request REQUEST_ID --format yaml`.
 
-```bash
-chmod 600 /private/enrollment-code
-./install.sh --mode observed --skip-deps --code-file /private/enrollment-code
-```
-
-Keep the same `--workspace-home` and `--workspace-config` paths on every run if
-customized. `observed` adds telemetry; managed/cloud instances use the Controller
-lifecycle for provisioning, authorization, and release.
-
-### Remove ZaoFu
-
-Choose **4) Remove ZaoFu**, or run from the installation's source directory:
+To execute the word counter, first review and commit `counter.md` in the demo
+repository so worker worktrees can read it. Review the generated `zf.yaml`,
+including roles, permissions and delivery policy. Have the operator supply
+`ZF_WORKFLOW_ACTION_TOKEN` in a private shell. The CLI compares it with
+`--authorization-token`. The expanded argument may be visible to other local
+processes. Keep it out of prompts, repository files and shared logs.
 
 ```bash
-./install.sh remove          # Show the plan and ask for confirmation (default: No)
-./install.sh remove --yes    # Apply removal without an interactive prompt
+zf workflow run --kind prd --from counter.md \
+  --scope src/counter.py --scope tests/test_counter.py \
+  --verification "python3 -m unittest discover -s tests" \
+  --apply --authorization-token "${ZF_WORKFLOW_ACTION_TOKEN:?}" \
+  --wait 30 --format json
 ```
 
-Removal stops the Dashboard/Connector services owned by this installation and
-deletes `.venv`, `web/node_modules`, `web/dist`, and the checkout’s user links.
-Source code, projects,
-Workspace data, credentials, and shared uv/Node.js/Herdr installations remain.
-Stop active project runtimes and Web Terminals first; managed bindings require
-Controller release. Removal does not revoke Controller enrollment. Pass the same
-`--workspace-home` if customized; run `./install.sh` again to reinstall.
+`--wait 30` limits how long the CLI waits for a result. A run can continue in
+the background. Save the returned identifiers and check progress before retrying.
 
-See the [installation and enrollment guide (Chinese)](docs/manual/getting-started/install.md)
-for detailed parameters, logs, and lifecycle behavior.
+| What to check | Command from the project root |
+| --- | --- |
+| Session and dispatch loop | `zf status` and `zf status --dispatch` |
+| Runs and attempts | `zf runs list` and `zf runs explain --task PRD-COUNTER` |
+| Recent events and supporting files | `zf events --last 20` and `zf doctor sidecar --json` |
+| Routes for an existing task | `zf workflow routes --task PRD-COUNTER` |
+| Pause new dispatch for one run | `zf runs pause RUN_ID`, then `zf runs resume RUN_ID` |
+| Manage the project loop manually | `zf start` in the foreground, `zf stop` from another shell |
 
-### Development and CLI setup
+Check the candidate revision, test output and delivery receipt before relying on
+the result. In the delivered counter checkout, `printf 'red  blue' | python3 src/counter.py`
+should print `2`, and `python3 src/counter.py </dev/null` should print `0`.
+A successful submission can still lead to rework or a request for
+human input. A report-only workflow can finish without updating a target branch.
 
-From a ZaoFu source checkout, install the common development and runtime
-dependencies, then inspect the recommended product Controller for a target
-project:
+## Use the Dashboard
+
+1. **Add/Open Project → Inspect** checks a path on the Dashboard host. Open or
+   register an existing project, or choose a name and assistant to initialize a
+   new one. With no `zf.yaml`, the wizard defaults to the PRD controller. A fresh
+   empty directory gets a Git baseline.
+2. In **Chat**, describe the goal and acceptance criteria. Try “Plan a Python CLI
+   that counts words from stdin. Cover empty input and repeated spaces. Show me
+   the workflow before starting.” Answer any clarification questions.
+3. On a suggested route, select **Preview Workflow**. Choose **Prepare execution
+   plan** when offered. Check the scope, writers, verifiers and configuration
+   diff. Starting a plan that changes a tracked `zf.yaml` can commit that change
+   locally. Approve only the version you reviewed.
+4. Open the run from **Work items → Workflows**. Use **Execution graph**, **Activity**
+   and **Artifacts** to follow stages, inspect failed checks and review outputs.
+   Check **Inbox** for decisions and **Loop** or **Traces** for recovery history.
+
+For parallel review in a project chat, open **Team → New Swarm**. A coordinator
+assigns work to authors and a verifier checks their results in a Channel. Start
+with read-only collaboration. For writes, give each author a separate linked
+worktree, exact file paths and an existing Python or Node regression test. Pick
+an integration test for multiple writers. [Swarm evidence](src/zf/web/main_bot_swarm_evidence.py)
+ties a check to the tested revision and file contents.
+
+## Architecture
+
+The Dashboard serves a workspace. Each project has its own configuration,
+runtime and history. The project loop can also run from the CLI with the
+Dashboard stopped.
+
+```mermaid
+flowchart TD
+  UI["React Dashboard / FastAPI"] --> A["Reviewed workflow request"]
+  CLI["zf CLI"] --> A
+  CFG["Project zf.yaml"] --> A
+  A --> C["ControlledActionService"]
+  C --> E["Event log"]
+  E --> W["EventWatcher"]
+  W --> K["WorkflowRuntimeCoordinator"]
+  K --> P["Provider sessions and Git worktrees"]
+  P --> R["Results, artifacts and checks"]
+  R --> E
+  K --> G["Candidate verification and delivery gates"]
+  G --> D["Delivery receipt, rework or owner decision"]
+  D --> E
+  E --> V["Project views"]
+  K --> S["Task, feature and session stores"]
+  S --> V
+  V --> UI
+```
+
+- **Route selection.** The [config loader](src/zf/core/config/loader.py)
+  resolves `zf.yaml`, profiles and typed flows. The [route catalog](src/zf/runtime/workflow_route_catalog.py)
+  derives available workflows from those stages. [Light flows](src/zf/runtime/light_flow.py)
+  build one task directly. Larger flows can split planning, implementation
+  and independent checks across parallel lanes.
+- **Authorization.** The [CLI](src/zf/cli/main.py) and [Web API](src/zf/web/server.py)
+  expose previews and authenticated actions. [WorkflowStartService](src/zf/runtime/workflow_start.py)
+  checks task and proposal bindings. [ControlledActionService](src/zf/runtime/control_actions.py)
+  executes approved actions. Changes to a task contract or proposal can require fresh review.
+  Optional [Feishu integration](src/zf/integrations/feishu/) publishes progress
+  and routes user decisions back through events and controlled actions.
+- **Dispatch.** [`zf start`](src/zf/cli/start.py) wires [EventWatcher](src/zf/runtime/watcher.py)
+  to [WorkflowRuntimeCoordinator](src/zf/runtime/orchestrator.py), also exported as
+  `Orchestrator`. Its `run_once()` owns dispatch, retries and state transitions.
+  A configured `orchestrator` agent can advise. Agents use [skills](yoke/) and
+  [provider adapters](src/zf/core/config/provider_registry.py) to perform the work.
+- **Evidence and recovery.** A task's `contract` records behavior, scope and checks.
+  The [candidate builder](src/zf/runtime/candidates.py) combines approved changes
+  and runs configured checks. [Periodic services](src/zf/runtime/tick_services.py)
+  run Supervisor inspections and [Run Manager](src/zf/runtime/run_manager.py)
+  recovery even when workers go silent. Optional [Autoresearch](src/zf/autoresearch/)
+  can investigate recurring failures and propose repairs.
+
+### Where data lives
+
+| Location | What it holds |
+| --- | --- |
+| `ZF_WORKSPACE_HOME` (default `~/.zaofu`) | The [project registry](src/zf/core/workspace/registry.py), workspace settings and local login data. |
+| Project root | `zf.yaml` is the control-plane configuration. Keep the profiles and skill sources it references with the project. |
+| [`project.state_dir`](src/zf/core/config/project_context.py) | [EventWriter and EventLog](src/zf/core/events/) append events to `events.jsonl`. TaskStore, FeatureStore, SessionStore and RoleSessionRegistry own current records. |
+| Within the state directory | [Sidecars](src/zf/runtime/sidecar_refs.py) store large payloads referenced by digest. [Web chat](src/zf/web/agent_runtime_db.py) uses `operator/webchat.sqlite3`. Retain these files with the event history. |
+
+Use the CLI or authorized Dashboard actions to change state. Preserve worker
+worktrees until you have checked for uncommitted work.
+
+## Manage the installation
+
+Run these commands from the installation checkout. Use the same workspace home
+and port you chose during setup.
+
+| Goal | Command |
+| --- | --- |
+| Install without starting services | `./install.sh --mode standalone --no-start` |
+| Check the Dashboard or stop its tmux session | `bash tools/start-webkanban.sh --status` or `bash tools/start-webkanban.sh --stop` |
+| Start again with existing dependencies and UI | `./install.sh --mode standalone --skip-deps` |
+| Choose another port | Add `--port 8002` to the installer and status or stop commands. |
+| Recover a local login | Stop the Dashboard, run `zf web --reset-password`, then restart. |
+| Remove generated files | Stop project runtimes and terminals, then review the plan from `./install.sh remove`. It preserves projects, credentials and workspace data. |
+
+For an organization using a [Controller](src/zf/integrations/controller/),
+`./install.sh --mode observed` enrolls a local node for authorized telemetry.
+Exit code 3 means enrollment is pending. After approval, retry with the same
+workspace settings, `--skip-deps` and `--code-file` pointing to a private file
+with mode `0600`. Cloud mode directs you to the portal. See `./install.sh --help`
+for options.
+
+## Development
+
+Use a dedicated checkout with uv, Node.js 22+ and npm. Run a focused backend
+check and build the Dashboard
+from the repository root.
 
 ```bash
-cd /path/to/zaofu
-uv sync --extra dev --extra web --extra stream-json
-
-uv run zf profile bootstrap /path/to/my-project \
-  --intent build --backend codex --scale launch
+uv sync --locked --extra dev --extra web --extra stream-json --extra controller
+.venv/bin/python -m pytest -q --no-cov tests/test_batch6_universal_workflow_run.py
+npm --prefix web ci
+npm --prefix web run build
 ```
 
-Treat the recommendation as an approval point. Continue only after confirming
-that it is a registered `[flow]` entry, reviewing the
-target project's real quality gates, and resolving Controller inputs.
+The [mock workflow tests](tests/e2e/test_light_dual_entry_mock_e2e.py) cover
+approval and input binding. The [host tests](tests/e2e/test_workflow_runtime_autostart.py)
+use real tmux and mock providers. Live provider tests require separate credentials
+and can incur costs.
 
-The complete apply, initialization, cold-start, dry-run, startup, and first
-workflow-request path is in the
-[Quick Start manual](docs/manual/01-quickstart.en.md).
+[Apache License 2.0](LICENSE) · [Disclaimer](DISCLAIMER.md) · [Changelog](CHANGELOG.md) · [Earlier product demo](assets/readme/zaofu-v1-github-720p-small.mp4?raw=1)
 
-## Why ZaoFu
+<details>
+<summary>Community</summary>
 
-Coding agents are already strong at local code generation. The harder problem
-is engineering control across a long delivery horizon:
+| Feishu group | Author on WeChat |
+| --- | --- |
+| <img src="assets/readme/zaofu-feishu-group.png" alt="ZaoFu Feishu group" width="200"> | <img src="assets/readme/zaofu-author-wechat.png" alt="Author on WeChat" width="200"> |
 
-- tasks drift from the original goal;
-- parallel workers overwrite, duplicate, or block one another;
-- "done" is often a chat claim rather than a verified state transition;
-- evidence is scattered across terminals, transcripts, and worktrees;
-- repeated failures become blind retries instead of reusable diagnosis;
-- operators need progress, risk, cost, and delivery proof without reading
-  every provider transcript.
-
-ZaoFu is designed for multi-module product work, large refactors and
-migrations, regression-backed issue fixing, quality hardening, and other
-workflows where several coding agents must converge on one verified goal. It is
-not a general workflow automation platform or a single-agent coding assistant.
-
-## Core Capabilities
-
-- **Product Controllers**: versioned YAML packages compile into canonical roles, stages, pipelines,
-  schema policy, skill bundles, budgets, and recovery policy. Project-local
-  `zf.yaml` remains the only active control-plane config.
-- **Contracted multi-agent execution**: implementation and verification pin an
-  immutable TaskContract snapshot. Workers return structured results,
-  evidence, and artifact refs instead of transcript-only handoffs.
-- **Typed call / return and lossless rework**: selected fanout and control
-  calls admit typed result envelopes, repair malformed output within the same
-  attempt, replay settled operations, and route negative verification back to
-  the correct implementation owner.
-- **Evidence-gated goal closure**: independent verification feeds Thin Judge
-  synthesis; a deterministic completion gate checks the claim before scoped
-  delivery emits the single terminal goal state.
-- **Controlled recovery and self-improvement**: Supervisor sensing and Run
-  Manager arbitration handle bounded task recovery. Autoresearch reproduces
-  recurring failure patterns and produces isolated, verifiable repair or
-  backlog candidates.
-- **Operator-visible delivery**: Web, Kanban, Agent Sessions, Delivery Trace,
-  Inbox, Channel, CLI, and Feishu expose rebuildable projections and request
-  token-gated controlled actions.
-
-## How It Works
-
-```text
-                         zf.yaml
-                single control-plane config
-                            |
-                  profile / flow compiler
-                            |
-                            v
-┌────────────────────────────────────────────────────────────────┐
-│ Deterministic kernel + Orchestrator runtime                     │
-│ dispatch / identity / schemas / mechanical gates / replay       │
-│ stores / controlled actions / transitions / external effects   │
-└───────────┬───────────────────────^─────────────────────┬───────┘
-            | briefing + contract    | facts / intent      | truth
-            v                        |                     v
-┌────────────────────────────┐       |       ┌─────────────────────────────┐
-│ Agent and skill layer      │───────┘       │ Read and operator surfaces  │
-│ plan / impl / verify /     │               │ SQLite / Web / CLI / Feishu │
-│ Thin Judge / provider CLIs │               └─────────────────────────────┘
-└────────────────────────────┘
-                            ^
-                            | observe / request controlled action
-┌───────────────────────────┴────────────────────────────────────┐
-│ Run recovery: Supervisor -> Run Manager -> post-verification    │
-│ Harness improvement: Autoresearch -> proposal -> verify/apply   │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-The control boundary is deliberate:
-
-| Role | Authority |
-|---|---|
-| Kernel / Orchestrator runtime | deterministic dispatch, identity, mechanical gates, replay, state transitions, and external effects |
-| Workers + skills | planning, implementation, review, diagnosis, and product judgment |
-| Supervisor | observe, correlate, and raise attention; it does not repair |
-| Run Manager | choose bounded recovery actions and require post-verification |
-| Autoresearch | reproduce recurring patterns and propose isolated repair; it does not apply directly |
-| Web / CLI / Feishu | read projections and request token-gated controlled actions |
-
-Runtime authority is layered rather than stored in one giant file:
-
-- `events.jsonl` is the append-only occurrence, ordering, causation, verdict,
-  and reference ledger;
-- kernel-managed Task, Feature, and Session stores hold current operational
-  state;
-- hash-addressed artifacts and sidecars preserve plans, task maps, evidence,
-  diagnostics, and large semantic payloads;
-- SQLite read models accelerate Timeline, Graph, Loop, Inbox, Channel, and
-  Agent Session queries without becoming a second control plane.
-
-The main loops remain separate and composable:
-
-| Loop | Shape |
-|---|---|
-| Delivery | `intake -> plan -> task map -> impl -> verify -> Thin Judge -> completion gate -> ship` |
-| Quality | `contract snapshot -> typed result -> evidence gate -> pass or negative handoff` |
-| Task recovery | `failure/stall -> Supervisor -> Run Manager action -> post-verify -> resume/escalate` |
-| Harness improvement | `recurring fingerprint -> Autoresearch -> isolated proposal -> verify -> controlled apply/backlog` |
-| Human approval | `plan hold -> Web/Feishu approve or reject -> fanout unlock or repair` |
-| Observability | `event/store/artifact refs -> SQLite projection -> Web/CLI -> controlled action` |
-
-## Product Surfaces
-
-### Controller Catalog
-
-The registered delivery catalog includes the following packages.
-
-| Controller | Use case |
-|---|---|
-| `zf-prd-v5.yaml` | multi-lane PRD and product delivery |
-| `zf-prd-light-v5.yaml` | bounded feature with a task map and independent verification |
-| `zf-issue-v5.yaml` | issue, bug, and regression repair |
-| `controllers/refactor-lane-v3.yaml` | large refactor, migration, and replacement work |
-| `*-claude` | Claude Code variants of the same Controllers |
-
-Controller selection and composition details live in the
-[catalog guide](controllers/README.md).
-
-### Operator Surfaces
-
-- **Web Dashboard**: Kanban, task detail, Agent Sessions, Channel, Inbox,
-  plan approval, Delivery Trace, Runs, Graph, Loop, evidence, and controlled
-  actions. See [Web, Observability, and E2E](docs/manual/06-web-observability-e2e.en.md).
-- **CLI**: configuration, workflow intake, task/event/trace queries, recovery,
-  projection diagnostics, workspace operations, and provider preflight. See
-  [CLI Operations](docs/manual/03-cli-operations.en.md) and the
-  [CLI reference](docs/manual/09-zaofu-cli-usage.en.md).
-- **Feishu / ChatOps**: Channel, Kanban Agent, Run Manager decisions, streamed
-  provider conversations, and Plan Ready approval cards through the same
-  controlled-action boundary as Web. See the
-  [Feishu direct bridge manual](docs/manual/19-feishu-ai-native-direct-bridge.en.md).
-- **Feishu project collaboration groups**: Opt-in `auto_provision` creates a
-  project-owned group, verifies its Owner and product bots, then indexes its
-  `(workspace, app_id, chat_id)` route. This requires `lark-cli >= 1.0.64`
-  for member readback; `1.0.85` is the currently verified version. See the
-  [project-group setup guide](docs/manual/11-feishu-automation-kanban-sync.md).
-
-### Recovery and Autoresearch
-
-Run Manager and Autoresearch close different feedback loops. Run Manager
-restores one failed or stalled run through bounded controlled actions.
-Autoresearch evaluates recurring or unresolved failure fingerprints in an
-isolated scenario and produces evidence-backed diagnosis, repair proposals, or
-backlog candidates.
-
-Neither component directly mutates kernel truth or mainline code. Attempts and
-budgets stay bounded, repair work is isolated, outcomes are verified, and
-apply remains human- or token-gated. See the
-[Autoresearch manual](docs/manual/10-autoresearch-usage.en.md).
-
-## Documentation
-
-| Start here | Document |
-|---|---|
-| Installation, enrollment, and removal | [Installer guide (Chinese)](docs/manual/getting-started/install.md) |
-| First project and first request | [Quick Start](docs/manual/01-quickstart.en.md) |
-| Kernel, state, and lifecycle model | [Architecture Overview](docs/manual/architecture.en.md) |
-| Daily operator commands | [CLI Operations](docs/manual/03-cli-operations.en.md) |
-| Web and delivery observation | [Web, Observability, and E2E](docs/manual/06-web-observability-e2e.en.md) |
-| Failure diagnosis | [Troubleshooting](docs/manual/07-troubleshooting.en.md) |
-| Harness evaluation and repair | [Autoresearch](docs/manual/10-autoresearch-usage.en.md) |
-| All topics | [User Manual Index](docs/manual/00-index.en.md) |
-
-## Community
-
-Join the ZaoFu community to discuss coding harnesses, long-horizon delivery,
-multi-agent workflows, and practical adoption, or contact the author directly.
-
-| Feishu group | Contact the author |
-|:---:|:---:|
-| <img src="assets/readme/zaofu-feishu-group.png" alt="Scan to join the ZaoFu Feishu group" width="280"> | <img src="assets/readme/zaofu-author-wechat.png" alt="Scan to contact the ZaoFu author on WeChat" width="280"> |
-
-The Feishu group QR code may be renewed periodically. If it has expired,
-contact the author via WeChat.
-
-## Safety and Boundaries
-
-- `zf.yaml` is the only control-plane config.
-- Runtime state belongs to `project.state_dir`; do not commit `.zf/`.
-- Agents emit facts, artifacts, evidence, and intent. They do not mutate kernel
-  truth directly.
-- Web/API/integrations mutate state only through deterministic, token-gated
-  action paths.
-- Product quality gates and acceptance semantics must come from the target
-  project; ZaoFu does not invent them.
-- Provider CLIs can modify files and spend model budget. Validate and dry-run
-  before real execution.
-- Standalone and observed installations use the same local account. Your session authorizes Dashboard writes and terminal access. Cloud workspaces use the registered Controller account through Keycloak SSO.
-- Existing Token/passcode/trusted installations keep their access policy. To migrate, stop the old Web processes, run `zf web --setup-account` with the same `ZF_WORKSPACE_HOME`, then restart. Local recovery uses `zf web --reset-password`. Set `ZF_WEB_API_TOKEN` explicitly for scripts using a Bearer header. Behind HTTPS, preserve Host and pass the original scheme from a trusted proxy.
-- Bind the Dashboard to loopback unless the network is explicitly trusted.
-- Never use `tmux kill-server` to stop one project on a shared host.
-
-## Why the Name
-
-Zao Fu is the legendary charioteer of King Mu of Zhou, known for guiding the
-Eight Steeds across a long journey. Powerful coding agents provide speed;
-ZaoFu provides the harness, route, signals, pacing, recovery, and acceptance
-boundary that keep the team moving toward one delivery goal.
-
-`Harness More. Yoke Less.` means using executable contracts, evidence, and
-recovery boundaries to coordinate agent power without unnecessary process
-weight.
-
-<p align="center">
-  <img src="assets/readme/zaofu-bajuntu.png" alt="ZaoFu guiding the Eight Steeds on a long journey" width="900">
-</p>
-
-## Status and License
-
-ZaoFu is an implementation-active Developer Preview. The public Python API,
-Web API, event schemas, and Controller profiles may change before a stable
-release. Validate the current checkout rather than relying on historical
-behavior.
-
-Licensed under [Apache License 2.0](LICENSE). Use is also subject to the
-[project disclaimer](DISCLAIMER.md).
+</details>
