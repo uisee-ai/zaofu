@@ -161,6 +161,17 @@ def apply_task_pipeline_operation_event(
         == "controlled_action"
         and str(payload.get("recovery_from_status") or "") == "blocked"
     )
+    cancelled_budget_replay = (
+        event.origin == "kernel" and row.get("status") == "cancelled"
+        and row.get("operation_type") == "task-stage" and row.get("task_pipeline_stage")
+        and str(row.get("reason") or "").startswith("workflow_budget_exceeded:")
+        and payload.get("recovery_decision_owner") == "operator_budget_amendment"
+        and payload.get("recovery_from_status") == "cancelled"
+        and row.get("active_attempt_id") and payload.get("source_attempt_id") == row["active_attempt_id"]
+        and event.causation_id and event.causation_id == payload.get("recovery_decision_event_id")
+        and all(row.get(k) and row[k] == payload.get(k)
+                for k in ("workflow_run_id", "task_id", "operation_id", "request_hash"))
+    )
     blocked_budget_amendment_replay = (
         row.get("status") == "blocked"
         and str(row.get("reason") or "").startswith(
@@ -178,6 +189,7 @@ def apply_task_pipeline_operation_event(
         or blocked_compatibility_replay
         or blocked_controlled_integration_retry
         or blocked_budget_amendment_replay
+        or cancelled_budget_replay
     ):
         row["status"] = "requested"
         if verifier_replay:
@@ -287,6 +299,11 @@ def find_task_pipeline_budget_amendment(
     operation: Mapping[str, Any],
 ) -> ZfEvent | None:
     """Find a later owner amendment that authorizes one budget redrive."""
+
+    if operation.get("status") == "cancelled":
+        from zf.runtime.workflow_run_budget_recovery import run_budget_amendment
+
+        return run_budget_amendment(events, operation)
 
     operation_id = str(operation.get("operation_id") or "").strip()
     workflow_run_id = str(operation.get("workflow_run_id") or "").strip()
@@ -519,11 +536,14 @@ def admit_task_pipeline_redrive(
         == str(operation.get("task_id") or task_id or "")
     )
     budget_amendment = find_task_pipeline_budget_amendment(events, operation)
-    blocked_budget_amendment_replay = (
-        operation_status == "blocked"
+    budget_amendment_replay = (
+        operation_status in {"blocked", "cancelled"}
         and decision_owner == "operator_budget_amendment"
         and budget_amendment is not None
         and budget_amendment.id == recovery_decision_event_id
+        and operation.get("workflow_run_id") == workflow_run_id
+        and operation.get("task_id") == task_id
+        and operation.get("active_attempt_id") == source_attempt_id
     )
     # RM and restart replay may observe the same interrupted attempt. The
     # attempt, not the decision-maker identity, owns this one recovery effect.
@@ -546,7 +566,7 @@ def admit_task_pipeline_redrive(
         and not verifier_replay
         and not blocked_compatibility_replay
         and not blocked_controlled_integration_retry
-        and not blocked_budget_amendment_replay
+        and not budget_amendment_replay
     ):
         raise WorkflowOperationError("redrive requires a suspended operation")
     for event in events:

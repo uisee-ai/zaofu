@@ -98,6 +98,27 @@ and the outstanding case before using any controlled recovery action. Missing
 state, unobserved external effects and decisions requiring approval still need
 operator attention. Do not edit the ledger or Task store to force progress.
 
+## Resume Task stages after a Run budget stop
+
+Check `zf goal show --json` against the intended Run. A Run-scoped
+`workflow.budget.exceeded` can cancel in-flight Task stages. Inspect any
+unfinished worktrees and the measured usage before changing a limit. A
+single-operation budget stop requires its own operation amendment.
+
+After explicit owner authorization, set every exceeded Run limit with
+`zf goal set --status active --cost-budget-usd <approved-limit> --reason "<approval reason>"`
+for a USD stop. A zero limit disables that dimension for this Run. Other
+limits, usage already recorded and independent approval gates remain in
+effect. Changing the project default does not amend a pinned Run.
+
+Use `zf recover workflow --json` to review the current operation checkpoints.
+Confirm the Run, Task, operation and decision event. Preview each selected
+checkpoint with `zf recover workflow --resume-pending --checkpoint-id <id> --dry-run --json`.
+Apply the same command without `--dry-run` only for the reviewed stage.
+If the scheduler already consumed the checkpoint, check the new attempt.
+A requested stage awaiting dispatch has no stale cancellation action.
+Verify a new dispatch and heartbeat before reporting resumed work.
+
 ## Read activity separately from admission
 
 Use `activity.phase` on the delivery and workflow views. The kernel and Web
