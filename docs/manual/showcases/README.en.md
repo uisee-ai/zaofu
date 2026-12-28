@@ -2,11 +2,13 @@
 
 [简体中文](README.md) · [Manual](../00-index.en.md)
 
-**Quick search in 20 seconds** · [Watch in HD](../../../assets/readme/tour-en.mp4) or [follow along](../workflows/quick-search.en.md). This edited tour uses a fresh Chat and stops at the approval decision. The clips below are available separately in the offline player.
+[**From Main Agent to a workflow plan · 20s**](../../../assets/readme/tour-en.mp4)
+
+What if you click Undo twice? Main Agent reads the project rules. Two agents review them in parallel in **Team**, then one answers a private question in **Channels**. The film pairs close-ups of a live Codex session with music. It ends in **Workflows** with a plan awaiting approval.
 
 **Offline player** · Open [index.html](../assets/tour/index.html) from your local checkout. Keep the entire `tour` folder together. Select a chapter, switch languages or open a full-size screenshot.
 
-Open a title to play a silent MP4. If you see only file details, download it or open the local player. Recordings use Chromium in Docker. Some waits for replies are shorter in the videos.
+The step-by-step clips below are silent. Click a title to open the MP4. If you see only file details, download it or use the offline player. Recordings use Chromium in Docker. Some waits for replies are shorter in the videos.
 
 A fresh Ubuntu machine was used to verify installation. The live Codex and Antigravity turns, Team assignment, private follow-up and light PRD run used a separate local workspace. The manual PRD stays at approval because its proposed scope needs review. In **counter-lab** the task passed before a time limit interrupted the parent. In **counter-proof** the default light workflow delivered to the example repository.
 

@@ -1,6 +1,6 @@
 # 为 Orbit 设计快捷搜索
 
-[English](quick-search.en.md) · [手册](../00-index.md) · [观看 20 秒演示](../../../assets/readme/tour-zh.mp4)
+[English](quick-search.en.md) · [手册](../00-index.md)
 
 这次练习在启动前结束。你将发布一版需求，从确认记录找到任务，再判断是否应该让智能体开始开发。示例使用带标准 PRD 工作流的测试项目 Orbit，界面为英文。
 
@@ -51,7 +51,7 @@ Check both shortcuts from the project list and an open document.
 
 [![执行方案处于 Awaiting approval，右侧显示允许修改的路径和启动影响](../assets/tour/orbit-plan.png)](../assets/tour/orbit-plan.png)
 
-这次方案列出了规划、实现、验证和评审，但 **Scope** 只包含 `docs/prd/`，搜索面板和键盘测试都在范围之外。**Launch impact** 还提示启动会在本地提交配置变更。保留 **Awaiting approval**，到这里演示就完成了。
+这次方案列出了规划、实现、验证和评审，但 **Scope** 只包含 `docs/prd/`，搜索面板和键盘测试都在范围之外。**Launch impact** 还提示启动会在本地提交配置变更。请保留 **Awaiting approval** 状态。
 
 真实项目可点 **Ask Agent to revise**，请助手补齐实际源码和测试路径，再核对新版本。修订可能调用模型。只有确认影响并获得授权后才启动。
 

@@ -7,10 +7,10 @@
   <a href="#verify-a-delivery">Verify</a> · <a href="docs/manual/00-index.en.md">Docs</a>
 </p>
 
-[![ZaoFu Dashboard tour starting in an empty chat, defining quick search in Orbit, choosing a route and reviewing the proposed work](assets/readme/tour-en.gif)](assets/readme/tour-en.mp4)
+[![Main Agent reads the project README, two agents review Undo in parallel, and a private follow-up informs the workflow plan.](assets/readme/tour-en.gif)](assets/readme/tour-en.mp4)
 
 <p align="center">
-  <a href="assets/readme/tour-en.mp4">▶ HD tour · 20s</a> ·
+  <a href="assets/readme/tour-en.mp4">▶ Watch with sound · 20s</a> ·
   <a href="assets/readme/chat.png">Empty Chat</a> ·
   <a href="docs/manual/showcases/README.en.md">Videos</a>
 </p>
@@ -21,14 +21,14 @@ For a small change, work directly in Chat. For a larger feature, let a workflow 
 
 ## How the team works
 
-Imagine adding `Ctrl + K` search to every screen in your app. Who checks for shortcut conflicts? Where should focus return when someone presses `Esc`?
+In the demo app, you can undo an archive action for ten seconds. What happens if you click **Undo** twice?
 
 | What you need | What to do in ZaoFu |
 | --- | --- |
-| Understand the current behavior | Use `@` in **Chat** to reference a file. Ask Main Agent to find the shortcut handler. Expand the reply to see which files it read. [See real replies](docs/manual/01-quickstart.en.md#check-a-real-reply) |
-| Find blind spots | Assign a read-only reviewer in **Team** or start a **Swarm**. Have members check keyboard behavior, compatibility and test coverage separately, then compare their findings. [Set up a review](docs/manual/workflows/team.en.md) |
-| Reach a decision | Link members to a **Channel**, discuss the trade-offs together and follow up privately. Record the agreed behavior in one requirements revision. [Link a reviewer](docs/manual/workflows/channel-to-prd.en.md) |
-| Put the team to work | Confirm the PRD and choose whether to research or implement. Inspect the execution graph, file scope, parallel assignments and independent checks before you start. [Follow the tour](docs/manual/workflows/quick-search.en.md) |
+| Understand the current behavior | In **Chat**, use `@` to attach `README.md` and ask **Main Agent** how Undo should work. Check the answer against the file. [See real replies](docs/manual/01-quickstart.en.md#check-a-real-reply) |
+| Find blind spots | Assign two read-only reviewers in **Team**. Ask one to propose an edge-case test and the other to suggest button labels. Compare their replies in Chat. [Set up a review](docs/manual/workflows/team.en.md) |
+| Reach a decision | Link both reviewers to a **Channel**. Ask one privately about double clicks. Add an acceptance criterion to the PRD. A second click must never create a duplicate. [Link a reviewer](docs/manual/workflows/channel-to-prd.en.md) |
+| Review the plan | In **Workflows**, compare the acceptance criteria with the proposed stages. Check which files the team can change before you approve the run. [Try a sample PRD](docs/manual/workflows/quick-search.en.md) |
 | Understand a retry | Open **Loop** from **Work items** to trace a failed attempt, its verification result and the next retry. Check **Inbox** for decisions. [Follow a run](docs/manual/06-web-observability-e2e.en.md) |
 
 ## Quick start
@@ -54,7 +54,7 @@ Use trusted repositories and keep the default loopback binding. Initialization c
 
 ## Verify a delivery
 
-The quick search tour ends at **Awaiting approval**. Look closely at the proposed scope. It only covers `docs/prd/`. This is the point to request a correction before approving work on the search panel.
+The Undo plan stops at **Awaiting approval**. Its proposed scope covers only `docs/prd/`. Ask for a revision that includes the implementation and tests before starting work.
 
 In a [separate live run](docs/manual/getting-started/first-verified-delivery.en.md), Codex delivered a Python word counter in a test repository. Only the implementation and its test file changed. Both the candidate and the delivered branch passed three unit tests and four input/output checks.
 

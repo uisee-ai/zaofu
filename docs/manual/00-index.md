@@ -4,9 +4,9 @@
 
 **第一次使用，先做一次有明确结果的尝试。** 如果你还没登录编程助手，可以手写一份需求，看工作台如何给出路线、分工和待审批方案。如果已有助手账号，就从自己的项目里挑一个问题，请两位智能体分别给出看法。
 
-[![从空白对话到快捷搜索的执行方案，点击跟做](../../assets/readme/tour-zh.gif)](workflows/quick-search.md)
+[![Main Agent 查阅项目文件，两位智能体并行评审撤销功能，私下追问后审阅工作流方案。](../../assets/readme/tour-zh.gif)](../../assets/readme/tour-zh.mp4)
 
-[跟做快捷搜索](workflows/quick-search.md) · [看完整的交付记录](getting-started/first-verified-delivery.md) · [下载高清演示](../../assets/readme/tour-zh.mp4)
+[播放有声短片 · 20 秒](../../assets/readme/tour-zh.mp4) · [用快捷搜索练习写需求](workflows/quick-search.md) · [看完整的交付记录](getting-started/first-verified-delivery.md)
 
 ## 打开第一个项目
 

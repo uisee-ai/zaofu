@@ -1,8 +1,8 @@
-# Follow the quick search tour
+# Design quick search for Orbit
 
-[简体中文](quick-search.md) · [Manual](../00-index.en.md) · [Watch in 20 seconds](../../../assets/readme/tour-en.mp4)
+[简体中文](quick-search.md) · [Manual](../00-index.en.md)
 
-Finish this exercise before launch. Publish one revision, follow it to its task and decide whether the plan authorizes the right work. The recording uses Orbit, a test repository with the standard PRD workflow.
+Publish one revision, follow it to its task and decide whether the plan authorizes the right work. This exercise uses Orbit, a test repository with the standard PRD workflow.
 
 ## Start in an empty chat
 
@@ -51,7 +51,7 @@ Choose implementation, then **Preview Workflow → Prepare execution plan**. Fin
 
 [![The plan awaits approval. Launch impact shows the proposed paths and configuration change.](../assets/tour/orbit-plan.png)](../assets/tour/orbit-plan.png)
 
-The plan covers planning, implementation, verification and review. But **Scope** contains only `docs/prd/`. Both the search panel and its tests are outside that directory. **Launch impact** also warns that starting would commit local configuration changes. Leave the plan at **Awaiting approval**. This is where the tour ends.
+The plan covers planning, implementation, verification and review. But **Scope** contains only `docs/prd/`. Both the search panel and its tests are outside that directory. **Launch impact** also warns that starting would commit local configuration changes. Leave the plan at **Awaiting approval**.
 
 In your own project, select **Ask Agent to revise** and supply the actual source and test paths. This can use model quota. Review the new revision and its effects before authorizing a start.
 

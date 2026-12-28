@@ -7,10 +7,10 @@
   <a href="#如何验收一次交付">验收</a> · <a href="docs/manual/00-index.md">文档</a>
 </p>
 
-[![ZaoFu 工作台演示，从空白对话开始，为 Orbit 定义快捷搜索、匹配路线、检查分工并审阅执行方案](assets/readme/tour-zh.gif)](assets/readme/tour-zh.mp4)
+[![Main Agent 查阅项目文件，两位智能体并行评审撤销功能，私下追问后审阅工作流方案。](assets/readme/tour-zh.gif)](assets/readme/tour-zh.mp4)
 
 <p align="center">
-  <a href="assets/readme/tour-zh.mp4">▶ 高清 · 20 秒</a> ·
+  <a href="assets/readme/tour-zh.mp4">▶ 播放有声短片 · 20 秒</a> ·
   <a href="assets/readme/chat.png">空白对话</a> ·
   <a href="docs/manual/showcases/README.md">更多实录</a>
 </p>
@@ -21,14 +21,14 @@
 
 ## 团队如何协作
 
-假设你想让用户在应用的任何页面都能按 `Ctrl + K` 搜索。上线前，谁来检查快捷键冲突？按 `Esc` 后，焦点应该回到哪里？
+短片里的笔记应用允许用户在归档后 10 秒内撤销。如果连续点两次**撤销**，会多出一份笔记吗？
 
 | 你想解决的问题 | 在 ZaoFu 里怎么做 |
 | --- | --- |
-| 先弄清楚现有逻辑 | 在 **Chat** 里用 `@` 引用文件，让 Main Agent 找出快捷键入口。展开回复，核对它读过哪些文件。[看真实对话](docs/manual/01-quickstart.md#核对真实回复) |
-| 从不同角度找遗漏 | 在 **Team** 指派一位只读评审者，或启动 **Swarm**，让成员分别检查键盘交互、兼容性和测试覆盖，再汇总分歧。[配置协作](docs/manual/workflows/team.md) |
-| 让讨论有个结论 | 将成员关联到**频道**，公开讨论方案，私下追问细节。把确定的行为写进同一版需求文档。[关联与追问](docs/manual/workflows/channel-to-prd.md) |
-| 把目标交给团队执行 | 确认 PRD，选择先调研或直接实现。启动前检查执行图、文件范围、并行分工和独立验证步骤。[跟做首页演示](docs/manual/workflows/quick-search.md) |
+| 先弄清楚现有逻辑 | 在**对话**里用 `@` 引用 `README.md`，问 **Main Agent** 归档后多久还能撤销，再对照原文核实。[看真实对话](docs/manual/01-quickstart.md#核对真实回复) |
+| 从不同角度找遗漏 | 在 **Team** 同时指派两位只读评审，一位设计边界测试，另一位推敲按钮文案。在对话里比较他们的回复。[配置协作](docs/manual/workflows/team.md) |
+| 让讨论有个结论 | 把两位评审关联到同一**频道**，私下追问连续点击会怎样。把「重复点击不会生成副本」写进需求的验收条件。[关联与追问](docs/manual/workflows/channel-to-prd.md) |
+| 审阅执行方案 | 在**工作流**里对照验收条件检查执行阶段，确认团队能改哪些文件，再决定是否启动。[用示例 PRD 练习](docs/manual/workflows/quick-search.md) |
 | 看懂一次返工 | 从**工作项**进入 **Loop**，找到失败的尝试、验证结果和下一次重试。需要你做决定时，打开**收件箱**。[跟踪运行](docs/manual/06-web-observability-e2e.md) |
 
 ## 快速开始
@@ -54,7 +54,7 @@ cd zaofu
 
 ## 如何验收一次交付
 
-首页的快捷搜索演示停在**待审批**。预览里可以看到一个值得拦下的问题，文件范围只覆盖 `docs/prd/`。此时应该先修正范围，再授权开发。
+短片里的撤销方案停在**待审批**。这次提议的修改范围只有 `docs/prd/`，还需要把实现和测试文件纳入范围，才能批准开发。
 
 [另一次真实交付](docs/manual/getting-started/first-verified-delivery.md)中，Codex 在独立示例仓库完成了一个 Python 单词计数器。最终只有实现和测试两个文件发生变化。候选版本和交付分支都通过了三个单元测试与四项输入输出检查。
 
