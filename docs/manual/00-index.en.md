@@ -4,9 +4,9 @@
 
 **Start with one decision you can check.** Before signing in to a coding assistant, you can write a requirement by hand and inspect its proposed route, roles and launch plan. With an assistant connected, pick a question from your own project and ask two agents to review it independently.
 
-[![Follow the quick search walkthrough from an empty conversation to a proposed execution plan](../../assets/readme/tour-en.gif)](workflows/quick-search.en.md)
+[![Main Agent reads the project README, two agents review Undo in parallel, and a private follow-up informs the workflow plan.](../../assets/readme/tour-en.gif)](../../assets/readme/tour-en.mp4)
 
-[Follow the quick search tour](workflows/quick-search.en.md) · [Inspect a completed delivery](getting-started/first-verified-delivery.en.md) · [Watch in HD](../../assets/readme/tour-en.mp4)
+[Watch with sound · 20s](../../assets/readme/tour-en.mp4) · [Try a quick search PRD](workflows/quick-search.en.md) · [Inspect a completed delivery](getting-started/first-verified-delivery.en.md)
 
 ## Open your first project
 

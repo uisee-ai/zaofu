@@ -38,4 +38,4 @@ Available routes depend on the project's workflows, roles, assistants and requir
 
 If the project offers **Research first**, use it to investigate compatibility or existing options. Read the findings, evidence and open questions before deciding whether to update the PRD and authorize implementation.
 
-[Follow the tour](workflows/quick-search.en.md) · [Follow a run in Loop](06-web-observability-e2e.en.md) · [Verify delivery](getting-started/first-verified-delivery.en.md)
+[Try the quick search exercise](workflows/quick-search.en.md) · [Follow a run in Loop](06-web-observability-e2e.en.md) · [Verify delivery](getting-started/first-verified-delivery.en.md)
