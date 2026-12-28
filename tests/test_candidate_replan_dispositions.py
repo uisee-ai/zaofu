@@ -6,6 +6,60 @@ from tests.test_orchestrator_agent_semantic_failure import _submit_rework
 from zf.runtime.candidate_failure_checkpoint import aggregate_candidate_binding
 from zf.runtime.orchestrator_agent_decision_apply import apply_orchestrator_agent_decision
 from zf.runtime.writer_fanout_admission import select_writer_task_items
+from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+
+
+@pytest.mark.parametrize("fault", ["", "unrelated", "unknown", "duplicate", "missing_reason", "omitted"])
+def test_cross_task_scope_review_enters_only_the_bound_replan(tmp_path, monkeypatch, fault):
+    from tests import test_candidate_plan_recovery as reader
+    from tests import test_orchestrator_agent_semantic_failure as plan
+
+    write = plan.write_immutable_json_sidecar
+
+    def fixture_write(state, body, **kwargs):
+        if kwargs.get("kind") == "task_map":
+            body = {**body, "tasks": [{"task_id": "TASK-2", "allowed_paths": ["web/**"]},
+                                     {"task_id": "TASK-3", "allowed_paths": ["api/handler.py"]},
+                                     {"task_id": "TASK-4", "allowed_paths": ["other.py"]}]}
+        if body.get("verdict") == "rejected" and body.get("requirement_results"):
+            body = {**body, "rework_items": [{"acceptance_id": "TASK-2/AC-5", "status": "failed",
+                    "allowed_scope": ["api/handler.py", "web/page.ts", "../other.py", "other*", "new.py"]}]}
+        return write(state, body, **kwargs)
+
+    monkeypatch.setattr(plan, "write_immutable_json_sidecar", fixture_write)
+    monkeypatch.setattr(reader, "write_immutable_json_sidecar", fixture_write)
+    runtime, _, prepared, _ = _case(tmp_path)
+    descriptor = next(row for row in prepared.context.input_body["sources"]
+                      if row["source_id"] == "semantic-failure-input")
+    body = hydrate_sidecar_ref(runtime.state_dir, descriptor).payload["candidate_verify"]
+    finding, = body["scope_review_options"]
+    assert body["scope_review_options"][finding] == {
+        "task_ids": ["TASK-2", "TASK-3"], "path_owners": {"api/handler.py": "TASK-3", "web/page.ts": "TASK-2"}}
+    rows = [{"finding_id": f["finding_id"], "classification": "contract_question"
+             if f["product_repair_eligible"] and fault != "unknown" else "execution_unknown",
+             "owner": "planner", "next_action": "return_to_plan", "rationale": "Shared API"}
+            for f in body["findings"]]
+    directive = {"finding_dispositions": rows}
+    if fault != "omitted":
+        directive["scope_reviews"] = [{"finding_id": finding,
+            "task_ids": ["TASK-4"] if fault == "unrelated" else ["TASK-2", "TASK-3"],
+            "rationale": "" if fault == "missing_reason" else "The UI requires its API owner."}
+            for _ in range(2 if fault == "duplicate" else 1)]
+    decision = _submit_rework(runtime, prepared, action="return_to_plan", directive_fields=directive)
+    result = apply_orchestrator_agent_decision(runtime, decision)
+    assert result == apply_orchestrator_agent_decision(runtime, decision)
+    events = runtime.event_log.read_all()
+    markers = [e for e in events if e.type == "orchestrator.replan_requested"]
+    plans = [e for e in events if e.type == "prd.plan.requested" and e.payload.get("rework_of")]
+    if fault not in {"", "omitted"}:
+        assert not result.get("applied") and not markers and not plans
+        return
+    assert result["applied"] and len(markers) == len(plans) == 1
+    for event in markers + plans:
+        assert event.payload.get("failed_task_ids", []) == ([] if fault else ["TASK-2", "TASK-3"])
+        summary = event.payload["rework_summary"]
+        assert summary.get("scope_reviews") == directive.get("scope_reviews")
+        assert [r["disposition"] for r in summary["candidate_obligations"]] == rows
 
 
 def replan_case(tmp_path, *, product=False, fault=None):

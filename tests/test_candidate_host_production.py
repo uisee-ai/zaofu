@@ -22,7 +22,8 @@ from zf.runtime.workflow_operation import reduce_workflow_operations
 
 
 @pytest.mark.parametrize('fault', ['', 'missing_read', 'unapproved', 'different_output_root', 'missing_output',
-                                   'changed_target', 'damaged_signed_input', 'paused', 'verifier_obstruction', 'shared_output'])
+                                   'changed_target', 'damaged_signed_input', 'paused', 'verifier_obstruction', 'shared_output',
+                                   'media_reader', 'media_budget', 'media_unapproved', 'media_handoff'])
 def test_first_candidate_output_returns_to_only_its_reader(tmp_path, monkeypatch, fault):
     project = tmp_path / 'project'
     project.mkdir()
@@ -46,6 +47,8 @@ def test_first_candidate_output_returns_to_only_its_reader(tmp_path, monkeypatch
     state = seeded.state_dir
     run = trigger.payload['workflow_run_id']
     config = _config()
+    if fault == 'media_handoff':
+        config.workflow.orchestration.autonomous_actions = ['reassess_reader_evidence']
     config.roles = [RoleConfig(name=role, backend='mock', role_kind='reader')
                     for role in ['reader-a', 'reader-b', 'reader-idle', 'discovery']]
     config.workflow.stages = seeded.config.workflow.stages
@@ -57,7 +60,7 @@ def test_first_candidate_output_returns_to_only_its_reader(tmp_path, monkeypatch
     config.runtime.host_verification = policy()
     probe = 'pytest -q tests/test_pulse.py'
     config.runtime.host_verification.commands = ['pytest tests/test_other.py']
-    if fault != 'unapproved':
+    if fault not in {'unapproved', 'media_unapproved'}:
         config.runtime.host_verification.commands.append(probe)
     config.runtime.workdirs.required_paths = []
     config.runtime.workdirs.provision_paths = []
@@ -121,6 +124,46 @@ def test_first_candidate_output_returns_to_only_its_reader(tmp_path, monkeypatch
         calls.append(argv[-1])
         return CompletedProcess(argv, 0, 'probe ok', '')
     monkeypatch.setattr('zf.runtime.host_verification._run_container', docker)
+    if fault == 'media_handoff':
+        from zf.core.events import ZfEvent
+        from zf.runtime.candidate_obligation_followup import (
+            execute_reader_obligation, pending_reader_obligations, REQUESTED,
+        )
+
+        # The aggregate review is covered separately. Exercise the handoff from
+        # an admitted marker through the container broker and a new frozen scope.
+        finding = {'finding_id': 'browser', 'operation_id': initial['operation_id']}
+        pins = {'candidate_event_id': trigger.id, 'source_commit': head,
+                'task_map_generation': trigger.payload['task_map_generation']}
+        monkeypatch.setattr('zf.runtime.candidate_failure_checkpoint.aggregate_candidate_binding',
+                            lambda *a, **kw: {**pins, 'findings': [finding]})
+        marker = runtime.event_writer.append(ZfEvent(type='orchestrator.replan_requested', origin='kernel',
+            actor='zf-cli', payload={**pins, 'workflow_run_id': run, 'pdd_id': initial['task_id'],
+                'candidate_failure_id': 'mixed', 'classification': 'oa_semantic_return_to_plan',
+                'orchestrator_operation_id': 'oa', 'orchestrator_decision_ref': {'ref': 'oa'},
+                'rework_summary': {'candidate_obligations': [{**finding, 'disposition': {
+                    'classification': 'execution_unknown', 'next_action': 'reassess_host_evidence'}}]}}))
+        action, = pending_reader_obligations(state, log.read_all())
+        result = execute_reader_obligation(service, action)
+        assert result.type == REQUESTED, result.payload.get('reason')
+        assert execute_reader_obligation(service, action).id == result.id
+        scope = hydrate_sidecar_ref(state, result.payload['evidence_scope_ref']).payload
+        assert scope['marker_event_id'] == marker.id and scope['host_evidence_recovery'] == 'collected'
+        assert len(scope['receipt_refs']) == 1 and not scope['authorizes_execution']
+        assert calls == [probe] and not any(e.type == 'repair.action.requested' for e in log.read_all())
+        return
+    if fault.startswith('media_'):
+        if fault == 'media_budget':
+            config.runtime.host_verification.max_executions_per_run = 0
+        scoped = dict(workflow_run_id=run, media_reader=initial['operation_id'])
+        assert not reconcile_host_verification(service, **{**scoped, 'workflow_run_id': 'other'})
+        assert not reconcile_host_verification(service, **{**scoped, 'media_reader': 'unrelated'})
+        assert not reconcile_host_verification(service, allow_execution=False, **scoped)
+        assert bool(reconcile_host_verification(service, **scoped)) == (fault == 'media_reader')
+        assert not reconcile_host_verification(service, **scoped)
+        assert calls == ([probe] if fault == 'media_reader' else [])
+        assert not any(e.type == 'repair.action.requested' for e in log.read_all())
+        return
     success = fault in {'', 'verifier_obstruction', 'shared_output'}
     allowed = success or fault == 'missing_output'
     assert bool(reconcile_host_verification(service)) is allowed

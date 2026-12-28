@@ -88,7 +88,8 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   const root = feed!.root;
   const worktree = checkout && (checkout.head !== root.head || checkout.branch !== root.branch);
   const different = root.head !== commit || root.dirty !== false || (worktree && checkout.head !== commit);
-  const live = item.status === "running" || item.activity?.phase === "running" || item.activity?.phase === "recovering";
+  const live = item.activity?.phase !== "waiting_human" &&
+    (item.status === "running" || item.activity?.phase === "running" || item.activity?.phase === "recovering");
   const title = t(stale && live ? "Delivery status unavailable" : deliveryLabel(item));
   const stage = item.operation_status === "running" && item.steps?.length
     ? t(item.stage === "fanout_writer_child" ? "Implementing" : item.stage === "fanout_reader_child" ? "Reviewing" : item.stage || "")

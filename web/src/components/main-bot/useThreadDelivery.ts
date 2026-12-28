@@ -39,6 +39,7 @@ const labels = {
 };
 
 export function deliveryLabel(item: Delivery) {
+  if (item.activity?.phase === "waiting_human") return "Waiting for your input";
   if (item.status === "running" && item.operation_status === "repair_requested") return "Correction requested";
   if (item.activity?.phase === "running" && item.blockers?.length) return "Running with blockers";
   if (item.stage !== "retry_requested" && item.activity?.phase === "recovering") return "Recovering";

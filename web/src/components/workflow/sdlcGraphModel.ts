@@ -30,18 +30,20 @@ export const statusLabels: Record<string, string> = {
 };
 export const activeStatus = (status: string) => ["running", "in_progress", "dispatched"].includes(status);
 
-export function workflowActivitySummary(scope: Pick<SdlcGraph["scope"], "activity" | "historical">): string {
+export function workflowActivitySummary(scope: Pick<SdlcGraph["scope"], "activity" | "historical">,
+  text: (zh: string, en: string) => string = zh => zh): string {
   const { activity, historical } = scope;
   if (!activity) return "";
   const { phase, active_operation_ids, blocked_operation_ids, recovery_case_ids } = activity;
-  const label = phase === "running" ? `执行中 · ${active_operation_ids.length} 个操作`
-    : phase === "recovering" ? "正在恢复" : phase === "paused" ? "已暂停"
-    : phase === "blocked" ? "已阻塞" : phase === "waiting" ? "等待执行" : "";
+  const label = phase === "running" ? text(`执行中 · ${active_operation_ids.length} 个操作`, `Running · ${active_operation_ids.length} active`)
+    : phase === "waiting_human" ? text("等待人工决策", "Waiting for your input")
+    : phase === "recovering" ? text("正在恢复", "Recovering") : phase === "paused" ? text("已暂停", "Paused")
+    : phase === "blocked" ? text("已阻塞", "Blocked") : phase === "waiting" ? text("等待执行", "Waiting for execution") : "";
   if (!label) return "";
   const parts = [label];
-  if (blocked_operation_ids.length) parts.push(`${blocked_operation_ids.length} 个操作待处理`);
-  if (recovery_case_ids.length) parts.push(`${recovery_case_ids.length} 项恢复进行中`);
-  return (historical ? "回放时 " : "") + parts.join(" · ");
+  if (blocked_operation_ids.length) parts.push(text(`${blocked_operation_ids.length} 个操作待处理`, `${blocked_operation_ids.length} pending`));
+  if (recovery_case_ids.length && phase !== "waiting_human") parts.push(text(`${recovery_case_ids.length} 项恢复进行中`, `${recovery_case_ids.length} in recovery`));
+  return (historical ? text("回放时 ", "Replay · ") : "") + parts.join(" · ");
 }
 
 // These are presentation aliases for the built-in profiles, not stage inference.

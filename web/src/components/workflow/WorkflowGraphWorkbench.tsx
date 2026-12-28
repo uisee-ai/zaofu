@@ -4,6 +4,7 @@ import "@xyflow/react/dist/style.css";
 import "./workflowGraph.css";
 import type { RecentEvent } from "../../api/types";
 import { useWorkflowGraph } from "./useWorkflowGraph";
+import { usePlanText } from "./WorkflowExecutionPlan";
 import { useWorkflowExecutionSummary } from "./useWorkflowExecutionSummary";
 import { useWorkflowStructureNode } from "./useWorkflowStructureNode";
 import { asRecord } from "../../app/shared";
@@ -22,7 +23,7 @@ import type { Observations } from "./workflowIndexModel";
 
 const graphFitOptions = { padding: 0.22, maxZoom: 0.9, minZoom: 0 };
 
-export default function WorkflowGraphWorkbench({ projectId, requestId, revision, goalObjective = "", observations, observedRun, onOpenRaw, inspectingProposal, recentEvents, liveState }: {
+export default function WorkflowGraphWorkbench({ projectId, requestId, revision, goalObjective = "", observations, observedRun, onOpenRaw, inspectingProposal, recentEvents, liveState, reloadDetail }: {
   projectId: string; requestId: string; revision: string; goalObjective?: string;
   observations?: Observations;
   observedRun?: string;
@@ -30,7 +31,9 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
   inspectingProposal?: boolean;
   recentEvents: RecentEvent[];
   liveState: string;
+  reloadDetail?: (force: boolean) => Promise<void>;
 }) {
+  const text = usePlanText();
   const [view, setView] = useState<GraphView>(() => {
     const value = new URLSearchParams(location.search).get("graph");
     return graphViews.some(([id]) => id === value) ? value as GraphView : "workflow";
@@ -68,6 +71,14 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
   const execution = useWorkflowExecutionSummary(projectId, requestId, asOf, baseStructure,
     Boolean(baseStructure?.scope.execution_started && view === "workflow"), refresh);
   const graph = execution.summary || baseGraph;
+  const ownerWait = useRef<boolean | undefined>(undefined);
+  const livePhase = !asOf && !graph?.scope.historical ? graph?.scope.activity?.phase : undefined;
+  useEffect(() => {
+    if (!livePhase) return;
+    const waiting = livePhase === "waiting_human";
+    if (ownerWait.current !== undefined && waiting !== ownerWait.current) void reloadDetail?.(false);
+    ownerWait.current = waiting;
+  }, [livePhase, reloadDetail]);
   const partial = Boolean(graph && "partial" in graph && graph.partial);
   const executionSummary = Boolean(graph && "partial" in graph && graph.execution_summary);
   const structureOnly = partial && !executionSummary;
@@ -176,7 +187,7 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
     });
     setCanvasScope(layoutScope);
   }, [filtered, selected, view, layoutScope, fullStructure, graph, structureOnly, pick, executionMode]);
-  const activitySummary = graph && workflowActivitySummary(graph.scope);
+  const activitySummary = graph && workflowActivitySummary(graph.scope, text);
   const executing = filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && (activeStatus(n.status) || n.status === "aggregating"));
   const blocked = filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && ["blocked", "failed"].includes(n.status));
   const currentStage = graph?.scope.activity?.phase === "running" ? executing || blocked : blocked || executing;

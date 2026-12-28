@@ -88,6 +88,25 @@ def prepare_candidate_host_consumption(runtime: Any, *, payload: dict, operation
         return
     if not all(payload.get(k) for k in BOUND_FIELDS):
         return
+    _collect_evidence(runtime, payload, operation_id, attempt_id, source_event_id, runtime.event_log.read_all())
+
+
+def reassessment_host_evidence(service, events, marker, request, operation_id):
+    """Pin later container observations to a supplemental review, leaving the original inputs intact."""
+    policy = getattr(getattr(service.config, 'runtime', None), 'host_verification', None)
+    if not policy or not policy.enabled or request.get('candidate_host_evidence_ref'):
+        return None
+    identity = request.get('result_identity') or {}
+    payload = {**request, 'input_refs': [], 'contract_snapshot_ref': identity.get('contract_snapshot_ref'),
+               'target_snapshot_ref': identity.get('target_snapshot_ref')}
+    if not all(payload.get(k) for k in BOUND_FIELDS) or not payload['contract_snapshot_ref']:
+        return None
+    _collect_evidence(service, payload, operation_id, request['active_attempt_id'], marker.id, events,
+                      supplemental=True)
+    return payload.get('candidate_host_evidence_ref')
+
+
+def _collect_evidence(runtime, payload, operation_id, attempt_id, source_event_id, events, *, supplemental=False):
     consumer = {k: payload[k] for k in BOUND_FIELDS}
     consumer.update(operation_id=operation_id, attempt_id=attempt_id,
                     role_instance=payload['role_instance'],
@@ -104,14 +123,22 @@ def prepare_candidate_host_consumption(runtime: Any, *, payload: dict, operation
     contract = hydrate_sidecar_ref(runtime.state_dir, {
         'ref': payload['contract_snapshot_ref'], 'sha256': payload['contract_snapshot_digest']}).payload
     commands = {c['command_id']: c for c in contract['verification_commands']}
-    events = runtime.event_log.read_all()
-    review_ref = authorized_review(events, run=consumer['workflow_run_id'],
+    positions = {e.id: i for i, e in enumerate(events)}
+    if supplemental:
+        consumer['reassessment_marker_id'] = source_event_id
+        requested = next((i for i, e in enumerate(events) if e.origin == 'kernel'
+                          and e.type == 'workflow.operation.requested'
+                          and e.payload.get('operation_id') == operation_id), None)
+        if requested is None:
+            return
+        commands = {key: cmd for key, cmd in commands.items() if cmd.get('owner') == 'candidate_verify'
+                    and cmd.get('command') in policy.commands and required_media_paths(cmd)}
+    review_ref = None if supplemental else authorized_review(events, run=consumer['workflow_run_id'],
         fanout_id=payload.get('fanout_id'), source_event_id=source_event_id)
     review = review_body(runtime.state_dir, review_ref) if review_ref else {}
     if review_ref:
         consumer.update({KEY: review_ref, 'review_source_event_id': source_event_id,
                          'review_fanout_id': payload.get('fanout_id')})
-    positions = {e.id: i for i, e in enumerate(events)}
     latest = {}
     for source in reduce_workflow_operations(events).values():
         if (source.get('workflow_run_id') != consumer['workflow_run_id']
@@ -120,6 +147,10 @@ def prepare_candidate_host_consumption(runtime: Any, *, payload: dict, operation
         try:
             request = _request(runtime.state_dir, source)
             for fact in host_execution_facts(runtime.state_dir, source, events):
+                if supplemental and (positions[fact['event_id']] <= requested
+                                     or fact['execution_origin'] != 'preauthorized_container'
+                                     or fact['status'] != 'available' or fact['exit_code'] != 0):
+                    continue
                 resolved = _source_fact(runtime.state_dir, source, request, fact, consumer, commands)
                 if resolved:
                     old = latest.get(fact['command_id'])
@@ -140,9 +171,13 @@ def prepare_candidate_host_consumption(runtime: Any, *, payload: dict, operation
                            'allowed_paths': ['$'], 'access_scope': _intersect_access_scopes(scope, review_ref.get('access_scope'))})
         item, sources = _freeze_fact(runtime.state_dir, fact, receipt, scope,
                                     commands[command_id], policy, review=review if applies else None)
+        if supplemental and item['status'] != 'available':
+            continue
         receipts.append(item)
         inputs.extend(sources)
         grant_scope = _intersect_access_scopes(grant_scope, scope)
+    if not receipts:
+        return
     binding = {'schema_version': 'candidate-host-evidence.v1', 'consumer': consumer,
                'receipts': receipts, 'input_refs': inputs, 'authorizes_execution': False,
                'claims_status': 'execution_facts_only_independent_acceptance_required'}

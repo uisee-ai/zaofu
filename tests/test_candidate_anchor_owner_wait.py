@@ -81,11 +81,54 @@ def test_stale_unbound_or_unowned_failure_is_orphan_eligible(fault):
     assert not CandidateAnchorWaits(events).holds("R1", "root")
 
 
-def test_sweep_releases_wait_with_a_full_clock_then_escalates_the_true_orphan(state_dir, config, transport):
+def _mixed_history():
+    gate, freeze, start, aggregate, failure = _history()
+    failure = replace(failure, payload={**failure.payload, "failure_kind": "mixed"})
+    binding = {"workflow_run_id": "R1", "pdd_id": "root", "task_map_generation": "generation"}
+    marker = ZfEvent(type="orchestrator.replan_requested", origin="kernel", payload={
+        **binding, "candidate_failure_id": failure.id, "candidate_event_id": freeze.id,
+        "classification": "oa_semantic_return_to_plan"})
+    plan = ZfEvent(type="prd.plan.failed", origin="kernel", id="plan-failed", payload=binding)
+    action = ZfEvent(type="run.manager.action.planned", origin="kernel", actor="run-manager", payload={
+        "workflow_run_id": "R1", "request_id": "req", "source_event_ids": [plan.id],
+        "failure_class": "prd_plan_failed", "recovery_case_id": "case"})
+    recommendation = ZfEvent(type="run.manager.agent.recommendation", origin="worker", actor="run-manager",
+        id="recommendation", payload={**binding, "request_id": "req", "recovery_case_id": "case",
+                                      "failure_class": "prd_plan_failed"})
+    gate = replace(gate, payload={**gate.payload, "pdd_id": "root", "failure_class": "prd_plan_failed",
+        "source_event_ids": [recommendation.id], "checkpoint_id": "recommendation:" + recommendation.id})
+    return [freeze, start, aggregate, failure, marker, plan, action, recommendation, gate]
+
+
+@pytest.mark.parametrize("index,key,value", [
+    (4, "candidate_failure_id", "other"), (4, "candidate_event_id", "other"),
+    (5, "pdd_id", "other"), (6, "source_event_ids", ["other"]), (7, "task_map_generation", "old"),
+    (7, "request_id", "other"), (8, "failure_class", "orphaned_task"), (8, "blocking_scope", "side"),
+    (8, "pdd_id", "other"), (8, "workflow_run_id", "other"),
+])
+def test_mixed_wait_requires_current_replan_and_bound_owner(index, key, value):
+    events = _mixed_history()
+    events[index] = replace(events[index], payload={**events[index].payload, key: value})
+    assert not CandidateAnchorWaits(events).holds("R1", "root")
+
+
+def test_mixed_direct_decision_expires_on_replan_or_replacement():
+    events = _mixed_history()
+    gate = events[-1]
+    direct = replace(gate, payload={**gate.payload, "candidate_event_id": "freeze",
+        "task_map_generation": "generation", "failure_class": "mixed", "source_event_ids": ["failure"]})
+    history = [*events[:4], direct]
+    assert CandidateAnchorWaits(history).holds("R1", "root")
+    assert not CandidateAnchorWaits([*history, events[4]]).holds("R1", "root")
+    assert not CandidateAnchorWaits([*history, replace(history[0], id="new-freeze")]).holds("R1", "root")
+
+
+@pytest.mark.parametrize("history", [_history, _mixed_history])
+def test_sweep_releases_wait_with_a_full_clock_then_escalates_the_true_orphan(state_dir, config, transport, history):
     config.runtime.run_manager.resident_agent.enabled = True
     runtime = Orchestrator(state_dir, config, transport)
     runtime.task_store.add(Task(id="root", title="qualification", status="in_progress"))
-    events = _history()
+    events = history()
     for event in events:
         runtime.event_log.append(event)
     runtime._dispatch_epoch["root"] = 1
@@ -95,7 +138,7 @@ def test_sweep_releases_wait_with_a_full_clock_then_escalates_the_true_orphan(st
     assert runtime.task_store.get("root").status == "in_progress"
     assert runtime._orphan_owner_waits == {"root"}
     runtime.event_log.append(ZfEvent(type="run.manager.human_decision.applied", origin="kernel",
-        payload={"decision_token": events[0].payload["decision_token"]}))
+        payload={"decision_token": "owner-test"}))
     now += 3600
     runtime._check_orphaned_tasks()
     assert not runtime._orphan_owner_waits

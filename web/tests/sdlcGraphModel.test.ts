@@ -15,6 +15,10 @@ test("current activity wins over an independent failure and survives cursor repl
   assert.equal(summary("running", ["live"], ["failed"], []), "执行中 · 1 个操作 · 1 个操作待处理");
   assert.equal(summary("running", ["a", "b"], [], [], true), "回放时 执行中 · 2 个操作");
   assert.equal(summary("recovering", [], [], ["retry"]), "正在恢复 · 1 项恢复进行中");
+  assert.equal(summary("waiting_human", [], ["check"], ["retry"]), "等待人工决策 · 1 个操作待处理");
+  assert.equal(workflowActivitySummary({historical: false, activity: {phase: "waiting_human",
+    active_operation_ids: [], blocked_operation_ids: [], recovery_case_ids: ["retry"]}}, (_, en) => en),
+    "Waiting for your input");
   assert.equal(summary("blocked", [], ["failed"], []), "已阻塞 · 1 个操作待处理");
   assert.equal(summary("paused", [], [], []), "已暂停");
   assert.equal(summary("waiting", [], [], []), "等待执行");
