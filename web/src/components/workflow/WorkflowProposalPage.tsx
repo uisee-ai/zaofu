@@ -21,6 +21,7 @@ import "./workflowGraph.css";
 import "./workflowDetails.css";
 import "./workflowIntake.css";
 import { preparationFeedback } from "./workflowProposalModel";
+const CandidateRecoveryReview = lazy(() => import("./CandidateRecoveryReview"));
 const WorkflowStudio = lazy(() => import("./WorkflowStudio"));
 const WorkflowIndex = lazy(() => import("./WorkflowIndex"));
 type Section = "plan" | "graph" | "activity" | "artifacts";
@@ -249,7 +250,7 @@ function WorkflowProposalWorkbench({
   const resources = asStringArray(detail?.lifecycle.runtime_start_resources);
   const holders = asStringArray(detail?.lifecycle.runtime_start_holder_pids);
   const submitted = Boolean(detail?.lifecycle.submitted || detail?.links.run_id || current?.run_id
-    || ["submitted", "running", "recovering", "waiting", "paused", "completed", "failed", "cancelled"].includes(phase));
+    || ["submitted", "running", "recovering", "waiting_human", "waiting", "paused", "completed", "failed", "cancelled"].includes(phase));
   const repairScope = preparationFailed && !!detail && reviewablePreview(detail);
   const ready = repairScope || current?.status === "proposed" || (current?.status === "ready" && !!detail?.proposal.approval_status);
   const completedGraph = detail?.links.run_id && asRecordArray(asRecord(detail.proposal.stage_graph).nodes).length;
@@ -266,6 +267,7 @@ function WorkflowProposalWorkbench({
     submitted: t("已提交，等待运行","Submitted · waiting for run"),
     running: t("运行中","Running"), paused: t("已暂停","Paused"),
     recovering: t("正在恢复","Recovering"), waiting: t("等待执行","Waiting for execution"),
+    waiting_human: t("等待人工决策", "Waiting for your input"),
     completed: t("已完成","Completed"), failed: t("失败","Failed"), cancelled: t("已取消","Cancelled"),
     blocked: t("已阻塞","Blocked"), preparing: t("正在准备执行方案","Preparing execution plan"),
   };
@@ -431,7 +433,7 @@ function WorkflowProposalWorkbench({
       <div className="wfr-summary">
         <div className="wfr-heading">
           <h2>{displayedObjective || t("目标尚未确认", "Goal not confirmed")}</h2>
-          <span data-phase={phase}>{(["running", "recovering", "paused"].includes(phase) ? phases[phase] : reviewStatus)
+          <span data-phase={phase}>{(["running", "recovering", "waiting_human", "paused"].includes(phase) ? phases[phase] : reviewStatus)
             || phases[phase] || statusInfo(textValue(current?.status), t).label}</span>
           {longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded}
             onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? uiText("Collapse goal") : uiText("Expand goal")}</button>}
@@ -452,6 +454,11 @@ function WorkflowProposalWorkbench({
         {acceptance.length > 0 && <details><summary>{uiText("Acceptance criteria ·")} {acceptance.length}</summary><ul>{acceptance.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
         {runId && <a href={`/?${loopUrl}`}>{t("查看循环时间线", "View loop timeline")} ↗</a>}</div>
     </section>}
+    {runId && detail?.candidate_recovery?.status && <Suspense fallback={null}>
+      <CandidateRecoveryReview key={[projectId, runId, detail.candidate_recovery.plan_id, detail.candidate_recovery.revision].join("/")}
+        plan={detail.candidate_recovery} disabled={!actionReady || Boolean(error || busyAction)}
+        onAction={onAction} onRefresh={async () => { await loadDetail(); await loadRequests(); }} />
+    </Suspense>}
     {runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} onStatus={setReviewStatus} />}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}
     {phase === "blocked" && detail?.lifecycle.runtime_start_failed === true &&
@@ -523,7 +530,7 @@ function WorkflowProposalWorkbench({
             <WorkflowGraphWorkbench key={`${projectId}:${selectedId}`} projectId={projectId} requestId={selectedId}
               revision={`${detail.result?.revision}:${detail.result?.proposal_digest}`} goalObjective={objective}
               observations={observed} observedRun={runId}
-              recentEvents={recentEvents} liveState={liveState}
+              recentEvents={recentEvents} liveState={liveState} reloadDetail={loadDetail}
               inspectingProposal={panel === "raw" && !submitted} onOpenRaw={openRaw} />
           </Suspense>
         </main>}

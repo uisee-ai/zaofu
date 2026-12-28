@@ -305,6 +305,9 @@ def test_workflow_activity_is_the_same_on_reload_and_history(setup):
     current, _ = project_workflow_activity(events, "run-a")
     assert current["phase"] == "running"
     assert current["blocked_operation_ids"] == ["old"] and current["active_operation_ids"] == ["active"]
+    writer.emit("human.escalate", actor="run-manager", payload={**request, "blocking_scope": "run",
+                "checkpoint_id": "owner", "decision_token": "owner-token"})
+    assert project_workflow_activity(writer.event_log.read_all(), "run-a")[0]["phase"] == "running"
     detail_url = url(binding).removesuffix("/graph")
     assert client.get(detail_url).json()["lifecycle"]["execution_phase"] == current["phase"]
     writer.emit("run.paused", payload=request)
@@ -313,6 +316,34 @@ def test_workflow_activity_is_the_same_on_reload_and_history(setup):
         assert graph["scope"]["activity"]["phase"] == "paused"
         history = client.get(url(binding) + page, params={"as_of": len(events)}).json()
         assert history["scope"]["activity"] == current and history["scope"]["execution_started"]
+
+
+def test_graph_and_detail_wait_on_a_live_owner_decision_until_resolution(setup):
+    client, service, binding = setup
+    submit(service, binding)
+    writer = EventWriter(EventLog(service.state_dir / "events.jsonl"), default_origin="kernel")
+    request = {"workflow_run_id": "run-a", "request_id": binding["request_id"]}
+    writer.emit("workflow.invoke.accepted", payload=request)
+    writer.emit("run.manager.action.planned", actor="run-manager",
+                payload={**request, "action": "orchestrator-rework-triage", "recovery_case_id": "repair"})
+
+    def check(phase):
+        assert client.get(url(binding)).json()["scope"]["activity"]["phase"] == phase
+        detail = client.get(url(binding).removesuffix("/graph")).json()
+        assert detail["lifecycle"]["execution_phase"] == phase
+
+    gate = {**request, "blocking_scope": "run", "checkpoint_id": "checkpoint", "decision_token": "token"}
+    for change in ({"blocking_scope": "side"}, {"workflow_run_id": "other"}):
+        writer.emit("human.escalate", actor="run-manager",
+                    payload={**gate, "decision_token": str(change), **change})
+    check("recovering")
+    writer.emit("human.escalate", actor="run-manager", payload=gate)
+    check("waiting_human")
+    cursor = len(writer.event_log.read_all())
+    writer.emit("run.manager.human_decision.applied", actor="run-manager", payload={"decision_token": "token"})
+    check("recovering")
+    past = client.get(url(binding), params={"as_of": cursor}).json()
+    assert past["scope"]["activity"]["phase"] == "waiting_human"
 
 
 def test_graph_replays_run_recovery_with_its_own_request_id(setup):

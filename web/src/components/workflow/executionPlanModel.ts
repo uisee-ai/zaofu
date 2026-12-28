@@ -117,7 +117,7 @@ export function executionState(detail: WorkflowRequestDetail) {
   const status = str(result.status);
   const phase = str(lifecycle.execution_phase);
   if (run === "running" && !terminal && (phase === "running" || phase === "recovering" ||
-      phase === "waiting" || phase === "blocked")) return phase;
+      phase === "waiting" || phase === "waiting_human" || phase === "blocked")) return phase;
   if (terminal.endsWith(".failed") || run === "failed" || status === "failed") return "failed";
   if (terminal === "run.goal.blocked") return "blocked";
   if (terminal === "run.abandoned" || terminal.endsWith(".cancelled") || [run, status].includes("cancelled")) return "cancelled";

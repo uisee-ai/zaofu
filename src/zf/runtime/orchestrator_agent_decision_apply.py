@@ -381,7 +381,14 @@ def _apply_semantic_failure(
                     affected, obligations = partition_candidate_findings(
                         candidate["findings"], directive.get("finding_dispositions"),
                     )
-                except ValueError as exc:
+                    if "scope_reviews" in directive:
+                        from zf.runtime.candidate_scope_review import reviewed_task_ids, scope_review_options
+
+                        identity = decision["identity"]
+                        options = scope_review_options(runtime.state_dir, candidate, identity["workflow_run_id"],
+                                                       identity["plan_artifact_package_ref"])
+                        affected.update(reviewed_task_ids(directive["scope_reviews"], options, obligations))
+                except (KeyError, ValueError, OSError) as exc:
                     return _reject_semantic_directive(runtime, event, outcome, str(exc))
                 candidate = {**candidate, "failed_task_ids": sorted(affected),
                              "candidate_obligations": obligations}
@@ -609,9 +616,10 @@ def _apply_return_to_plan(
             "failed_task_ids": candidate["failed_task_ids"], "task_ids": [], "resume_scope": "",
         })
         if "candidate_obligations" in candidate:
-            # Source Tasks identify evidence. Only the OA's admitted product findings
-            # can select Writer work; the independent duties are durable at this marker.
+            # An explicit path-bound scope review supplements the product findings.
             payload["rework_summary"]["candidate_obligations"] = candidate["candidate_obligations"]
+            if "scope_reviews" in directive:
+                payload["rework_summary"]["scope_reviews"] = directive["scope_reviews"]
             payload["task_ids"] = list(candidate["failed_task_ids"])
             payload["resume_scope"] = "failed_children_only" if payload["task_ids"] else "candidate_diagnosis_only"
         else:

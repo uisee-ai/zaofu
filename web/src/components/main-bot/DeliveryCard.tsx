@@ -88,7 +88,8 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   const root = feed!.root;
   const worktree = checkout && (checkout.head !== root.head || checkout.branch !== root.branch);
   const different = root.head !== commit || root.dirty !== false || (worktree && checkout.head !== commit);
-  const live = item.status === "running" || item.activity?.phase === "running" || item.activity?.phase === "recovering";
+  const live = item.activity?.phase !== "waiting_human" &&
+    (item.status === "running" || item.activity?.phase === "running" || item.activity?.phase === "recovering");
   const title = t(stale && live ? "Delivery status unavailable" : deliveryLabel(item));
   const stage = item.operation_status === "running" && item.steps?.length
     ? t(item.stage === "fanout_writer_child" ? "Implementing" : item.stage === "fanout_reader_child" ? "Reviewing" : item.stage || "")
@@ -269,6 +270,10 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     {notice && <p role="status">{notice}</p>}
     {!stale && <WorkflowSteps item={item}/>}
     <footer className="mb-outcome-footer">
+    {item.activity?.phase === "waiting_human" && item.request_id && run_id &&
+      <a className="mb-run-link" href={`/?${new URLSearchParams({project: projectId, page: "workflows",
+        request: item.request_id, expected_run: run_id})}`}>
+        {l("查看待决工作流", "Review pending workflow")} <ArrowUpRight size={14}/></a>}
     {!verified && <button type="button" className="mb-run-link" onClick={onOperations}>
       {t("View run status")} <ArrowUpRight size={14}/></button>}
     {verified && <details data-testid="mb-delivery-verification">

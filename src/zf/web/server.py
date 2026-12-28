@@ -495,6 +495,7 @@ _ACTION_ALIASES = {
     "operator-intent-reject",
     "operator.intent.reject",
     "kanban-plan-apply",
+    "candidate-recovery-decision",
     "replan-approve",
     "replan.approve",
     "replan-defer",
@@ -6132,7 +6133,7 @@ def _web_action(
         )
         return response
 
-    if canonical_action in {"request-fanout", "replan-approve", "replan-defer", "replan-reject", "plan-approve", "plan-reject"}:
+    if canonical_action in {"candidate-recovery-decision", "request-fanout", "replan-approve", "replan-defer", "replan-reject", "plan-approve", "plan-reject"}:
         response = ControlledActionService(
             state_dir,
             writer,

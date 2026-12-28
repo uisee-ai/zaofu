@@ -191,7 +191,7 @@ def pending_reader_obligations(state_dir: Path, events: list[ZfEvent], *, run_id
 
 def execute_reader_obligation(service, action: dict[str, Any]) -> ZfEvent:
     """Rebind an admitted RM action immediately before the durable Reader or OA handoff."""
-    from zf.runtime.candidate_reader_reassessment import request_reader_reassessment
+    from zf.runtime.candidate_reader_reassessment import recover_reader_media, request_reader_reassessment
 
     history = service.writer.event_log.read_all()
     marker = next((e for e in history if e.id == action["reader_marker_id"]), None)
@@ -216,6 +216,7 @@ def execute_reader_obligation(service, action: dict[str, Any]) -> ZfEvent:
     p = marker.payload
     if action_name == REASSESS and op in groups:
         try:
+            recover_reader_media(service, history, marker, op, ids)
             return request_reader_reassessment(service, marker=marker, operation_id=op, finding_ids=ids)
         except (ValueError, KeyError, OSError) as exc:
             event_type = UNAVAILABLE

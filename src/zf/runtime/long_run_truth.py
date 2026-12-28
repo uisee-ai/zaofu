@@ -392,8 +392,20 @@ def _gate_resolved(rows: list[ZfEvent], requested: ZfEvent) -> bool:
         start = rows.index(requested) + 1
     except ValueError:
         start = 0
+    from zf.runtime.supervisor_human_decisions import candidate_replan_applied, matching_alert_scope
+
     for event in rows[start:]:
         current = _payload(event)
+        if (event.type == "human.escalation.acknowledged"
+                and current.get("decision") == "approve_controlled_action"):
+            continue
+        if event.type == "run.manager.human_decision.rejected" and current.get("preserve_gate") is True:
+            continue
+        if current.get("decision") == "approve_candidate_replan":
+            if (candidate_replan_applied(event) and current["source_escalation_event_id"] == requested.id
+                    and matching_alert_scope(event, requested)):
+                return True
+            continue
         if (
             event.type == "task.pipeline.external_gate.satisfied"
             and str(current.get("escalation_event_id") or "") == requested.id

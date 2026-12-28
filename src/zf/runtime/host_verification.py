@@ -123,7 +123,7 @@ def verify_in_container(service, root: Path, manifest: dict, policy) -> tuple[di
 
 
 def reconcile_host_verification(service, *, allow_execution: bool = True,
-                                workflow_run_id: str | None = None) -> int:
+                                workflow_run_id: str | None = None, media_reader: str | None = None) -> int:
     policy = getattr(service.config.runtime, 'host_verification', None)
     if not policy or not policy.enabled:
         return 0
@@ -139,6 +139,8 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
         candidate_probe_owners = {}
         for operation_id, operation in operations.items():
             if workflow_run_id and operation.get('workflow_run_id') != workflow_run_id:
+                continue
+            if media_reader is not None and operation_id != media_reader:
                 continue
             if operation.get('status') != 'settled' or operation.get('semantic_verdict') not in {'blocked', 'failed', 'abstained'}:
                 continue
@@ -165,6 +167,8 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
                             output_recovery = sibling_host_outputs(
                                 service, operation, request, contract, workspace, output_commands, operations, events)
             except (ValueError, KeyError, OSError, TypeError):
+                continue
+            if media_reader is not None and not output_recovery:
                 continue
             group = ()
             if contract.get('authority_scope') == 'candidate':
@@ -198,7 +202,7 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
             if owner and owner[-1] != operation_id:
                 continue
             from zf.runtime.task_host_verification_handoff import resume_task_after_probes
-            if resume_task_after_probes(service, operation, contract, policy, events):
+            if media_reader is None and resume_task_after_probes(service, operation, contract, policy, events):
                 return 1
             if (allow_execution and failed_probe and contract.get('authority_scope') == 'candidate'
                     and policy.recollect_commands):
@@ -210,8 +214,8 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
                             and capture_limit_now_covered(receipt, policy)
                             and _try_recollect(service, receipt['manifest'], events, policy, run_id)):
                         return 1
-            if resume_reader_after_probes(service, operation, contract, policy, events,
-                                          output_recovery=output_recovery):
+            if media_reader is None and resume_reader_after_probes(
+                    service, operation, contract, policy, events, output_recovery=output_recovery):
                 return 1
             if not allow_execution:
                 continue

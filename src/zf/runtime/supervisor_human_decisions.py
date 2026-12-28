@@ -1,4 +1,4 @@
-"""Match applied owner dismissals to their exact escalation scope."""
+"""Match applied owner decisions to their exact escalation scope."""
 from __future__ import annotations
 
 from typing import Any
@@ -31,10 +31,8 @@ def applied_human_decisions(events: list[ZfEvent]) -> dict[str, ZfEvent]:
         if event.type != "run.manager.human_decision.applied":
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
-        if (
-            str(payload.get("decision") or "") != "dismissed"
-            or str(payload.get("next_route") or "") != "none"
-        ):
+        dismissal = payload.get("decision") == "dismissed" and payload.get("next_route") == "none"
+        if not dismissal and not candidate_replan_applied(event):
             continue
         source_id = str(payload.get("source_escalation_event_id") or "").strip()
         source = escalations.get(source_id)
@@ -46,6 +44,16 @@ def applied_human_decisions(events: list[ZfEvent]) -> dict[str, ZfEvent]:
             continue
         decisions[source_id] = event
     return decisions
+
+
+def candidate_replan_applied(event: ZfEvent) -> bool:
+    """Only a kernel receipt for a published successor may settle a grouped gate."""
+    p = event.payload
+    return bool(event.type == "run.manager.human_decision.applied" and event.origin == "kernel"
+                and event.actor == "run-manager" and p.get("decision") == "approve_candidate_replan"
+                and p.get("controlled_action_status") == "applied" and p.get("trigger_event_id")
+                and event.causation_id and event.causation_id == p.get("source_event_id")
+                and p.get("source_escalation_event_id") and p.get("workflow_run_id"))
 
 
 def matching_alert_scope(alert: ZfEvent, source: ZfEvent) -> bool:

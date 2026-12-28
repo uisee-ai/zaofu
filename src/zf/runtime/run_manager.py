@@ -373,8 +373,11 @@ def _run_manager_tick_unlocked(
 
         if publish_selected_options(state_dir, writer, events, resident=config.runtime.run_manager.resident_agent.enabled):
             events = _read_events(state_dir, event_log=event_log)
+    from zf.runtime.candidate_recovery_resume import reconcile_candidate_recovery
     from zf.runtime.recovery_replay import reconcile_recovery_receipts
 
+    if auto_execute and reconcile_candidate_recovery(state_dir, project_root, writer, config, events, action_filter):
+        events = _read_events(state_dir, event_log=event_log)
     if auto_execute and reconcile_recovery_receipts(state_dir, writer, config, events, action_filter):
         events = _read_events(state_dir, event_log=event_log)
     if _settle_pending_action_effects(events, writer):
@@ -8953,6 +8956,18 @@ def _consume_human_decisions(
             )
             if status == "waiting_external":
                 continue  # Preserve approval until the authorized action can run.
+            if status != "applied":
+                writer.emit(RUN_MANAGER_HUMAN_DECISION_REJECTED, actor="run-manager",
+                    task_id=event.task_id, causation_id=event.id, correlation_id=event.correlation_id, payload={
+                        "schema_version": "run-manager.human-decision.v1",
+                        "decision_token": token, "source_event_id": event.id,
+                        "source_escalation_event_id": escalation.get("event_id"),
+                        "decision": decision, "controlled_action_status": status, "preserve_gate": True,
+                        "reason": f"controlled action {status}, review the current gate before retrying",
+                    })
+                rejected += 1
+                seen.add(event.id)
+                continue
             writer.emit(
                 RUN_MANAGER_HUMAN_DECISION_APPLIED,
                 actor="run-manager",
@@ -12195,7 +12210,7 @@ def _human_decision_event_token(event: ZfEvent, payload: dict[str, Any]) -> str:
 
 def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
-    lease_index: dict[str, str] = {}
+    lease_index: dict[tuple[str, ...], str] = {}
     blocked_deliveries: dict[str, dict[str, Any]] = {}
     for event in events:
         if event.type == RUN_MANAGER_ACTION_BLOCKED and (event.payload or {}).get("action") == "ship-retry":
@@ -12220,7 +12235,11 @@ def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, An
             continue
         lease_key = _human_decision_lease_key(payload)
         if lease_key:
-            previous = lease_index.get(lease_key)
+            # Different runs and advisory notices may reuse a checkpoint name.
+            scope = str(payload.get("blocking_scope") or "run")
+            run = str(payload.get("workflow_run_id") or payload.get("run_id") or event.correlation_id or "")
+            identity = (run, scope, str(payload.get("task_id") or "") if scope == "task" else "", lease_key)
+            previous = lease_index.get(identity)
             if previous and previous in out:
                 existing = out[previous]
                 source_ids = list(existing.get("source_event_ids") or [])
@@ -12237,7 +12256,7 @@ def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, An
                     "source_event_ids": source_ids,
                 }
                 continue
-            lease_index[lease_key] = token
+            lease_index[identity] = token
         out[token] = {
             **payload,
             "event_id": event.id,
@@ -12259,6 +12278,9 @@ def _seen_human_decisions(events: list[ZfEvent]) -> set[str]:
         }:
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.type == RUN_MANAGER_HUMAN_DECISION_REJECTED and payload.get("preserve_gate") is True:
+            seen.add(str(payload.get("source_event_id") or event.id))
+            continue
         for key in ("decision_token", "source_event_id"):
             value = str(payload.get(key) or "")
             if value:
