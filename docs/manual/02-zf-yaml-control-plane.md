@@ -62,7 +62,7 @@ roles:
 | `orchestrator` | Python runtime loop 与兼容 Agent wake 的 backend、turn、timeout、冷却配置；不单独决定 authority |
 | `roles` | worker 与显式 exception-advisor role 列表 |
 | `providers` | workspace/provider 绑定和 provider-specific 配置入口 |
-| `integrations` | 飞书、外部 channel/bridge 等集成配置 |
+| `integrations` | 外部频道与桥接服务配置 |
 | `skill_sources` | skills 来源目录 |
 | `runtime` | workdir、git isolation、skills materialize 配置 |
 | `workflow` | rework routing、wake extension、stages、pipelines、fanout/fan-in 等流程配置 |

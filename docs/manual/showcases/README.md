@@ -2,6 +2,8 @@
 
 [English](README.en.md) · [手册首页](../00-index.md)
 
+**20 秒体验快捷搜索** · [观看高清演示](../../../assets/readme/tour-zh.mp4) 或[照着做一遍](../workflows/quick-search.md)。这段剪辑从空白对话开始，到审阅方案结束。下方的分步实录另有离线播放器。
+
 **离线播放** · 在本地检出的仓库中用浏览器打开 [index.html](../assets/tour/index.html)。保留整个 `tour` 文件夹即可选集、切换语言和查看原图。
 
 点击标题打开无声 MP4。若只看到文件信息，请下载或用本地播放器打开。录屏来自 Docker 中的 Chromium，部分等待回复的时间已缩短。
@@ -21,17 +23,17 @@
 | [指派一名评审者](../assets/tour/assign.mp4) | 0:25 | 让 Codex 只读检查三个例子，核对 Replied 和零文件改动。 | [手册](../workflows/team.md) |
 | [把团队关联到频道](../assets/tour/link.mp4) | 0:19 | 选择成员，创建 Counter review 频道，检查关联和空时间线。 | [手册](../workflows/channel-to-prd.md) |
 | [私下追问评审者](../assets/tour/follow.mp4) | 0:24 | 在 Private 里询问纯空白输入，核对答复和频道时间线。 | [手册](../workflows/channel-to-prd.md) |
-| [发布 PRD](../assets/tour/prd.mp4) | 0:19 | 由人粘贴 Markdown，发布草稿并打开阅读器。 | [手册](../getting-started/first-verified-delivery.md) |
-| [确认与匹配](../assets/tour/match.mp4) | 0:19 | 审阅来源，确认版本，查看生成的任务与路线。 | [手册](../getting-started/first-verified-delivery.md) |
+| [发布 PRD](../assets/tour/prd.mp4) | 0:19 | 由人粘贴 Markdown，发布草稿并打开阅读器。 | [手册](../08-new-task-agent-squad.md#复现录像里的单词计数任务) |
+| [确认与匹配](../assets/tour/match.mp4) | 0:19 | 审阅来源，确认版本，查看生成的任务与路线。 | [手册](../08-new-task-agent-squad.md#复现录像里的单词计数任务) |
 | [查看任务](../assets/tour/task.mp4) | 0:13 | 从 Todo 核对两条验收条件与交接单中的证据缺口。 | [手册](../08-new-task-agent-squad.md) |
-| [预览与生成方案](../assets/tour/workflow.mp4) | 0:20 | 对照范围和角色，查看配置变更。停在执行审批前。 | [手册](../getting-started/first-verified-delivery.md) |
+| [预览与生成方案](../assets/tour/workflow.mp4) | 0:20 | 对照范围和角色，查看配置变更。停在执行审批前。 | [手册](../workflows/controlled-workflow-start.md) |
 | [Work items](../assets/tour/work-items.mp4) | 0:24 | 找到待审批方案，查看执行图、产物页和 YAML。 | [手册](../06-web-observability-e2e.md) |
 | [Loop 与 Traces](../assets/tour/loop.mp4) | 0:23 | 查看启动前的空时间线、等待条件和提案事件。 | [手册](../06-web-observability-e2e.md) |
 | [跟踪已启动的 PRD](../assets/tour/running.mp4) | 0:18 | 在另一个项目按 Running 筛选，查看轻量 PRD 的 Activity 与尚未结束的尝试。 | [手册](../06-web-observability-e2e.md) |
 | [核对任务验证事件](../assets/tour/verified.mp4) | 0:15 | 在 Loop 对照开发与验证记录，查看事件来源。父级候选验证另行跟踪。 | [手册](../06-web-observability-e2e.md) |
 | [核对最终交付](../assets/tour/outcome.mp4) | 0:20 | 在 counter-proof 筛选 Completed，核对交付提交、完成回执和父级验证与评审。 | [手册](../getting-started/first-verified-delivery.md) |
 | [Web Terminal](../assets/tour/terminal.mp4) | 0:23 | 通过 Herdr 打开真实 Claude Code 终端，查看控制菜单。未调用模型。 | [手册](../24-web-terminal.md) |
-| [自动化模板](../assets/tour/automations.mp4) | 0:12 | 预览定期报告和时区设置，未保存或发送。 | [手册](../11-feishu-automation-kanban-sync.md) |
+| [自动化模板](../assets/tour/automations.mp4) | 0:12 | 预览定期报告和时区设置，未保存或发送。 | [手册](../workflows/automations.md) |
 | [运行诊断](../assets/tour/operations.mp4) | 0:13 | 从 Traces 查看运行状态与未启用的遥测，再回看事件。 | [手册](../21-metrics-observability-operations.md) |
 
 早期的[跨设备终端案例](web-terminal.md)保留了当时的客户端与版本信息。当前按钮和流程以[终端手册](../24-web-terminal.md)为准。

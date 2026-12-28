@@ -8,7 +8,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 from urllib.parse import unquote
 
 import yaml
@@ -19,8 +19,6 @@ MANUAL_DIR = ROOT / "docs" / "manual"
 REFERENCE_DIR = MANUAL_DIR / "reference"
 COVERAGE_SOURCE = REFERENCE_DIR / "capability-coverage.yaml"
 GENERATED_FILES = {
-    REFERENCE_DIR / "cli-command-index.md": "cli-zh",
-    REFERENCE_DIR / "cli-command-index.en.md": "cli-en",
     REFERENCE_DIR / "capability-coverage.md": "coverage-zh",
     REFERENCE_DIR / "capability-coverage.en.md": "coverage-en",
 }
@@ -58,100 +56,9 @@ STALE_MANUAL_PATTERNS = {
 }
 
 
-def _subparser_actions(parser: argparse.ArgumentParser) -> list[argparse._SubParsersAction]:
-    return [
-        action
-        for action in parser._actions
-        if isinstance(action, argparse._SubParsersAction)
-    ]
-
-
-def _choice_help(action: argparse._SubParsersAction) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for choice in action._choices_actions:
-        help_text = choice.help
-        if isinstance(help_text, str) and help_text != argparse.SUPPRESS:
-            result[str(choice.dest)] = help_text
-    return result
-
-
-def _command_children(
-    parser: argparse.ArgumentParser,
-) -> list[tuple[str, argparse.ArgumentParser, str]]:
-    children: list[tuple[str, argparse.ArgumentParser, str]] = []
-    for action in _subparser_actions(parser):
-        help_by_name = _choice_help(action)
-        for name, child in sorted(action.choices.items()):
-            summary = help_by_name.get(name) or child.description or ""
-            children.append((name, child, str(summary).strip()))
-    return children
-
-
-def _walk_commands(
-    parser: argparse.ArgumentParser,
-    prefix: tuple[str, ...] = ("zf",),
-) -> Iterable[tuple[tuple[str, ...], str]]:
-    for name, child, summary in _command_children(parser):
-        path = (*prefix, name)
-        yield path, summary
-        yield from _walk_commands(child, path)
-
-
 def _table_text(value: str) -> str:
-    compact = " ".join(value.split()) or "No parser summary."
+    compact = " ".join(value.split()) or "Unnamed capability"
     return compact.replace("|", "\\|").replace("`", "\\`")
-
-
-def render_cli_inventory(language: str) -> str:
-    from zf.cli.main import build_parser
-
-    parser = build_parser()
-    entries = list(_walk_commands(parser))
-    direct = _command_children(parser)
-    descendants_by_family: dict[str, list[tuple[tuple[str, ...], str]]] = {
-        name: [] for name, _, _ in direct
-    }
-    for path, summary in entries:
-        descendants_by_family[path[1]].append((path, summary))
-
-    if language == "zh":
-        lines = [
-            "# ZaoFu CLI 命令目录",
-            "",
-            "> 本文件由 `src/zf/cli/main.py::build_parser()` 生成，禁止手工修改。",
-            "> 重新生成：`uv run python scripts/manual-docs.py generate`。",
-            "",
-            f"当前共 **{len(direct)}** 个顶层命令 family、**{len(entries)}** 条可寻址命令路径。",
-            "命令描述直接取自 argparse parser，因此描述语言以代码中的 help 为准。",
-            "",
-        ]
-    else:
-        lines = [
-            "# ZaoFu CLI Command Inventory",
-            "",
-            "> Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.",
-            "> Regenerate with `uv run python scripts/manual-docs.py generate`.",
-            "",
-            f"The parser currently exposes **{len(direct)}** top-level families and **{len(entries)}** addressable command paths.",
-            "Descriptions come directly from argparse help text.",
-            "",
-        ]
-
-    for family, _, family_summary in direct:
-        lines.extend(
-            [
-                f"## `zf {family}`",
-                "",
-                _table_text(family_summary),
-                "",
-                "| Command | Parser description |",
-                "|---|---|",
-            ]
-        )
-        for path, summary in descendants_by_family[family]:
-            lines.append(f"| `{' '.join(path)}` | {_table_text(summary)} |")
-        lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
 
 
 def load_coverage() -> dict[str, Any]:
@@ -244,10 +151,6 @@ def render_coverage(language: str) -> str:
 
 
 def generated_content(kind: str) -> str:
-    if kind == "cli-zh":
-        return render_cli_inventory("zh")
-    if kind == "cli-en":
-        return render_cli_inventory("en")
     if kind == "coverage-zh":
         return render_coverage("zh")
     if kind == "coverage-en":

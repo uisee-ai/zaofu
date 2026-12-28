@@ -1,8 +1,38 @@
 # Inspect tasks and assignments
 
-[简体中文](08-new-task-agent-squad.md) · [PRD walkthrough](getting-started/first-verified-delivery.en.md) · [Team and Swarm](workflows/team.en.md)
+[简体中文](08-new-task-agent-squad.md) · [PRD walkthrough](workflows/quick-search.en.md) · [Team and Swarm](workflows/team.en.md)
 
 **Tasks → New task** opens **Chat**. Describe the objective, scope and acceptance criteria. Other entry points include **Confirm & match** on a published Chat PRD and handoff from an [approved channel PRD](workflows/channel-to-prd.en.md). If a task proposal appears, check the title, paths, priority and criteria before confirming.
+
+## Recreate the Word counter card
+
+In a test project, open **Chat → More chat actions → View requirements → Publish**. Paste the following into **PRD Markdown** and choose **Publish revision**. If a file already exists under `docs/prd/`, you can also select **Preview and pin**.
+
+<details>
+<summary>Copy the requirement from the recording</summary>
+
+```markdown
+# Word counter
+
+## Goal
+Count words on standard input using Python 3. Print one integer and a newline.
+
+## Acceptance criteria
+- AC-1. Empty input prints 0.
+- AC-2. Two words separated by repeated spaces print 2.
+
+## Scope
+Use src/counter.py and tests/test_counter.py. No new dependencies.
+
+## Verification
+python3 -m unittest discover -s tests
+```
+
+</details>
+
+Review the two criteria in the original conversation. Select **Confirm & match** and keep the task ID next to **Approval recorded**. In this example the task appeared in **Todo**. You can inspect it without approving execution.
+
+[Publish a revision](assets/tour/prd.mp4) · [Match the task](assets/tour/match.mp4) · [See the route options](assets/tour/match-matched.png)
 
 ## Inspect task details
 

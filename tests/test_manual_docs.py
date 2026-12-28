@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import argparse
 import importlib.util
 import json
 from pathlib import Path
@@ -33,30 +32,24 @@ def _load_script(name: str, module_name: str) -> ModuleType:
     return module
 
 
-def test_generated_cli_inventory_tracks_parser_tree() -> None:
+def test_manual_generation_only_publishes_the_bilingual_coverage_catalog() -> None:
     manual_docs = _load_manual_docs()
-    parser = build_parser()
-    subparsers = next(
-        action
-        for action in parser._actions
-        if isinstance(action, argparse._SubParsersAction)
-    )
 
-    inventory = manual_docs.render_cli_inventory("en")
+    assert {path.name for path in manual_docs.GENERATED_FILES} == {
+        "capability-coverage.md",
+        "capability-coverage.en.md",
+    }
 
-    assert f"**{len(subparsers.choices)}** top-level families" in inventory
-    for command in (
-        "zf workflow routes",
-        "zf workflow start",
-        "zf artifact list",
-        "zf artifact read",
-        "zf artifact catalog",
-        "zf goal show",
-        "zf goal set",
-        "zf projection doctor",
-        "zf report goal-dossier",
-    ):
-        assert f"`{command}`" in inventory
+
+def test_readme_tours_have_local_previews_and_videos() -> None:
+    for name, language in (("README.md", "en"), ("README.zh-CN.md", "zh")):
+        readme = (ROOT / name).read_text(encoding="utf-8")
+        tour = f"assets/readme/tour-{language}"
+        assert f"]({tour}.gif)]({tour}.mp4)" in readme
+        with (ROOT / f"{tour}.gif").open("rb") as preview:
+            assert preview.read(6) == b"GIF89a"
+        with (ROOT / f"{tour}.mp4").open("rb") as video:
+            assert video.read(8)[4:] == b"ftyp"
 
 
 def test_manual_docs_currentness_gate_is_green() -> None:

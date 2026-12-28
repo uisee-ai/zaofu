@@ -69,7 +69,7 @@ artifact or canonical store may not be.
 - Kernel/Orchestrator runtime owns identity, admission, mechanical dispatch, schemas, gates, replay, transitions, and external effects.
 - Agents and skills own requirement understanding, planning, implementation, review, diagnosis, and product judgment.
 - Agents report facts and intent through artifacts, events, or controlled-action proposals; they do not write canonical state directly.
-- Web, CLI, and Feishu are read and controlled-action surfaces, not state machines.
+- The Dashboard reads state and submits controlled actions.
 
 Two explicit orchestration modes are supported:
 
@@ -93,7 +93,7 @@ mutable agent state machine.
 
 ## Next
 
-- [PRD walkthrough](../getting-started/first-verified-delivery.en.md)
+- [PRD walkthrough](../workflows/quick-search.en.md)
 - [Observe a delivery](../operations/observe-delivery.en.md)
 - [Recover a long-running Run](../operations/recover-long-running-run.en.md)
 - [Architecture overview](../architecture.en.md)

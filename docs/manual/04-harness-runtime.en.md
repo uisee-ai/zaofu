@@ -16,7 +16,7 @@ ZaoFu is not a single-layer system where one Agent commands all other Agents. Ru
 | query projections | SQLite, Web, Trace, Graph, Loop, summaries | projector/read model; diagnosable and rebuildable |
 
 Workers report facts, evidence, or action intent. They do not mutate Kernel-managed canonical state.
-Web, Channel, Feishu, and Main Agent follow the same boundary.
+The Dashboard, Channels and Main Agent follow the same boundary.
 
 ZaoFu supports two explicitly selected orchestration modes:
 

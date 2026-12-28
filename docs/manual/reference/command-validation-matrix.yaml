@@ -169,4 +169,4 @@ cases:
   - id: feishu-sync
     execution_class: external-integration
     command: [feishu, sync-kanban-table, --dry-run]
-    documents: [docs/manual/11-feishu-automation-kanban-sync.md]
+    documents: [tests/test_cli_feishu.py]

@@ -1,76 +1,47 @@
 # ZaoFu user manual
 
-[简体中文](00-index.md) · [23 videos](showcases/README.en.md) · [Architecture](architecture.en.md) · [CLI index](reference/cli-command-index.en.md)
+[简体中文](00-index.md) · [Home](../../README.md) · [Videos](showcases/README.en.md) · [Architecture](architecture.en.md)
 
-Start with the word count examples. With a provider account, [check real replies](01-quickstart.en.md#check-a-real-reply) and [verify a delivered PRD](getting-started/first-verified-delivery.en.md#7-verify-the-delivered-commit). Without one, paste the sample PRD and inspect the proposal before approval.
+**Start with one decision you can check.** Before signing in to a coding assistant, you can write a requirement by hand and inspect its proposed route, roles and launch plan. With an assistant connected, pick a question from your own project and ask two agents to review it independently.
 
-| Start here | What to check |
+[![Follow the quick search walkthrough from an empty conversation to a proposed execution plan](../../assets/readme/tour-en.gif)](workflows/quick-search.en.md)
+
+[Follow the quick search tour](workflows/quick-search.en.md) · [Inspect a completed delivery](getting-started/first-verified-delivery.en.md) · [Watch in HD](../../assets/readme/tour-en.mp4)
+
+## Open your first project
+
+1. [Install the Dashboard](getting-started/install.en.md), sign in and change the initial password. If connecting remotely, identify the host running the service.
+2. [Add a repository](01-quickstart.en.md#add-a-project) you can safely experiment with. Check the branch and assistant.
+3. [Give Main Agent a file](01-quickstart.en.md#check-a-real-reply). Check what it read and where the answer came from. The examples include real replies from Codex and Antigravity.
+
+## Organize a team
+
+| Goal | Start here |
 | --- | --- |
-| 1. [Install and connect](getting-started/install.en.md) | `/readyz` returns `{"ok":true}` and the Dashboard opens |
-| 2. [Add a project and use the Main Agent](01-quickstart.en.md) | Change the password, verify the project and branch, reference a file in Chat |
-| 3. [Discuss in a channel](workflows/channel-to-prd.en.md) or [assign a team](workflows/team.en.md) | Check members, permissions and budget. Skip this step for a solo walkthrough |
-| 4. [Publish a PRD and prepare a workflow](getting-started/first-verified-delivery.en.md) | Follow a confirmed revision to the task ID, route, scope and configuration diff |
-| 5. [Check Work items, Loop and Traces](06-web-observability-e2e.en.md) | Distinguish pending approval, active execution and verified work |
+| Get a second opinion | [Assign a read-only reviewer](workflows/team.en.md#assign-one-reviewer). Check the reply and file changes |
+| Have several people review different risks | [Team and Swarm](workflows/team.en.md) covers shared goals, roles, worktrees and budgets |
+| Bring reviewers into one discussion | [Channels and private follow-ups](workflows/channel-to-prd.en.md) keep decisions and disagreements together |
+| Check the design before development | [Review the PRD and design (中文)](workflows/prd-design-review.md) against the same revision |
 
-## More tasks
+## Get from plan to delivery
 
-| Goal | Guide | Check |
-| --- | --- | --- |
-| Select and start a Workflow for an existing Task | [Controlled Workflow start](workflows/controlled-workflow-start.en.md) | The exact proposal is approved and emits `workflow.invoke.requested` |
-| Accept real PRD, Issue, Refactor, General, and Research Workflows | [Five-Workflow real E2E](18-product-fanout-real-e2e.en.md) | The exact Run reaches its family terminal with readable identity, artifacts, and evidence |
-| Decide whether a long-running goal is actually complete | [Observe a delivery](operations/observe-delivery.en.md) | Goal, Claims, Tasks, Evidence, Gaps, and Closure explain the result |
-| Recover a stalled, failed, or no-progress Run | [Recover a long-running Run](operations/recover-long-running-run.en.md) | The Run advances or converges with evidence to blocked/failed/cancelled |
-| Turn verified experience into a revocable reusable capability | [Self-evolution and capability accumulation](23-self-evolution-learning.en.md) | Source Archive, trials, evaluator, canary, and asset lifecycle explain the result |
-| Understand context and evidence inheritance across agents | [Context, Artifacts, and Handoff](operations/context-handoff-artifacts.en.md) | You can locate the current contract, required reads, result, and lineage |
-| Diagnose Provider, SSE, Runtime Log, OTLP, or system operations signals | [Metrics, Observability, and Operations](21-metrics-observability-operations.en.md) | You can distinguish delivery facts, events, runtime logs, low-cardinality metrics, and exporter health |
-| Run a real Claude Code/Codex TUI in the browser | [Web Terminal](24-web-terminal.en.md) | Herdr is available, the Project provider menu is correct, and the CLI can reconnect, observe, and control |
-| Connect Feishu, Automations, or a provider | [Integrations](integrations/README.en.md) | External surfaces use projections and controlled actions without creating another truth |
-| Look up commands, configuration, or stable contracts | [Reference](reference/README.en.md) | The generated command inventory or a focused reference gives the current entrypoint |
-| Develop, review, or validate ZaoFu itself | [Architecture overview](architecture.en.md) | You can separate Kernel, Agent, Store, Artifact, Projection, and orchestration modes |
+| Current state | Next step |
+| --- | --- |
+| Requirements ready | [Publish a PRD and match a route](workflows/quick-search.en.md). Check the task ID |
+| Awaiting approval | [Review the startup effects](workflows/controlled-workflow-start.en.md), permissions, configuration and delivery policy |
+| Development in progress | [Inspect the task](08-new-task-agent-squad.en.md) and open the attempt in [Work items and Loop](06-web-observability-e2e.en.md) |
+| No progress | [Find the waiting condition](06-web-observability-e2e.en.md#when-work-stalls). Check for an approval, a failed check or a timeout |
+| Task passed | [Verify the delivered commit](getting-started/first-verified-delivery.en.md#verify-the-delivered-commit), target branch, checks and receipt |
 
-## Browse By Subject
+## Keep projects running
 
-- [Getting started](getting-started/README.en.md)
-- [Concepts](concepts/README.en.md)
-- [Workflows](workflows/README.en.md)
-- [Operations](operations/README.en.md)
-- [Integrations](integrations/README.en.md)
-- [Reference](reference/README.en.md)
-- [Showcases](showcases/README.en.md)
+[Schedule a report](workflows/automations.en.md) · [Take over a Web Terminal](24-web-terminal.en.md) · [Check service health](06-web-observability-e2e.en.md#where-to-look)
 
-## Stable Topic Paths
+<details>
+<summary>Maintainers and contributors</summary>
 
-Existing high-traffic numbered pages remain available. New readers should use
-the outcome routes above first.
+- [Project setup](20-project-bootstrap-workflow-ignition.en.md) · [Configuration](02-zf-yaml-control-plane.en.md) · [Skills and worktrees](05-skills-workdirs-git-evidence.en.md)
+- [Concepts](concepts/README.en.md) · [Runtime](04-harness-runtime.en.md) · [Planning and task maps](13-plan-task-map-orchestrator-dispatch.en.md) · [Delivery traces](14-delivery-trace-usage.en.md)
+- [Workflows](workflows/README.en.md) · [Channels](15-channel-collaboration.en.md) · [Integrations](integrations/README.en.md) · [Operations](operations/README.en.md) · [References](reference/README.en.md)
 
-- [01 Complete Quick Start](01-quickstart.en.md)
-- [02 `zf.yaml` control plane](02-zf-yaml-control-plane.en.md)
-- [03 CLI operations](03-cli-operations.en.md)
-- [04 Harness runtime](04-harness-runtime.en.md)
-- [05 Skills, workdirs, and Git evidence](05-skills-workdirs-git-evidence.en.md)
-- [06 Web Dashboard](06-web-observability-e2e.en.md)
-- [07 Troubleshooting](07-troubleshooting.en.md)
-- [08 Create Tasks, Assignment Intent, and Agent Collaboration](08-new-task-agent-squad.en.md)
-- [09 CLI usage reference](09-zaofu-cli-usage.en.md)
-- [10 Autoresearch](10-autoresearch-usage.en.md)
-- [11 Feishu Automation, Kanban, and Project collaboration groups](11-feishu-automation-kanban-sync.en.md)
-- [12 Supervisor inspection](12-supervisor-inspection-usage.en.md)
-- [13 Plan, Task Map, and dispatch](13-plan-task-map-orchestrator-dispatch.en.md)
-- [14 Delivery Trace](14-delivery-trace-usage.en.md)
-- [15 Channel collaboration](15-channel-collaboration.en.md)
-- [16 Real-provider preflight](16-real-codex-provider-preflight.en.md)
-- [18 Product fanout and Five-Workflow real E2E](18-product-fanout-real-e2e.en.md)
-- [19 Feishu AI-Native Bridge, live conversations, and approvals](19-feishu-ai-native-direct-bridge.en.md)
-- [20 Project, bootstrap, and Workflow start](20-project-bootstrap-workflow-ignition.en.md)
-- [21 Metrics, Observability, and Operations](21-metrics-observability-operations.en.md)
-- [22 Provider Native Telemetry and OTLP](22-provider-native-telemetry.en.md)
-- [23 Self-evolution and capability accumulation](23-self-evolution-learning.en.md)
-- [24 Web Terminal: real Coding Agent CLI](24-web-terminal.en.md)
-
-## Documentation Status
-
-A design title alone does not prove a capability exists. Every current
-capability must have a user guide, a code entrypoint, and test evidence in the
-[capability coverage catalog](reference/capability-coverage.en.md). Maintenance and
-release rules live in the
-[documentation currentness policy](reference/documentation-currentness.en.md).
+</details>

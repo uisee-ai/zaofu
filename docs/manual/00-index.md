@@ -1,77 +1,47 @@
 # ZaoFu 使用手册
 
-[English](00-index.en.md) · [23 段操作视频](showcases/README.md) · [架构](architecture.md) · [CLI 命令索引](reference/cli-command-index.md)
+[English](00-index.en.md) · [首页](../../README.zh-CN.md) · [操作实录](showcases/README.md) · [系统架构](architecture.md)
 
-用单词计数器熟悉工作台。有模型账号时，可以[核对真实回复](01-quickstart.md#核对真实回复)，再[核对 PRD 的最终交付](getting-started/first-verified-delivery.md#7-核对交付版本)。暂时没有可用账号时，可以手写 PRD，先查看待审批的执行方案。
+**第一次使用，先做一次有明确结果的尝试。** 如果你还没登录编程助手，可以手写一份需求，看工作台如何给出路线、分工和待审批方案。如果已有助手账号，就从自己的项目里挑一个问题，请两位智能体分别给出看法。
 
-| 从这里开始 | 看到什么再继续 |
+[![从空白对话到快捷搜索的执行方案，点击跟做](../../assets/readme/tour-zh.gif)](workflows/quick-search.md)
+
+[跟做快捷搜索](workflows/quick-search.md) · [看完整的交付记录](getting-started/first-verified-delivery.md) · [下载高清演示](../../assets/readme/tour-zh.mp4)
+
+## 打开第一个项目
+
+1. [安装工作台](getting-started/install.md)，登录并修改初始密码。远程使用时，先确认哪台机器在运行服务。
+2. [添加仓库](01-quickstart.md#添加一个项目)，核对分支和助手。选一个可以安全试验的项目。
+3. [给 Main Agent 一个文件](01-quickstart.md#核对真实回复)，检查它读了什么、结论来自哪里。示例里有 Codex 和 Antigravity 的真实回复。
+
+## 组织团队
+
+| 你现在想做什么 | 打开这里 |
 | --- | --- |
-| 1. [安装和远程连接](getting-started/install.md) | `/readyz` 返回 `{"ok":true}`，浏览器能打开工作台 |
-| 2. [接入项目，使用 Main Agent](01-quickstart.md) | 已改密，Chat 显示正确的项目和分支，能够引用文件 |
-| 3. [讨论需求](workflows/channel-to-prd.md) 或 [给 Team 分工](workflows/team.md) | 选择频道成员、权限和预算。单人练习可以直接跳过 |
-| 4. [发布 PRD 并准备工作流](getting-started/first-verified-delivery.md) | 能从已确认版本找到任务编号、路线、范围和配置差异 |
-| 5. [核对 Work items、Loop 和 Traces](06-web-observability-e2e.md) | 清楚区分等待审批、已在执行和完成验证 |
+| 再找一个人检查我的方案 | [指派只读评审者](workflows/team.md#指派一名评审者)，核对回复和文件变动 |
+| 让多位成员从不同角度找漏洞 | [Team 与 Swarm](workflows/team.md)，设置共同目标、职责、工作树与预算 |
+| 把评审者拉进同一个讨论 | [频道与私下追问](workflows/channel-to-prd.md)，保留决策和分歧 |
+| 交给开发前核实需求和设计 | [PRD 与设计评审](workflows/prd-design-review.md)，把验收条件关联到对应版本 |
 
-## 更多任务
+## 从方案到验收
 
-| 我想做什么 | 操作指南 | 完成标志 |
-| --- | --- | --- |
-| 把 PRD 与设计交给开发并评估阅读效果 | [PRD 与设计交接](workflows/prd-design-review.md) | 同版设计/AC/任务可追溯，方法验证与真实产品效果分别报告 |
-| 为已有 Task 选择并启动 Workflow | [受控 Workflow 启动](workflows/controlled-workflow-start.md) | exact proposal 获批并产生 `workflow.invoke.requested` |
-| 签收 PRD、Issue、Refactor、General、Research 五类真实 Workflow | [五类 Workflow 真实 E2E](18-product-fanout-real-e2e.md) | exact Run 到达 family 对应终态，identity、artifact 和 evidence 全程可回读 |
-| 判断一个长期目标是否真的完成 | [观察一次交付](operations/observe-delivery.md) | 能从 Goal、Claim、Task、Evidence、Gap、Closure 解释结论 |
-| 处理停滞、失败或无进展 Run | [恢复长期 Run](operations/recover-long-running-run.md) | Run 恢复推进，或有证据地收敛为 blocked/failed/cancelled |
-| 将已验证的经验变成可撤销的复用能力 | [自我进化与能力积累](23-self-evolution-learning.md) | 能从来源 Archive、trial、evaluator、canary 与 asset lifecycle 解释结论 |
-| 理解跨 Agent 的上下文和证据如何继承 | [上下文、Artifact 与 Handoff](operations/context-handoff-artifacts.md) | 能定位 current contract、required reads、result 和 lineage |
-| 排查 Provider、SSE、Runtime Log、OTLP 或系统运维信号 | [Metrics、Observability 与 Operations](21-metrics-observability-operations.md) | 能区分交付事实、事件、运行日志、低基数 metrics 与 exporter health |
-| 在浏览器中运行真实 Claude Code/Codex TUI | [Web Terminal](24-web-terminal.md) | Herdr capability 可用，Project Provider 菜单正确，CLI 可重连、旁观和控制 |
-| 接入飞书、Automation 或 Provider | [集成](integrations/README.md) | 外部入口通过 projection/controlled action 工作，不产生第二真相 |
-| 查命令、配置或稳定合同 | [参考](reference/README.md) | 从生成的当前命令目录或专题参考定位准确入口 |
-| 开发、评审或验证 ZaoFu 本身 | [架构总览](architecture.md) | 能区分 Kernel、Agent、Store、Artifact、Projection 和两种编排模式 |
-| 区分开发与交付方法 | [Skill 分发与评估](operations/skill-scope-evaluation.md) | 能核对角色和实装引用，区分模型决策和读到方法 |
-| 修改审查技能并验证效果 | [审查技能对照评估](operations/review-skill-evaluation.md) | 质量无回退、分发兼容，并有真实轨迹支持效率结论 |
+| 所处阶段 | 下一步 |
+| --- | --- |
+| 需求已写好 | [发布 PRD 并匹配路线](workflows/quick-search.md)，确认任务编号 |
+| 方案等待批准 | [审阅启动影响](workflows/controlled-workflow-start.md)，检查权限、配置和交付策略 |
+| 开发进行中 | [查看任务](08-new-task-agent-squad.md)，从[工作项和 Loop](06-web-observability-e2e.md)进入某次执行 |
+| 运行停住了 | [找出等待条件](06-web-observability-e2e.md#运行停住了怎么办)，辨别是需要审批、验证失败还是执行超时 |
+| 任务显示通过 | [核对交付版本](getting-started/first-verified-delivery.md#核对交付版本)，检查目标分支、测试和完成凭据 |
 
-## 按主题浏览
+## 让项目持续运行
 
-- [入门](getting-started/README.md): 最短成功路径和完整安装路线。
-- [概念](concepts/README.md): 交付模型、运行权威和 Loop Engineering。
-- [工作流](workflows/README.md): Channel、PRD、Issue、Refactor、Research 与受控点火。
-- [运维](operations/README.md): 观察、批准、恢复、上下文接力和 Web 维护验证。
-- [集成](integrations/README.md): 飞书、Automation、Provider 和外部入口。
-- [参考](reference/README.md): parser 生成的 CLI 目录、配置与 currentness 规则。
-- [案例](showcases/README.md): 可复现演示和证据边界。
+[安排周期报告](workflows/automations.md) · [接手浏览器终端](24-web-terminal.md) · [检查服务状态](06-web-observability-e2e.md#从哪里查起)
 
-## 兼容专题
+<details>
+<summary>维护者与贡献者</summary>
 
-以下高流量路径继续保留；新读者优先使用上面的任务路径。
+- [项目接入](20-project-bootstrap-workflow-ignition.md) · [控制面配置](02-zf-yaml-control-plane.md) · [技能与工作树](05-skills-workdirs-git-evidence.md)
+- [核心概念](concepts/README.md) · [运行时](04-harness-runtime.md) · [规划与任务图](13-plan-task-map-orchestrator-dispatch.md) · [交付追踪](14-delivery-trace-usage.md)
+- [工作流](workflows/README.md) · [频道机制](15-channel-collaboration.md) · [集成](integrations/README.md) · [运维](operations/README.md) · [参考资料](reference/README.md)
 
-- [01 完整快速开始](01-quickstart.md)
-- [02 `zf.yaml` 控制面](02-zf-yaml-control-plane.md)
-- [03 CLI 操作流程](03-cli-operations.md)
-- [04 Harness 运行流程](04-harness-runtime.md)
-- [05 Skills、Workdir 与 Git Evidence](05-skills-workdirs-git-evidence.md)
-- [06 Web Dashboard 使用](06-web-observability-e2e.md)
-- [07 故障排查](07-troubleshooting.md)
-- [08 创建 Task、Assignment Intent 与 Agent 协作](08-new-task-agent-squad.md)
-- [09 CLI 使用参考](09-zaofu-cli-usage.md)
-- [10 Autoresearch](10-autoresearch-usage.md)
-- [11 Feishu Automation、Kanban 与 Project 协作群](11-feishu-automation-kanban-sync.md)
-- [12 Supervisor Inspection](12-supervisor-inspection-usage.md)
-- [13 Plan、Task Map 与调度](13-plan-task-map-orchestrator-dispatch.md)
-- [14 Delivery Trace](14-delivery-trace-usage.md)
-- [15 Channel 协作](15-channel-collaboration.md)
-- [16 真实 Provider Preflight](16-real-codex-provider-preflight.md)
-- [18 Product Fanout 与五类 Workflow 真实 E2E](18-product-fanout-real-e2e.md)
-- [19 Feishu AI-Native Bridge、实时会话与审批](19-feishu-ai-native-direct-bridge.md)
-- [20 Project、Bootstrap 与 Workflow 点火](20-project-bootstrap-workflow-ignition.md)
-- [21 Metrics、Observability 与 Operations](21-metrics-observability-operations.md)
-- [22 Provider Native Telemetry 与 OTLP](22-provider-native-telemetry.md)
-- [23 自我进化与能力积累](23-self-evolution-learning.md)
-- [24 Web Terminal：真实 Coding Agent CLI](24-web-terminal.md)
-
-## 文档状态
-
-能力是否存在不能仅由设计标题推断。每个当前能力必须同时有用户手册、代码入口和
-测试证据，并登记在
-[能力覆盖清单](reference/capability-coverage.md)。文档维护规则见
-[文档 currentness 与发布门禁](reference/documentation-currentness.md)。
+</details>

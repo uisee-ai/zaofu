@@ -2,19 +2,16 @@
 
 [English](architecture.en.md) · [概念索引](concepts/README.md)
 
-> 面向需要理解运行边界的操作者和贡献者。第一次使用优先走
-> [从 PRD 到待审批工作流](getting-started/first-verified-delivery.md)。本文按当前代码和测试
-> 描述 Product Flow 与兼容模式，不把历史三层 safe-team 外推为全局事实。
+可以边看[快捷搜索演示](workflows/quick-search.md)，边对照下图的前三步。审批之后的验证和交付见[一次完整运行](getting-started/first-verified-delivery.md)。
 
 ## 1. 从工作台追到执行入口
 
-工作台和 CLI 可以操作同一个项目。项目通过 `zf.yaml` 定义角色、工作流和 `project.state_dir`。工作区负责项目注册和切换。内核负责派工、重试和状态迁移。下图展示手册中 PRD 示例的关键路径。
+工作区负责项目注册和切换。项目通过 `zf.yaml` 定义角色、工作流和 `project.state_dir`。工作台把操作交给 FastAPI 服务，内核检查授权，负责派工、重试和状态迁移。
 
 ```mermaid
 flowchart LR
   A["Chat 中的 PRD"] --> B["确认需求并匹配任务"]
   B --> C["选择路线并预览"]
-  D["zf workflow run"] --> C
   C --> E["待审批方案"]
   E -->|授权启动| F["WorkflowStartService"]
   F --> G["WorkflowRuntimeCoordinator"]
@@ -29,7 +26,7 @@ flowchart LR
 
 ## 2. 五个架构支柱
 
-ZaoFu 的能力不是若干 Agent 的简单集合，而是五类工程机制共同组成的交付系统：
+从一份需求到可核对的交付记录，下面五个部分各自负责一个问题。
 
 | 支柱 | 解决的问题 | 当前边界 |
 |---|---|---|
@@ -73,7 +70,7 @@ flowchart LR
     direction TB
     CONFIG["zf.yaml<br/>topology / role / policy / budget / state_dir"]
     PREFLIGHT["Load / Validate / Preflight<br/>Frozen Effective Config"]
-    SURFACE["CLI / Web / Feishu / Channel / Main Agent"]
+    SURFACE["Dashboard / Channel / Main Agent"]
     INTENT["Requirement / PRD / Issue / Refactor"]
     SEMANTIC["Agent + Skill<br/>Goal / Plan / FlowSpec / Task Map"]
     PROPOSAL["Typed Proposal / Artifact"]
@@ -117,7 +114,7 @@ flowchart LR
     STORES["Canonical Stores"]
     ARTIFACTS["Artifacts / Sidecars"]
     PROJECTIONS["Trace / Graph / Loop / SQLite"]
-    DELIVERY["Web / CLI / Feishu Delivery"]
+    DELIVERY["Dashboard delivery"]
     STORES --> PROJECTIONS
     ARTIFACTS --> PROJECTIONS
     PROJECTIONS --> DELIVERY
@@ -157,7 +154,7 @@ sanctioned event/artifact 路径进入下一次 EventWatcher reconciliation。
 | Run Manager | 处理 operational liveness，选择有界恢复动作并要求 post-verification |
 | Autoresearch | 复现重复 harness fingerprint，产出隔离 diagnosis/repair proposal |
 | ControlledActionService | 应用已批准、可审计的确定性副作用 |
-| Web / CLI / Feishu | 读取 projection、提交 intent、请求 token-gated controlled action |
+| Dashboard | 读取 projection、提交 intent、请求 token-gated controlled action |
 
 确定性 Python `WorkflowRuntimeCoordinator` 与名为 `orchestrator` 的 Agent role 是两个不同
 对象。当前代码仍以前者作为 Workflow 快乐路径执行协调器。OA P0-P15 harness 已接线，但真实 canary 仍为

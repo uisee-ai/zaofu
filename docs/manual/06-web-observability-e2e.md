@@ -1,6 +1,6 @@
 # 在工作台查找任务、工作流和运行证据
 
-[English](06-web-observability-e2e.en.md) · [手册首页](00-index.md) · [PRD 操作示例](getting-started/first-verified-delivery.md) · [视频目录](showcases/README.md)
+[English](06-web-observability-e2e.en.md) · [手册首页](00-index.md) · [计数器交付实例](getting-started/first-verified-delivery.md) · [视频目录](showcases/README.md)
 
 这里对照三个单词计数示例。手写方案在等待审批，`counter-lab` 展示任务验证，`counter-proof` 展示完整交付。切换视图时对照项目名、运行编号和任务编号。
 
@@ -17,6 +17,18 @@
 | 服务和提供方状态怎样 | **Traces → Operations** | 进程、遥测状态和告警 |
 
 在 15 秒内返回 **Inbox**、**Work items** 或 **自动化** 时，页面可以先显示上次的列表并恢复滚动位置。ZaoFu 会在后台核对最新数据，核对成功后才能操作这些记录。切换项目或账号会清除暂存的列表。
+
+## 运行停住了怎么办
+
+先在 **Loop** 找到最后一次尝试，核对项目、任务编号和运行编号，再决定下一步。
+
+| 最后看到了什么 | 下一步查哪里 |
+| --- | --- |
+| 频道有消息，没人回复 | 看回执与默认响应者。如果没人收到通知，试着[点名一位成员](workflows/channel-to-prd.md)。 |
+| 需求已经确认，找不到运行 | 在原对话里重新打开审阅卡，[选择路线](workflows/quick-search.md)并检查是否有方案等你批准。 |
+| 有待处理的决定 | 打开 **Inbox**，核对版本、文件范围和[交付策略](workflows/controlled-workflow-start.md)。 |
+| 某次尝试失败 | 展开该次尝试和检查结果，先看是否已经重试。区分助手报错、测试失败和预算用尽，再按原因处理。 |
+| 任务已通过，找不到交付提交 | 到 **Loop** 看父级验证，打开 **Artifacts** 核对分支和凭据。确认路线是否只交报告，或正在等人批准合并。 |
 
 ## Tasks 和 Work items
 
@@ -35,7 +47,7 @@
 
 ## 跟踪运行中的 PRD
 
-在[轻量 PRD 示例](getting-started/first-verified-delivery.md#6-另跑一个轻量-prd)里打开 **Work items → Workflows → Running**，选择 **Count words on stdin (counter.md)**。项目初始化可能还留下一条 **Draft**。请找带有 `PRD-COUNTER`、CLI 来源和启动时返回的请求编号的记录。
+在[轻量 PRD 示例](getting-started/first-verified-delivery.md#看懂执行中的任务)里打开 **Work items → Workflows → Running**，选择 **Count words on stdin (counter.md)**。项目初始化可能还留下一条 **Draft**。请找带有 `PRD-COUNTER` 和启动时返回的请求编号的记录。
 
 1. 点击 **Activity**。查找请求被接受和操作开始的记录。工作流显示运行中时，助手可能仍在等确认。示例里 Codex 询问是否信任新目录。应先在助手会话中核对路径、文件和钩子，再做决定。
 2. 进入同一次运行的 **Loop → Timeline**。点一次尝试，打开 **Attempt inspector**。执行期间可能显示 **No verified event**。
@@ -45,7 +57,7 @@
 
 [跟踪运行中的请求](assets/tour/running.mp4) · [查看 Activity](assets/tour/running-activity.png) · [观看两次尝试](assets/tour/verified.mp4) · [查看证据编号](assets/tour/verified-evidence.png)
 
-**单独核对父级。** `counter-lab` 的任务通过后，父级进入候选版本验证。此次演示设置的 720 秒时限打断了父级验证。在 **Traces** 中可以看到 `workflow.budget.exceeded` 和随后的 `run.goal.blocked`。可用 `zf goal show` 和 `zf recover workflow --dry-run --json` 检查。即便目标重新显示为运行中，也要核对已取消的操作是否恢复。本次没有可恢复的检查点。另一次[完整执行](getting-started/first-verified-delivery.md#7-核对交付版本)使用默认配置，交付到了 `counter-proof` 的本地 `main`。
+**单独核对父级。** `counter-lab` 的任务通过后，父级进入候选版本验证。此次演示设置的 720 秒时限打断了父级验证。在 **Traces** 中可以看到 `workflow.budget.exceeded` 和随后的 `run.goal.blocked`。分别在 **Activity** 和 **Loop** 检查父级目标与最后一次尝试。即便目标重新显示为运行中，也要核对已取消的操作是否恢复。本次没有可恢复的检查点。另一次[完整执行](getting-started/first-verified-delivery.md#核对交付版本)使用默认配置，交付到了 `counter-proof` 的本地 `main`。
 
 ## Loop 和 Traces
 
@@ -62,13 +74,13 @@
 
 [![首次执行前 Conditions 等待证据的状态](assets/tour/loop-conditions.png)](assets/tour/loop.mp4)
 
-打开 **Traces**，搜索同一任务编号或 `prepare-…` 请求。点开记录，选择 **Events**，再点具体事件查看证据。示例停在 `workflow.request.proposed`。即使已有启动请求，也需要对应的运行与验证记录。状态不明确时，先在项目中对照 `zf status`、`zf status --dispatch` 和 `zf events --last 20`。
+打开 **Traces**，搜索同一任务编号或 `prepare-…` 请求。点开记录，选择 **Events**，再点具体事件查看证据。示例停在 `workflow.request.proposed`。即使已有启动请求，也需要对应的运行与验证记录。状态不明确时，对照 **Activity** 里的运行编号和 **Traces** 中的最新事件。
 
 [查看事件详情](assets/tour/loop-events.png) · [运行恢复](operations/recover-long-running-run.md) · [运行诊断与指标](21-metrics-observability-operations.md)
 
 ## 工作区的其他操作
 
-- [Channels](workflows/channel-to-prd.md) 用于共同讨论，[Team](workflows/team.md) 用于派工。[Web Terminal](24-web-terminal.md) 可以启动独立的 CLI。
+- [Channels](workflows/channel-to-prd.md) 用于共同讨论，[Team](workflows/team.md) 用于派工。[Web Terminal](24-web-terminal.md) 可以打开独立终端。
 - **Automations → Templates** 提供定期报告模板。先核对时区、接收人和 **Enable after saving**，再检查变更。关闭浏览器后服务端的定时配置仍然保留。[观看模板选择](assets/tour/automations.mp4)。
 - 实时状态无法确认时，刷新并核对项目和后端状态。重试写操作之前先确认上次的回执。
 
@@ -128,7 +140,7 @@ Linux 本地 Codex 和 Claude Code 通过 Bubblewrap 执行命令，使用独立
 ### 查看单轮进度与变更
 
 - 回复上方显示当前状态。计时从第一次开始执行算起，包含中途等待和重试。结束后点击耗时行可展开本轮操作记录。等待确认、失败和中断会分别提示。
-- 回复失败后，点击“加入草稿”会将上一条问题放在现有草稿前，保留未发送的内容。核对后再发送。如果询问模式的沙箱未能启动，请先在宿主机运行 `zf doctor provider --backend codex` 并修复报告的问题。
+- 回复失败后，点击“加入草稿”会将上一条问题放在现有草稿前，保留未发送的内容。核对后再发送。如果询问模式的沙箱未能启动，请检查宿主机的[安装告警](getting-started/install.md)和助手登录状态。
 - 有代码变更时，点击回复下方的“查看变更”，查看该轮开始和结束之间的文件差异。读取文件不会增加修改数量，二进制文件也不计入增删行数。缺少快照时不会估算。
 - 将鼠标移到原问题上，或用键盘聚焦消息操作，选择“从这里重新编辑”。没有可用快照时只能把原问题放回输入框。⋯ 中的“历史快照”也可以手动创建快照。
 - 工作流卡片中可展开“执行步骤”核对最近的执行角色和状态，最多显示 24 项。仅已开始的角色实例计入运行数。回复结束后，工作流可能仍在执行。
@@ -179,7 +191,7 @@ HTML 在隔离窗口中运行。Markdown（`.md`、`.markdown`）支持阅读和
 - **缺陷复现** 填写实际表现、期望和已知步骤，可主动附带输入框中的截图或本次页面批注。先清除敏感内容。复现建议只写入草稿。在差异面板单独确认测试，再比较同一测试的修复前后结果。
 - **交付前核对** 位于「运行进度」。分别看需求状态、独立测试、CI、待处理请求和风险。任务完成或 CI 通过都不能代替人工验收。
 
-两位操作者都须有项目权限。双方在原对话和同一工作树的「交接」获取本机交接编号。当前写入方先独占写入，再填接收方编号和下一步。结束活动回合、队列、终端、服务和测试后发起交接。接收方刷新，核对目标、目录、改动与测试后接手。变更后需重新发起。交接只限制受控 Web 写入，审批仍按原权限核验。外部 CLI 和编辑器不受此锁限制。更换浏览器或清除站点数据前请先释放或完成交接。
+两位操作者都须有项目权限。双方在原对话和同一工作树的「交接」获取本机交接编号。当前写入方先独占写入，再填接收方编号和下一步。结束活动回合、队列、终端、服务和测试后发起交接。接收方刷新，核对目标、目录、改动与测试后接手。变更后需重新发起。交接只限制受控 Web 写入，审批仍按原权限核验。外部终端和编辑器不受此锁限制。更换浏览器或清除站点数据前请先释放或完成交接。
 
 将对话交给 IssueFlow 前，请核对文件范围和任务类型。任务创建成功后，原对话输入框立即变为只读提示。点击提示中的任务编号，前往接收任务准备工作流方案。交接后仍需单独审阅并批准执行。交接包含未提交修改时，在 `zf.yaml` 中将 `runtime.workdirs.enabled` 设为 `true`，将 `runtime.workdirs.mode` 设为 `worktree`。系统在生成方案前检查这两项配置，确保执行者可以在独立工作树中恢复补丁。
 

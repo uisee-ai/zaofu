@@ -16,7 +16,7 @@
 
 1. 回到[派工时的 Team](team.md#指派一名评审者)，点 **Link to Channel**，输入队名 `Counter review`。选 **New Channel with this name** 或已有频道。核对选中的成员，新建频道时点 **Create and link**。此前的消息和审批留在原对话。
 2. 点击团队旁的 **Channel**，选择 **Private** 和 **@Input review**。在频道时间线也可以从输入框旁的 Swarm 入口重新打开。确认 **Ask · Read only** 和 **Private · Only @Input review**。
-3. 输入「如果只输入空格和制表符，命令行应该输出什么？」点 **Send**，查看成员回答（单独一行 `0`），再点 **← Channel**。私下问答不会出现在频道时间线里。要分享结论，请先检查可公开的内容，再单独发布。
+3. 输入「如果只输入空格和制表符，计数器应该输出什么？」点 **Send**，查看成员回答（单独一行 `0`），再点 **← Channel**。私下问答不会出现在频道时间线里。要分享结论，请先检查可公开的内容，再单独发布。
 
 [![Codex 评审者在频道时间线之外回答私下提问](../assets/tour/follow-answer.png)](../assets/tour/follow.mp4)
 
@@ -41,51 +41,4 @@
 1. 要求讨论得出可测试的结论，例如「空输入和全空格输入都应输出 0，各给一个用例」。检查汇总、剩余分歧和限制条件。
 2. 有 PRD 草稿时，点 **Preview** 检查正文和版本。需要修改就继续讨论。由负责人批准选定的 PRD 版本，回到原话题核对来源回执。
 3. 从 **More → Workflow** 查看交接选项。频道 PRD 获批后，可以关联已有任务，或在可用时选择 **Create Task from PRD**。核实任务引用的是获批版本。频道内提出工作流需要指定的负责人和 `propose_workflow` 权限。
-4. 另行检查任务、路线和方案，再做[工作流启动审批](controlled-workflow-start.md)。[Chat 的 PRD 示例](../getting-started/first-verified-delivery.md)展示了另一条路径，点击 **Confirm & match** 后就可能生成任务和路线卡片。
-
-## CLI 补充输入
-
-稳定的低层消息命令是：
-
-```bash
-zf channel say CHANNEL-ID \
-  --text "请补充失败场景，并由 @critic 复核。" \
-  --member-id reviewer \
-  --mention critic
-```
-
-Finalize、Owner confirm、成员权限和 Workflow handoff 当前主要通过 Web/Main Agent、
-Feishu 或受控 action 入口完成，不应通过手写 `events.jsonl` 模拟。
-
-## 观察与故障
-
-重点检查：
-
-- 原始消息是否仅入账一次，ACK/NACK 是否明确；
-- 当前 product mode 是否为预期值；
-- multi-lens 是否由显式动作启动；
-- PRD ref、digest、revision 和 owner identity 是否齐全；
-- receipt 是否回到 exact origin；
-- Task/Workflow proposal 是否与 confirmed PRD revision 绑定；
-- 非 Leader 或无权限成员的 handoff 是否被拒绝；
-- provider 失败是否被去重并留下可恢复状态。
-
-```bash
-zf events --last 100
-zf status --workers
-```
-
-## 完成定义
-
-Channel-to-PRD 完成只表示：Owner 已确认一个有 ref/digest/revision 的 PRD，且来源收到
-回执。只有随后创建真实 Task、批准 Workflow 并由 Kernel 执行，才进入交付闭环。
-
-## 相关
-
-- [15 Channel 深度使用手册](../15-channel-collaboration.md)
-- [受控 Workflow 启动](controlled-workflow-start.md)
-- [Feishu AI-Native Bridge](../19-feishu-ai-native-direct-bridge.md)
-
-新建 Task 的交接默认使用 `prepare_workflow=true`：Task 确认后准备 Workflow YAML Preview，
-再由 Owner 独立确认启动。可信项目目录在编译提案时绑定为 `target_root`；明确选择的目标目录保留，
-不再只给旧的嵌套路由传目录。
+4. 另行检查任务、路线和方案，再做[工作流启动审批](controlled-workflow-start.md)。[Chat 的 PRD 示例](quick-search.md)展示了另一条路径，点击 **Confirm & match** 后就可能生成任务和路线卡片。

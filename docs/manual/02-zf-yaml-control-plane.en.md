@@ -62,7 +62,7 @@ roles:
 | `orchestrator` | Python runtime loop plus compatibility Agent-wake backend/turn/timeout policy; it does not determine authority by itself |
 | `roles` | Worker roles and explicit exception-advisor roles |
 | `providers` | Provider-specific bindings |
-| `integrations` | Feishu and external adapters |
+| `integrations` | External adapters |
 | `skill_sources` | Read-only skill source roots |
 | `runtime` | Workdirs, Git isolation, skills, Run Manager |
 | `workflow` | Stages, pipelines, fanout/fanin, rework and wake policy |

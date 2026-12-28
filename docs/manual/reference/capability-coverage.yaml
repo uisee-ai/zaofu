@@ -42,7 +42,7 @@ capabilities:
       - tests/test_cli_project_init_source.py
       - tests/test_project_admission.py
     release:
-      activation: Inspect the server path in Add Project, or use `zf project init` with the chosen project template.
+      activation: Inspect the server path in Add Project and follow the offered initialization, registration or open action.
       readback: Verify the Project registry, generated context, and cold-start validation.
       rollback: Remove only the newly registered Project through sanctioned workspace actions; preserve its source tree and configured state for audit.
       authority: Initialization creates Project/control-plane state only; it does not create a Task or start a Workflow.
@@ -54,10 +54,10 @@ capabilities:
     manuals:
       zh:
         - docs/manual/01-quickstart.md
-        - docs/manual/getting-started/first-verified-delivery.md
+        - docs/manual/workflows/quick-search.md
       en:
         - docs/manual/01-quickstart.en.md
-        - docs/manual/getting-started/first-verified-delivery.en.md
+        - docs/manual/workflows/quick-search.en.md
     code:
       - web/src/components/main-bot/MainBotPrdPanel.tsx
       - src/zf/web/main_bot_prd_actions.py
@@ -339,9 +339,11 @@ capabilities:
       zh:
         - docs/manual/operations/observe-delivery.md
         - docs/manual/06-web-observability-e2e.md
+        - docs/manual/getting-started/first-verified-delivery.md
       en:
         - docs/manual/operations/observe-delivery.en.md
         - docs/manual/06-web-observability-e2e.en.md
+        - docs/manual/getting-started/first-verified-delivery.en.md
     code:
       - src/zf/runtime/delivery_trace.py
       - web/src/components/delivery-trace/DeliveryTracePage.tsx
@@ -533,48 +535,24 @@ capabilities:
       rollback: Disable evolution or return it to evaluate_only, then revoke assets through receipt-bound controlled transitions while preserving all evidence.
       authority: Evolution is an evidence and capability lifecycle. It cannot rewrite product Task/Delivery truth; scoped Skill overlays may be auto-revoked, while canonical Skill optimization, replacement, deactivation, or deletion requires an owner-approved source action and parity receipt.
 
-  - id: feishu-ai-native
-    name: Feishu AI Native 协作闭环
-    name_en: Feishu AI-native collaboration loop
-    status: implemented
-    manuals:
-      zh:
-        - docs/manual/19-feishu-ai-native-direct-bridge.md
-      en:
-        - docs/manual/19-feishu-ai-native-direct-bridge.en.md
-    code:
-      - src/zf/integrations/feishu/lark_cli.py
-      - src/zf/integrations/feishu/project_group_binding.py
-      - src/zf/runtime/feishu_projection_sidecar.py
-      - src/zf/runtime/feishu_inbound_sidecar.py
-    tests:
-      - tests/test_feishu_ai_native_loop_e2e.py
-      - tests/test_feishu_project_group_binding.py
-      - tests/test_feishu_projection_sidecar.py
-      - tests/test_workspace_feishu_bridge.py
-    release:
-      activation: Configure sanctioned Feishu targets/credentials and start the enabled projection/inbound sidecars.
-      readback: Verify outbound topic/thread projection, inbound identity/intent refs, queue status, and event causation.
-      rollback: Disable the integration or drain/retry its projection queue; do not delete canonical ZaoFu state.
-      authority: Feishu is an interaction/projection surface and must use EventWriter, controlled actions, and sanctioned sidecar writers.
-
   - id: automations
-    name: Daily、Weekly 与 Project Automations
-    name_en: Daily, weekly, and Project automations
+    name: 定期报告与自动化任务
+    name_en: Scheduled reports and automations
     status: implemented
     manuals:
       zh:
-        - docs/manual/11-feishu-automation-kanban-sync.md
+        - docs/manual/workflows/automations.md
       en:
-        - docs/manual/11-feishu-automation-kanban-sync.en.md
+        - docs/manual/workflows/automations.en.md
     code:
       - src/zf/runtime/automation_projection.py
-      - src/zf/integrations/feishu/automation_renderer.py
+      - web/src/components/automations/ScheduleCenter.tsx
     tests:
       - tests/test_automation_projection.py
       - tests/test_automation_metrics.py
+      - tests/test_project_schedules.py
     release:
-      activation: Enable the selected schedule/target in `zf.yaml` and start the runtime/Feishu sidecar.
+      activation: Open Automations and review the template, project, permission, time zone and next run before enabling a schedule.
       readback: Inspect Automations last/next run, generated report artifact, delivery target, and failure diagnostics.
       rollback: Disable the schedule or target and retain prior run/report history for audit.
       authority: Automations may publish reports or intents but cannot bypass canonical stores or controlled external effects.

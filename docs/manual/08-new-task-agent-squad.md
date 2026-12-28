@@ -1,8 +1,38 @@
 # 从需求查看任务和分工
 
-[English](08-new-task-agent-squad.en.md) · [PRD 示例](getting-started/first-verified-delivery.md) · [Team 与 Swarm](workflows/team.md)
+[English](08-new-task-agent-squad.en.md) · [PRD 示例](workflows/quick-search.md) · [Team 与 Swarm](workflows/team.md)
 
 在 **Tasks** 页面点击 **New task** 会转到 **Chat**。先说明目标、范围和验收标准。也可以在对话里发布 PRD 并使用 **Confirm & match**，或从[频道中已确认的 PRD](workflows/channel-to-prd.md)发起任务交接。若出现任务提案，先检查标题、路径、优先级和验收条件再确认。
+
+## 复现录像里的单词计数任务
+
+在测试项目打开 **Chat → More chat actions → View requirements → Publish**。将下方文字粘贴到 **PRD Markdown** 后点 **Publish revision**。已有 `docs/prd/` 文件时，也可以选择 **Preview and pin**。
+
+<details>
+<summary>复制录像中的需求原文</summary>
+
+```markdown
+# Word counter
+
+## Goal
+Count words on standard input using Python 3. Print one integer and a newline.
+
+## Acceptance criteria
+- AC-1. Empty input prints 0.
+- AC-2. Two words separated by repeated spaces print 2.
+
+## Scope
+Use src/counter.py and tests/test_counter.py. No new dependencies.
+
+## Verification
+python3 -m unittest discover -s tests
+```
+
+</details>
+
+在原对话审阅两条验收条件，点 **Confirm & match**，记下 **Approval recorded** 旁的任务编号。录像中这条任务出现在 **Todo**。无需批准执行就可以检查交接单。
+
+[发布版本](assets/tour/prd.mp4) · [确认并匹配任务](assets/tour/match.mp4) · [查看路线选项](assets/tour/match-matched.png)
 
 ## 检查任务详情
 
