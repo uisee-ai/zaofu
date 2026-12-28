@@ -1,8 +1,8 @@
 # ZaoFu user manual
 
-[简体中文](00-index.md) · [15 videos](showcases/README.en.md) · [Architecture](architecture.en.md) · [CLI index](reference/cli-command-index.en.md)
+[简体中文](00-index.md) · [23 videos](showcases/README.en.md) · [Architecture](architecture.en.md) · [CLI index](reference/cli-command-index.en.md)
 
-Start with a word counter repository and finish with a proposal you can reopen and inspect. If you do not have a working model account, paste the sample PRD directly.
+Start with the word count examples. With a provider account, [check real replies](01-quickstart.en.md#check-a-real-reply) and [verify a delivered PRD](getting-started/first-verified-delivery.en.md#7-verify-the-delivered-commit). Without one, paste the sample PRD and inspect the proposal before approval.
 
 | Start here | What to check |
 | --- | --- |

@@ -2,7 +2,7 @@
 
 [简体中文](06-web-observability-e2e.md) · [Manual](00-index.en.md) · [PRD walkthrough](getting-started/first-verified-delivery.en.md) · [Videos](showcases/README.en.md)
 
-The example follows the same word counter from a confirmed PRD to a proposal awaiting approval. The task already exists and no worker has run. Use the project selector and the task ID to stay with the same work as you move between pages.
+Compare three word counter examples. A written proposal awaits approval, `counter-lab` shows task verification, and `counter-proof` shows the complete delivery. Verify the project, run and task IDs when switching views.
 
 ## Where to look
 
@@ -30,6 +30,20 @@ Open **Work items**. **Issues** includes local and synced records. **Manage sour
 [![Workflows filtered to the pending proposal](assets/tour/work-items-workflows.png)](assets/tour/work-items.mp4)
 
 [Execution graph](assets/tour/work-items-graph.png) · [Preview and prepare](assets/tour/workflow.mp4) · [Workflow approval](workflows/controlled-workflow-start.en.md)
+
+## Follow a running PRD
+
+In the [light PRD example](getting-started/first-verified-delivery.en.md#6-run-the-light-prd-example), open **Work items → Workflows → Running**. Select **Count words on stdin (counter.md)**. You may see another row labeled **Draft** from project initialization. Look for `PRD-COUNTER`, the CLI source and the request ID returned at launch.
+
+1. Select **Activity**. Look for the accepted request and a started operation. A running workflow may still be waiting for the provider to accept input. For instance, Codex asked whether to trust this new folder. Inspect the path, files and hooks in the provider session before deciding.
+2. Open **Loop → Timeline** for the same run. Select an attempt to open **Attempt inspector**. An open attempt can show **No verified event** while work is in progress.
+3. Once there are results, select the bars for `TASK-COUNTER`. In the recording, **dev-lane-0** has source `dev.build.done` and **verify-lane-0** has `task.pipeline.verify.completed`. Each has a separate `task.attempt.succeeded` event. Use **Evidence** for IDs and **Events** for the sequence.
+
+[![Loop shows the two successful attempts on TASK-COUNTER and a separate parent PRD](assets/tour/verified-verification.png)](assets/tour/verified.mp4)
+
+[Find the running request](assets/tour/running.mp4) · [Inspect Activity](assets/tour/running-activity.png) · [Watch the two attempts](assets/tour/verified.mp4) · [Read the evidence IDs](assets/tour/verified-evidence.png)
+
+**Check the parent separately.** In `counter-lab` the task passed and the parent reached candidate verification. A 720-second limit set for that demonstration interrupted the parent. In **Traces**, `workflow.budget.exceeded` followed by `run.goal.blocked` explains why. Check `zf goal show` and `zf recover workflow --dry-run --json`. Restoring an active goal alone does not prove that a cancelled operation resumed. In this run there were no resumable checkpoints. In the separate [completed run](getting-started/first-verified-delivery.en.md#7-verify-the-delivered-commit), `counter-proof` used the generated defaults and delivered to its local `main`.
 
 ## Loop and Traces
 

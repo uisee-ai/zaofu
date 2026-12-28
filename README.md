@@ -191,7 +191,7 @@ human input. A report-only workflow can finish without updating a target branch.
 
 ## Use the Dashboard
 
-[Follow the word counter from PRD to proposal](docs/manual/getting-started/first-verified-delivery.en.md) · [Watch the walkthrough](docs/manual/showcases/README.en.md)
+[Check Codex and Antigravity replies](docs/manual/01-quickstart.en.md#check-a-real-reply) · [Run a light PRD](docs/manual/getting-started/first-verified-delivery.en.md#6-run-the-light-prd-example) · [Verify delivery in Loop](docs/manual/getting-started/first-verified-delivery.en.md#7-verify-the-delivered-commit) · [Videos](docs/manual/showcases/README.en.md)
 
 1. **Add/Open Project → Inspect** checks a path on the Dashboard host. Open or
    register an existing project, or choose a name and assistant to initialize a

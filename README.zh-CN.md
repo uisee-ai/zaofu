@@ -130,7 +130,7 @@ zf workflow run --kind prd --from counter.md \
 
 ## 使用工作台
 
-[跟做单词计数器的 PRD 与工作流示例](docs/manual/getting-started/first-verified-delivery.md) · [观看操作视频](docs/manual/showcases/README.md)
+[核对 Codex 和 Antigravity 的回复](docs/manual/01-quickstart.md#核对真实回复) · [执行轻量 PRD](docs/manual/getting-started/first-verified-delivery.md#6-另跑一个轻量-prd) · [在 Loop 核对交付](docs/manual/getting-started/first-verified-delivery.md#7-核对交付版本) · [视频目录](docs/manual/showcases/README.md)
 
 1. 在**添加或打开项目**中填写工作台主机上的目录，点击**检查**。按检查结果打开或注册已有项目，也可以选择名称和编程助手来初始化新项目。没有 `zf.yaml` 时，向导默认使用 PRD 控制器，新建空目录会获得首次 Git 提交。
 2. 从**概览**切换到**对话**，描述目标和验收标准。例如「规划一个从标准输入统计单词数的 Python 命令行工具，覆盖空输入和连续空格。启动前先让我查看工作流。」如有澄清问题，逐项补充。

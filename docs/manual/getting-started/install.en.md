@@ -38,7 +38,7 @@ On a fresh standalone workspace, sign in with `zaofu` for both fields. Complete 
 | `.venv/bin/python -m zf.web.project_sandbox` | The Main Agent can run the isolated command probe. | Review the warning before allowing project commands. Linux uses bubblewrap. |
 | Sign in to your provider CLI and send a short read-only request in [Chat](../01-quickstart.en.md) | The chosen provider can reply in this project. | Check the selected provider, account, network and model. See [provider preflight](../16-real-codex-provider-preflight.en.md). |
 
-The installer checks Codex sandbox startup when available. It does not install or sign in to Claude Code or Codex. On Ubuntu 24.04 an administrator may authorize `./install.sh --yes --setup-sandbox` to install the missing host packages and load the distribution AppArmor profile. With an existing build, add `--skip-deps --no-start`. The ordinary `--yes` flag alone leaves host packages and profiles alone. A failed probe may leave a usable Dashboard with limited command execution.
+Install and sign in to your chosen CLI on the Dashboard host. For Codex, run `codex login status`. For Antigravity, run `agy models`. Then [test the selected model with a file question](../01-quickstart.en.md#check-a-real-reply). The installer checks Codex sandbox startup when available. On Ubuntu 24.04 an administrator may authorize `./install.sh --yes --setup-sandbox` to install the missing host packages and load the distribution AppArmor profile. With an existing build, add `--skip-deps --no-start`. The ordinary `--yes` flag alone leaves host packages and profiles alone. A failed probe may leave a usable Dashboard with limited command execution.
 
 ## Recover interrupted downloads
 

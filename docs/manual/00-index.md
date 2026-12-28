@@ -1,8 +1,8 @@
 # ZaoFu 使用手册
 
-[English](00-index.en.md) · [15 段操作视频](showcases/README.md) · [架构](architecture.md) · [CLI 命令索引](reference/cli-command-index.md)
+[English](00-index.en.md) · [23 段操作视频](showcases/README.md) · [架构](architecture.md) · [CLI 命令索引](reference/cli-command-index.md)
 
-第一次使用时，按下面的路线完成一次可以回看的需求评审。示例从单词计数器的 README 出发，最后在工作台找到一个等待审批的方案。没有可用的模型账号时，也可以直接手写 PRD 练习。
+用单词计数器熟悉工作台。有模型账号时，可以[核对真实回复](01-quickstart.md#核对真实回复)，再[核对 PRD 的最终交付](getting-started/first-verified-delivery.md#7-核对交付版本)。暂时没有可用账号时，可以手写 PRD，先查看待审批的执行方案。
 
 | 从这里开始 | 看到什么再继续 |
 | --- | --- |

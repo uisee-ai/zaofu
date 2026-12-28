@@ -38,7 +38,7 @@ ssh -N -L 127.0.0.1:8002:127.0.0.1:8001 user@your-node
 | 运行 `.venv/bin/python -m zf.web.project_sandbox` | 主智能体可以在隔离环境执行测试命令 | 检查启动告警和 Linux 的 bubblewrap 支持 |
 | 登录模型 CLI，在[项目对话](../01-quickstart.md)发送一句只读请求 | 所选模型在该项目能回复 | 编程助手、账号、网络和模型，参见[模型预检](../16-real-codex-provider-preflight.md) |
 
-请自行安装并登录 Claude Code 或 Codex。安装器发现 Codex 后会探测沙箱启动。Ubuntu 24.04 上如需授权修复，可以用 `./install.sh --yes --setup-sandbox` 安装缺失的系统包并加载发行版的 AppArmor 配置。已完成构建时可加 `--skip-deps --no-start`。单独使用 `--yes` 会保留宿主机设置。探测失败时，工作台仍可能可用，但项目命令会受限。
+请在工作台所在主机安装并登录所需的 CLI。Codex 可用 `codex login status` 查看登录状态，Antigravity 可用 `agy models` 查看模型。再[用文件问题核对实际回复](../01-quickstart.md#核对真实回复)。安装器发现 Codex 后会探测沙箱启动。Ubuntu 24.04 上如需授权修复，可以用 `./install.sh --yes --setup-sandbox` 安装缺失的系统包并加载发行版的 AppArmor 配置。已完成构建时可加 `--skip-deps --no-start`。单独使用 `--yes` 会保留宿主机设置。探测失败时，工作台仍可能可用，但项目命令会受限。
 
 ## 网络受限与安装重试
 

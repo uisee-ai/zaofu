@@ -12,6 +12,16 @@ Ask “Should whitespace-only input print 0?” and send it. On the newly create
 
 [Watch channel creation and posting](../assets/tour/channel.mp4) · [See the message receipt](../assets/tour/channel-discussion.png)
 
+## Ask a linked reviewer
+
+1. In the original [Team assignment](team.en.md#assign-one-reviewer), open **Link to Channel**. Name the team `Counter review`. Choose **New Channel with this name** or an existing destination. Check the selected members and choose **Create and link** for a new channel. Earlier messages and approvals stay in the original chat.
+2. Open **Channel** beside the linked team. Select **Private** and **@Input review**. From the timeline you can reopen the team via the Swarm control by the composer. Verify **Ask · Read only** and **Private · Only @Input review**.
+3. Ask “What should the CLI print for only spaces and tabs?” and click **Send**. Read the reply (`0` on its own line) and choose **← Channel**. The question and answer stay outside the timeline. To share a conclusion, review what belongs in the channel and post it separately.
+
+[![A private question and the Codex reviewer's answer outside the timeline](../assets/tour/follow-answer.png)](../assets/tour/follow.mp4)
+
+[Link a member](../assets/tour/link.mp4) · [Check the destination](../assets/tour/link-destination.png) · [Ask a private question](../assets/tour/follow.mp4)
+
 ## Choose members and a discussion mode
 
 Open **Members → Add role / member**. Select the type of participant, provider, role, context and permissions. For a review start with read-only access. Check who can read, message, summarize or propose a workflow before **Add to Channel**. Use **@** for a specific member. For a group of product, architecture and review roles, you can also ask the Main Agent to propose a PRD discussion group. Check its roster and budget before confirming creation.

@@ -12,6 +12,16 @@
 
 [观看创建频道并发言](../assets/tour/channel.mp4) · [查看消息回执](../assets/tour/channel-discussion.png)
 
+## 单独询问已关联的评审者
+
+1. 回到[派工时的 Team](team.md#指派一名评审者)，点 **Link to Channel**，输入队名 `Counter review`。选 **New Channel with this name** 或已有频道。核对选中的成员，新建频道时点 **Create and link**。此前的消息和审批留在原对话。
+2. 点击团队旁的 **Channel**，选择 **Private** 和 **@Input review**。在频道时间线也可以从输入框旁的 Swarm 入口重新打开。确认 **Ask · Read only** 和 **Private · Only @Input review**。
+3. 输入「如果只输入空格和制表符，命令行应该输出什么？」点 **Send**，查看成员回答（单独一行 `0`），再点 **← Channel**。私下问答不会出现在频道时间线里。要分享结论，请先检查可公开的内容，再单独发布。
+
+[![Codex 评审者在频道时间线之外回答私下提问](../assets/tour/follow-answer.png)](../assets/tour/follow.mp4)
+
+[关联成员](../assets/tour/link.mp4) · [核对关联目标](../assets/tour/link-destination.png) · [观看私下追问](../assets/tour/follow.mp4)
+
 ## 选择成员和讨论方式
 
 打开 **Members → Add role / member**。选择成员类型、模型服务、角色、上下文和权限。做评审时可以先用只读权限。核对读取、发言、总结和提出工作流的权限，再点 **Add to Channel**。要向特定成员提问，用 **@** 指定对方。也可以请 Main Agent 提议创建包含产品、架构和评审角色的 PRD 讨论组，先核对成员与预算，再确认建组。

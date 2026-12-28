@@ -2,7 +2,7 @@
 
 [English](06-web-observability-e2e.en.md) · [手册首页](00-index.md) · [PRD 操作示例](getting-started/first-verified-delivery.md) · [视频目录](showcases/README.md)
 
-用同一个单词计数器项目，沿着已确认的需求找到待审批方案。此时任务已经存在，工作者尚未执行。在不同页面之间切换时，用项目名和任务编号核对是否仍在看同一项工作。
+这里对照三个单词计数示例。手写方案在等待审批，`counter-lab` 展示任务验证，`counter-proof` 展示完整交付。切换视图时对照项目名、运行编号和任务编号。
 
 ## 从哪里查起
 
@@ -30,6 +30,20 @@
 [![Workflows 中按 Needs attention 筛出的待审批方案](assets/tour/work-items-workflows.png)](assets/tour/work-items.mp4)
 
 [查看执行图](assets/tour/work-items-graph.png) · [观看路线预览与方案生成](assets/tour/workflow.mp4) · [启动审批](workflows/controlled-workflow-start.md)
+
+## 跟踪运行中的 PRD
+
+在[轻量 PRD 示例](getting-started/first-verified-delivery.md#6-另跑一个轻量-prd)里打开 **Work items → Workflows → Running**，选择 **Count words on stdin (counter.md)**。项目初始化可能还留下一条 **Draft**。请找带有 `PRD-COUNTER`、CLI 来源和启动时返回的请求编号的记录。
+
+1. 点击 **Activity**。查找请求被接受和操作开始的记录。工作流显示运行中时，助手可能仍在等确认。示例里 Codex 询问是否信任新目录。应先在助手会话中核对路径、文件和钩子，再做决定。
+2. 进入同一次运行的 **Loop → Timeline**。点一次尝试，打开 **Attempt inspector**。执行期间可能显示 **No verified event**。
+3. 有了结果后，在 `TASK-COUNTER` 一行分别点开发和验证的色块。录像里 **dev-lane-0** 的来源是 `dev.build.done`，**verify-lane-0** 的来源是 `task.pipeline.verify.completed`。两者各有一条 `task.attempt.succeeded`。在 **Evidence** 看编号，在 **Events** 看事件顺序。
+
+[![Loop 中 TASK-COUNTER 的两次成功尝试和单独的父级 PRD](assets/tour/verified-verification.png)](assets/tour/verified.mp4)
+
+[跟踪运行中的请求](assets/tour/running.mp4) · [查看 Activity](assets/tour/running-activity.png) · [观看两次尝试](assets/tour/verified.mp4) · [查看证据编号](assets/tour/verified-evidence.png)
+
+**单独核对父级。** `counter-lab` 的任务通过后，父级进入候选版本验证。此次演示设置的 720 秒时限打断了父级验证。在 **Traces** 中可以看到 `workflow.budget.exceeded` 和随后的 `run.goal.blocked`。可用 `zf goal show` 和 `zf recover workflow --dry-run --json` 检查。即便目标重新显示为运行中，也要核对已取消的操作是否恢复。本次没有可恢复的检查点。另一次[完整执行](getting-started/first-verified-delivery.md#7-核对交付版本)使用默认配置，交付到了 `counter-proof` 的本地 `main`。
 
 ## Loop 和 Traces
 
