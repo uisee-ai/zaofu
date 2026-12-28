@@ -17,6 +17,7 @@ from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
 from zf.core.task.store import TaskStore
 from zf.runtime.provider_permissions import normalize_kanban_permission_profile
+from zf.web.decision_answer import custom_response, draft_message
 from zf.runtime.channel_prd_context import workflow_context_for_project
 from zf.runtime.channel_workflow_authority import bind_task_channel_authority
 from zf.runtime.runtime_snapshot import (
@@ -128,6 +129,9 @@ def resume_durable_webchat_turn(
     plan_response = response.get("plan_response")
     if isinstance(plan_response, dict):
         payload["plan_response"] = dict(plan_response)
+    if interaction_kind == "ask_user" and custom_response(response):
+        payload["message"] = draft_message(answer)
+        payload["decision_draft_only"] = True
     resume_writer = EventWriter(event_log_from_project(
         context.state_dir,
         config=context.config,
@@ -254,6 +258,10 @@ def schedule_durable_webchat_recovery(
             "recovery_from_attempt_id": str(turn.get("current_attempt_id") or ""),
             "sync": False,
         }
+        answered = store.list_interactions(turn_id=turn_id, status="answered", limit=1)
+        if answered and answered[0]["kind"] == "ask_user" and custom_response(answered[0]["response"]):
+            payload["message"] = draft_message(str(answered[0]["response"].get("answer") or ""))
+            payload["decision_draft_only"] = True
         requested = writer.emit(
             "web.action.requested",
             actor="web",
@@ -537,6 +545,9 @@ def handle_headless_kanban_agent_chat(
         project_id = project_id or project_root.name or "default"
         conversation_id = conversation_id or f"kanban-agent:{project_id}"
         thread_key = run_thread_id
+    # Fence the original turn against its admitted profile before narrowing this attempt.
+    if payload.get("decision_draft_only") is True:
+        permission_profile = "read_only"
     if durable_run is not None and (payload.get("source") == "main-bot-team" or permission_profile in {
         "project_writer",
         "workspace_writer",

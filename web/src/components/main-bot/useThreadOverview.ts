@@ -3,6 +3,7 @@ import { getMainBotOverview, type MainBotOverview } from "../../api/mainBotClien
 
 export const EMPTY_COUNTS: MainBotOverview["counts"] = {
   needs_you: 0,
+  attention: 0,
   working: 0,
   pinned: 0,
   active: 0,

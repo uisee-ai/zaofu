@@ -27,3 +27,9 @@ for (const kind of ["human_decision", "channel_decision", "kanban_question", "ow
   }
 }
 assert(inboxItemsForView({ items: [{ ...decision, reviewable: false }] } as OperatorInboxProjection, "all").length === 0, "unsupported approvals cannot masquerade as reviews");
+
+const ask = { ...decision, kind: "agent_question", deep_link: "/?page=chat" };
+const receipt = { ...ask, kind: "decision_receipt", status: "answered", category: "resolved" };
+const answered = { items: [ask, receipt] } as OperatorInboxProjection;
+assert(inboxItemsForView(answered, "resolved")[0] === receipt, "original answer receipt remains visible");
+assert(inboxItemsForView(answered, "decisions").length === 1, "only the pending question needs a decision");

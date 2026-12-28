@@ -178,6 +178,11 @@ def test_main_bot_prd_publish_preview_digest_guard_and_approve_auto_match(tmp_pa
         assert app_body["task_id"].startswith("TASK-PRD-")
         assert app_body["workflow_plan_event_id"]
         assert app_body["matched_routes"] == ["research:fixed"]
+        matched = next(ev for ev in EventLog(state / "events.jsonl").read_all() if ev.id == app_body["workflow_plan_event_id"])
+        options = matched.payload["request"]["options"]
+        assert not any(option["recommended"] for option in options)
+        assert "research:fixed" in " ".join(options[0]["guidance"]["evidence"])
+
 
         # Verify Task persisted with product_contract_ref and NO workflow.invoke.requested emitted
         task = TaskStore(state / "kanban.json").get(app_body["task_id"])

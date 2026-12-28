@@ -33,6 +33,25 @@ PLAN_APPLY_ALLOWED_ACTIONS = (
 )
 
 
+def option_guidance(option: object) -> dict[str, Any]:
+    """Preserve descriptive review evidence without accepting executable fields."""
+    raw = option.get("guidance") if isinstance(option, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    guidance: dict[str, Any] = {}
+    for key in ("source", "fit", "benefit", "cost", "reconsider"):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            guidance[key] = value.strip()[:1200]
+    for key in ("steps", "evidence"):
+        values = raw.get(key)
+        if isinstance(values, list):
+            lines = [value.strip()[:1200] for value in values if isinstance(value, str) and value.strip()]
+            if lines:
+                guidance[key] = lines[:8]
+    return {"guidance": guidance} if guidance else {}
+
+
 def plan_request_digest(request: dict[str, Any]) -> str:
     """Hash the exact semantic question and its conversation binding."""
     questions = _request_questions(request)

@@ -1607,3 +1607,20 @@ def test_plan_response_gate_rejects_superseded_revision() -> None:
     assert gate["ok"] is False
     assert gate["status"] == "plan_request_superseded"
     assert gate["latest_revision"] == 3
+
+
+def test_plan_guidance_binds_evidence_without_inventing_a_recommendation():
+    raw = {"question": "Which export policy?", "options": [
+        {"id": "append", "label": "Append", "guidance": {"source": "Product owner", "steps": ["Verify the export"],
+         "evidence": ["Acceptance 2"], "cost": "Extra storage", "action": "workflow-start"}},
+        {"id": "replace", "label": "Replace"},
+    ]}
+    def extract():
+        return extract_plan_request(json.dumps({"plan_request": raw}))
+
+    first = extract()
+    assert first["valid"] and not any(o["recommended"] for o in first["options"])
+    advice = first["questions"][0]["options"][0]["guidance"]
+    assert advice["steps"] == ["Verify the export"] and "action" not in advice
+    raw["options"][0]["guidance"]["evidence"] = ["Acceptance 3"]
+    assert first["request_digest"] != extract()["request_digest"]

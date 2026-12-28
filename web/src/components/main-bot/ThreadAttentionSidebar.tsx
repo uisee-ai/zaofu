@@ -65,6 +65,7 @@ const BUCKET_META: Record<
   { label: string; tone: string }
 > = {
   needs_you: { label: "Needs You", tone: "err" },
+  attention: { label: "Needs attention", tone: "warn" },
   working: { label: "Working", tone: "brand" },
   pinned: { label: "Pinned", tone: "warn" },
   active: { label: "Active", tone: "neutral" },
@@ -138,6 +139,7 @@ export function ThreadAttentionSidebar({
   const grouped = useMemo(() => {
     const map: Record<ThreadAttentionBucket, MainBotThreadSummary[]> = {
       needs_you: [],
+      attention: [],
       working: [],
       pinned: [],
       active: [],
@@ -433,7 +435,7 @@ export function ThreadAttentionSidebar({
         </div>
       ) : (
         <div className="mb-thread-scroll">
-          {(["needs_you", "working", "pinned", "active"] as const).map((bucket) => {
+          {(["needs_you", "attention", "working", "pinned", "active"] as const).map((bucket) => {
             const list = grouped[bucket];
             if (!list.length && bucket !== "needs_you") return null;
             if (!list.length && bucket === "needs_you" && (counts.needs_you ?? 0) === 0) {
