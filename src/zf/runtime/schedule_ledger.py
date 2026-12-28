@@ -23,6 +23,18 @@ class History:
     follows: set = field(default_factory=set)
     has_follows: bool = False
 
+    def snapshot(self):
+        # Per-request delivery projection and redaction mutate the run rows.
+        return History(
+            self.definitions.copy(),
+            {key: row.copy() for key, row in self.runs.items()},
+            self.receipts.copy(),
+            self.errors.copy(),
+            self.outcomes.copy(),
+            self.follows.copy(),
+            self.has_follows,
+        )
+
     def accept(self, event, state):
         p = event.payload
         if event.origin == "kernel" and event.actor == ACTOR:
@@ -100,6 +112,40 @@ def read_body(state, ref):
     return hydrate_sidecar_ref(state, ref, max_bytes=512 * 1024).payload
 
 
+class ScheduleViewIndex:
+    """Fold only new events for repeated GETs. Never use this index for dispatch."""
+
+    def __init__(self, state: Path):
+        self.state = state
+        self.lock = Lock()
+        self.count = 0
+        self.last: ZfEvent | None = None
+        self.history = History()
+        self.definitions: dict[str, ZfEvent] = {}
+
+    def read(self, log) -> History:
+        with self.lock:
+            # EventLog reuses prefix objects only on an unchanged or appended log.
+            # A rebuild, rotation or signed re-read produces new event objects.
+            events = log.read_all_readonly()
+            if self.count and (len(events) < self.count or events[self.count - 1] is not self.last):
+                self.count = 0
+                self.history = History()
+                self.definitions.clear()
+            for event in events[self.count:]:
+                if event.type == "schedule.definition.changed" and event.origin == "kernel" and event.actor == ACTOR:
+                    self.definitions[event.payload["id"]] = event
+                else:
+                    self.history.accept(event, self.state)
+            self.count = len(events)
+            self.last = events[-1] if events else None
+            result = self.history.snapshot()
+            # Revalidate the current sidecars even if no new events arrived.
+            for event in self.definitions.values():
+                result.accept(event, self.state)
+            return result
+
+
 class ScheduleLog:
     """Replay once, then read only changes, including rotated segments."""
 
@@ -119,16 +165,7 @@ class ScheduleLog:
             for e in events:
                 self.index.accept(e, self.state)
             self.offset = offset
-            # A fresh view keeps timers from iterating live dictionaries.
-            return History(
-                self.index.definitions.copy(),
-                {k: r.copy() for k, r in self.index.runs.items()},
-                self.index.receipts.copy(),
-                self.index.errors.copy(),
-                self.index.outcomes.copy(),
-                self.index.follows.copy(),
-                self.index.has_follows,
-            )
+            return self.index.snapshot()
 
 
 def record(service, kind, body, parent=None):

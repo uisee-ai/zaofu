@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { NavigationReads, useListPosition } from "../../app/navigationReads";
+import { useContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   CalendarClock,
@@ -59,8 +60,13 @@ export default function ScheduleCenter({ project, actionReady }: { project: stri
   const [filter, select] = useState("");
   const [day, setDay] = useState("");
   const [jobId, setJobId] = useState("");
-  const [result, set] = useState<{ data: Overview; key: string }>();
+  const reader = useContext(NavigationReads)?.schedules;
+  const [result, set] = useState<{ data: Overview; key: string; cached?: boolean } | undefined>(() => {
+    const previous = !focus && reader?.peek();
+    return previous ? { data: previous, key: "", cached: true } : undefined;
+  });
   const data = result?.data;
+  const listRef = useListPosition("automations", !!data && tab === "all", true);
   const historyKey = tab === "history" ? JSON.stringify([project, search.trim(), filter, jobId, day]) : "";
   const [busy, wait] = useState(false);
   const [offline, stale] = useState("");
@@ -84,28 +90,37 @@ export default function ScheduleCenter({ project, actionReady }: { project: stri
           filters.set("until", until);
         }
       }
-      const value = await scheduleApi<Overview>(project, undefined, "", filters);
+      const value = reader && tab !== "history"
+        ? await reader.take()
+        : await scheduleApi<Overview>(project, undefined, "", filters);
       if (seq === last.current) {
         set({ data: value, key: historyKey });
         stale("");
         if (!value.writable) open(undefined);
       }
     } catch (e) {
-      if (seq === last.current) stale(String(e));
+      if (seq === last.current) {
+        set(previous => previous?.cached ? undefined : previous);
+        stale(String(e));
+      }
     }
-  }, [project, tab, day, filter, search, jobId, historyKey]);
+  }, [reader, project, tab, day, filter, search, jobId, historyKey]);
   const pendingRun = data?.runs.some(r => ["claimed", "running", "retry"].includes(r.status));
   useEffect(() => {
-    const soon = window.setTimeout(() => void refresh(), tab === "history" ? 200 : 0);
+    const soon = tab === "history" ? window.setTimeout(() => void refresh(), 200) : undefined;
+    if (soon === undefined) void refresh();
+    return () => {
+      window.clearTimeout(soon);
+      last.current++;
+    };
+  }, [refresh, actionReady, tab]);
+  // A change in cadence must not trigger another immediate request.
+  useEffect(() => {
     const timer = window.setInterval(() => {
       if (!document.hidden) void refresh();
     }, pendingRun ? 2500 : 15000);
-    return () => {
-      window.clearTimeout(soon);
-      window.clearInterval(timer);
-      last.current++;
-    };
-  }, [refresh, actionReady, tab, pendingRun]);
+    return () => window.clearInterval(timer);
+  }, [refresh, pendingRun]);
   function go(t: string, q = "", task = "") {
     setJobId(task);
     setTab(t);
@@ -122,7 +137,7 @@ export default function ScheduleCenter({ project, actionReady }: { project: stri
   function edit(job: Job) {
     show({ kind: "edit", job });
   }
-  const write = Boolean(data?.writable && !offline && !busy);
+  const write = Boolean(!result?.cached && data?.writable && !offline && !busy);
   const policy = useRef("");
   useEffect(() => {
     if (!dialog) policy.current = data?.policy || "";
@@ -140,8 +155,11 @@ export default function ScheduleCenter({ project, actionReady }: { project: stri
       wait(false);
     }
   }
-  const send = <T,>(operation: string, fields: object) =>
-    scheduleApi<T>(project, { operation, ...fields, policy: policy.current });
+  const send = async <T,>(operation: string, fields: object) => {
+    const response = await scheduleApi<T>(project, { operation, ...fields, policy: policy.current });
+    if (operation !== "preview") reader?.invalidate();
+    return response;
+  };
   async function apply(op: string, j: Job, run = false, authorization?: string) {
     await perform(async () => {
       const ref = { id: j.id, revision: j.revision };
@@ -294,7 +312,7 @@ export default function ScheduleCenter({ project, actionReady }: { project: stri
   }
   return (
     <>
-      <div className="sc sc-center">
+      <div className="sc sc-center" ref={listRef} aria-busy={!!result?.cached}>
         <header>
           <div>
             <h2>{title}</h2>

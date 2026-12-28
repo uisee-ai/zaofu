@@ -6,9 +6,6 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { LiveState, PageId, ProjectionKind } from "../../app/sharedTypes";
 import { KeyValuePanel, ProjectionEmptyState, eventKey, isObservabilityPage } from "../../app/shared";
 import { ObservabilityPage } from "../observability/ObservabilityPage";
-import { LoadingStatus } from "../common/LoadingStatus";
-const WorkItems = lazy(() => import("../integrations/WorkItems"));
-const ScheduleCenter = lazy(() => import("../automations/ScheduleCenter"));
 import { WorkflowProposalPage } from "../workflow/WorkflowProposalPage";
 
 const LazyLoopPageV2 = lazy(() => import("../../components/delivery-trace/LoopPageV2").then((module) => ({
@@ -32,7 +29,6 @@ export function ProjectionPage({
   snapshot,
   onAction,
   onClearTaskScope,
-  onDiscussWork,
   onOpenChannel,
   onOpenPage,
   onOpenProjection,
@@ -154,21 +150,6 @@ export function ProjectionPage({
     );
   }
 
-  if (page === "issues" || page === "features") {
-    return <Suspense fallback={<LoadingStatus />}>
-      <WorkItems key={activeProjectId} project={activeProjectId} view={page}
-        onOpenPage={onOpenPage} onDiscuss={onDiscussWork}
-        snapshot={snapshot} writable={actionReady} onSelectTask={onSelectTask} />
-    </Suspense>;
-  }
-
-  if (page === "automations") {
-    return (
-      <Suspense fallback={<LoadingStatus />}>
-        <ScheduleCenter project={activeProjectId} key={activeProjectId} actionReady={actionReady} />
-      </Suspense>
-    );
-  }
   if (page === "backlogs") {
     const rows = [
       { key: "candidate_dir", value: "backlogs/ (local proposed/defer)" },

@@ -1,3 +1,4 @@
+import { useListPosition } from "../../app/navigationReads";
 import { WorkItemTabs } from "./WorkItemTabs";
 import { LoadingStatus } from "../common/LoadingStatus";
 import { useMemo, useState, type ReactNode } from "react";
@@ -46,7 +47,7 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
   const t = useTr();
   const local = snapshot?.project.project_id && snapshot.project.project_id !== project ? null : snapshot;
   // The authenticated membership projection can change when a board event creates a task.
-  const state = useIntegrations(project, writable, local?.seq);
+  const state = useIntegrations(project, writable, local?.seq, true);
   const items = state.data?.items ?? [];
   const bindings = state.data?.bindings ?? [];
   const delivery = useDeliveryLinks(project, local?.tasks, local?.seq);
@@ -115,6 +116,7 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
   const extraLabel = goals ? t("待纳入功能", "Feature candidates") : t("独立任务", "Standalone tasks");
   const viewLabel = goals ? t("功能", "Features") : t("工单", "Issues");
   const loading = writable && !state.data && !state.error;
+  const listRef = useListPosition(view, !loading && rows.length > 0 && !activeFilters && !filters.query);
   const setup = !loading && writable && !state.error && !bindings.length;
   const connect = (
     <a className="wi-connect" href={settingsUrl(project)}>
@@ -284,7 +286,7 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
         </small>
       )}
       <div className={"wi-panes" + (detail ? " wi-open" : "")}>
-        <div className="wi-results">
+        <div ref={listRef} className="wi-results" aria-busy={loading || state.cached}>
           {rows.length > 0 ? (
             <Rows rows={rows} board={board} selected={selection?.key} select={select} />
           ) : (

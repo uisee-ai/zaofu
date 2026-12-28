@@ -224,11 +224,11 @@ class ProjectSchedules:
             return prior
         return self._run(key, now, request, revision, enqueue=True, approval=approval)
 
-    def view(self, now=None, *, query="", status="", since="", until="", job_id=""):
+    def view(self, now=None, *, index=None, query="", status="", since="", until="", job_id=""):
         from zf.runtime.schedule_executors import capabilities
 
         now = now or datetime.now(UTC)
-        history = self.ledger.read()
+        history = self.ledger.read() if index is None else index.read(self.log)
         jobs = []
         hours = [0] * 24
         for j in history.definitions.values():

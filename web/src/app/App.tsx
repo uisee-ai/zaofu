@@ -11,7 +11,7 @@ import { ProjectInitOnboarding } from "../components/workspace/ProjectInitOnboar
 import { projectEntryText } from "../components/workspace/projectEntryText";
 import { loopKeys, traceOriginKeys } from "../lib/monitoringLinks";
 import { useUiPreferences } from "./UiPreferences";
-import { LoadingStatus } from "../components/common/LoadingStatus";
+import { NavigationReads, useNavigationReads } from "./navigationReads";
 import type { CSSProperties, PointerEvent, ReactNode, UIEvent as ReactUIEvent } from "react";
 import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
@@ -512,7 +512,7 @@ export function App() {
   const [projectionDetail, setProjectionDetail] = useState<Record<string, unknown> | null>(null);
   const projectionNavigationRef = useRef("");
   const [actionResult, setActionResult] = useState<ActionResponse | null>(null);
-  const [webActionTokenPresent, setWebActionTokenPresent] = useState(false);
+  const [webActionTokenPresent, setWebActionTokenPresent] = useState<boolean | null>(null);
   const [webSessionStatus, setWebSessionStatus] = useState<NonNullable<RuntimeSummary["web_session"]> | null>(null);
   // The server can switch a running legacy tab to password login. Its first
   // challenge can also arrive from the session bootstrap request itself.
@@ -627,7 +627,7 @@ export function App() {
     return null;
   }, [selectedTaskId, boardSource, taskDetail]);
   const actionGate = useMemo(
-    () => dashboardActionAccess(webSessionStatus, webActionTokenPresent),
+    () => dashboardActionAccess(webSessionStatus, Boolean(webActionTokenPresent)),
     [webActionTokenPresent, webSessionStatus],
   );
   const activeProject = useMemo(
@@ -959,7 +959,24 @@ export function App() {
     };
   }, [activeProjectId]);
 
-  const { inboxPendingCount, onInboxUpdate } = useInboxPendingCount(activeProjectId, sessionMode, page, actionResult);
+  const [credentialRevision, setCredentialRevision] = useState(0);
+  useEffect(() => {
+    function changed(event: StorageEvent) {
+      if (event.key && event.key !== "zf.webActionToken") return;
+      setCredentialRevision(value => value + 1);
+      setWebActionTokenPresent(Boolean(storedWebActionToken()));
+    }
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
+  // Wait for configureDashboardSession to reconcile any launch token before the first read.
+  const access = sessionMode && webActionTokenPresent !== null
+    ? JSON.stringify([sessionMode, webSessionStatus?.username, actionGate.actionReady, credentialRevision])
+    : "";
+  const reads = useNavigationReads(activeProjectId, access, page, actionGate.actionReady);
+  const { inboxPendingCount, onInboxUpdate } = useInboxPendingCount(
+    reads.inbox, Boolean(access && activeProjectId), page === "inbox", actionResult,
+  );
 
 
   useEffect(() => {
@@ -1817,6 +1834,7 @@ export function App() {
 
   const saveWebActionToken = useCallback((token: string) => {
     const trimmed = normalizeWebActionToken(token);
+    setCredentialRevision(value => value + 1);
     if (trimmed) {
       window.localStorage.setItem("zf.webActionToken", trimmed);
       setWebActionTokenPresent(true);
@@ -2064,7 +2082,7 @@ export function App() {
           accountControls={accountControls}
           passcodeMode={sessionMode === "remote_passcode"}
           onUnlock={unlockSession}
-          tokenPresent={webActionTokenPresent}
+          tokenPresent={Boolean(webActionTokenPresent)}
           onSaveToken={saveWebActionToken}
           onDone={() => {
             setReviewProviders(false);
@@ -2127,6 +2145,7 @@ export function App() {
           snapshot={snapshot}
         />
 
+        <NavigationReads.Provider value={reads}>
         <section className="board-panel" data-page={page}>
           {page === "settings" ? (
             <Suspense fallback={<div role="status">{t("Settings")}</div>}>
@@ -2211,9 +2230,10 @@ export function App() {
               onOpenTask={openTask}
               liveState={liveState}
             />
-          ) : page === "inbox" ? (
-            sessionMode ? (
-              <Suspense fallback={<LoadingStatus />}>
+          ) : !access && (page === "automations" || page === "issues" || page === "features") ? null
+          : page === "inbox" ? (
+            access ? (
+              <Suspense key={access} fallback={null}>
                 <PlanApprovalPanel readOnly={sessionMode === "read_only"} projectId={activeProjectId}
                   liveState={liveState} autoOpenPlanId={initial.plan} onInboxUpdate={onInboxUpdate} />
               </Suspense>
@@ -2356,6 +2376,7 @@ export function App() {
           ) : (
             <section className="projection-scroll">
                 <ProjectionRoute
+                  key={page === "automations" || page === "issues" || page === "features" ? access : undefined}
                   activeProjectId={activeProjectId}
                   eventsPage={eventsPage}
                   eventFilter={eventFilter}
@@ -2387,6 +2408,7 @@ export function App() {
             </section>
           )}
         </section>
+        </NavigationReads.Provider>
         {terminalOpen && projectToolsAvailable && activeProjectId ? (
           <Suspense fallback={<div className="web-terminal-loading">Loading terminal UI…</div>}>
             <TerminalDrawer

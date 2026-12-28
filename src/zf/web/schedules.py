@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from threading import Event, Lock, Thread
 
@@ -14,13 +15,17 @@ from zf.runtime.automation_projection import REPORT_HISTORY_DAYS, report_history
 from zf.runtime.call_result_envelope import canonical_json_sha256 as digest
 from zf.runtime.control_actions import ControlledActionService
 from zf.runtime.project_schedules import ProjectSchedules
-from zf.runtime.schedule_ledger import read_body, write_body
+from zf.runtime.schedule_ledger import ScheduleViewIndex, read_body, write_body
 from zf.runtime.schedule_worker import availability, configured, serve
 from zf.runtime.workflow_schedule import valid_definitions
 
 
 def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_state, read_only):
     path = "/api/projects/{project_id}/schedules"
+
+    @lru_cache(maxsize=8)
+    def view_index(project_id: str, state: Path):
+        return ScheduleViewIndex(state)
 
     def allowed(request):
         return not read_only and not auth_error(
@@ -97,7 +102,10 @@ def register_schedules(app, resolve, auth_error, cookie, *, default_id, default_
                     {"run": row, "job": read_body(s.state, row["definition_ref"]), "result": result},
                     headers={"Cache-Control": "no-store"},
                 )
-            view = s.view(query=q, status=status, since=since, until=until, job_id=job_id)
+            view = s.view(
+                index=view_index(s.project_id, s.state.resolve()),
+                query=q, status=status, since=since, until=until, job_id=job_id,
+            )
             legacy, errors = valid_definitions(s.config)
             view["bound"] = [
                 {

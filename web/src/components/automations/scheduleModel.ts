@@ -180,12 +180,14 @@ export async function scheduleApi<T>(
   body?: object,
   occurrence = "",
   filters?: URLSearchParams,
+  signal?: AbortSignal,
 ): Promise<T> {
   const url = "/api/projects/" + encodeURIComponent(project) + "/schedules";
   const response = await fetch(
     url + (occurrence ? "?occurrence=" + encodeURIComponent(occurrence) : filters ? "?" + filters : ""),
     {
       method: body ? "POST" : "GET",
+      signal,
       body: body ? JSON.stringify(body) : undefined,
       headers: { ...webActionAuthHeaders(), ...(body ? { "Content-Type": "application/json" } : {}) },
       cache: "no-store",

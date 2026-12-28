@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getOperatorInbox } from "../api/client";
+import type { ViewRead } from "./navigationReads";
 import type { ActionResponse, OperatorInboxProjection } from "../api/types";
 
 // The rail and the decision panel count the same unresolved actions, including read items.
@@ -8,7 +8,7 @@ function pendingCount(inbox: OperatorInboxProjection | null) {
 }
 
 export function useInboxPendingCount(
-  projectId: string, sessionMode: string | undefined, page: string, actionResult: ActionResponse | null,
+  inbox: ViewRead<OperatorInboxProjection>, enabled: boolean, panelOpen: boolean, actionResult: ActionResponse | null,
 ) {
   const [inboxPendingCount, setCount] = useState<number | null>(null);
   const epoch = useRef(0);
@@ -18,25 +18,35 @@ export function useInboxPendingCount(
     setCount(pendingCount(inbox));
   }, []);
 
-  const receipt = actionResult?.action?.startsWith("channel-") && actionResult.ok ? actionResult : null;
   useEffect(() => {
     setCount(null);
-    if (!sessionMode || !projectId) return;
+    return () => { epoch.current++; };
+  }, [inbox]);
+
+  const receipt = actionResult?.action?.startsWith("channel-") && actionResult.ok ? actionResult : null;
+  const handled = useRef<ActionResponse | null>(null);
+  useEffect(() => {
+    // The panel publishes its own results. Other pages share one rail timer.
+    if (!enabled || panelOpen) return;
     const pull = async () => {
       const ticket = ++epoch.current;
       try {
-        const inbox = await getOperatorInbox(projectId);
-        if (ticket === epoch.current) setCount(pendingCount(inbox));
+        const result = await inbox.read();
+        if (ticket === epoch.current) setCount(pendingCount(result));
       } catch {
         if (ticket === epoch.current) setCount(null);
       }
     };
-    void pull();
-    const timer = window.setInterval(() => void pull(), 15000);
+    if (receipt && handled.current !== receipt) {
+      handled.current = receipt;
+      inbox.invalidate();
+    }
+    if (!inbox.peek()) void pull();
+    const timer = window.setInterval(() => { if (!document.hidden) void pull(); }, 15000);
     return () => {
       epoch.current += 1;
       window.clearInterval(timer);
     };
-  }, [projectId, receipt, sessionMode, page]);
+  }, [inbox, receipt, enabled, panelOpen]);
   return { inboxPendingCount, onInboxUpdate };
 }

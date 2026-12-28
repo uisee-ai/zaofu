@@ -36,9 +36,19 @@ export const OverviewDashboard = lazyRoute(async () => ({
 export const SettingsRoute = lazyRoute(async () => ({
   default: (await import("../components/settings/SettingsPage")).SettingsPage,
 }));
-export const PlanApprovalPanel = lazyRoute(async () => ({
-  default: (await import("../components/delivery-trace/PlanApprovalPanel")).PlanApprovalPanel,
-}));
+const loadInbox = () => import("../components/delivery-trace/PlanApprovalPanel");
+const loadSchedules = () => import("../components/automations/ScheduleCenter");
+const loadWorkItems = () => import("../components/integrations/WorkItems");
+const Schedules = lazyRoute(loadSchedules);
+const WorkItems = lazyRoute(loadWorkItems);
+export const PlanApprovalPanel = lazyRoute(async () => ({ default: (await loadInbox()).PlanApprovalPanel }));
+
+// Warm only the route module on navigation intent. Data requires an actual navigation.
+export function preloadWorkspacePage(page: string) {
+  const load = page === "inbox" ? loadInbox : page === "automations" ? loadSchedules
+    : page === "issues" || page === "features" ? loadWorkItems : undefined;
+  void load?.().catch(() => undefined);
+}
 export const TerminalDrawer = lazyRoute(() => import("../components/terminal/TerminalDrawer"));
 
 const LazyMainBotPage = lazyRoute(async () => ({
@@ -99,6 +109,19 @@ export function OrchestratorRoute(props: ComponentProps<typeof LazyOrchestratorP
 }
 
 export function ProjectionRoute(props: ComponentProps<typeof LazyProjectionPage>) {
+  const { page, activeProjectId, actionReady } = props;
+  if (page === "automations") {
+    return <Suspense fallback={null}>
+      <Schedules key={activeProjectId} project={activeProjectId} actionReady={actionReady} />
+    </Suspense>;
+  }
+  if (page === "issues" || page === "features") {
+    return <Suspense fallback={null}>
+      <WorkItems key={activeProjectId} project={activeProjectId} view={page}
+        onOpenPage={props.onOpenPage} onDiscuss={props.onDiscussWork}
+        snapshot={props.snapshot} writable={actionReady} onSelectTask={props.onSelectTask} />
+    </Suspense>;
+  }
   return <Suspense fallback={<RouteLoading label="workspace view" />}><LazyProjectionPage {...props} /></Suspense>;
 }
 

@@ -1,3 +1,4 @@
+import { preloadWorkspacePage } from "../../app/lazyRoutes";
 import { workItemParent } from "../../app/pageCompatibility";
 import { useUiPreferences } from "../../app/UiPreferences";
 // WorkspaceRail + exclusive closure, extracted verbatim from App.tsx (P1 split).
@@ -332,6 +333,8 @@ function RailNav({
           aria-current={activePage === item.id ? "page" : undefined}
           title={t(item.label)}
           type="button"
+          onFocus={() => preloadWorkspacePage(item.id)}
+          onPointerEnter={() => preloadWorkspacePage(item.id)}
           onClick={() => onOpenPage(item.id)}
         >
           <span className="rail-nav-label">

@@ -3,7 +3,9 @@ import { InboxQueueItem } from "./InboxQueueItem";
 import { ScheduleNotices } from "../automations/ScheduleNotices";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { formatDateTime } from "../../lib/uiPreferences";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LoadingStatus } from "../common/LoadingStatus";
+import { NavigationReads, useListPosition } from "../../app/navigationReads";
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import {
   ArrowLeft,
@@ -41,18 +43,23 @@ export function PlanApprovalPanel(props: { readOnly?: boolean; projectId: string
 }
 
 function OperatorInboxPanel(
-  { projectId, liveState, autoOpenPlanId, onInboxUpdate, readOnly = false }: { readOnly?: boolean; projectId: string; liveState?: string; autoOpenPlanId?: string | null; onInboxUpdate?: (inbox: OperatorInboxProjection | null) => void },
+  { projectId, liveState, autoOpenPlanId, onInboxUpdate, readOnly: sessionReadOnly = false }: { readOnly?: boolean; projectId: string; liveState?: string; autoOpenPlanId?: string | null; onInboxUpdate?: (inbox: OperatorInboxProjection | null) => void },
 ) {
   const { t } = useUiPreferences();
   const [mobileDetail, setMobileDetail] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const queueFocus = useRef<HTMLElement | null>(null);
   const detailPane = useRef<HTMLElement | null>(null);
-  const [inbox, setInbox] = useState<OperatorInboxProjection | null>(null);
+  const reader = useContext(NavigationReads)?.inbox;
+  const [inbox, setInbox] = useState<OperatorInboxProjection | null>(() => reader?.peek() ?? null);
   const [busy, setBusy] = useState<string>("");
   const [hasLoadedInbox, setHasLoadedInbox] = useState(false);
   const [inboxRefreshing, setInboxRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
+  // A directly linked review can accept draft text before the inbox arrives.
+  // Rows from a previous visit must not grant actions during revalidation.
+  const showingSnapshot = !!inbox && !hasLoadedInbox;
+  const readOnly = sessionReadOnly || showingSnapshot || !!loadError;
   const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
   const [previewEditing, setPreviewEditing] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -122,8 +129,6 @@ function OperatorInboxPanel(
     setPreview(null);
     setPreviewItem(null);
     setPreviewLoading(false);
-    setInbox(null);
-    setHasLoadedInbox(false);
     setLoadError("");
     inboxRefreshInFlight.current = false;
   }, [projectId]);
@@ -139,7 +144,8 @@ function OperatorInboxPanel(
     setInboxRefreshing(true);
     setLoadError("");
     try {
-      const inboxData = await getOperatorInbox(projectId || undefined, controller.signal);
+      if (force) reader?.invalidate();
+      const inboxData = reader ? await reader.take() : await getOperatorInbox(projectId || undefined, controller.signal);
       if (current()) {
         setInbox(inboxData);
         if (reconcile) reconcilePreview.current();
@@ -147,6 +153,7 @@ function OperatorInboxPanel(
       }
     } catch (error) {
       if (current()) {
+        setInbox(null);
         setLoadError(error instanceof Error ? error.message : String(error));
         updateCallback.current?.(null);
       }
@@ -157,7 +164,7 @@ function OperatorInboxPanel(
         inboxRefreshInFlight.current = false;
       }
     }
-  }, [projectId]);
+  }, [projectId, reader]);
 
   const refresh = useCallback(async () => {
     await refreshInbox(true);
@@ -165,7 +172,7 @@ function OperatorInboxPanel(
 
   useEffect(() => {
     void refreshInbox();
-    const inboxTimer = setInterval(() => void refreshInbox(false, true), 15000);
+    const inboxTimer = setInterval(() => { if (!document.hidden) void refreshInbox(false, true); }, 15000);
     return () => {
       clearInterval(inboxTimer);
       inboxRequestGate.current.invalidate();
@@ -278,7 +285,7 @@ function OperatorInboxPanel(
   };
 
   const actOnItem = async (item: OperatorInboxItem, action: string, reason = "") => {
-    if (!action) return;
+    if (readOnly || !action) return;
     const actionKey = `${action}:${item.id}`;
     const refreshPreview = previewRefreshFor(String(item.plan_id || ""));
     setBusy(actionKey);
@@ -323,12 +330,12 @@ function OperatorInboxPanel(
   };
 
   useEffect(() => {
-    if (!autoOpenPlanId || linkedPlanRead.current === autoOpenPlanId || !inbox) return;
+    if (readOnly || !autoOpenPlanId || linkedPlanRead.current === autoOpenPlanId || !inbox) return;
     const item = inbox.pending.find((entry) => entry.plan_id === autoOpenPlanId);
     if (!item) return;
     linkedPlanRead.current = autoOpenPlanId;
     if (item.unread) void markRead(item);
-  }, [autoOpenPlanId, inbox]);
+  }, [autoOpenPlanId, inbox, readOnly]);
 
   const moveSelection = useCallback((direction: 1 | -1) => {
     if (!filteredItems.length) return;
@@ -357,6 +364,7 @@ function OperatorInboxPanel(
     }
   };
 
+  const listRef = useListPosition("inbox:" + view, filteredItems.length > 0 && !query && !unreadOnly && kindFilter === "all");
   const initialLoading = !hasLoadedInbox && !inbox;
   const pendingCount = inbox?.summary.action_required_pending ?? inbox?.pending.filter((item) => item.actionability === "human_required").length ?? 0;
   const unreadCount = inbox?.summary.unread ?? inbox?.items.filter((item) => item.unread).length ?? 0;
@@ -397,7 +405,7 @@ function OperatorInboxPanel(
       <div className="inbox-workspace-grid">
       <div className="inbox-queue">
       <div className="plan-approval-head operator-inbox-head">
-        <div className="inbox-title-row"><h3>{t("Inbox")}</h3><span className="inbox-pending-count" title={`${pendingCount} ${t("pending decisions")}`}>{initialLoading ? t("loading") : pendingCount}</span>
+        <div className="inbox-title-row"><h3>{t("Inbox")}</h3>{!initialLoading && inbox && <span className="inbox-pending-count" title={`${pendingCount} ${t("pending decisions")}`}>{pendingCount}</span>}
           <label className="inbox-unread-toggle"><input type="checkbox" checked={unreadOnly} onChange={event => { setRetainedReadId(""); setUnreadOnly(event.target.checked); }} /> {t("Unread")}</label>
           <button type="button" className="inbox-header-control" aria-label={t("Mark all read")} title={t("Mark all as read")} disabled={readOnly || Boolean(busy) || !unreadCount} onClick={() => void markRead()}><CheckCheck size={15} aria-hidden="true" /></button>
           <button type="button" className={`inbox-header-control ${query || kindFilter !== "all" ? "active" : ""}`} aria-label={t("Search inbox")} aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)}><Search size={15} aria-hidden="true" /></button>
@@ -447,13 +455,13 @@ function OperatorInboxPanel(
       {loadError ? <p className="error plan-approval-error">{t("Inbox refresh failed:")} {loadError}</p> : null}
 
       {initialLoading ? (
-        <p className="muted plan-approval-empty operator-inbox-empty">{t("Loading inbox...")}</p>
+        <LoadingStatus>{t("Loading inbox...")}</LoadingStatus>
       ) : loadError && !inbox ? null : filteredItems.length === 0 ? (
         <p className="muted plan-approval-empty operator-inbox-empty">
           {t(query || kindFilter !== "all" ? "No matching inbox items." : "No inbox items in this view.")}
         </p>
       ) : (
-        <div className="operator-inbox-list" role="list" aria-label={t("Operator inbox items")}>
+        <div ref={listRef} className="operator-inbox-list" role="list" aria-busy={!hasLoadedInbox} aria-label={t("Operator inbox items")}>
           {filteredItems.map((item) => renderRow(item))}
         </div>
       )}

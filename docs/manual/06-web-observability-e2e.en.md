@@ -52,6 +52,8 @@ Workspace answers “what do I need to do?”:
 | Workflows | Needs decision, Active, and History | which exact proposal can be approved and which Run is active |
 | Automations | All tasks, Agent tasks, Workflow tasks, Templates and Executions | next trigger, execution outcome, downstream status and delivery receipts |
 
+When you return to **Inbox**, **Work items** or **Automations** within 15 seconds, the last list can appear immediately at your previous scroll position. ZaoFu checks for updates in the background. Actions on the restored data become available after the check succeeds. Switching projects or accounts clears the saved lists.
+
 In **Automations**, **New schedule** opens an Agent task by default. From **Workflow tasks** it opens a Workflow task. For a daily brief, weekly review or project monitor, open **Templates** and choose **Use template**. Drafts start disabled with notifications off. Set an interval or Cron rule and IANA timezone, check the next three times, enable the rule and review changes before saving. Choose **Manual** to run on demand.
 
 New report templates suggest 09:00 daily for Daily brief, Fridays at 17:00 for Weekly review, and every 60 minutes for Project monitor. Confirm the timezone and upcoming times before enabling. Filter **Executions** by task, scheduled date and status. The overview covers all matching records. The success rate counts completed and failed executions. Pending proposals and dispatched tasks are shown separately. A dash indicates missing usage data.
