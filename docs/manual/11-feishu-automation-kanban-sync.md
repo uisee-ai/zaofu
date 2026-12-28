@@ -24,7 +24,9 @@ Automation 文档定位是项目 Overview 封面,不是原始运行日志或诊�
 同步前先在 Web `Automations` 核对 Daily Brief、Weekly Review 和 Project Monitor
 的 schedule、execution health、insights、outputs 与 recent runs：
 
-![Daily、Weekly 与 Project Monitor 自动化报告动态演示](assets/automations-reports.webp)
+在 **Automations → Templates** 中选择 **Use template**。核对时区、收件范围和启用选项。录像停在 **Review changes**，没有外发消息。
+
+[![选择定期报告模板](assets/tour/automations-templates.png)](assets/tour/automations.mp4)
 
 ## 环境变量
 

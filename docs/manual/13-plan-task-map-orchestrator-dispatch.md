@@ -286,7 +286,7 @@ uv run zf refs verify
 - required artifacts、test evidence、verdict 和 currentness；
 - replan generation、被替换 Task 和尚未闭合的 Goal gap。
 
-![从 Delivery、Graph、Loop 到 Observability 的动态观测路径](assets/observe-delivery.webp)
+[从待审批记录到 Loop 和提案事件](assets/tour/loop.mp4)
 
 只看到 Agent 文本、tmux pane 在运行或 Kanban 状态变化，都不足以证明 Task Map 合同已执行。
 

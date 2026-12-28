@@ -130,7 +130,7 @@ production-like 环境不应使用此默认部署模型。
 
 ## 3. Channel 失败判断
 
-Channel / Kanban Agent 使用真实 Codex provider 时,如果 sandbox 或 app-server 启动失败,期望事件是:
+Channel / Main Agent 使用真实 Codex provider 时,如果 sandbox 或 app-server 启动失败,期望事件是:
 
 - `channel.agent.reply.started`
 - `channel.agent.reply.failed`

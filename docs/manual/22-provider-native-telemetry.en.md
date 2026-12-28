@@ -20,9 +20,9 @@ This matrix is a product contract. `active` in the UI only means a managed conte
 for a current route. It does not mean an external collector received every record; collector success,
 backoff, and backlog are read separately through exporter health in Operations.
 
-[![Open the WebM recording of Provider capability, OTLP exporter, and the Delivery boundary](assets/provider-telemetry-operations.png)](assets/provider-telemetry-operations.webm)
+Open **Operations** from the **Traces** list and check Runtime, OTLP Exporter and Provider Telemetry. The recording shows a read-only inspection with export disabled.
 
-The image is the first frame of the WebM recording.
+[![Inspect service and telemetry status](assets/tour/operations-status.png)](assets/tour/operations.mp4)
 
 ## 2. Enable Managed Claude Telemetry
 

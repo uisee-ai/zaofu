@@ -2,7 +2,7 @@
 
 [中文](controlled-workflow-start.md) · [Workflow index](README.en.md)
 
-> One Task-bound Workflow product capability is shared by Web, Kanban Agent,
+> One Task-bound Workflow product capability is shared by Web, Main Agent,
 > Channel, Feishu, and CLI through the same route catalog, proposal, and approval
 > contract.
 
@@ -70,23 +70,13 @@ zf workflow start \
 
 Provider agents must not read or receive `ZF_WORKFLOW_ACTION_TOKEN`.
 
-## Web And Kanban Agent Path
+## Review in the Dashboard
 
-```text
-existing Task
-  -> Kanban Agent clarifies objective and inputs
-  -> active route options
-  -> user selects, Chat about, or Customize
-  -> Plan fixes the exact option
-  -> independent Approve card
-  -> Start workflow
-  -> workflow.invoke.requested
-```
+After [confirming a PRD in Chat](../getting-started/first-verified-delivery.en.md), check the task ID and selected route. For an existing task you can also query routes with the command above. Select **Preview Workflow** to check scope, roles and acceptance, then **Prepare execution plan** to review the proposal.
 
-![Task-bound Workflow from planning and selection to independent approval and ignition](../assets/quickstart-direct-workflow.webp)
+[![Preview the route and prepare the execution plan](../assets/tour/workflow-preview.png)](../assets/tour/workflow.mp4)
 
-A Plan is not approval. `Continue` or route selection creates the exact
-proposal; external effects still require independent authorization.
+Open the goal in **Work items → Workflows**. If the action reads **Approve config and start**, check **Raw YAML** and the Git baseline first. Use **Ask Agent to revise** for changes. Start only when authorized, then check the same task and run under **Activity**.
 
 ### Approve a local merge after verification
 

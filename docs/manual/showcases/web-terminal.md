@@ -1,5 +1,7 @@
 # Web Terminal：跨终端控制与离线恢复
 
+> 历史案例。下面保留当时版本的多端控制和恢复记录。当前操作请看[终端指南](../24-web-terminal.md)和[新版录屏](../assets/tour/terminal.mp4)。
+
 [English](web-terminal.en.md) · [案例索引](README.md) · [使用手册](../24-web-terminal.md)
 
 [![ZaoFu Web Terminal：跨终端与离线恢复](../assets/web-terminal-introduction-poster.png)](../assets/web-terminal-introduction-zh-1080p.mp4)
@@ -67,6 +69,4 @@ cookie、sessionStorage、WebSocket 与网络状态，因此覆盖的是 Web Ter
 | 01:13–01:34 | 客户端离线继续 | B 离线，A 收到 `OFFLINE_RECOVERY_OK` |
 | 01:34–01:57 | 新客户端恢复 | C 恢复同一历史；多 Tab、主题与用量 |
 
-需要自行复录时，使用 `web/scripts/record-web-terminal-demo.mjs`、
-`render-web-terminal-showcase.mjs` 和 `validate-web-terminal-showcase.mjs`，并遵循公开
-[Web Terminal 手册](../24-web-terminal.md#分享演示)中的隔离、清理与证据说明。
+当时使用的录制工具保留在 [web/scripts](../../../web/scripts/)。操作说明请看[当前终端指南](../24-web-terminal.md)。

@@ -24,11 +24,7 @@ ZaoFu 不替代 Provider Agent。Codex、Claude Code 或其他受支持 CLI 继�
 
 ## 一次界面接力
 
-下图使用隔离的 `playgroud` Project，依次展示 Project admission、Project 状态、Task
-合同、Delivery cockpit、Goal/Task Work graph 和 Recovery Loop。它们不是六套状态：
-所有页面都读取同一个 Project/Run identity、canonical stores、事件账本及其查询投影。
-
-![playgroud 从 Project 创建到 Delivery 与 Recovery Loop 的动态演示](../assets/concept-delivery-control-loop.webp)
+[查看任务如何生成待审批方案](../assets/tour/workflow.mp4) · [核对提案事件](../assets/tour/loop.mp4)
 
 ## Goal 到 Closure
 
@@ -90,7 +86,7 @@ Requirement
 
 ## 下一步
 
-- [首个可验证交付](../getting-started/first-verified-delivery.md)
+- [从 PRD 到待审批工作流](../getting-started/first-verified-delivery.md)
 - [观察一次交付](../operations/observe-delivery.md)
 - [恢复长期 Run](../operations/recover-long-running-run.md)
 - [架构总览](../architecture.md)

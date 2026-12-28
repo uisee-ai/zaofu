@@ -3,29 +3,29 @@
 [English](architecture.en.md) · [概念索引](concepts/README.md)
 
 > 面向需要理解运行边界的操作者和贡献者。第一次使用优先走
-> [首个可验证交付](getting-started/first-verified-delivery.md)。本文按当前代码和测试
+> [从 PRD 到待审批工作流](getting-started/first-verified-delivery.md)。本文按当前代码和测试
 > 描述 Product Flow 与兼容模式，不把历史三层 safe-team 外推为全局事实。
 
-## 1. 产品定位
+## 1. 从工作台追到执行入口
 
-ZaoFu 是面向 long-horizon 软件交付的 AI Agent Delivery Control Plane / Coding
-Harness。它把 Goal、Task、Agent、代码、测试、证据、恢复和人工决定组织进同一个可观察、
-可恢复、可审计的交付系统。
+工作台和 CLI 可以操作同一个项目。项目通过 `zf.yaml` 定义角色、工作流和 `project.state_dir`。工作区负责项目注册和切换。内核负责派工、重试和状态迁移。下图展示手册中 PRD 示例的关键路径。
 
-ZaoFu 不替代 Codex、Claude Code 或其他 Provider Agent。Provider 继续负责语义理解、
-代码实现和工具执行；ZaoFu 管理确定性运行边界和团队交付状态。
-
-```text
-idea / PRD / issue / refactor
-  -> intake / confirmed goal
-  -> approved workflow / task map
-  -> contracted agent attempts
-  -> independent verification
-  -> goal closure / completion gate
-  -> owner delivery or bounded terminal blocker
+```mermaid
+flowchart LR
+  A["Chat 中的 PRD"] --> B["确认需求并匹配任务"]
+  B --> C["选择路线并预览"]
+  D["zf workflow run"] --> C
+  C --> E["待审批方案"]
+  E -->|授权启动| F["WorkflowStartService"]
+  F --> G["WorkflowRuntimeCoordinator"]
+  G --> H["角色与独立工作树"]
+  H --> I["验证与候选版本"]
+  G --> J["事件与状态存储"]
+  I --> J
+  J --> K["Work items / Loop / Traces"]
 ```
 
-![Project、Workflow、Delivery 与 Recovery Loop 动态总览](assets/concept-delivery-control-loop.webp)
+[路线预览和方案生成](assets/tour/workflow.mp4)停在审批前。[运行协调器](../../src/zf/runtime/orchestrator.py)在后续执行阶段负责机械调度。[工作流启动服务](../../src/zf/runtime/workflow_start.py)会校验绑定和授权。理解启动后的状态和恢复，请结合[工作台操作](06-web-observability-e2e.md)与[README 的数据位置说明](../../README.zh-CN.md#架构)。
 
 ## 2. 五个架构支柱
 
@@ -73,7 +73,7 @@ flowchart LR
     direction TB
     CONFIG["zf.yaml<br/>topology / role / policy / budget / state_dir"]
     PREFLIGHT["Load / Validate / Preflight<br/>Frozen Effective Config"]
-    SURFACE["CLI / Web / Feishu / Channel / Kanban Agent"]
+    SURFACE["CLI / Web / Feishu / Channel / Main Agent"]
     INTENT["Requirement / PRD / Issue / Refactor"]
     SEMANTIC["Agent + Skill<br/>Goal / Plan / FlowSpec / Task Map"]
     PROPOSAL["Typed Proposal / Artifact"]

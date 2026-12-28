@@ -295,7 +295,7 @@ Use Web Task, Delivery Overview, Runs Inspector, Graph, and Goal Dossier views t
 - required artifacts, test evidence, verdicts, and currentness;
 - replan generation, replaced Tasks, and unresolved Goal gaps.
 
-![Animated observation path from Delivery and Graph to Loop and Observability](assets/observe-delivery.webp)
+[Trace a pending proposal through Loop and Events](assets/tour/loop.mp4)
 
 Agent prose, a running tmux pane, or a changed Kanban status alone does not prove Task Map execution.
 

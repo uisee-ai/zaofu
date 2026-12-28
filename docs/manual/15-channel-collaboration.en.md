@@ -1,27 +1,12 @@
 # Channel Collaboration Guide
 
-[中文](15-channel-collaboration.md) · [Shortest Channel-to-PRD path](workflows/channel-to-prd.en.md)
+[简体中文](15-channel-collaboration.md) · [Channel walkthrough](workflows/channel-to-prd.en.md) · [Team and Swarm](workflows/team.en.md)
 
-> For operators who want people and multiple agents to discuss requirements,
-> produce an Owner-confirmed PRD, and continue through Web, Kanban Agent, or
-> Feishu.
->
-> Current as of 2026-08-03 against code and tests.
-> The default Channel mode is `conversation`; creation does not automatically
-> fan out, and `multi_lens` must be started explicitly.
+## 1. Open a channel
 
-## 1. Preflight
+[Start the Dashboard](getting-started/install.en.md) and select a project. **New Channel** creates an empty channel directly. Use **Members → Add role / member** to choose roles, permissions and context. Check the default responder before deciding whom to mention. For a predefined roster, ask the Main Agent to propose one of the group templates below.
 
-Start real-provider Channels through the trusted-local canonical launcher:
-
-```bash
-tools/start-webkanban.sh --host 127.0.0.1 --port 8001
-tools/start-webkanban.sh --port 8001 --status
-```
-
-Shared or untrusted hosts must use the normal sandbox. A trusted-local bypass
-does not give every Channel Member Project write permission. See
-[Real-provider preflight](16-real-codex-provider-preflight.en.md).
+[![Member and discussion settings](assets/tour/members-settings.png)](assets/tour/members.mp4)
 
 ## 2. What A Channel Is
 
@@ -72,7 +57,7 @@ The code contains five versioned templates at version `2026-07-31.1`:
 | `quick-change` | Handle a frozen small feature or defect | `tech_leader`, `dev_reviewer`, `qa_analyst` | `conversation` | `tech_leader` / `tech_leader` | 12 rounds, parallel 3 |
 | `incident-triage` | Gather incident evidence, assess impact, and recommend recovery | `tech_leader`, `qa_analyst`; optional `security_reviewer` | `clarification` | `tech_leader` / `tech_leader` | 12 rounds, parallel 3 |
 
-Budgets are ceilings, not required conversation lengths. A Kanban Agent Plan
+Budgets are ceilings, not required conversation lengths. A Main Agent Plan
 may tighten a request through `budget.max_rounds`, `max_parallel_replies`, and
 phase deadlines.
 
@@ -97,7 +82,7 @@ Template boundaries are:
 Messages without an explicit mention route to the default responder. An
 explicit `@role` always takes precedence.
 
-## 5. Create Through Kanban Agent
+## 5. Create Through Main Agent
 
 ```text
 Create a PRD discussion Channel for the login-security change.
@@ -136,7 +121,7 @@ The word `start` in the button does not imply automatic fanout. Bounded
 multi-perspective work runs only when the mode is already `multi_lens` or an
 explicit Discuss action follows.
 
-`Chat about` returns additional context to the same Kanban Agent session and
+`Chat about` returns additional context to the same Main Agent session and
 revises the Plan. It does not execute an option or require hand-edited JSON.
 
 ## 6. Natural And Multi-Lens Discussion
@@ -177,7 +162,7 @@ a fresh trigger-message identity. The original requirement is retained only as
 `source_requirement_message_id`, so ingress idempotency cannot mistake the new
 fanout for a duplicate post.
 
-![Natural discussion, directed replies, and multi-role convergence in a Channel Group](assets/quickstart-channel-discussion.webp)
+[![A recorded message with no member notified](assets/tour/channel-discussion.png)](assets/tour/channel.mp4)
 
 ### Follow a long synthesis
 
@@ -448,7 +433,7 @@ zf channel say CHANNEL-ID \
 
 This uses the `channel-post-message` ControlledAction and does not edit
 `events.jsonl`. Finalize, Owner confirmation, member authority, and Workflow
-handoff currently use Web, Kanban Agent, Feishu, or another token-gated action.
+handoff currently use Web, Main Agent, Feishu, or another token-gated action.
 
 ## 11. Feishu Binding
 

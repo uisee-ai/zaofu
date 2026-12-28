@@ -1,108 +1,47 @@
-# Channel 到 PRD
+# 从频道讨论到 PRD
 
-[English](channel-to-prd.en.md) · [工作流索引](README.md)
+[English](channel-to-prd.en.md) · [工作流](README.md) · [Team 与 Swarm](team.md)
 
-> 当前合同：Channel 是面向人和 Agent 的需求讨论室。默认是自然 conversation；
-> clarification 和 multi-lens 需要显式选择。创建 Channel 不等于自动 fanout，确认 PRD
-> 也不等于创建 Task 或启动 Workflow。
+## 开始讨论
 
-## 什么时候使用
+选中项目，在左侧 **Channels** 下点 **New Channel**。填写显示名称，例如 `Counter review`，按需填写 ID，例如 `counter-review`，再点 **Create Channel**。已有频道可以从 **Open Channels** 进入。围绕同一个问题时，尽量在原话题中继续。
 
-适合：
+[![创建本地频道时填写名称和可选 ID](../assets/tour/channel-create.png)](../assets/tour/channel.mp4)
 
-- 原始需求存在多个解释，需要 Owner、产品、架构、安全或质疑视角共同澄清；
-- 结论需要跨 Web、飞书和 Kanban Agent 精确回到原始发起入口；
-- 希望先形成 canonical PRD，再决定是否进入软件交付。
+试着发送「如果输入全部是空格，应该输出 0 吗？」示例在刷新后仍能看到消息，下方显示 **Recorded · No member was notified**。这表示消息已记录，当前没有通知任何成员。请先检查成员人数和默认回复人。
 
-不适合：
+[观看创建频道并发言](../assets/tour/channel.mp4) · [查看消息回执](../assets/tour/channel-discussion.png)
 
-- 已经清晰且只需一个 Agent 在当前 session 内处理的小问题；
-- 已有 Task，只需要选择 Workflow；
-- 用群聊成员直接修改 Project 或绕过审批点火。
+## 单独询问已关联的评审者
 
-## 三种产品模式
+1. 回到[派工时的 Team](team.md#指派一名评审者)，点 **Link to Channel**，输入队名 `Counter review`。选 **New Channel with this name** 或已有频道。核对选中的成员，新建频道时点 **Create and link**。此前的消息和审批留在原对话。
+2. 点击团队旁的 **Channel**，选择 **Private** 和 **@Input review**。在频道时间线也可以从输入框旁的 Swarm 入口重新打开。确认 **Ask · Read only** 和 **Private · Only @Input review**。
+3. 输入「如果只输入空格和制表符，命令行应该输出什么？」点 **Send**，查看成员回答（单独一行 `0`），再点 **← Channel**。私下问答不会出现在频道时间线里。要分享结论，请先检查可公开的内容，再单独发布。
 
-| 模式 | 何时使用 | 行为 |
-|---|---|---|
-| `conversation` | 默认；自然讨论和定向 @mention | 用户或 Leader 决定谁继续回答，不自动 fanout |
-| `clarification` | 需求缺字段、边界或 owner 决策 | 围绕开放问题逐项澄清 |
-| `multi_lens` | 明确需要多个独立视角和综合 | 显式 Discuss 后执行有界 fanout/synthesis |
+[![Codex 评审者在频道时间线之外回答私下提问](../assets/tour/follow-answer.png)](../assets/tour/follow.mp4)
 
-底层兼容名如 `manual_mention`、`mention_relay`、`fanout_then_synthesis` 是 engine
-映射，不应作为三个并列的新产品模式展示。
+[关联成员](../assets/tour/link.mp4) · [核对关联目标](../assets/tour/link-destination.png) · [观看私下追问](../assets/tour/follow.mp4)
 
-## 创建 Channel
+## 选择成员和讨论方式
 
-可以从 Kanban Agent 请求：
+打开 **Members → Add role / member**。选择成员类型、模型服务、角色、上下文和权限。做评审时可以先用只读权限。核对读取、发言、总结和提出工作流的权限，再点 **Add to Channel**。要向特定成员提问，用 **@** 指定对方。也可以请 Main Agent 提议创建包含产品、架构和评审角色的 PRD 讨论组，先核对成员与预算，再确认建组。
 
-```text
-为登录安全改造创建一个 PRD 讨论 Channel。
-先按自然 conversation 建群，邀请产品、架构和安全视角；不要自动创建 Task 或启动 Workflow。
-```
+[![频道设置中的讨论模式和启动按钮](../assets/tour/members-settings.png)](../assets/tour/members.mp4)
 
-审核 Channel setup Plan 中的：
+打开 **More → Channel settings → Discussion Mode**。录屏展示如何检查配置。实际调用成员需要相应的模型服务可用。
 
-- template、Channel name 和 Owner；
-- required/optional members；
-- provider/model override；
-- discussion mode 和预算；
-- Leader、权限和允许的 handoff；
-- source/origin receipt 目标。
+| 模式 | 怎样操作 |
+| --- | --- |
+| `conversation` | 自然讨论。定向提及成员，或配置默认回复人。 |
+| `clarification` | 逐项补齐约束、边界和需要负责人决定的问题。 |
+| `multi_lens` | 核对角色和预算，等在途回复结束，主动点 **Start discussion**，让多个角色独立分析并汇总。 |
 
-选择创建后，系统物化 Channel、Members、skills、权限和原始需求。默认
-`conversation` 不会因为 Channel 创建完成就自动 fanout 所有成员。
+## 评审并交接
 
-## 讨论和收敛
-
-典型路径：
-
-```text
-origin request
-  -> durable message ACK
-  -> natural conversation
-  -> optional clarification
-  -> optional explicit Discuss / multi_lens
-  -> explicit Finalize
-  -> PRD draft
-  -> Continue | Revise | Owner confirm
-  -> channel.consensus.reached(ref, digest, revision)
-  -> exact-origin PRD receipt
-```
-
-![Channel 中从自然讨论到多角色收敛的动态过程](../assets/quickstart-channel-discussion.webp)
-
-讨论中可以：
-
-- @mention 一个成员回答具体问题；
-- 补充约束并继续同一 thread；
-- 显式触发多视角讨论；
-- 自然对话结束后切换为 `multi_lens`，等待在途回复结束，再点击 `Start discussion`；
-  该动作通过受控重启关闭旧讨论会话，保留消息并启动当前模式的独立多角色讨论；
-- 查看成员 identity、provider、状态和权限；
-- 要求 Finalize 形成 PRD draft；
-- 继续、修订或由 Owner 确认某个 revision。
-
-只有 Owner 确认的 revision 才是 canonical PRD。普通 synthesis、某个 Agent 的总结或
-多数成员口头同意都不能替代 Owner authority。
-
-## 从 PRD 进入交付
-
-确认 PRD 后仍需独立交接：
-
-```text
-confirmed PRD
-  -> existing Task
-     or Create Task from PRD proposal -> human confirm
-  -> Task-bound Workflow Plan
-  -> exact Workflow proposal
-  -> Approve
-  -> Kernel starts Workflow
-  -> read-only Task/Run/Delivery receipt back to the original Channel
-```
-
-只有 Channel 的 exact `leader_member_id` 且拥有 `propose_workflow` 权限，才能发起
-Workflow handoff proposal。它仍不能批准自己的 proposal，也不能持有
-`ZF_WORKFLOW_ACTION_TOKEN`。
+1. 要求讨论得出可测试的结论，例如「空输入和全空格输入都应输出 0，各给一个用例」。检查汇总、剩余分歧和限制条件。
+2. 有 PRD 草稿时，点 **Preview** 检查正文和版本。需要修改就继续讨论。由负责人批准选定的 PRD 版本，回到原话题核对来源回执。
+3. 从 **More → Workflow** 查看交接选项。频道 PRD 获批后，可以关联已有任务，或在可用时选择 **Create Task from PRD**。核实任务引用的是获批版本。频道内提出工作流需要指定的负责人和 `propose_workflow` 权限。
+4. 另行检查任务、路线和方案，再做[工作流启动审批](controlled-workflow-start.md)。[Chat 的 PRD 示例](../getting-started/first-verified-delivery.md)展示了另一条路径，点击 **Confirm & match** 后就可能生成任务和路线卡片。
 
 ## CLI 补充输入
 
@@ -115,7 +54,7 @@ zf channel say CHANNEL-ID \
   --mention critic
 ```
 
-Finalize、Owner confirm、成员权限和 Workflow handoff 当前主要通过 Web/Kanban Agent、
+Finalize、Owner confirm、成员权限和 Workflow handoff 当前主要通过 Web/Main Agent、
 Feishu 或受控 action 入口完成，不应通过手写 `events.jsonl` 模拟。
 
 ## 观察与故障

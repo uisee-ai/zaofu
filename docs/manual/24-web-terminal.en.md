@@ -1,49 +1,23 @@
-# Web Terminal: run a real Coding Agent CLI in the browser
+# Use Web Terminal
 
-[中文](24-web-terminal.md)
+[简体中文](24-web-terminal.md) · [First setup](01-quickstart.en.md) · [Installation](getting-started/install.en.md)
 
-> This public page covers installation, protocol boundaries, and common
-> recovery paths. Production qualification remains deployment-specific.
+Check the project and branch in **Chat**. Click **Toggle Terminal** in the Dashboard header. Herdr hosts a native CLI on the server. Commands you enter run on that machine.
 
-Web Terminal runs a real Claude Code or Codex CLI (and, after host
-qualification, OpenCode or Pi) inside a server-side Herdr PTY and renders it
-with xterm.js. It is separate from the headless Kanban Agent. Closing a drawer
-or browser does not stop the CLI; only `Stop CLI` terminates the session.
+1. Select **+** (**New terminal**) and choose an available assistant. The recording uses **New Claude Code terminal**.
+2. Wait for the CLI banner and verify the project path before entering commands. The provider may still require sign-in.
+3. Open **Terminal actions**. Use **Observe** to watch or **Control** to request input. Coordinate with other users before **Take over control**, which replaces another controller.
+4. Closing the dock detaches the display. To end the session check the tab name and choose **Stop CLI**.
 
-## Shareable demo
+[![Claude Code terminal menu with control modes and Stop CLI](assets/tour/terminal-controls.png)](assets/tour/terminal.mp4)
 
-[![ZaoFu Web Terminal: cross-client control and offline recovery](assets/web-terminal-introduction-poster.png)](assets/web-terminal-introduction-zh-1080p.mp4)
-
-[Open the player](assets/web-terminal-showcase.html) ·
-[Download 1080p](assets/web-terminal-introduction-zh-1080p.mp4) ·
-[Download 4K](assets/web-terminal-introduction-zh-4k.mp4) ·
-[Showcase and evidence](showcases/web-terminal.en.md) ·
-[Captions](assets/web-terminal-introduction-zh.vtt) ·
-[Recording provenance](assets/web-terminal-showcase-provenance.v1.json)
-
-The 116.96-second Chinese-narrated video comes from one real Docker Chromium +
-Herdr + Codex run. In addition to Project-derived providers, a real PTY,
-multi-tab, theme, and usage, it demonstrates three isolated browser clients
-observing and explicitly taking over the same Session, server-side continuation
-while the controller is offline, and full-history recovery in a fresh client.
-It proves client disconnect/device handoff—not Dashboard or host-failure
-recovery. See provenance for the exact boundary and hashes. The mixed Project
-genuinely derives Claude Code, but this recording does not start it.
-
-The original [52.8-second silent short demo](assets/web-terminal-demo.mp4) and
-its [legacy provenance](assets/web-terminal-demo-provenance.v1.json) remain
-available for a quick tour of the baseline interaction.
+[Watch terminal startup and control selection](assets/tour/terminal.mp4). This run opened a real Claude Code PTY with Herdr 0.9.5 and did not submit a model request. The [earlier multi-client study](showcases/web-terminal.en.md) retains its original version and evidence.
 
 ## 1. Install dependencies
 
-Complete the ZaoFu, Web, and provider CLI installation in the
-[Quickstart](01-quickstart.en.md), then install Herdr:
+The [installer](getting-started/install.en.md) checks any existing Herdr. When missing, it downloads 0.9.5 and verifies its SHA256. Even `--skip-deps` checks the protocol. To recheck it, put `~/.local/bin` on `PATH` and run the following commands.
 
 ```bash
-curl -fsSL https://herdr.dev/install.sh | sh
-# macOS/Linuxbrew: brew install herdr
-# mise: mise use -g herdr
-
 herdr --version
 herdr api schema --json >/dev/null
 herdr terminal session observe --help
@@ -77,7 +51,7 @@ Web Terminal is enabled on the Dashboard host by default. Default enablement
 only makes the route and capability probe available; it does not install
 Herdr, start a provider CLI, or bypass mutation authentication. When Herdr is
 unavailable, the API returns a typed unavailable result and other surfaces such
-as Board and Kanban Agent remain unaffected. No v4 or other target Project YAML
+as Board and Main Agent remain unaffected. No v4 or other target Project YAML
 change is required.
 
 Only configure the ZaoFu `zf.yaml` that starts the Dashboard when overriding

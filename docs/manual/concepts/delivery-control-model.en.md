@@ -26,13 +26,9 @@ boundaries, contracts, handoffs, evidence, recovery, and operator surfaces.
 
 ## One UI Handoff
 
-The animation uses an isolated `playgroud` Project. It moves through Project
-admission, Project status, Task contracts, the Delivery cockpit, the Goal/Task
-Work graph, and the Recovery Loop. These are not six independent states: every
-view reads the same Project/Run identity, canonical stores, event ledger, and
-query projections.
+Use the same task ID in Chat and Work items. The recorded case stops at a proposal. In Traces, the preparation request records that proposal before any implementation attempt.
 
-![Animated playgroud journey from Project creation to Delivery and the Recovery Loop](../assets/concept-delivery-control-loop.webp)
+[Watch a task become a proposal awaiting approval](../assets/tour/workflow.mp4) · [Inspect the proposal event](../assets/tour/loop.mp4)
 
 ## Goal To Closure
 
@@ -97,7 +93,7 @@ mutable agent state machine.
 
 ## Next
 
-- [First verified delivery](../getting-started/first-verified-delivery.en.md)
+- [PRD walkthrough](../getting-started/first-verified-delivery.en.md)
 - [Observe a delivery](../operations/observe-delivery.en.md)
 - [Recover a long-running Run](../operations/recover-long-running-run.en.md)
 - [Architecture overview](../architecture.en.md)

@@ -1,5 +1,7 @@
 # Web Terminal: cross-client control and offline recovery
 
+> Historical recording of multi-client control and recovery. Use the [terminal guide](../24-web-terminal.en.md) and [current recording](../assets/tour/terminal.mp4) for the current controls.
+
 [中文](web-terminal.md) · [Showcase index](README.en.md) · [User guide](../24-web-terminal.en.md)
 
 [![ZaoFu Web Terminal: cross-client and offline recovery](../assets/web-terminal-introduction-poster.png)](../assets/web-terminal-introduction-zh-1080p.mp4)
@@ -67,8 +69,4 @@ results. The MP4 is a narrated six-scene composition of 12 assertion frames
 from one real run, not an unedited continuous capture. It does not replace the
 Playwright assertions.
 
-To reproduce it, use `web/scripts/record-web-terminal-demo.mjs`,
-`render-web-terminal-showcase.mjs`, and
-`validate-web-terminal-showcase.mjs`, following the isolation, cleanup, and
-evidence guidance in the public
-[Web Terminal manual](../24-web-terminal.en.md#shareable-demo).
+The original recording tools are still available in [web/scripts](../../../web/scripts/). Use the [current terminal guide](../24-web-terminal.en.md) for operator instructions.

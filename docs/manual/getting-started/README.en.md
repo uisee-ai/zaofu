@@ -1,14 +1,10 @@
-# Getting Started
+# Getting started
 
-[中文](README.md) · [Manual home](../00-index.en.md)
+[简体中文](README.md) · [Manual](../00-index.en.md) · [Videos](../showcases/README.en.md)
 
-Complete one observable, verified product path before expanding into the CLI
-catalog or architecture internals.
+1. [Install, sign in, connect remotely and stop the service](install.en.md)
+2. [Add a Git project, choose permissions and reference a file](../01-quickstart.en.md)
+3. [Publish a PRD, inspect the task, review the proposal and learn the acceptance checks](first-verified-delivery.en.md)
+4. [Inspect work items and monitoring evidence](../06-web-observability-e2e.en.md)
 
-- [First verified delivery](first-verified-delivery.en.md): shortest Web product path.
-- [Complete Quick Start](../01-quickstart.en.md): bootstrap, Project, Channel, Research, and CLI details.
-- [Project, bootstrap, and Workflow start](../20-project-bootstrap-workflow-ignition.en.md): object boundaries and the complete controlled-start contract.
-- [Real-provider preflight](../16-real-codex-provider-preflight.en.md): provider, sandbox, and host checks before spending real budget.
-
-The Developer Preview currently documents installation from a source checkout.
-Do not present contributor installation as a stable clone-free package.
+[Provider preflight](../16-real-codex-provider-preflight.en.md) · [CLI project setup and start](../20-project-bootstrap-workflow-ignition.en.md)
