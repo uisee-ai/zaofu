@@ -49,6 +49,20 @@
         "same state at same tick",
         "reversible controls"
       ]
+    },
+    {
+      "id": "wet-crossing",
+      "assets": "warehouse",
+      "renderer": "realtime",
+      "prompt": "Tow a cart across a wet warehouse junction. Delay a crossing van and compare clearance. Freeze one tick and orbit the camera with a roof scanner active.",
+      "checks": [
+        "wet and dry views share a pose and lens",
+        "cart tracks inside a turn with a fixed coupling length",
+        "junction stays reserved through the last axle and rear overhang",
+        "staggered arrivals change predicted overlap",
+        "nearest visible returns stay fixed in world space during orbit",
+        "replaying the same tick restores the scan"
+      ]
     }
   ]
 }

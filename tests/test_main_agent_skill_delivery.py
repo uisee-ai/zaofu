@@ -40,7 +40,7 @@ def test_explicit_delivery_to_external_project(tmp_path, message):
 
 
 @pytest.mark.parametrize("backend", ["codex-headless", "claude-headless"])
-@pytest.mark.parametrize("guide", ["driving", "grounding", "scenario-edits"])
+@pytest.mark.parametrize("guide", ["driving", "grounding", "scenario-edits", "vehicle-fidelity"])
 @pytest.mark.parametrize("message", ["帮我制作一个电影级无人驾驶仿真场景", "Design a cinematic driving simulation"])
 def test_only_descriptions_until_a_real_tool_call(tmp_path, backend, message, guide):
     from tests.test_main_agent_project_isolation import invoke
