@@ -39,6 +39,10 @@ export async function installUiFixture(page: Page, options: { manyInbox?: boolea
     let json: unknown = {};
     if (path.endsWith("/workspace/projects")) json = { items: [project], projects: [project], active_project_id: project.project_id, server_default_project_id: project.project_id };
     else if (path.endsWith("/workspace/onboarding")) json = { completed: true, skipped: false, show_welcome: false, backends: [], preflight: [] };
+    else if (path.endsWith("/main-bot/overview")) json = {
+      project_id: project.project_id, conversation_id: "kanban-agent:ui-review", default_thread_id: "kanban:ui-review",
+      threads: [{ thread_id: "kanban:ui-review", title: "Agent", bucket: "active" }], counts: {}, child_activities: [],
+    };
     else if (path.endsWith("/main-bot/providers")) json = { providers: [
       { id: "codex-headless", available: true }, { id: "antigravity-headless", available: true },
     ] };

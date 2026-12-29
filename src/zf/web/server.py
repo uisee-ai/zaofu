@@ -1840,7 +1840,7 @@ def create_app(
             default_project_root=project_root,
         )
         try:
-            events = EventLog(context.state_dir / "events.jsonl").read_all()
+            events = event_log_from_project(context.state_dir, config=context.config).read_all_readonly()
         except Exception as exc:
             raise HTTPException(503, "pending proposals unavailable") from exc
         return JSONResponse({

@@ -974,8 +974,11 @@ export function App() {
     ? JSON.stringify([sessionMode, webSessionStatus?.username, actionGate.actionReady, credentialRevision])
     : "";
   const reads = useNavigationReads(activeProjectId, access, page, actionGate.actionReady);
+  const [loadedChat, setLoadedChat] = useState("");
+  useEffect(() => { setLoadedChat(""); }, [activeProjectId, page]);
   const { inboxPendingCount, onInboxUpdate } = useInboxPendingCount(
     reads.inbox, Boolean(access && activeProjectId), page === "inbox", actionResult,
+    (page === "chat" && loadedChat !== activeProjectId) || (page === "channels" && !channelDetail),
   );
 
 
@@ -2173,11 +2176,12 @@ export function App() {
             />
           ) : page === "chat" ? (
             <MainBotRoute
+              key={activeProjectId}
+              onHistoryLoaded={setLoadedChat}
               workspaceTools={!compactRail && workspaceTools}
               projectId={activeProjectId}
               projectName={topbarProjectName}
               defaultBackend={onboardingStatus?.primary_backend || onboardingStatus?.backend}
-              snapshot={snapshot}
               events={events}
               consumeTerminalQuote={consumeTerminalQuote}
               consumeWorkItem={() => {

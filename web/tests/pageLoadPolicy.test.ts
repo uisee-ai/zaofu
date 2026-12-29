@@ -17,6 +17,7 @@ function assert(condition: unknown, message: string): void {
 }
 
 function testChannelsUseSlimPath(): void {
+  assert(!pageLoadsSnapshot("chat"), "chat should load task mentions on demand");
   assert(snapshotLoadKindForPage("channels") === "none", "channels must not wait for project snapshot");
   assert(!pageLoadsSnapshot("channels"), "channels should load channel/read-event slices only");
   assert(pageLoadsChannels("channels"), "channels should own its summary resource");

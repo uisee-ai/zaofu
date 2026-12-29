@@ -277,7 +277,7 @@ def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
 
 
 def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str = "",
-                  operator: bool = False) -> tuple[dict, dict | None]:
+                  detail_thread: str = "", operator: bool = False) -> tuple[dict, dict | None]:
     """Return immutable card identities and, only for a selected Run, the validated bundle."""
     raw = log.read_all_readonly() if hasattr(log, "read_all_readonly") else log.read_all()
     # Identical replay is idempotent. Never resolve conflicting copies by arrival time.
@@ -332,6 +332,12 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
             "candidate_event_id": "", "parent_run_id": parents.get(run, ""),
             "continuation_run_id": children.get(run, ""), "can_continue": False,
         }
+        # Background badges need the event identity, never a claim of verified completion.
+        # Selection and action reads always revalidate the original receipt and evidence.
+        if status == "completed" and detail_thread and not selected_run and row["thread_id"] != detail_thread:
+            row["detail_deferred"] = True
+            rows.append(row)
+            continue
         row["_run_active"] = status == "running"
         row["history"] = _attempt_history(run_events[run])
         row["objective"] = _accepted_objective(ctx, accepted)

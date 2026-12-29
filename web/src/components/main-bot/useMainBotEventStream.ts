@@ -7,6 +7,7 @@ import { applyLiveStreamEvent, type LiveStreamOverlay } from "./turnProjection";
 export function useChatRuntime(projectId: string, conversationId: string, threadId: string,
   checkoutId: string | undefined, clearOptimistic: (empty: []) => void, boundaryId?: string) {
   const scope = JSON.stringify([projectId, conversationId, threadId, checkoutId]);
+  const [historySettled, setHistorySettled] = useState(false);
   const [last, setLast] = useState<{ scope: string; data: WebChatRuntime }>();
   const latest = useRef(scope);
   latest.current = scope;
@@ -18,8 +19,8 @@ export function useChatRuntime(projectId: string, conversationId: string, thread
   const runtime = last?.scope === scope ? last.data : null;
   const loadRuntime = useCallback(async () => {
     if (!projectId || !threadId || !isCurrent()) return;
+    const request = ++revision.current;
     try {
-      const request = ++revision.current;
       const data = await getWebChatRuntime(projectId, {
         conversationId, threadId, surface: "kanban_agent", checkoutId,
         includeContextDividers: historyScope.current !== scope,
@@ -41,6 +42,8 @@ export function useChatRuntime(projectId: string, conversationId: string, thread
       clearOptimistic([]);
     } catch {
       // Keep the last scoped projection while offline.
+    } finally {
+      if (isCurrent() && request === revision.current) setHistorySettled(true);
     }
   }, [projectId, threadId, conversationId, checkoutId, scope, clearOptimistic, isCurrent]);
 
@@ -65,14 +68,14 @@ export function useChatRuntime(projectId: string, conversationId: string, thread
       window.removeEventListener("focus", reloadHistory);
     };
   }, [reloadHistory, boundaryId]);
-  return { runtime, loadRuntime, reloadHistory, isCurrent };
+  return { runtime, loadRuntime, reloadHistory, isCurrent, historySettled };
 }
 
 interface UseMainBotEventStreamParams {
   events: RecentEvent[];
   effectiveThreadId: string;
   hasActiveRun?: boolean;
-  onRefreshCore: () => void;
+  onRefreshCore: () => Promise<void>;
   onRefreshArtifacts: () => void;
 }
 
@@ -109,7 +112,13 @@ export function useMainBotEventStream({
 
   useEffect(() => {
     if (!hasActiveRun) return;
-    const id = window.setInterval(() => onRefreshCore(), 1800);
+    // A slow poll must be able to finish before another one advances the request revision.
+    let pending = false;
+    const id = window.setInterval(async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try { await onRefreshCore(); } finally { pending = false; }
+    }, 1800);
     return () => window.clearInterval(id);
   }, [hasActiveRun, onRefreshCore]);
 
@@ -165,7 +174,7 @@ export function useMainBotEventStream({
     }
     if (!shouldRefreshCore) return;
     const timer = window.setTimeout(() => {
-      onRefreshCore();
+      void onRefreshCore();
       if (shouldRefreshArtifacts) onRefreshArtifacts();
     }, 220);
     return () => window.clearTimeout(timer);

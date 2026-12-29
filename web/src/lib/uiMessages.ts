@@ -157,6 +157,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Confirm continuation": "确认接续",
   "Add to draft": "加入草稿",
   "Changes and evidence": "变更与验证依据",
+  "Workflow update": "工作流有更新",
   "Workflow completed": "工作流已完成",
   "Awaiting evidence": "待核实凭据",
   "Resume review": "继续审核",

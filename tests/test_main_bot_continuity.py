@@ -360,3 +360,41 @@ def test_only_delivered_cross_provider_history_marks_the_receiving_turn(state: P
         ]
         assert not any(k in row for row in dividers for k in ("telemetry", "prompt_chars", "session"))
         assert client.get(url, params=params | {"thread_id": "other"}).json()["context_dividers"] == []
+
+
+def test_chat_bootstrap_reads_history_without_copying_or_building_workbench(
+    state: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zf.core.events import EventLog
+    from zf.web.projections.workbench_cache import WorkbenchProjectionCache
+
+    prefix = "/api/projects/default"
+    with TestClient(create_app(state, project_root=state.parent)) as client:
+        default = client.get(f"{prefix}/main-bot/overview").json()
+        assert "l3_needs_you" in default
+        reads: list[str] = []
+        original = EventLog.read_all
+
+        def copied(log: EventLog):
+            reads.append("copy")
+            return original(log)
+
+        monkeypatch.setattr(EventLog, "read_all", copied)
+        monkeypatch.setattr(WorkbenchProjectionCache, "query_needs_you",
+                            lambda *args, **kwargs: reads.append("workbench"))
+        overview = client.get(f"{prefix}/main-bot/overview?include_needs_you=false").json()
+        runtime = client.get(f"{prefix}/webchat/runtime", params={
+            "conversation_id": default["conversation_id"],
+            "thread_id": default["default_thread_id"],
+            "include_context_dividers": True,
+        })
+        assert runtime.json()["context_dividers"] == []
+        for route in (
+            "main-bot/decision-links", "main-bot/threads/cart/decision-receipts",
+            "main-bot/threads/cart/prd", "kanban-agent/pending-proposals", "workflow-requests",
+        ):
+            response = client.get(f"{prefix}/{route}", headers=HEADERS)
+            assert response.status_code == 200, route
+        assert reads == []
+        assert "l3_needs_you" not in overview
+        assert overview["threads"] == default["threads"]

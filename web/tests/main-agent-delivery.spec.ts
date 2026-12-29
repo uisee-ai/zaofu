@@ -22,7 +22,7 @@ async function chat(page: Page, item: Record<string, unknown> = finished) {
       task_id: "T1", question: "Select a route", options: [{ id: "route", label: "Delivery", recommended: true,
         submit_payload: { route_id: "delivery:prd", task_id: "T1" } }] }],
   } }));
-  await page.route("**/main-bot/deliveries", r => r.fulfill({ json: feed }));
+  await page.route("**/main-bot/deliveries?detail_thread_id=*", r => r.fulfill({ json: feed }));
   await page.goto("/?project=ui-review&page=chat");
   const card = page.getByTestId("mb-delivery");
   await expect(card).toBeVisible();
@@ -101,7 +101,7 @@ test("a late event cannot regress the receipt or launch an unrelated preview", a
   });
   feed.sequence--;
   feed.items = [{...finished, status:"running", verified:false, preview:{status:"missing"}}];
-  const refreshed = page.waitForResponse(r => r.url().endsWith("/deliveries"));
+  const refreshed = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/deliveries"));
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await refreshed;
   await card.getByTestId("mb-play-candidate").click();
@@ -197,13 +197,13 @@ test("accepted, retry requested and running are separate states and lost access 
   await expect(card.getByTestId("mb-play-candidate")).toBeEnabled();
   await expect(activity).toHaveCount(0);
   const offline = (r: import("@playwright/test").Route) => r.fulfill({status:503, json:{detail:"Offline"}});
-  await page.route("**/main-bot/deliveries", offline);
+  await page.route("**/main-bot/deliveries?detail_thread_id=*", offline);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(card.getByTestId("mb-play-candidate")).toBeDisabled();
-  await page.unroute("**/main-bot/deliveries", offline);
+  await page.unroute("**/main-bot/deliveries?detail_thread_id=*", offline);
   await page.evaluate(() => window.dispatchEvent(new Event("zf:dashboard-session-ready")));
   await expect(card.getByTestId("mb-play-candidate")).toBeEnabled();
-  await page.route("**/main-bot/deliveries", r => r.fulfill({status:403,json:{detail:"Access revoked"}}));
+  await page.route("**/main-bot/deliveries?detail_thread_id=*", r => r.fulfill({status:403,json:{detail:"Access revoked"}}));
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(card).toHaveCount(0);
 });
@@ -234,11 +234,11 @@ test("only live workflow roles accompany the expandable steps in the current cha
   expect(await page.getByTestId("mb-thread-activity").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
   await page.screenshot({path: info.outputPath("workflow-steps.png")});
   const offline = (r: import("@playwright/test").Route) => r.fulfill({status:503, json:{detail:"Offline"}});
-  await page.route("**/main-bot/deliveries", offline);
+  await page.route("**/main-bot/deliveries?detail_thread_id=*", offline);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(card).toContainText("Delivery status unavailable");
   await expect(details).toHaveCount(0);
-  await page.unroute("**/main-bot/deliveries", offline);
+  await page.unroute("**/main-bot/deliveries?detail_thread_id=*", offline);
   feed.items = [{...work, status:"paused", steps_total:1, steps:[work.steps[0]], active_roles:[]}];
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(card).toContainText("Paused");
@@ -295,7 +295,7 @@ test("verified outcomes expose coverage and distinguish recorded plans from othe
   Object.assign(feed.root, {dirty:true, has_other_changes:false, plan_files:1});
   const refresh = async () => {
     feed.sequence++;
-    const updated = page.waitForResponse(r => r.url().endsWith("/deliveries"));
+    const updated = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/deliveries"));
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await updated;
   };
@@ -317,5 +317,42 @@ test("verified outcomes expose coverage and distinguish recorded plans from othe
   await expect(versions).toContainText("Uncommitted changes");
   expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
   await page.screenshot({path:info.outputPath("delivery-details-360.png")});
+  expect(errors).toEqual([]);
+});
+
+test("background delivery updates stay unread until the original thread loads checked details", async ({ page }) => {
+  const { errors } = await installUiFixture(page);
+  let sequence = 1;
+  const project_id = "ui-review";
+  await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+    project_id, conversation_id: "kanban-agent:ui-review", default_thread_id: "other",
+    threads: ["other", "orders"].map(thread_id => ({ thread_id, title: thread_id, bucket: "active" })),
+    counts: {}, child_activities: [],
+  } }));
+  await page.route("**/main-bot/deliveries?detail_thread_id=*", route => {
+    const detail = new URL(route.request().url()).searchParams.get("detail_thread_id");
+    const item = sequence === 1 ? { ...finished, id: "started", verified: false, status: "running" }
+      : detail === "orders" ? finished
+      : { id: finished.id, run_id: finished.run_id, thread_id: "orders", detail_deferred: true, verified: false, status: "unconfirmed" };
+    return route.fulfill({ json: { project_id, sequence, root, items: [item] } });
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  await openThreadSidebar(page);
+  const orders = page.getByTestId("mb-thread-item-orders");
+  const card = page.getByTestId("mb-delivery");
+  await expect(orders).toContainText("Running");
+  sequence++;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(orders).toHaveAttribute("data-unread", "true");
+  await expect(orders).toContainText("Workflow update");
+  await expect(card).toHaveCount(0);
+  await orders.getByText("orders", { exact: true }).click();
+  await expect(card).toContainText("24/24");
+  await expect(orders).toHaveAttribute("data-unread", "false");
+  sequence++;
+  await page.getByTestId("mb-thread-item-other").getByText("other", { exact: true }).click();
+  await expect(orders).toContainText("Workflow update");
+  await expect(orders).toHaveAttribute("data-unread", "false");
+  await expect(card).toHaveCount(0);
   expect(errors).toEqual([]);
 });

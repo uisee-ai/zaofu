@@ -559,7 +559,7 @@ def build_workflow_request_router(
         events = event_log_from_project(
             context.state_dir,
             config=context.config,
-        ).read_all()
+        ).read_all_readonly()
         from zf.runtime.run_admission import build_run_admission_projection, request_admission_view
 
         admission_projection = build_run_admission_projection(events)

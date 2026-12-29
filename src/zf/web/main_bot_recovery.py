@@ -103,7 +103,7 @@ def build_recovery_router(*, resolve_ctx, mutation_auth_error, session_cookie) -
         from zf.web.main_bot_swarm import turn_topics
 
         ctx = resolve_ctx(project_id)
-        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()
         parents = team_parents(ctx.state_dir, project_id)
         origins = turn_topics(ctx.state_dir, project_id, browser_scope(ctx, request)) if parents else {}
         links = []
@@ -150,7 +150,7 @@ def build_recovery_router(*, resolve_ctx, mutation_auth_error, session_cookie) -
         if (error := denied(request)) is not None:
             return error
         ctx = resolve_ctx(project_id)
-        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()
         rows = decision_receipts(ctx, events, project_id, thread=thread_id, decision=decision, revision=rev, digest=proof)
         return JSONResponse({"receipts": rows}, headers={"Cache-Control": "no-store"})
 

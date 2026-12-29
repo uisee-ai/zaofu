@@ -11,6 +11,7 @@ import type { Retry } from "./mainBotRecovery";
 export interface Delivery {
   id: string; thread_id: string; run_id: string; request_id: string; task_id: string; event_id: string;
   ts: string; status: "running" | "paused" | "blocked" | "cancelled" | "failed" | "completed" | "unconfirmed";
+  detail_deferred?: boolean;
   verified: boolean; stage: string; summary: string; reason: string; next_action: string;
   commit: string; files: string[]; evidence_refs: string[]; verification_summary: string; unverified: string[];
   preview: { status: string; digest: string; entry: string; reason: string };
@@ -39,6 +40,7 @@ const labels = {
 };
 
 export function deliveryLabel(item: Delivery) {
+  if (item.detail_deferred) return "Workflow update";
   if (item.activity?.phase === "waiting_human") return "Waiting for your input";
   if (item.status === "running" && item.operation_status === "repair_requested") return "Correction requested";
   if (item.activity?.phase === "running" && item.blockers?.length) return "Running with blockers";
@@ -62,14 +64,15 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
   const last = useRef<DeliveryFeed>();
   const inflight = useRef<AbortController>();
   const current = feed?.project_id === project ? feed : undefined;
-  const items = useMemo(() => current?.items.filter(x => x.thread_id === thread) ?? [], [current, thread]);
+  const items = useMemo(() => current?.items.filter(x => x.thread_id === thread && !x.detail_deferred) ?? [], [current, thread]);
 
   const refresh = useCallback(async (trigger: "refresh" | "poll" = "refresh") => {
     if (!project) return;
     const c = beginDeliveryRead(inflight, trigger, () => setFailed(project));
     if (!c) return;
     try {
-      const data = await mbFetch<DeliveryFeed>(project, "/deliveries", {signal: c.signal});
+      const query = new URLSearchParams({ detail_thread_id: thread });
+      const data = await mbFetch<DeliveryFeed>(project, `/deliveries?${query}`, {signal: c.signal});
       if (c.signal.aborted || data.project_id !== project || !Array.isArray(data.items)) return;
       if (last.current?.project_id === project && last.current.sequence > data.sequence) return;
       const ids = new Set<string>();
@@ -92,7 +95,7 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
     } finally {
       c.finish();
     }
-  }, [project]);
+  }, [project, thread]);
 
   const signal = events.find(ev => /^(run\.goal\.|workflow\.|candidate\.|owner\.|task\.|repair\.)/.test(ev.type || ""));
   const change = signal?.id || signal?.seq || signal?.ts;
@@ -101,7 +104,7 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
     const timer = window.setTimeout(() => void refresh("poll"), 250);
     return () => window.clearTimeout(timer);
   }, [change, refresh]);
-  useEffect(() => { void refresh(); }, [refresh, thread]);
+  useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
     const visible = () => { if (!document.hidden) void refresh(); };
     window.addEventListener("online", visible);
