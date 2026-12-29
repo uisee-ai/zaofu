@@ -6,10 +6,10 @@
   <a href="docs/manual/architecture.en.md">Architecture</a>
 </p>
 
-[![Main Agent in ZaoFu. Play the walkthrough of an Undo feature from review to delivery.](assets/readme/main-agent.png)](assets/readme/overview-en.mp4)
+[![Main Agent in ZaoFu. Play the demo of a simulated car yielding to a pedestrian in Shanghai.](assets/readme/main-agent.png)](assets/readme/overview.mp4)
 
-<p align="center"><a href="assets/readme/overview-en.mp4">▶ Watch the team build and verify Undo · 42 seconds</a><br>
-<sub>Replay of one Codex run with waiting time condensed.</sub></p>
+<p align="center"><a href="assets/readme/overview.mp4">▶ Watch Main Agent and Swarm work on a Shanghai driving simulation · 60 seconds</a><br>
+<sub>Chinese and English subtitles · Recorded with Codex · Wait times shortened</sub></p>
 
 **ZaoFu is a self-hosted framework for building software with a team of coding agents.**
 Start a conversation about your repository, bring in reviewers, and decide which files the team can change.
@@ -17,7 +17,7 @@ Follow the work through implementation and independent verification to the exact
 
 ## How the team works
 
-Suppose your notes app lets people undo an archive action. What happens if someone clicks **Undo** twice?
+In the Quickstart example, a notes app lets people undo an archive action. What happens if someone clicks **Undo** twice?
 
 | In ZaoFu | What you can do |
 | --- | --- |

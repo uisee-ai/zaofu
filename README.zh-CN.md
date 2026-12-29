@@ -6,10 +6,10 @@
   <a href="docs/manual/architecture.md">架构</a>
 </p>
 
-[![ZaoFu 主助手对话界面。点击观看团队从评审到交付撤销功能的全过程。](assets/readme/main-agent.png)](assets/readme/overview-zh.mp4)
+[![ZaoFu 主助手对话界面。点击观看上海街头车辆停车礼让行人的仿真演示。](assets/readme/main-agent.png)](assets/readme/overview.mp4)
 
-<p align="center"><a href="assets/readme/overview-zh.mp4">▶ 看团队如何实现并验证撤销功能 · 42 秒</a><br>
-<sub>来自同一次 Codex 运行的界面回放，已压缩等待时间。</sub></p>
+<p align="center"><a href="assets/readme/overview.mp4">▶ 上海道路仿真，从 Main Agent 编码到 Swarm 评审 · 60 秒</a><br>
+<sub>中英文双语字幕 · 使用 Codex 实录 · 已压缩等待时间</sub></p>
 
 **ZaoFu 是一个自托管的多智能体软件工程框架。**
 你可以从一次项目对话开始，邀请智能体一起评审，决定团队可以改哪些文件。
@@ -17,7 +17,7 @@
 
 ## 团队如何协作
 
-笔记归档后可以撤销。如果用户连续点两次**撤销**，会多出一份笔记吗？
+在快速开始的示例中，笔记归档后可以撤销。如果用户连续点两次**撤销**，会多出一份笔记吗？
 
 | 在 ZaoFu 里 | 你可以做什么 |
 | --- | --- |
