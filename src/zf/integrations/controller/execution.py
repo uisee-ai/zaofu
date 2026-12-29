@@ -338,12 +338,16 @@ def managed_turn(function):
         from zf.integrations.controller.native import snapshot, delta
         previous_id = values.get('provider_session_id', '')
         before = snapshot(binding[2], native_provider, previous_id)
-        from zf.integrations.controller.model_catalog import resolve
+        from zf.integrations.controller.model_catalog import resolve_turn
         model_policy = binding[0].cpa_model_policy
         if model_policy and native_provider in model_policy.defaults:
             requested = values.get('model') or (values.get('model_restore') or {}).get('model')
             try:
-                values['model'] = resolve(binding, native_provider, requested)
+                values['model'], effort = resolve_turn(
+                    binding, native_provider, requested, values.get('thinking_level')
+                )
+                if effort:
+                    values['thinking_level'] = effort
             except ManagedDenied as exc:
                 from zf.runtime.provider_usage import ProviderCallNotStarted
                 raise ProviderCallNotStarted(str(exc)) from exc

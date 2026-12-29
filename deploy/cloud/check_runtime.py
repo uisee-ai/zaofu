@@ -28,7 +28,7 @@ def main():
         capability = HerdrTerminalBackend().probe()
         assert capability.available and capability.tab_rename, capability.reason
         codex = subprocess.check_output(['codex', '--version'], text=True, timeout=15).strip()
-        assert codex == 'codex-cli 0.166.0', codex
+        assert codex == 'codex-cli 0.180.0', codex
         claude = subprocess.check_output(['claude', '--version'], text=True, timeout=15).strip()
         assert claude == '2.1.300 (Claude Code)', claude
         project = root / 'project'

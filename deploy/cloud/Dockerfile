@@ -24,7 +24,7 @@ COPY channel_roles/ ./channel_roles/
 COPY yoke/ ./yoke/
 COPY controllers/ ./controllers/
 COPY zf-*-v5.yaml zf-*-v5.2.yaml ./
-COPY deploy/cloud/check_runtime.py ./deploy/cloud/check_runtime.py
+COPY deploy/cloud/check_runtime.py deploy/cloud/check_codex_efforts.py ./deploy/cloud/
 COPY tools/install_herdr.py ./tools/install_herdr.py
 COPY deploy/cloud/providers/ ./providers/
 COPY --chmod=755 deploy/cloud/provider-entry ./cloud-bin/codex
@@ -43,6 +43,7 @@ ENV PATH="/opt/zaofu/.venv/bin:/opt/zaofu/cloud-bin:/opt/zaofu/providers/node_mo
 WORKDIR /workspace
 USER 1000:1000
 RUN /opt/zaofu/.venv/bin/python /opt/zaofu/deploy/cloud/check_runtime.py
+RUN --network=none /opt/zaofu/.venv/bin/python /opt/zaofu/deploy/cloud/check_codex_efforts.py
 EXPOSE 8443
 ENTRYPOINT ["/usr/bin/tini", "--", "zf"]
 CMD ["controller", "serve", "--workspace-config", "/etc/zaofu/zf.yaml", "--host", "0.0.0.0", "--port", "8443", "--ssl-keyfile", "/etc/zaofu/tls/tls.key", "--ssl-certfile", "/etc/zaofu/tls/tls.crt"]
