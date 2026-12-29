@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { onStreamResume, RECENT_EVENT_LIMIT } from "../../app/projectStreamResume";
+import { serialRefresh } from "../../app/serialRefresh";
 import { getWebChatRuntime } from "../../api/client";
 import type { RecentEvent, WebChatRuntime } from "../../api/types";
 import { applyLiveStreamEvent, type LiveStreamOverlay } from "./turnProjection";
@@ -72,6 +74,7 @@ export function useChatRuntime(projectId: string, conversationId: string, thread
 }
 
 interface UseMainBotEventStreamParams {
+  projectId: string;
   events: RecentEvent[];
   effectiveThreadId: string;
   hasActiveRun?: boolean;
@@ -88,7 +91,7 @@ function eventDedupKey(ev: RecentEvent): string {
 }
 
 export function useMainBotEventStream({
-  events,
+  projectId, events,
   effectiveThreadId,
   hasActiveRun = false,
   onRefreshCore,
@@ -110,22 +113,54 @@ export function useMainBotEventStream({
     prevActiveRef.current = hasActiveRun;
   }, [hasActiveRun, onRefreshArtifacts]);
 
+  const callbacks = useRef({ onRefreshCore, onRefreshArtifacts });
+  callbacks.current = { onRefreshCore, onRefreshArtifacts };
+  const feed = useMemo(() => {
+    let timer: number | undefined;
+    let artifacts = false;
+    let active = false;
+    const queue = serialRefresh(async () => {
+      if (!active) return;
+      if (artifacts) callbacks.current.onRefreshArtifacts();
+      artifacts = false;
+      await callbacks.current.onRefreshCore();
+    });
+    return {
+      connect() {
+        active = true;
+        return () => {
+          active = false;
+          window.clearTimeout(timer);
+          timer = undefined;
+        };
+      },
+      schedule(withArtifacts: boolean) {
+        artifacts ||= withArtifacts;
+        if (timer !== undefined) return;
+        // The selected thread owns this deadline, independent of subsequent events.
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          void queue.refresh();
+        }, 100);
+      },
+      poll: queue.poll,
+    };
+  }, [effectiveThreadId]);
+  useEffect(feed.connect, [feed]);
+  useEffect(() => onStreamResume(projectId, () => feed.schedule(true)), [projectId, feed]);
+
   useEffect(() => {
     if (!hasActiveRun) return;
-    // A slow poll must be able to finish before another one advances the request revision.
-    let pending = false;
-    const id = window.setInterval(async () => {
-      if (pending || document.hidden) return;
-      pending = true;
-      try { await onRefreshCore(); } finally { pending = false; }
+    const id = window.setInterval(() => {
+      if (!document.hidden) void feed.poll();
     }, 1800);
     return () => window.clearInterval(id);
-  }, [hasActiveRun, onRefreshCore]);
+  }, [hasActiveRun, feed]);
 
   useEffect(() => {
     if (!events.length) return;
     const unseen: RecentEvent[] = [];
-    for (let i = 0; i < Math.min(events.length, 32); i += 1) {
+    for (let i = 0; i < events.length; i += 1) {
       const ev = events[i];
       const key = eventDedupKey(ev);
       if (seenKeysRef.current.has(key)) break;
@@ -140,8 +175,9 @@ export function useMainBotEventStream({
     }
 
     const chronological = [...unseen].reverse();
-    let shouldRefreshCore = false;
-    let shouldRefreshArtifacts = false;
+    // A full replacement of the bounded stream may have evicted a reply.
+    let shouldRefreshCore = unseen.length === RECENT_EVENT_LIMIT;
+    let shouldRefreshArtifacts = shouldRefreshCore;
     for (const ev of chronological) {
       const t = String(ev.type || "");
       if (
@@ -172,13 +208,8 @@ export function useMainBotEventStream({
         }
       }
     }
-    if (!shouldRefreshCore) return;
-    const timer = window.setTimeout(() => {
-      void onRefreshCore();
-      if (shouldRefreshArtifacts) onRefreshArtifacts();
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [events, effectiveThreadId, onRefreshCore, onRefreshArtifacts]);
+    if (shouldRefreshCore) feed.schedule(shouldRefreshArtifacts);
+  }, [events, effectiveThreadId, feed]);
 
   const clearLiveStream = useCallback(() => setLiveStream(null), []);
 

@@ -1,8 +1,9 @@
+import { onStreamResume } from "../../app/projectStreamResume";
 import { useCallback, useEffect, useRef } from "react";
 
 // An active team changes the interval, not the identity of the feed.
 // Only an explicit refresh (e.g. after an action) can supersede a slow read.
-export function useTeamPolling(enabled: boolean, interval: number, read: (signal: AbortSignal) => Promise<void>) {
+export function useTeamPolling(project: string, enabled: boolean, interval: number, read: (signal: AbortSignal) => Promise<void>) {
   const current = useRef<AbortController>();
   const latest = useRef(read);
   latest.current = read;
@@ -24,15 +25,19 @@ export function useTeamPolling(enabled: boolean, interval: number, read: (signal
   useEffect(() => {
     if (!enabled) return;
     void refresh();
+    const disconnect = onStreamResume(project, poll);
+    window.addEventListener("online", poll);
     window.addEventListener("focus", poll);
     window.addEventListener("zf:dashboard-session-ready", refresh);
     return () => {
       current.current?.abort();
       current.current = undefined;
+      disconnect();
+      window.removeEventListener("online", poll);
       window.removeEventListener("focus", poll);
       window.removeEventListener("zf:dashboard-session-ready", refresh);
     };
-  }, [enabled, poll, refresh]);
+  }, [project, enabled, poll, refresh]);
 
   useEffect(() => {
     if (!enabled) return;

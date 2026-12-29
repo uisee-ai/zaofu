@@ -449,3 +449,47 @@ def test_open_fact_keeps_directed_reply_when_messages_leave_the_page(tmp_path: P
         "thread_id": "main", "question_id": "q-sla", "member_id": "dev",
         "request_id": "req", "run_id": "run-1", "message_id": "answer",
     }]
+
+
+def test_channel_page_only_serializes_visible_messages(tmp_path: Path, monkeypatch) -> None:
+    from zf.runtime import channel_projection as projection
+
+    events = [ZfEvent(type="channel.created", payload={"channel_id": CHANNEL_ID})]
+    for i in range(200):
+        events.append(ZfEvent(type="channel.message.posted", payload={
+            "channel_id": CHANNEL_ID, "message_id": f"msg-{i}", "thread_id": "main",
+            "role": "user", "member_id": "operator", "text": f"msg {i}",
+            "refs": {"api_key": "private-value"}, "mentions": ["reviewer"],
+        }))
+    events.append(ZfEvent(type="channel.message.read", payload={
+        "channel_id": CHANNEL_ID, "member_id": "reviewer", "message_id": "msg-189",
+    }))
+    events.append(events[50])
+    full = projection.project_channel(tmp_path, CHANNEL_ID, events=events)
+    assert full is not None
+    serialized = []
+    redact = projection.redact_obj
+
+    def observe(value, **kwargs):
+        if isinstance(value, dict) and "text" in value and "message_id" in value:
+            serialized.append(value["message_id"])
+        return redact(value, **kwargs)
+
+    monkeypatch.setattr(projection, "redact_obj", observe)
+    page = project_channel_conversation(tmp_path, CHANNEL_ID, limit=10, before="msg-180", events=events)
+    assert page is not None
+    assert page["message_count"] == 200
+    assert [item["message_id"] for item in page["messages"]] == [f"msg-{i}" for i in range(170, 180)]
+    assert page["next_before"] == "msg-170"
+    assert page["read_state"] == full["read_state"]
+    assert page["threads"] == full["threads"]
+    assert "private-value" not in json.dumps(page)
+    assert events[-1].payload["refs"]["api_key"] == "private-value"
+    assert len(serialized) <= 10
+
+    serialized.clear()
+    summary = projection.project_channels(tmp_path, events=events)["channels"][0]
+    assert summary["message_count"] == 200
+    assert [m["message_id"] for m in summary["recent_messages"]] == [f"msg-{i}" for i in range(195, 200)]
+    assert "private-value" not in json.dumps(summary)
+    assert len(serialized) <= 5

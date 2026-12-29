@@ -35,7 +35,7 @@ export function useSwarmTopic(project:string,channel:string,topic:string,enabled
     }
   },[project,channel,topic,scope,enabled]);
   const running=rows?.some(s=>s.boards?.[0]?.phase==="pending" || s.members.some(m=>last(m).active));
-  const refresh=useTeamPolling(enabled,running?1600:10000,read);
+  const refresh=useTeamPolling(project, enabled,running?1600:10000,read);
   const swarm=rows?.find(s=>s.id===selected) || (selected ? undefined : rows?.find(s=>!s.archived) || rows?.[0]);
   return {project,drafts:drafts.current,rows,swarm,refresh,error,select:(id:string)=>choose({scope,id})};
 }

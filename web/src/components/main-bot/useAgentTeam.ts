@@ -92,7 +92,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
       }
     }
   }, [project, path, scope]);
-  const refresh = useTeamPolling(enabled || running, running ? 1500 : 10000, read);
+  const refresh = useTeamPolling(project, enabled || running, running ? 1500 : 10000, read);
   useEffect(() => {
     if (!enabled || ticks === "[]") return;
     let live = true, sending = false;

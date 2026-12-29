@@ -207,6 +207,7 @@ def project_channel(
     *,
     events: list[ZfEvent] | None = None,
     include_linked_events: bool = True,
+    message_window: tuple[int, str] | None = None,
 ) -> dict[str, Any] | None:
     event_list = _with_seq(events if events is not None else EventLog(state_dir / "events.jsonl").read_all())
     channels = _build(event_list, state_dir=Path(state_dir))
@@ -218,6 +219,7 @@ def project_channel(
         channel,
         include_messages=True,
         include_linked_events=include_linked_events,
+        message_window=message_window,
     )
 
 
@@ -449,7 +451,9 @@ def _build(
         channel_id = _payload_str(payload, "channel_id") or _channel_from_event(event)
         if not channel_id:
             continue
-        channel = channels.setdefault(channel_id, _empty_channel(channel_id))
+        if channel_id not in channels:
+            channels[channel_id] = _empty_channel(channel_id)
+        channel = channels[channel_id]
         channel["last_event_id"] = event.id
         channel["last_event_seq"] = seq
         channel["last_event_type"] = event.type
@@ -995,7 +999,10 @@ def _apply_message(channel: dict[str, Any], event: ZfEvent, payload: dict[str, A
             payload.get("refs") if isinstance(payload.get("refs"), dict) else {}),
         "delivery": {},
     }
-    channel["messages"][message_id] = redact_obj(message)
+    # Keep bodies private to the fold. The public projection redacts only
+    # selected rows after sorting and applying clears, deliveries and pins.
+    known = message_id in channel["messages"]
+    channel["messages"][message_id] = message
     consensus = channel.get("consensus", {}).get(thread_id)
     if (
         isinstance(consensus, dict)
@@ -1011,7 +1018,7 @@ def _apply_message(channel: dict[str, Any], event: ZfEvent, payload: dict[str, A
         "thread_id": thread_id,
         "message_ids": [],
     })
-    if message_id not in thread["message_ids"]:
+    if not known or message_id not in thread["message_ids"]:
         thread["message_ids"].append(message_id)
     for member_id in mentions:
         state = _read_state(channel, thread_id, member_id)
@@ -2708,6 +2715,10 @@ def _refresh_attention(channel: dict[str, Any]) -> None:
                 "reason": "",
                 "raised_at": "",
             }
+    positions = {
+        thread_id: {mid: index for index, mid in enumerate(thread["message_ids"])}
+        for thread_id, thread in channel["threads"].items()
+    }
     for message in channel["messages"].values():
         thread_id = str(message.get("thread_id") or "main")
         message_id = str(message.get("message_id") or "")
@@ -2715,12 +2726,7 @@ def _refresh_attention(channel: dict[str, Any]) -> None:
         mentions = set(_string_list(message.get("mentions")))
         for member_id in sorted(recipient_ids - {sender}):
             state = _read_state(channel, thread_id, member_id)
-            if not _message_is_after_read(
-                channel,
-                thread_id,
-                message_id,
-                state,
-            ):
+            if not _message_is_after_read(positions.get(thread_id, {}), message_id, state):
                 continue
             state["unread_count"] = int(state.get("unread_count") or 0) + 1
             if member_id not in mentions:
@@ -2742,21 +2748,36 @@ def _refresh_attention(channel: dict[str, Any]) -> None:
 
 
 def _message_is_after_read(
-    channel: dict[str, Any],
-    thread_id: str,
-    message_id: str,
-    state: dict[str, Any],
+    positions: dict[str, int], message_id: str, state: dict[str, Any],
 ) -> bool:
     last_read = str(state.get("last_read_message_id") or "")
     if not last_read or not message_id:
         return True
     if message_id == last_read:
         return False
-    thread = channel["threads"].get(thread_id) if isinstance(channel.get("threads"), dict) else None
-    message_ids = list((thread or {}).get("message_ids") or []) if isinstance(thread, dict) else []
-    if message_id in message_ids and last_read in message_ids:
-        return message_ids.index(message_id) > message_ids.index(last_read)
+    if message_id in positions and last_read in positions:
+        return positions[message_id] > positions[last_read]
     return True
+
+
+def _message_page(
+    messages: list[dict[str, Any]],
+    *,
+    limit: int,
+    before: str,
+) -> tuple[list[dict[str, Any]], bool]:
+    end = len(messages)
+    cursor = str(before or "").strip()
+    if cursor:
+        for index, item in enumerate(messages):
+            if cursor in {
+                str(item.get("message_id") or ""),
+                str(item.get("event_id") or ""),
+            }:
+                end = index
+                break
+    start = max(0, end - limit)
+    return messages[start:end], start > 0
 
 
 def _public_channel(
@@ -2764,11 +2785,14 @@ def _public_channel(
     *,
     include_messages: bool,
     include_linked_events: bool = True,
+    message_window: tuple[int, str] | None = None,
 ) -> dict[str, Any]:
-    messages = [
-        channel["messages"][key]
-        for key in sorted(channel["messages"], key=lambda item: str(channel["messages"][item].get("ts", "")))
-    ]
+    ordered = sorted(channel["messages"].values(), key=lambda item: str(item.get("ts", "")))
+    selected = ordered if include_messages else ordered[-5:]
+    if message_window is not None:
+        limit, before = message_window
+        selected, has_more = _message_page(ordered, limit=limit, before=before)
+    messages = [redact_obj(message) for message in selected]
     raw_members = sorted(
         [
             member for member in channel["members"].values()
@@ -2781,6 +2805,21 @@ def _public_channel(
         channel["reply_requests"][key]
         for key in sorted(channel["reply_requests"], key=lambda item: str(channel["reply_requests"][item].get("created_at", "")))
     ]
+    # A directed answer can be older than the requested page. Only prompts
+    # and replies bound to completed requests can establish those links.
+    fact_messages = messages
+    if message_window and any(
+        q.get("kind") == "fact" and q.get("status") == "open"
+        for q in channel["open_questions"].values()
+    ):
+        completed = [row for row in reply_requests if row.get("status") == "completed"]
+        prompts = {row.get("message_id") for row in completed if row.get("message_id")}
+        requests = {row.get("request_id") for row in completed if row.get("request_id")}
+        fact_messages = [
+            redact_obj(message) for message in ordered
+            if message.get("message_id") in prompts
+            or (message.get("role") == "assistant" and message.get("refs", {}).get("request_id") in requests)
+        ]
     context_packs = [
         channel["context_packs"][key]
         for key in sorted(channel["context_packs"], key=lambda item: str(channel["context_packs"][item].get("ts", "")))
@@ -2881,10 +2920,10 @@ def _public_channel(
         "member_count": len(members),
         "member_invitation_proposals": list(channel["member_invitation_proposals"].values()),
         "threads": sorted(channel["threads"].values(), key=lambda item: item["thread_id"]),
-        "read_state": sorted(
+        "read_state": redact_obj(sorted(
             channel["read_state"].values(),
             key=lambda item: (item["thread_id"], item["member_id"]),
-        ),
+        )),
         "unread_count": sum(
             int(item.get("unread_count") or 0)
             for item in channel["read_state"].values()
@@ -2903,7 +2942,7 @@ def _public_channel(
                 str(item.get("ts") or ""),
             ),
         ),
-        "attention": channel["attention"],
+        "attention": redact_obj(channel["attention"]),
         "contributions": sorted(
             channel["contributions"].values(),
             key=lambda item: (
@@ -2945,9 +2984,9 @@ def _public_channel(
         "discussions": channel["discussions"],
         "discussion_attention": discussion_attention,
         "fact_reply_refs": fact_reply_refs(
-            channel["open_questions"].values(), messages, reply_requests,
+            channel["open_questions"].values(), fact_messages, reply_requests,
         ) if include_messages else [],
-        "evaluation_summary": evaluation_summary,
+        "evaluation_summary": redact_obj(evaluation_summary),
         "open_questions": sorted(
             channel["open_questions"].values(),
             key=lambda item: str(item.get("ts") or ""),
@@ -2976,7 +3015,7 @@ def _public_channel(
         "history_cleared_at": channel["history_cleared_at"],
         "history_clear_event_id": channel["history_clear_event_id"],
         "history_clear_reason": channel["history_clear_reason"],
-        "message_count": len(messages),
+        "message_count": len(ordered),
         "last_event_id": channel["last_event_id"],
         "last_event_seq": channel["last_event_seq"],
         "last_event_type": channel["last_event_type"],
@@ -2986,6 +3025,9 @@ def _public_channel(
         "linked_events": linked_events,
         "source": "events.jsonl",
     }
+    if message_window is not None:
+        out["has_more"] = has_more
+        out["next_before"] = str(messages[0].get("message_id") or "") if has_more and messages else ""
     if include_messages:
         out["messages"] = messages
     else:

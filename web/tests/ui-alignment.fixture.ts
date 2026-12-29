@@ -17,11 +17,16 @@ export async function installUiFixture(page: Page, options: { manyInbox?: boolea
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {
-    class MockSource {
+    class MockSource extends EventTarget {
       onopen: (() => void) | null = null; onerror = null; onmessage: ((event: MessageEvent) => void) | null = null;
-      deliver = (event: Event) => this.onmessage?.(new MessageEvent("message", { data: JSON.stringify((event as CustomEvent).detail) }));
-      constructor() { window.addEventListener("fixture:sse", this.deliver); setTimeout(() => this.onopen?.(), 10); }
-      addEventListener() {} removeEventListener() {} close() { window.removeEventListener("fixture:sse", this.deliver); }
+      deliver = (event: Event) => {
+        const detail = (event as CustomEvent).detail;
+        const data = JSON.stringify(detail);
+        if (detail?.type === "stream.gap") this.dispatchEvent(new MessageEvent("stream.gap", { data }));
+        else this.onmessage?.(new MessageEvent("message", { data }));
+      };
+      constructor() { super(); window.addEventListener("fixture:sse", this.deliver); setTimeout(() => this.onopen?.(), 10); }
+      close() { window.removeEventListener("fixture:sse", this.deliver); }
     }
     Object.defineProperty(window, "EventSource", { value: MockSource });
   });

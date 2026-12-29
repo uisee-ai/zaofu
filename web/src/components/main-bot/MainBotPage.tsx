@@ -309,7 +309,7 @@ function MainBotConversation({
   }, [loadDiff, loadCheckpoints]);
 
   const { liveStream, clearLiveStream } = useMainBotEventStream({
-    events,
+    projectId, events,
     effectiveThreadId,
     hasActiveRun: Boolean(activeTurn || runtime?.queue?.some(q => q.state === "queued" || q.steer_status === "pending")),
     onRefreshCore: refreshCore,

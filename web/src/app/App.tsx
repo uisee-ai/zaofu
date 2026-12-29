@@ -67,8 +67,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  getChannelConversation,
-  getChannelDetail,
   getChannels,
   getCandidateDetail,
   getDeliveryFeatures,
@@ -119,13 +117,9 @@ import { BoardColumn } from "../components/kanban/BoardColumn";
 import { buildObservabilityEventWindow } from "./observabilityModel";
 import { buildProjectCostPresentation } from "./costPrecision";
 import { useProjectCost } from "./useProjectCost";
+import { notifyStreamResume, RECENT_EVENT_LIMIT } from "./projectStreamResume";
 import { ProjectEventBus } from "./projectEventBus";
 import { pageTitle } from "./pageMetadata";
-import { LatestRequestGate } from "./latestRequestGate";
-import {
-  mergeChannelConversationPages,
-  mergeChannelConversationRefresh,
-} from "./channelConversationState";
 import { useProjectRequestScope } from "./useProjectRequestScope";
 import { resolveWorkspaceProjectId, resolveWorkspaceProjectPath } from "./workspaceProjectSelection";
 import { agentReviewLink, focusKeys } from "../components/main-bot/DecisionFocus";
@@ -309,7 +303,7 @@ function snapshotAgeLabel(value?: string): string {
 }
 
 function prependEvent(events: RecentEvent[], event: RecentEvent): RecentEvent[] {
-  return [event, ...events].slice(0, 120);
+  return [event, ...events].slice(0, RECENT_EVENT_LIMIT);
 }
 
 function emptyNewChannelDraft(): NewChannelDraft {
@@ -599,8 +593,10 @@ export function App() {
   const liveRefreshRef = useRef<((event: RecentEvent, reason: "event" | "gap" | "error") => void) | null>(null);
   const lastSeqRef = useRef(0);
   const selectedChannelIdRef = useRef(selectedChannelId);
-  const channelDetailRequestGateRef = useRef(new LatestRequestGate());
-  const channelHistoryRequestGateRef = useRef(new LatestRequestGate());
+  const channelFeed = useChannelLiveConvergence({
+    projectId: activeProjectId, channelId: page === "channels" ? selectedChannelId : "",
+    detail: channelDetail, setDetail: setChannelDetail, setError: setChannelLoadError,
+  });
   const { channelDiagnosticsDetail, channelDiagnosticsLoading, channelDiagnosticsError,
     loadChannelDiagnostics, invalidateChannelDiagnostics } = useChannelDiagnostics({
     activeProjectId, selectedChannelId, selectedChannelIdRef, conversationSeq: Number(channelDetail?.seq || 0),
@@ -608,10 +604,7 @@ export function App() {
   const recoverStreamGap = useProjectStreamGapRecovery({
     activeProjectId, page, selectedChannelId, lastSeqRef, setEvents, setSnapshot, setDeliveryFeaturesPage,
     setChannelsPage, setChannelLoadError, setSelectedChannelId,
-    setChannelDetail: (fresh) => setChannelDetail((current) => (
-      mergeChannelConversationRefresh(current, fresh)
-    )),
-    channelDetailRequestGate: channelDetailRequestGateRef.current,
+    refreshChannel: channelFeed.refresh,
     setKanbanPendingProposals, setError,
   });
 
@@ -640,10 +633,6 @@ export function App() {
   useEffect(() => {
     selectedChannelIdRef.current = selectedChannelId;
   }, [selectedChannelId]);
-
-  useEffect(() => {
-    channelHistoryRequestGateRef.current.invalidate();
-  }, [activeProjectId, selectedChannelId]);
 
   useEffect(() => {
     if (activeProjectId) {
@@ -745,24 +734,6 @@ export function App() {
   useEffect(() => {
     if (!terminalOpen || terminalHandoff?.projectId !== activeProjectId) setTerminalHandoff(null);
   }, [activeProjectId, terminalHandoff, terminalOpen]);
-
-  const loadEarlierChannelMessages = useCallback(async () => {
-    const channelId = selectedChannelId || "ch-zaofu";
-    const cursor = channelDetail?.next_before || channelDetail?.page?.next_before || "";
-    if (!cursor || !channelDetail?.has_more) return;
-    const projectId = activeProjectId || undefined;
-    const ticket = channelHistoryRequestGateRef.current.issue();
-    const earlier = await getChannelConversation(channelId, projectId, {
-      before: cursor,
-      limit: 50,
-      requireFresh: true,
-    });
-    if (!channelHistoryRequestGateRef.current.isCurrent(ticket)) return;
-    if (selectedChannelIdRef.current !== channelId) return;
-    setChannelDetail((current) => (
-      current ? mergeChannelConversationPages(current, earlier) : earlier
-    ));
-  }, [activeProjectId, channelDetail, selectedChannelId]);
 
   const loadKanbanProposals = useCallback(async () => {
     const requestedProjectId = activeProjectId || "";
@@ -869,26 +840,8 @@ export function App() {
           if (channelRefresh.summary) {
             scheduleSlice("channels", () => void loadChannels());
           }
-          const channelId = textValue(payload.channel_id) || selectedChannelIdRef.current;
-          if (!channelId || channelId === selectedChannelIdRef.current) {
-            scheduleSlice(`channel-conversation:${channelId || "selected"}`, () => {
-              const ticket = projectRequestScope.capture(activeProjectId);
-              const detailTicket = channelDetailRequestGateRef.current.issue();
-              void getChannelConversation(
-                selectedChannelIdRef.current || "ch-zaofu",
-                activeProjectId || undefined,
-                { requireFresh: true },
-              )
-                .then((detail) => {
-                  if (!projectRequestScope.isCurrent(ticket)) return;
-                  if (!channelDetailRequestGateRef.current.isCurrent(detailTicket)) return;
-                  if (selectedChannelIdRef.current === channelId || !channelId) {
-                    setChannelDetail((current) => mergeChannelConversationRefresh(current, detail));
-                  }
-                })
-                .catch(() => undefined);
-            });
-          }
+          const channelId = textValue(payload.channel_id);
+          if (!channelId || channelId === selectedChannelIdRef.current) channelFeed.schedule();
         }
         return;
       }
@@ -931,7 +884,7 @@ export function App() {
         scheduleSlice("snapshot", () => void loadSnapshot());
       }
     };
-  }, [activeProjectId, loadChannels, loadDeliveryFeatures, loadKanbanProposals, loadSnapshot, page]);
+  }, [activeProjectId, channelFeed, loadChannels, loadDeliveryFeatures, loadKanbanProposals, loadSnapshot, page]);
 
   // Unified header source (doc116 §5/§11.1): cheap canonical health, never
   // the snapshot bundle — pages that skip the snapshot still get a truthful
@@ -1155,6 +1108,8 @@ export function App() {
     function connectStream(cursor: number, projectId: string) {
       eventBusRef.current?.close();
       const ticket = projectRequestScope.capture(projectId);
+      let opened = false;
+      let recoveredGap = false;
       const bus = new ProjectEventBus({
         cursor,
         projectId,
@@ -1162,9 +1117,19 @@ export function App() {
         onRefresh: (event, reason) => {
           liveRefreshRef.current?.(event, reason);
         },
-        onRecoverGap: (_event, recoveryProjectId) => recoverStreamGap(recoveryProjectId),
+        onRecoverGap: async (_event, recoveryProjectId) => {
+          const seq = await recoverStreamGap(recoveryProjectId);
+          recoveredGap = true;
+          return seq;
+        },
         onStatusChange: (state) => {
-          if (projectRequestScope.isCurrent(ticket)) setLiveState(state);
+          if (!projectRequestScope.isCurrent(ticket)) return;
+          if (state === "live") {
+            if (opened || recoveredGap) notifyStreamResume(projectId, recoveredGap);
+            opened = true;
+            recoveredGap = false;
+          }
+          setLiveState(state);
         },
       });
       bus.subscribe(({ event, seq }) => {
@@ -1284,39 +1249,6 @@ export function App() {
     });
     return () => { cancelled = true; };
   }, [activeProjectId, page, projectRequestScope]);
-
-  useEffect(() => {
-    if (page !== "channels") return;
-    let cancelled = false;
-    setChannelLoadError(null);
-    if (!selectedChannelId) {
-      setChannelDetail(null);
-      return;
-    }
-    const detailTicket = channelDetailRequestGateRef.current.issue();
-    void getChannelConversation(
-      selectedChannelId,
-      activeProjectId || undefined,
-      { requireFresh: true },
-    ).then((detail) => {
-      if (!cancelled && channelDetailRequestGateRef.current.isCurrent(detailTicket)) {
-        setChannelDetail((current) => mergeChannelConversationRefresh(current, detail));
-      }
-    }).catch((err) => {
-      if (cancelled || !channelDetailRequestGateRef.current.isCurrent(detailTicket)) return;
-      const message = err instanceof Error ? err.message : String(err);
-      setChannelLoadError(message);
-      setChannelDetail(null);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProjectId, page, selectedChannelId]);
-
-  useChannelLiveConvergence({
-    activeProjectId, channelDetail, channelDetailRequestGateRef, page, projectRequestScope,
-    selectedChannelId, selectedChannelIdRef, setChannelDetail,
-  });
 
   useEffect(() => { if (page !== "board") setBoardTaskOpen(false); }, [page]);
 
@@ -1567,16 +1499,8 @@ export function App() {
     let refreshTimer: ReturnType<typeof window.setInterval> | null = null;
     let refreshBusy = false;
     async function refreshChannelProjection() {
-      const detailTicket = channelDetailRequestGateRef.current.issue();
-      const [detail, recent] = await Promise.all([
-        getChannelConversation(channelId, projectId, { requireFresh: true }),
-        getRecentEvents(60, projectId),
-      ]);
-      if (!projectRequestScope.isCurrent(ticket)) return;
-      if (selectedChannelIdRef.current === channelId
-        && channelDetailRequestGateRef.current.isCurrent(detailTicket)) {
-        setChannelDetail((current) => mergeChannelConversationRefresh(current, detail));
-      }
+      const [, recent] = await Promise.all([channelFeed.refresh(), getRecentEvents(60, projectId)]);
+      if (!projectRequestScope.isCurrent(ticket) || selectedChannelIdRef.current !== channelId) return;
       setEvents(recent.slice().reverse());
     }
     function refreshWhilePosting() {
@@ -1638,19 +1562,7 @@ export function App() {
         ? ""
         : window.localStorage.getItem("zf.operatorBackend") ?? ""
     ),
-    refreshChannelDetail: async () => {
-      const channelId = selectedChannelId || "ch-zaofu";
-      const projectId = activeProjectId || undefined;
-      const projectTicket = projectRequestScope.capture(projectId || "");
-      const detailTicket = channelDetailRequestGateRef.current.issue();
-      const detail = await getChannelConversation(channelId, projectId, {
-        requireFresh: true,
-      });
-      if (!projectRequestScope.isCurrent(projectTicket)) return;
-      if (selectedChannelIdRef.current !== channelId) return;
-      if (!channelDetailRequestGateRef.current.isCurrent(detailTicket)) return;
-      setChannelDetail((current) => mergeChannelConversationRefresh(current, detail));
-    },
+    refreshChannelDetail: channelFeed.refresh,
     selectedChannelId,
     snapshot,
     submitAction,
@@ -2015,6 +1927,7 @@ export function App() {
       setError(null);
       setLiveState("connecting");
       setReconnect(value => value + 1);
+      notifyStreamResume(activeProjectId);
       return;
     }
     setRefreshing(true);
@@ -2276,7 +2189,7 @@ export function App() {
                 onDeleteChannel={() => deleteChannel()}
                 onMarkRead={(threadId) => markChannelRead(threadId)}
                 onLoadDiagnostics={loadChannelDiagnostics}
-                onLoadEarlier={loadEarlierChannelMessages}
+                onLoadEarlier={channelFeed.earlier}
                 onPinMessage={(messageId, threadId, pinned) => (
                   pinChannelMessage(messageId, threadId, pinned)
                 )}
