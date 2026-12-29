@@ -1,0 +1,833 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AERIS · 路线仿真实验室</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        font:
+          14px/1.5 Inter,
+          -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          sans-serif;
+        background: #0b1017;
+        color: #f2f5f7;
+        --muted: #90a0b4;
+        --mint: #6bf4d7;
+        --line: #ffffff17;
+        --dark: #111923;
+      }
+      body,
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      body {
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+      button,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        padding: 8px 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #ffffff08;
+        font-size: 13px;
+        transition: 0.2s;
+      }
+      button:hover {
+        background: #ffffff16;
+      }
+      button:disabled {
+        opacity: 0.38;
+        cursor: default;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid var(--mint);
+      }
+      header,
+      .row,
+      .controls,
+      .group,
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .space {
+        justify-content: space-between;
+      }
+      .grow {
+        flex: 1;
+      }
+      header {
+        padding: 0 24px;
+        height: 66px;
+        flex-shrink: 0;
+        border-bottom: 1px solid var(--line);
+        gap: 16px;
+      }
+      .logo {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 17px;
+        font-weight: 650;
+        letter-spacing: 4px;
+      }
+      .logo svg {
+        width: 32px;
+        height: 32px;
+      }
+      .sep {
+        height: 20px;
+        width: 1px;
+        background: var(--line);
+      }
+      small,
+      .sub {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .mono,
+      time,
+      b,
+      strong {
+        font-family: 'SF Mono', ui-monospace, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+      .status {
+        font-size: 12px;
+        color: #b1bfcc;
+      }
+      .status:before {
+        content: '';
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        background: var(--mint);
+        margin-right: 7px;
+        border-radius: 50%;
+        box-shadow: 0 0 9px #6bf4d771;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 302px;
+      }
+      section {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      #viewport {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        background: #16202b;
+      }
+      #world {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+        cursor: grab;
+      }
+      #world:active {
+        cursor: grabbing;
+      }
+      #labels,
+      .shade {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .shade {
+        background: linear-gradient(#050b16aa, transparent 22%, transparent 75%, #070c15b0);
+      }
+      .tag {
+        position: absolute;
+        top: 0;
+        left: 0;
+        background: #08131de3;
+        border: 1px solid #c6eaea35;
+        color: #eef9fb;
+        border-radius: 5px;
+        padding: 4px 9px;
+        font-size: 11px;
+        white-space: pre;
+        box-shadow: 0 4px 10px #0003;
+      }
+      .tag.actor {
+        color: var(--mint);
+        font: 600 11px monospace;
+        border-color: #76fae571;
+      }
+      .tag:after {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 100%;
+        height: 13px;
+        border-left: 1px solid #ffffff8a;
+      }
+      .bar {
+        position: absolute;
+        top: 18px;
+        left: 20px;
+        right: 20px;
+        justify-content: space-between;
+      }
+      .group {
+        gap: 2px;
+        padding: 3px;
+        background: #0e1520e8;
+        border: 1px solid #ffffff1c;
+        border-radius: 10px;
+      }
+      .group button {
+        padding: 6px 11px;
+        background: none;
+        color: #bdc9d4;
+        border: 0;
+        border-radius: 6px;
+      }
+      .group button[aria-pressed='true'] {
+        background: #354252;
+        color: white;
+        box-shadow: 0 1px 5px #0003;
+      }
+      .group button:hover {
+        color: white;
+      }
+      #mix {
+        position: absolute;
+        bottom: 20px;
+        left: 20px;
+        font-size: 12px;
+        border-radius: 10px;
+        padding: 10px 14px;
+        gap: 11px;
+        background: #0b111cdb;
+        border: 1px solid #ffffff33;
+      }
+      #mix button:last-child,
+      .green {
+        color: var(--mint);
+      }
+      #mix input {
+        width: 110px;
+      }
+      .mapkey {
+        position: absolute;
+        right: 18px;
+        bottom: 30px;
+        font-size: 11px;
+        text-shadow: 0 1px 3px black;
+      }
+      .key {
+        width: 17px;
+        height: 3px;
+        background: var(--mint);
+        border-radius: 3px;
+      }
+      .orange {
+        background: #ff8458;
+      }
+      aside {
+        padding: 23px 20px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 17px;
+        overflow: auto;
+        border-left: 1px solid var(--line);
+        background: #10161f;
+      }
+      h1 {
+        font-size: 21px;
+        letter-spacing: 0.2px;
+        font-weight: 580;
+      }
+      h2 {
+        font-size: 14px;
+        font-weight: 530;
+      }
+      .kicker {
+        color: var(--mint);
+        font:
+          11px ui-monospace,
+          monospace;
+        letter-spacing: 1.8px;
+        margin-bottom: 7px;
+      }
+      .meta {
+        font-size: 12px;
+        color: #a5b1c0;
+        margin-top: 5px;
+      }
+      .rule {
+        border-top: 1px solid var(--line);
+        padding-top: 16px;
+      }
+      #done {
+        font-size: 32px;
+        font-weight: 480;
+        letter-spacing: -1.5px;
+      }
+      .progress {
+        height: 6px;
+        background: #ffffff12;
+        overflow: hidden;
+        border-radius: 4px;
+        margin: 7px 0 8px;
+      }
+      .progress div {
+        background: var(--mint);
+        height: 100%;
+      }
+      .progress.ref div {
+        background: #8191ab;
+      }
+      .metric {
+        font-size: 12px;
+        color: #a6b6c8;
+        margin: 9px 0 0;
+        display: flex;
+        justify-content: space-between;
+      }
+      .metric b {
+        color: #f3f6f9;
+        font-size: 13px;
+        font-weight: 400;
+      }
+      #events {
+        display: grid;
+        gap: 6px;
+        margin: 10px 0;
+      }
+      #events button {
+        text-align: left;
+        display: flex;
+        gap: 13px;
+        align-items: center;
+        padding: 7px 9px;
+      }
+      #events button.active {
+        border-color: #48f5d03b;
+        background: #5ff9d307;
+      }
+      #events time {
+        color: #9cabbc;
+        font-size: 11px;
+      }
+      #events .active time {
+        color: var(--mint);
+      }
+      #reason {
+        line-height: 1.7;
+        font-size: 12px;
+        color: #afbccd;
+      }
+      .command {
+        margin-top: auto;
+      }
+      textarea {
+        width: 100%;
+        resize: vertical;
+        border: 1px solid #435061;
+        background: #090f17;
+        padding: 11px;
+        border-radius: 8px;
+        font-size: 13px;
+        line-height: 1.6;
+        display: block;
+        margin: 9px 0;
+        min-height: 60px;
+      }
+      textarea:focus {
+        border-color: var(--mint);
+      }
+      .primary {
+        background: var(--mint);
+        color: #072b29;
+        font-weight: 590;
+        border: 0;
+      }
+      .primary:hover {
+        background: #9affe7;
+      }
+      .plain {
+        padding: 4px 6px;
+        border: 0;
+        background: none;
+        font-size: 12px;
+        color: #b1bfcf;
+      }
+      footer {
+        padding: 17px 23px 16px;
+        background: #0d131c;
+        border-top: 1px solid var(--line);
+      }
+      .controls {
+        gap: 14px;
+        margin-bottom: 12px;
+      }
+      .controls button {
+        white-space: nowrap;
+      }
+      #play {
+        height: 36px;
+        width: 36px;
+        padding: 0;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        font-size: 16px;
+      }
+      #time {
+        font-size: 14px;
+      }
+      .timeline {
+        position: relative;
+        display: flex;
+        align-items: center;
+        flex: 1;
+      }
+      input[type='range'] {
+        width: 100%;
+        accent-color: var(--mint);
+        cursor: pointer;
+        height: 16px;
+        margin: 0;
+      }
+      #ticks {
+        position: absolute;
+        inset: -5px 8px auto;
+        pointer-events: none;
+      }
+      .tick {
+        position: absolute;
+        width: 5px;
+        height: 5px;
+        background: #ffa375;
+        transform: rotate(45deg);
+      }
+      .note {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      dialog {
+        border: 1px solid #364556;
+        background: #131c28;
+        color: inherit;
+        border-radius: 15px;
+        width: min(620px, 95vw);
+        max-height: 94vh;
+        overflow: auto;
+        padding: 21px;
+        box-shadow: 0 18px 95px #0009;
+      }
+      dialog::backdrop {
+        background: #050a13b8;
+        backdrop-filter: blur(7px);
+      }
+      dialog h2 {
+        font-size: 18px;
+      }
+      dialog p {
+        margin: 10px 0;
+        color: #c0cddc;
+        line-height: 1.7;
+      }
+      dialog .row {
+        flex-wrap: wrap;
+      }
+      dialog button {
+        white-space: nowrap;
+      }
+      input[type='number'] {
+        background: #09111a;
+        width: 72px;
+        padding: 6px;
+        border: 1px solid #3e4c5d;
+        border-radius: 5px;
+      }
+      input[type='file'] {
+        max-width: 100%;
+        padding: 10px 0;
+      }
+      #projection {
+        position: absolute;
+        right: 16px;
+        bottom: 66px;
+        border: 1px solid #a6dfd580;
+        border-radius: 10px;
+        width: min(26%, 280px);
+        max-height: 30%;
+        object-fit: contain;
+        background: #101722;
+      }
+      #mix button {
+        padding: 0;
+        background: transparent;
+        border: none;
+        font-size: inherit;
+        min-width: 25px;
+      }
+      #photo {
+        width: 100%;
+        max-height: 42vh;
+        object-fit: contain;
+        display: block;
+        cursor: crosshair;
+        touch-action: none;
+      }
+      #message,
+      #problem {
+        font-size: 12px;
+        line-height: 1.6;
+        color: #ffb98e;
+        overflow-wrap: anywhere;
+      }
+      #message:empty,
+      #problem:empty {
+        display: none;
+      }
+      #fatal {
+        position: absolute;
+        inset: 20% 12% auto;
+        background: #181f29;
+        color: #f9ba9b;
+        padding: 18px;
+      }
+      #help {
+        font-size: 13px;
+        color: #bfccda;
+        padding: 13px;
+        background: #09111a;
+        border-radius: 8px;
+        margin-top: 10px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-height: 790px) and (min-width: 801px) {
+        aside {
+          gap: 12px;
+          padding: 16px 18px;
+        }
+        .rule {
+          padding-top: 11px;
+        }
+        .meta {
+          margin-top: 1px;
+        }
+        .metric {
+          margin-top: 6px;
+        }
+        #events {
+          margin: 7px 0;
+        }
+        #events button {
+          padding: 5px 9px;
+        }
+        header {
+          height: 56px;
+        }
+        #cmd {
+          height: 63px;
+        }
+      }
+      @media (max-width: 990px) {
+        .mapkey,
+        .hint {
+          display: none;
+        }
+        main {
+          grid-template-columns: minmax(0, 1fr) 272px;
+        }
+        .bar {
+          left: 10px;
+          right: 10px;
+        }
+        .group button {
+          padding: 6px 8px;
+        }
+      }
+      @media (max-width: 800px) {
+        body {
+          height: auto;
+        }
+        header {
+          padding: 0 13px;
+          height: 55px;
+          gap: 7px;
+        }
+        .status,
+        .sep,
+        .title {
+          display: none;
+        }
+        main {
+          display: block;
+        }
+        #viewport {
+          height: 58vh;
+          min-height: 345px;
+          flex: none;
+        }
+        .logo {
+          font-size: 14px;
+          letter-spacing: 3px;
+        }
+        aside {
+          border-top: 1px solid var(--line);
+          gap: 14px;
+          padding: 18px;
+        }
+        footer {
+          padding: 13px;
+        }
+        .controls {
+          gap: 9px;
+        }
+        .controls button {
+          padding: 6px 9px;
+        }
+        .group button {
+          font-size: 12px;
+          padding: 6px;
+        }
+        #mix {
+          bottom: 10px;
+          left: 10px;
+          padding: 7px 10px;
+        }
+        .bar {
+          top: 10px;
+        }
+        #time {
+          font-size: 12px;
+        }
+        .note {
+          max-width: 85%;
+        }
+        .tag {
+          padding: 3px 5px;
+        }
+        .tag:not(.actor) {
+          font-size: 10px;
+        }
+        .mapkey,
+        .hint,
+        .duration {
+          display: none;
+        }
+      }
+      @media (max-width: 360px) {
+        .bar {
+          flex-wrap: wrap;
+          gap: 5px;
+        }
+        .group button {
+          padding: 5px 4px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="logo">
+        <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <path
+            d="M3 28L18 4l15 24H23l-5-9-5 9H3Z"
+            stroke="#6bf4d7"
+            stroke-width="3"
+            stroke-linejoin="round"
+          />
+          <path d="M12 30l6-10 6 10" fill="#6bf4d7" /></svg
+        >AERIS
+      </div>
+      <div class="sep"></div>
+      <span class="title">路线仿真实验室</span>
+      <div class="grow"></div>
+      <span class="status">本地仿真</span><button id="load">导入场景</button
+      ><button id="save" title="导出全部干预事件、路网与种子">导出配方 ↓</button>
+    </header>
+    <main>
+      <section>
+        <div id="viewport">
+          <canvas id="world" aria-label="三维路线，可拖动旋转和滚轮缩放"></canvas>
+          <div class="shade"></div>
+          <div id="labels"></div>
+          <div class="bar">
+            <div class="group" id="views">
+              <button data-view="orbit">自由视角</button><button data-view="overhead">俯视</button
+              ><button data-view="follow">跟车</button>
+            </div>
+            <div class="group" id="branches">
+              <button data-branch="base">基线</button>
+              <button data-branch="roads" id="roadsOnly" hidden>仅封路</button>
+              <button data-branch="edit">干预后</button>
+            </div>
+          </div>
+          <canvas id="projection" hidden aria-label="标定原图与车辆接地点回投"></canvas>
+          <div id="mix" class="row">
+            <button id="reality">场景</button
+            ><input
+              id="gain"
+              type="range"
+              min="0"
+              max="100"
+              value="0"
+              step="1"
+              aria-label="感知比例"
+            /><button id="blend" aria-label="切到完整感知">感知 0%</button>
+          </div>
+          <div class="mapkey row"><i class="key"></i>规划路径<i class="key orange"></i>封闭路段</div>
+          <div id="fatal" hidden></div>
+        </div>
+        <footer>
+          <div class="controls">
+            <button id="play" class="primary" aria-label="播放">▶</button
+            ><button id="restart" aria-label="回到起点" class="plain">↺</button> <time id="time"></time>
+            <div class="timeline">
+              <input id="clock" type="range" min="0" step=".05" aria-label="仿真时间" />
+              <div id="ticks"></div>
+            </div>
+            <time class="duration sub" id="duration"></time> <button id="speed">1×</button>
+          </div>
+          <div class="row space note">
+            <span id="caption">合成机坪 · 示意模型</span
+            ><span class="hint">拖动旋转　滚轮缩放　空格播放</span>
+          </div>
+        </footer>
+      </section>
+      <aside>
+        <div>
+          <div class="kicker" id="eyebrow">示例机场 · T2</div>
+          <h1 id="headline">机坪行李转运</h1>
+          <div class="meta" id="metadata"></div>
+        </div>
+        <div class="rule">
+          <div class="row space">
+            <h2>已到达</h2>
+            <div><strong id="done"></strong> <span id="count" class="sub"></span></div>
+          </div>
+          <div class="progress"><div id="barA"></div></div>
+          <div class="row space sub"><span>同期基线</span><span class="mono" id="before"></span></div>
+          <div class="progress ref"><div id="barB"></div></div>
+          <div class="metric"><span>当前规划里程</span><b id="distance"></b></div>
+          <div class="metric"><span>首车到达时间</span><b id="first"></b></div>
+          <div class="metric"><span>首车累计里程</span><b id="travel"></b></div>
+        </div>
+        <div class="rule">
+          <div class="row space">
+            <h2>事件时间线</h2>
+            <button class="plain green" id="compare">对比第 45 秒 →</button>
+          </div>
+          <div id="events"></div>
+          <div id="reason"></div>
+        </div>
+        <div class="command rule">
+          <div class="row space">
+            <h2>场景指令</h2>
+            <button class="plain" id="grammar">支持的语句 ↗</button>
+          </div>
+          <textarea id="cmd" rows="2" spellcheck="false" aria-label="场景指令">
+第 6 秒封闭 3 号路，第 12 秒开始下雨</textarea
+          >
+          <div role="alert" id="message"></div>
+          <div class="row">
+            <button id="apply" class="primary grow">应用指令</button><button id="undo">撤销</button
+            ><button id="seed" title="保持事件，改变发车间隔">换种子</button>
+          </div>
+        </div>
+      </aside>
+    </main>
+    <dialog id="input">
+      <div class="row space">
+        <h2>导入场景</h2>
+        <button class="plain" id="close">关闭 ✕</button>
+      </div>
+      <p class="sub">所有文件仅在本机处理。路线和配方上限 1 MB，照片上限 12 MB。</p>
+      <div class="row">
+        <button id="defaultScene">恢复示例</button><button id="showMap">路线 / 配方</button
+        ><button id="showPhoto">照片标定</button>
+      </div>
+      <div id="mapbox">
+        <p>
+          导入 GeoJSON 线、单段 GPX 或已保存的配方。第一条线定义起终点，分支在共同顶点连接。限 2 km 范围。
+        </p>
+        <input type="file" id="routeFile" accept=".json,.geojson,.gpx" /><textarea
+          rows="4"
+          id="raw"
+          placeholder="也可粘贴路线数据或配方"
+          aria-label="路线数据"
+        ></textarea>
+        <div class="row">
+          <button id="mapDemo">填入示例路线</button><button id="useMap" class="primary">生成路线</button>
+        </div>
+      </div>
+      <div id="photobox" hidden>
+        <p>
+          照片上依次点选同一块矩形路面的近左、近右、远右、远左。再从近到远点选可选的路线经过点。标定后在原图上同步显示车位。单平面近似，不推断遮挡区域。配方只保存几何与标定点，不含照片。
+        </p>
+        <div class="row">
+          <input type="file" id="imageFile" accept="image/jpeg,image/png,image/webp" /><button id="sample">
+            示范标定
+          </button>
+        </div>
+        <canvas id="photo" hidden></canvas>
+        <p class="sub" id="pointInfo"></p>
+        <div class="row">
+          <label>宽 <input type="number" id="width" min="2" max="50" value="8" /> m</label
+          ><label>长 <input type="number" id="length" min="5" max="500" value="60" /> m</label>
+          <button id="back">退一点</button><button id="usePhoto" class="primary">生成三维道路</button>
+        </div>
+      </div>
+      <p id="problem" role="alert"></p>
+    </dialog>
+    <dialog id="rules">
+      <div class="row space">
+        <h2>本地规则 · 中英文</h2>
+        <button class="plain" id="closeRules">关闭 ✕</button>
+      </div>
+      <p>
+        选一条填入指令框，再点击应用。每次替换完整的事件列表，未指定车数则保持原值。以整数秒计时，按时间排序。
+      </p>
+      <div id="samples"></div>
+      <p>
+        车队每隔约 4 秒发车。晴天 7 m/s，降雨时 4
+        m/s。已进入封闭路段的车辆可驶离，其余车辆在下一路口择短路或等待。
+      </p>
+      <div id="help">
+        感知视图来自当前画面的可见表面采样，不是真实雷达。车辆沿中心线移动，转向、会车和传感器误差均为简化或省略项。结果不用于实际调度或安全判定。
+      </div>
+    </dialog>
+    <script>
+      /* SOURCE */
+    </script>
+  </body>
+</html>

@@ -40,8 +40,9 @@ def test_explicit_delivery_to_external_project(tmp_path, message):
 
 
 @pytest.mark.parametrize("backend", ["codex-headless", "claude-headless"])
+@pytest.mark.parametrize("guide", ["driving", "grounding", "scenario-edits"])
 @pytest.mark.parametrize("message", ["帮我制作一个电影级无人驾驶仿真场景", "Design a cinematic driving simulation"])
-def test_only_descriptions_until_a_real_tool_call(tmp_path, backend, message):
+def test_only_descriptions_until_a_real_tool_call(tmp_path, backend, message, guide):
     from tests.test_main_agent_project_isolation import invoke
 
     def inspect(prompt, tools):
@@ -52,12 +53,12 @@ def test_only_descriptions_until_a_real_tool_call(tmp_path, backend, message):
         assert ok and [row["name"] for row in json.loads(data)] == ["living-scenarios"]
         assert BODY not in data
         args = {"name": "living-scenarios"}
-        ref = dict(args, path="references/driving.md")
+        ref = dict(args, path=f"references/{guide}.md")
         assert not call("read_skill", ref)[0]
         ok, text = call("read_skill", args)
-        assert ok and BODY in text
+        assert ok and BODY in text and ref["path"] in text
         ok, text = call("read_skill", ref)
-        assert ok and json.loads(text)["content"] == (ROOT / "yoke/living-scenarios/references/driving.md").read_text()
+        assert ok and json.loads(text)["content"] == (ROOT / "yoke/living-scenarios" / ref["path"]).read_text()
 
     stats = dispatch(tmp_path, message, inspect, backend)["main_agent_skills"]
     assert stats["indexed"] == stats["listed"] == ["living-scenarios"]
