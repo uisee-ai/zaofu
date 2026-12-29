@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from pathlib import Path
+import struct
 import sys
+from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 from zf.cli.main import build_parser
 
@@ -32,24 +35,50 @@ def _load_script(name: str, module_name: str) -> ModuleType:
     return module
 
 
-def test_manual_generation_only_publishes_the_bilingual_coverage_catalog() -> None:
-    manual_docs = _load_manual_docs()
-
-    assert {path.name for path in manual_docs.GENERATED_FILES} == {
-        "capability-coverage.md",
-        "capability-coverage.en.md",
+def test_public_guides_are_bilingual_and_linked_from_their_readme() -> None:
+    docs = _load_manual_docs()
+    guides = {
+        lang: {docs.MANUAL_DIR / f"{topic}{suffix}.md" for topic in ("quickstart", "architecture")}
+        for lang, suffix in (("zh", ""), ("en", ".en"))
     }
+    assert set(docs.MANUAL_DIR.rglob("*.md")) == guides["zh"] | guides["en"]
+    for lang, expected in guides.items():
+        assert docs._guide_links(lang) == expected
 
 
-def test_readme_tours_have_local_previews_and_videos() -> None:
+def test_coverage_report_is_available_on_demand(capsys: pytest.CaptureFixture[str]) -> None:
+    docs = _load_manual_docs()
+    for lang, title in (("en", "ZaoFu Capability Coverage Catalog"), ("zh", "ZaoFu 能力覆盖清单")):
+        assert docs.main(["generate", "--language", lang]) == 0
+        report = capsys.readouterr().out
+        assert title in report
+        assert "controlled-workflow-start" in report
+        assert "(docs/manual/quickstart.en.md)" in report
+        assert "(docs/manual/architecture.md)" in report
+
+
+def test_readme_links_cover_html_and_both_targets_of_a_video_preview() -> None:
+    docs = _load_manual_docs()
+    links = docs._local_links(
+        ROOT / "README.md",
+        '[![preview](hero.png)](overview.mp4) <a href="guide.md#install">Start</a>',
+    )
+    assert set(links.values()) == {ROOT / name for name in ("hero.png", "overview.mp4", "guide.md")}
+
+
+def test_readme_tours_have_one_main_agent_preview_and_localized_video() -> None:
+    image = "assets/readme/main-agent.png"
+    with (ROOT / image).open("rb") as preview:
+        header = preview.read(24)
+        assert header[:8] == b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">II", header[16:24]) == (1920, 1080)
     for name, language in (("README.md", "en"), ("README.zh-CN.md", "zh")):
         readme = (ROOT / name).read_text(encoding="utf-8")
-        tour = f"assets/readme/tour-{language}"
-        assert f"]({tour}.gif)]({tour}.mp4)" in readme
-        with (ROOT / f"{tour}.gif").open("rb") as preview:
-            assert preview.read(6) == b"GIF89a"
-        with (ROOT / f"{tour}.mp4").open("rb") as video:
-            assert video.read(8)[4:] == b"ftyp"
+        video = f"assets/readme/overview-{language}.mp4"
+        assert readme.count("![") == 1
+        assert f"]({image})]({video})" in readme
+        with (ROOT / video).open("rb") as stream:
+            assert stream.read(8)[4:] == b"ftyp"
 
 
 def test_manual_docs_currentness_gate_is_green() -> None:
@@ -68,8 +97,49 @@ def test_user_manual_does_not_depend_on_design_docs() -> None:
 
 def test_manual_cli_examples_and_execution_matrix_track_parser() -> None:
     manual_docs = _load_manual_docs()
+    commands = _load_script("manual_commands.py", "zf_manual_commands_test")
+    smoke = _load_script("manual-command-smoke.py", "zf_manual_command_smoke")
 
+    assert smoke.DEFAULT_MATRIX == commands.COMMAND_MATRIX
     assert manual_docs.command_contract_errors() == []
+
+
+def test_workflow_scope_can_name_a_new_file_but_scripts_must_exist(tmp_path: Path) -> None:
+    commands = _load_script("manual_commands.py", "zf_manual_commands_test")
+    commands.ROOT = tmp_path
+    (tmp_path / "guide.md").write_text(
+        "```bash\n"
+        "zf workflow run 'Add Undo' --scope tests/test_notes.py\n"
+        "python scripts/missing.py\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    assert commands.local_command_reference_errors(tmp_path) == [
+        "guide.md:3: missing repo-local command path 'scripts/missing.py'"
+    ]
+
+
+def test_guide_heredocs_and_output_paths_are_not_commands(tmp_path: Path) -> None:
+    commands = _load_script("manual_commands.py", "zf_manual_commands_test")
+    commands.ROOT = tmp_path
+    (tmp_path / "guide.md").write_text(
+        "```bash\n"
+        "cat > tests/test_notes.py <<'END'\n"
+        "zf invalid-command scripts/example.py\n"
+        "END\n"
+        "cat << 'PRD' >> tests/notes.md\n"
+        "Only edit tests/test_notes.py.\n"
+        "PRD\n"
+        "zf status --workers 2> tests/errors.txt\n"
+        "python scripts/missing.py > tests/result.txt\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    snippets = commands.collect_manual_commands(tmp_path)
+    assert [(s.line, s.argv) for s in snippets] == [(8, ("status", "--workers"))]
+    assert commands.local_command_reference_errors(tmp_path) == [
+        "guide.md:9: missing repo-local command path 'scripts/missing.py'"
+    ]
 
 
 def test_manual_command_contract_rejects_unknown_cli_option() -> None:
@@ -150,6 +220,19 @@ def test_manual_smoke_state_change_scope_is_explicit() -> None:
 
 def test_release_capability_template_passes_smoke_gate() -> None:
     manual_docs = _load_manual_docs()
-    template = ROOT / "docs" / "manual" / "reference" / "release-capability-template.md"
+    template = manual_docs.REFERENCE_DIR / "release-capability-template.md"
 
     assert manual_docs.release_errors(template, ["controlled-workflow-start"]) == []
+
+
+def test_release_check_rejects_unrelated_guide(tmp_path: Path) -> None:
+    docs = _load_manual_docs()
+    template = (docs.REFERENCE_DIR / "release-capability-template.md").read_text(encoding="utf-8")
+    notes = tmp_path / "release.md"
+    notes.write_text(
+        template.replace("../../docs/manual/quickstart.en.md", "/docs/manual/architecture.en.md"),
+        encoding="utf-8",
+    )
+    assert docs.release_errors(notes, ["controlled-workflow-start"]) == [
+        "controlled-workflow-start: Manual / 文档 must link a cataloged manual"
+    ]

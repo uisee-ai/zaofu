@@ -56,9 +56,13 @@ def test_missing_reference_is_detected(tmp_path: Path) -> None:
 
 
 def test_export_fallback_documents_exist() -> None:
-    # These are actual fallback entrypoints, not a test of an unavailable doc's name.
-    for relative in ("docs/manual/00-index.md", "docs/manual/architecture.md"):
+    instructions = (SOURCE / "SKILL.md").read_text(encoding="utf-8")
+    for relative in ("docs/manual/quickstart.md", "docs/manual/architecture.md"):
+        assert f"`{relative}`" in instructions
         assert (ROOT / relative).is_file()
+        for name in ("cases.json", "holdout.json"):
+            fixture = ROOT / "tests/fixtures/review_skill_eval" / name
+            assert relative in json.loads(fixture.read_text())["common_files"]
 
 
 @pytest.mark.parametrize("backend", ["codex", "claude"])

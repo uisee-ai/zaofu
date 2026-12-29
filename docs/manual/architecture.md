@@ -1,383 +1,264 @@
-# ZaoFu 架构总览
+# ZaoFu 如何交付一次改动
 
-[English](architecture.en.md) · [概念索引](concepts/README.md)
+[English](architecture.en.md) · [快速开始](quickstart.md) · [首页](../../README.zh-CN.md)
 
-可以边看[快捷搜索演示](workflows/quick-search.md)，边对照下图的前三步。审批之后的验证和交付见[一次完整运行](getting-started/first-verified-delivery.md)。
+假设你请 **Main Agent** 为笔记应用增加一项功能，归档后可以点击**撤销**。
+演示时点一次，笔记确实回来了。连点两次会怎样？哪个版本通过了这项测试？
+这个版本合入目标分支了吗？
 
-## 1. 从工作台追到执行入口
+即使中途换了智能体或会话，你也可以在 ZaoFu 里沿着同一条需求找到答案。
+智能体阅读项目、提出方案、编写代码并判断结果。**运行时内核**检查权限、
+调度任务，记录每份证据对应的版本。你来决定修改范围和交付策略。
 
-工作区负责项目注册和切换。项目通过 `zf.yaml` 定义角色、工作流和 `project.state_dir`。工作台把操作交给 FastAPI 服务，内核检查授权，负责派工、重试和状态迁移。
+## 整体架构
 
-```mermaid
-flowchart LR
-  A["Chat 中的 PRD"] --> B["确认需求并匹配任务"]
-  B --> C["选择路线并预览"]
-  C --> E["待审批方案"]
-  E -->|授权启动| F["WorkflowStartService"]
-  F --> G["WorkflowRuntimeCoordinator"]
-  G --> H["角色与独立工作树"]
-  H --> I["验证与候选版本"]
-  G --> J["事件与状态存储"]
-  I --> J
-  J --> K["Work items / Loop / Traces"]
-```
-
-[路线预览和方案生成](assets/tour/workflow.mp4)停在审批前。[运行协调器](../../src/zf/runtime/orchestrator.py)在后续执行阶段负责机械调度。[工作流启动服务](../../src/zf/runtime/workflow_start.py)会校验绑定和授权。理解启动后的状态和恢复，请结合[工作台操作](06-web-observability-e2e.md)与[README 的数据位置说明](../../README.zh-CN.md#架构)。
-
-## 2. 五个架构支柱
-
-从一份需求到可核对的交付记录，下面五个部分各自负责一个问题。
-
-| 支柱 | 解决的问题 | 当前边界 |
-|---|---|---|
-| Goal Engineering | 把需求固定为 Goal、Claims、Acceptance、Non-goals 和完成定义 | Task done 不自动等于 Goal closed |
-| Graph Engineering | 把 Goal 编译为 Workflow、Task Map、依赖、wave、fanout、barrier 和 evidence producer | Agent 生成语义图，Kernel 只执行已准入图 |
-| Swarm Engineering | 让多个角色、Provider 和 Worker 并行研究、实现、验证与聚合 | 有界 fanout/fan-in；不允许无限递归招募或旁路状态机 |
-| Loop Engineering | 让交付在 verify、rework、replan、recovery 和 completion 中持续收敛 | 每个 loop 有 attempt、预算、证据和终止上限 |
-| Harness Engineering | 管理上下文、工具、worktree、事件、状态、artifact、安全和可观测性 | Provider Agent 不拥有 canonical state |
-
-这五个支柱共同回答“做什么、如何拆、由谁做、如何迭代、凭什么算完成”。其中
-Graph、Swarm 和 Loop 都运行在同一 Harness 权威边界内，不各自建立新的任务真相。
-
-## 3. 分层运行权威
-
-ZaoFu 不是纯 event-sourcing，也不是由一个 JSON 文件独占全部事实。
-
-| 层 | 载体 | 权威范围 | 合法写入者 |
-|---|---|---|---|
-| 控制平面 | `zf.yaml` | topology、role、policy、budget、safety、`project.state_dir` | 人或受控配置工具 |
-| 发生账本 | `events.jsonl` + archive segments | occurrence、ordering、causation、verdict、ref | `EventWriter` / `EventLog` sanctioned path |
-| 当前状态 | Task、Feature、Session、RoleSession、TaskAttempt stores | 当前状态、assignment、lease、attempt | Kernel store/helper |
-| 完整语义 | artifacts、sidecars、accepted packages | plan、Task Map、result、evidence、大 payload | 原子 sanctioned writer |
-| 查询投影 | SQLite、Trace、Graph、Loop、Web summaries | 查询、聚合、可视化、freshness | projector/read-model builder |
-| 活跃传输 | SSE、LiveDeltaBus、provider stream | 短时 delta | transport/runtime |
-
-重要边界：
-
-- event 可以权威证明一次动作发生并引用结果，但完整正文可以在 sidecar；
-- TaskStore 回答当前 Task 状态，EventLog 回答某次 transition 是否发生及其因果；
-- required artifact 不是可丢弃 projection；
-- SQLite、Graph、Trace 和 Web 页面可以重建，但不能反向写调度 truth；
-- 当前并非所有 canonical stores 都能只靠 `events.jsonl` 完整重建。
-
-## 4. 语义决策平面与确定性执行平面
-
-ZaoFu 将 Agent 擅长的开放式判断与 Runtime 必须保证的可靠执行分开：
-
-```mermaid
-flowchart LR
-  subgraph control["Control Plane + 已准入语义"]
-    direction TB
-    CONFIG["zf.yaml<br/>topology / role / policy / budget / state_dir"]
-    PREFLIGHT["Load / Validate / Preflight<br/>Frozen Effective Config"]
-    SURFACE["Dashboard / Channel / Main Agent"]
-    INTENT["Requirement / PRD / Issue / Refactor"]
-    SEMANTIC["Agent + Skill<br/>Goal / Plan / FlowSpec / Task Map"]
-    PROPOSAL["Typed Proposal / Artifact"]
-    HOLD{"Approval<br/>required?"}
-    OWNER["Preview / Approve / Reject"]
-    ACCEPTED["Accepted Artifact<br/>Run Contract / Generation"]
-    CONFIG --> PREFLIGHT
-    SURFACE --> INTENT --> SEMANTIC --> PROPOSAL --> HOLD
-    HOLD -- "需要" --> OWNER
-    OWNER -- "批准" --> ACCEPTED
-    HOLD -- "不需要" --> ACCEPTED
-  end
-
-  subgraph kernel["确定性 Kernel Runtime"]
-    direction TB
-    EVENTS["EventWriter / EventLog<br/>append occurrence / causation / verdict / ref"]
-    WATCH["EventWatcher<br/>wake-worthy event / periodic tick"]
-    ORCH["WorkflowRuntimeCoordinator.run_once()"]
-    ROUTE["Registered Topology / Profile<br/>dependency / readiness / WIP / barrier"]
-    ADMIT["Mechanical Admission<br/>schema / identity / currentness / scope / budget"]
-    ATTEMPT["WorkflowOperation / TaskAttempt<br/>generation / lease / dispatch"]
-    TERMINAL["Completion Gate<br/>or Bounded Terminal Disposition"]
-    EVENTS --> WATCH --> ORCH --> ROUTE
-    ROUTE -- "dispatch" --> ADMIT --> ATTEMPT
-    ROUTE -- "close / block" --> TERMINAL
-  end
-  ACCEPTED -- "accepted event / ref" --> EVENTS
-  PREFLIGHT -- "effective config" --> ROUTE
-
-  subgraph edge["Provider 执行边缘"]
-    direction TB
-    TRANSPORT["tmux / stream-json / Provider Transport"]
-    WORKER["Contracted Role Worker<br/>briefing + required context"]
-    RESULT["Typed Result / Evidence<br/>zf emit -> next EventLog occurrence"]
-    TRANSPORT --> WORKER --> RESULT
-  end
-  ATTEMPT --> TRANSPORT
-
-  subgraph authority["状态权威与可重建投影"]
-    direction TB
-    STORES["Canonical Stores"]
-    ARTIFACTS["Artifacts / Sidecars"]
-    PROJECTIONS["Trace / Graph / Loop / SQLite"]
-    DELIVERY["Dashboard delivery"]
-    STORES --> PROJECTIONS
-    ARTIFACTS --> PROJECTIONS
-    PROJECTIONS --> DELIVERY
-  end
-  ORCH -. "Store helpers" .-> STORES
-  RESULT -. "complete body / evidence" .-> ARTIFACTS
-  EVENTS --> PROJECTIONS
-  TERMINAL --> DELIVERY
-
-  subgraph recovery["异常与恢复旁路"]
-    direction TB
-    ADVISOR["Semantic Exception<br/>Agent triage / replan proposal<br/>经准入后进入下一 generation"]
-    SUPERVISOR["Supervisor"]
-    RM["Run Manager"]
-    ACTION["ControlledActionService<br/>sanctioned event / new attempt / post-verify"]
-    AUTO["Autoresearch<br/>diagnosis / repair proposal"]
-    SUPERVISOR --> RM --> ACTION
-    RM -- "复杂诊断" --> AUTO
-  end
-  ROUTE -. "semantic gap" .-> ADVISOR
-  EVENTS -. "stall / operational signal" .-> SUPERVISOR
-```
-
-图中的人工批准是 profile/policy 控制的分支，不是每条 Workflow 的固定阶段。确定性主实体
-已经命名为 Python `WorkflowRuntimeCoordinator`；`Orchestrator` 只保留为同一类的兼容 alias。
-当前代码已经包含两类默认关闭的执行增强：配置化 OA semantic checkpoint，以及
-PRD/Issue/Refactor Task Pipeline v4 canary。它们复用同一个 Kernel、EventLog、Store、Artifact
-和 controlled-action 边界，不创建第二个状态机。Worker 结果与已批准的恢复动作只能通过
-sanctioned event/artifact 路径进入下一次 EventWatcher reconciliation。
-
-| 组件 | 当前职责 |
-|---|---|
-| Kernel / Python `WorkflowRuntimeCoordinator` | 配置加载、identity、机械 dispatch、schema/gate、replay、状态迁移和外部副作用；`Orchestrator` 是兼容 alias |
-| Worker Agents + Skills | 计划、实现、评审、验证、诊断和产品判断；只报告 typed 结果或意图 |
-| configured `orchestrator` role Agent | 默认 `exception_advisor`；显式 `semantic_control` profile 可在预注册 checkpoint 上做 shadow/blocking 语义判断，但不拥有 dispatch、Task/Run 状态或外部副作用 |
-| Supervisor | 观察、关联和 attention；不直接修复 |
-| Run Manager | 处理 operational liveness，选择有界恢复动作并要求 post-verification |
-| Autoresearch | 复现重复 harness fingerprint，产出隔离 diagnosis/repair proposal |
-| ControlledActionService | 应用已批准、可审计的确定性副作用 |
-| Dashboard | 读取 projection、提交 intent、请求 token-gated controlled action |
-
-确定性 Python `WorkflowRuntimeCoordinator` 与名为 `orchestrator` 的 Agent role 是两个不同
-对象。当前代码仍以前者作为 Workflow 快乐路径执行协调器。OA P0-P15 harness 已接线，但真实 canary 仍为
-HOLD，未显式配置的项目继续使用 `exception_advisor`；不能把 canary 中的 blocking checkpoint
-写成生产默认。
-
-## 5. 两种编排模式
-
-### Product Flow
-
-适用于 PRD、Issue、Refactor、Research 和长期产品交付：
-
-```text
-typed event/artifact
-  -> Kernel topology/profile route
-  -> deterministic WIP/role/worker dispatch
-  -> Worker result/evidence
-  -> mechanical gate/reducer
-  -> exceptional semantic triage/replan proposal
-  -> ControlledActionService applies an approved action
-```
-
-快乐路径由 Kernel 根据已批准 topology/profile 调度。Agent 决定项目语义、计划和方案；
-Kernel 不把 acceptance、scan 方法或产品判断硬编码进 Python。
-
-### Legacy safe-team
-
-显式兼容 profile 可以让 Layer 2 Agent 做目标拆解、合同合成和 assign，再由 Kernel 校验
-和执行机械转移。它适合兼容、教学或手工编排，不代表 Product Flow 的全局 ownership。
-
-文档、测试和扩展必须标明自己针对哪种模式。
-
-## 6. 受控多 Agent 与蜂群执行
-
-ZaoFu 支持“蜂群”，但这里的蜂群是 **bounded, typed, observable swarm**：多个 Agent
-可以并行工作、独立验证并聚合结果，每个 child/Task/attempt 都有身份、范围、预算、
-上下文和证据；Kernel 仍是唯一调度状态机。
-
-### 当前支持矩阵
-
-| 能力层次 | 当前状态 | 运行边界 |
-|---|---|---|
-| Channel Group 多角色讨论 | 已实现 | 人与多个 Agent 可自然讨论或显式 `multi_lens`，Owner 确认 PRD；讨论不自动创建 Task 或点火 Workflow |
-| Reader fanout/fan-in | 已实现 | 多个只读角色并行研究/扫描，按 `wait_for_all` 或 synth contract 聚合 |
-| Writer fanout | 已实现 | Task Map 中独立 Task 可进入隔离 branch/worktree，冲突、scope 和 candidate admission fail-closed |
-| Task Map wave/lane（v3） | 已实现、仍是默认 | Kernel 根据依赖、wave、WIP 和 currentness 释放工作，不由主 Agent 逐条手工派发 |
-| 静态 replicas 与兼容 role autoscale | 已实现、需配置 | `zf.yaml` 声明上下限；Runtime 按 ready Task、cooldown 和 worker health 扩缩，dirty workdir 阻止回收 |
-| On-demand Worker lifecycle | 已实现、需 Provider 支持 resume | dormant role 在 dispatch 前激活，settled/idle 后按准入条件 suspend |
-| 跨 Provider 协作 | 已实现 | Codex、Claude Code 等按 role/backend 组合，独立 verify 不复用实现者自述 |
-| Provider-native compound children | opt-in Research pilot | 仅 root 是 ZaoFu protocol actor；当前 pilot 最多 4 个、深度 1、只读 child，不能创建 canonical Task |
-| OA semantic checkpoint | Harness 已实现、发布 HOLD | 仅显式 profile 可启用；正常 Task handoff 不增加 OA turn，Kernel 保持唯一调度权 |
-| Task-centric 弹性 Stage Worker Pool（v4） | 实现完成、默认关闭、rollout NO-GO | canary 将 Task Pipeline identity 与物理 Worker Slot 解耦；只允许 PRD/Issue/Refactor 的显式 shadow/blocking profile |
-| Research generation freshness | 确定性实现完成、真实 E2E 待签收 | prompt/config/route/role/Task/run contract 共同冻结 generation；启动前隔离旧 generation |
-| Recovery Coordinator 收敛 | 候选、未实施 | Supervisor 与 Run Manager 当前仍是分离组件，不得按统一入口操作 |
-| OpenCode Provider SPI | 候选、未实施 | 当前公开 Provider 路径不应宣称已有 OpenCode native session |
-
-当前 topology/profile 可以按 DAG 组合以下执行形态。它们不是一条所有 Workflow 都必须
-依次经过的 Reader -> Writer -> Verifier 固定流水线：
+本文以一份产品需求文档（PRD）为例，介绍由内核调度项目工作的 **Product Flow**。
+示例展示了一种可行的任务拆分方式。改动很小时，也可以直接在对话里完成。
 
 ```mermaid
 flowchart TB
-  READY["Kernel Ready Set<br/>admitted topology + dependency + WIP"] --> SHAPE{"Registered Stage Shape"}
-
-  SHAPE --> SINGLE["Single Role Stage"]
-  SINGLE --> ONE["One Contracted Worker Attempt"]
-
-  SHAPE --> RF["Reader Fanout"]
-  RF --> R1["Read-only Child A"]
-  RF --> R2["Read-only Child B"]
-  RF --> RN["Read-only Child N"]
-  R1 --> RS["wait_for_all / Synth Contract"]
-  R2 --> RS
-  RN --> RS
-
-  SHAPE --> WF["Scoped Writer Fanout"]
-  WF --> W1["Task A<br/>scope + isolated worktree"]
-  WF --> W2["Task B<br/>scope + isolated worktree"]
-  WF --> WN["Task N<br/>scope + isolated worktree"]
-  W1 --> CANDIDATE["Candidate Assembly<br/>scope / conflict / currentness admission"]
-  W2 --> CANDIDATE
-  WN --> CANDIDATE
-
-  SHAPE --> VF["Verifier / Judge Fanout"]
-  VF --> V1["Tests on Exact Target"]
-  VF --> V2["Coverage / Parity Evidence"]
-  VF --> VN["Independent Thin Judge"]
-  V1 --> VA["Evidence Aggregate"]
-  V2 --> VA
-  VN --> VA
-
-  ONE --> OUTCOME["Typed Outcome + Artifact Refs"]
-  RS --> OUTCOME
-  CANDIDATE --> OUTCOME
-  VA --> OUTCOME
-  OUTCOME --> REDUCER["Kernel Reducer / Barrier / Gate"]
-  REDUCER -- "continue" --> NEXT["Next Ready Operation<br/>returns to Kernel Ready Set"]
-  REDUCER -- "semantic gap" --> REPLAN["Bounded Rework / Replan<br/>returns as new admitted generation"]
-  REDUCER -- "Goal Claims satisfied" --> COMPLETE["Completion Gate / Delivery"]
-  REDUCER -- "bounded terminal failure" --> BLOCKED["Owner-visible Blocker"]
+  UI["工作台 · Main Agent"] -->|提交请求| API["FastAPI"]
+  API -->|获准的操作| K["运行时内核"]
+  C["项目配置 · zf.yaml"] --> K
+  K -->|派工| A["Git 工作树中的智能体"]
+  A -->|结果与证据| K
+  K --> D["事件、状态与产物"]
+  D --> V["工作项 · Loop · 追踪"]
+  V -.-> UI
 ```
 
-同一个 profile 可以让 Reader aggregate 成为下一 Stage 的输入，也可以让 Candidate 触发
-exact-target Verify；顺序来自已准入 DAG，而不是图中硬编码的全局 barrier。v3 Writer
-fanout 本身不等于持久 Task Pipeline identity；只有显式 v4 profile 才启用下面的 Task-local
-pipeline 与可复用 Worker Slot：
+工作区登记各个代码仓库。每个项目用自己的 `zf.yaml` 定义角色、工作流、
+权限、预算和交付策略，通过 `project.state_dir` 指定运行数据目录。
+切换项目后，工作台会显示对应的配置、仓库和历史记录。
 
-```text
-Task A: Impl -> Task Verify -> Integration Admission -> serial Candidate Integration
-              | failed -> bounded Task A rework
-              | passed -> Impl slot may serve Task C immediately
+从提出需求到确认交付，有五个关键问题。
 
-all admitted Task receipts
-  -> freeze exact Candidate
-  -> Global Candidate Verify / Discovery / Goal Closure
+| 设计问题 | 对应机制 | 撤销归档示例 |
+| --- | --- | --- |
+| 怎样才算成功？ | Goal Engineering | 撤销后恰好恢复一份笔记。 |
+| 哪些工作有先后依赖？ | Graph Engineering | 联合测试要等存储和界面两处改动都就绪。 |
+| 谁可以同时动手？ | Swarm Engineering | 两名开发者分别负责不同路径。 |
+| 检查失败后怎么办？ | Loop Engineering | 双击测试失败，带着失败记录返工。 |
+| 怎样追溯结果？ | Harness Engineering | 每次尝试都有对应的范围、版本和证据。 |
+
+## 1. Goal Engineering · 明确验收目标
+
+### 把需求写成可以检查的行为
+
+在 **Team** 里，评审者可能会问，连续点击两次会不会生成副本？
+可以把相关成员拉进**频道**一起讨论。把结论写进需求后，接手验证的人
+就能直接看到验收条件，省去翻阅整段对话的时间。
+
+| 验收条件 | 可用的检查方法 |
+| --- | --- |
+| 十秒内撤销，笔记回到原位。 | 归档中间的一条笔记，五秒后撤销，对比操作前后笔记 ID 的排列顺序。 |
+| 重复点击不会生成副本。 | 连续触发两次撤销，统计原笔记 ID 出现的次数。 |
+| 超时后笔记保持归档。 | 将测试时钟推进到十秒之后，尝试撤销，再检查归档列表。 |
+
+**目标（Goal）** 描述用户期望的结果。**验收项（Claim）** 是这个目标中需要
+单独举证的一项要求。工作流启用目标跟踪后，内核会[记录验收项](../../src/zf/runtime/goal_claim_set.py)，
+并在方案变更时检查是否遗漏了必需的验收项。
+
+**任务（Task）** 是分配给成员的工作单元。任务的 `contract` 记录预期行为、
+允许修改的路径、验收条件和验证要求。即使添加按钮的任务已经通过，
+团队仍需证明重复点击不会产生副本。
+
+### 分清三个决定
+
+1. **确认需求。** 核对当前 PRD 版本里的验收条件。点击 **Confirm & match**，
+   把需求关联到任务并查看可用路线。
+2. **审阅执行方案。** 查看角色、路径和启动影响。若允许修改的范围只有
+   `docs/prd/`，团队就没法实现撤销功能。先要求修订，再决定是否启动。
+3. **核对交付权限。** 有些路线允许自动交付，有些要单独批准合并，
+   还有些只交付报告。
+
+[工作流启动服务](../../src/zf/runtime/workflow_start.py)提供路线预览，并根据
+提案内容生成标识。需要审批时，批准只对审阅过的提案生效。
+[定时任务](../../src/zf/runtime/schedule_executors.py)发起工作流也要检查路线和授权。
+
+从 **Home** 或 **Inbox** 可以回到对话中原来的决策请求。**Workflows** 还会列出
+路线决策。核对请求版本，比较各条路线的证据、取舍和执行步骤。有些请求提供
+多个选项但没有推荐，历史推荐也可能缺少证据记录。
+
+遇到开放式问题，可以选 **Other direction** 要求澄清或修订计划。确认前先检查
+答复内容。智能体会在原对话中收到答复。授权预设操作需要明确选择对应选项。
+固定审批仍保留原有选项。
+
+在对话的 **Recorded decisions** 或 **Inbox** 的回执里核对答复和版本。
+工作流执行情况要另看运行状态。若没有待处理的决策，失败的对话会出现在
+**Needs attention** 下。
+
+## 2. Graph Engineering · 安排工作顺序
+
+### 路线和单次运行
+
+**工作流（Workflow）** 定义可以执行的阶段和依赖关系。
+**运行（Run）** 是一次具体执行，有独立编号。
+[运行合同](../../src/zf/runtime/run_contract.py)记录启动时生效的配置和输入引用，
+恢复执行时，内核可以据此发现输入变化。
+
+[任务图（Task Map）](../../src/zf/runtime/task_map.py)将目标拆成智能体可以执行的工作，
+把任务关联到验收项、前置依赖、责任人和验证要求。撤销功能可以先约定存储层
+与界面之间的调用方式，再按下图分工。
+
+```mermaid
+flowchart TB
+  P["约定恢复笔记的接口"] --> S["存储层 · 只恢复一次"]
+  P --> U["界面 · 按时关闭撤销入口"]
+  S --> I["合并改动，生成候选版本"]
+  U --> I
+  I --> T["在候选版本上测试撤销功能"]
+  T --> R["逐项评审三条验收条件"]
 ```
 
-v4 的 `verify_admitted` 默认是零 Agent turn 的机械准入；高风险 `risk_review` 是独立、默认关闭的
-canary。局部 Task 通过不能替代 frozen exact Candidate 的全局签收，partial Candidate 禁止
-auto-ship。当前可用示例位于 `tests/fixtures/legacy/prod/controller/*-task-pipeline-v4-canary*.yaml`，且
-`preferred: false`。
+内核沿着任务图寻找已经就绪的工作，核对依赖、当前方案版本、并发上限和
+可用人员。路线可以安排独立任务同时执行，也可以分批推进。
+到了需要汇总的节点，内核会等这条路线要求的结果到齐。
 
-### 受控动态 Workflow
+如果必须改变共用接口，团队可以提出新方案。内核会校验新方案并记录代次，
+以免旧方案的结果迟到后，被误用来证明新要求已经满足。
 
-动态不等于运行中任意改图。当前可发布路径是：
+### 谁来推动任务图向前走？
 
-```text
-Requirement
-  -> Agent/Skill synthesizes typed FlowSpec
-  -> graph/config diff + preflight
-  -> exact proposal approval
-  -> frozen effective config + Run Contract
-  -> Kernel executes registered operations and typed dependencies
+[运行时启动](../../src/zf/cli/start.py)时会加载项目配置，启动 tmux 或
+stream-json 等已配置的通信方式。
+[EventWatcher](../../src/zf/runtime/watcher.py)读取新增事件。
+[一批事件满足唤醒条件](../../src/zf/cli/watched_batch.py)后，内核调用
+`WorkflowRuntimeCoordinator.run_once()`。运行时还会定期检查哪些任务
+已经停滞，哪些工作可以继续。
+
+这段 Python [调度代码](../../src/zf/runtime/orchestrator.py)保留了
+`Orchestrator` 这个兼容名称。项目也可以配置一个名为 `orchestrator` 的
+智能体，请它在异常时提供建议。Product Flow 的派工权始终由内核掌握。
+旧版 `safe-team` 兼容模式可以让智能体决定分派方案，再由内核校验并执行。
+
+## 3. Swarm Engineering · 组织并行协作
+
+### 按任务选择协作方式
+
+对话里的 **Team** 和 **Swarm** 支持单独派工和多人评审。
+同一编程助手在对话和团队里的[可用能力](../../src/zf/web/main_bot_providers.py)
+可能有差异。工作流中的角色使用项目为它们配置的助手和执行方式。
+
+| 协作方式 | 成员怎样工作 | 内核检查什么 |
+| --- | --- | --- |
+| 并行评审 | 两人分别研究超时和重复点击问题。 | 必需的回复、超时和汇总规则 |
+| 并行开发 | 开发者在独立 Git 工作树中分别修改存储和界面。 | 基准版本、允许修改的路径和冲突 |
+| 独立验证 | 另一位成员测试组合后的版本，评审覆盖情况。 | 候选版本标识、必需的检查和证据引用 |
+
+[并行开发前的检查](../../src/zf/runtime/writer_fanout_admission.py)会识别路径重叠。
+例如，一人负责 `src/notes/`，另一人需要修改 `src/notes/archive.py`，
+两人的范围就有交集。可以把共用文件交给一人负责，或将有依赖的改动分先后完成。
+
+团队把改动组合成一个待审的具体版本，称为**候选版本（Candidate）**。
+即使存储层正确拒绝了重复恢复，界面仍可能多显示一条笔记。
+两人的单项测试都通过时，联合测试仍有机会发现这个问题。
+
+## 4. Loop Engineering · 验证、返工与恢复
+
+### 从失败记录找到原因
+
+测试断言失败和智能体执行中断，需要采用不同的处理方式。
+在 **Loop** 打开对应的尝试，查看执行结果和来源事件。
+下图从候选版本的验证开始。
+
+```mermaid
+flowchart TB
+  V["验证候选版本"] --> Q{"结果如何？"}
+  Q -->|测试失败| F["向开发者反馈失败记录"]
+  F -->|达到上限| H["报告阻塞原因"]
+  F -->|允许返工| N["生成新候选版本"]
+  N --> V
+  Q -->|通过| G["核对验收项和交付策略"]
+  Q -->|执行中断| M["评估恢复方案"]
+  M -->|无法安全重试| O["请求人工决策"]
+  M -->|恢复后检查通过| V
 ```
 
-Active Run 中的变化通过受控 replan、new generation 或已注册的只读 continuation 进入；
-Agent 不能热改 `zf.yaml`、发明任意 handler/event，或递归创建无上限的 Agent。高频 PRD、
-Issue、Refactor 使用稳定 controller，长尾场景使用 static-safe Generic Workflow。
+**返工。** 如果连点两次恢复了两份笔记，失败记录能告诉开发者要修复什么。
+候选版本变化后，需要提供适用于新版本的证据。若问题出在任务范围本身，
+还可能需要修订方案。
 
-### 蜂群不变量
+**恢复。** 如果验证者停止响应，[Supervisor](../../src/zf/runtime/supervisor_inspection.py)
+会报告异常。[Run Manager](../../src/zf/runtime/run_manager.py)选择获准的处理方式并
+检查结果。它可以请求执行[受控操作](../../src/zf/runtime/control_actions.py)，
+恢复符合条件的工作。重试次数达到上限或持续没有进展时，运行可能保持阻塞，
+等待操作者处理。可以到**收件箱（Inbox）** 查看待决事项。
 
-- child 不能直接写 TaskStore、EventLog 文件或 Run terminal；只提交 sanctioned result/evidence；
-- fanout 必须有 parent/run/generation/child identity、聚合合同、timeout 和失败路由；
-- writer 必须使用明确 scope 和隔离 workdir，shared/exclusive file 冲突由 Kernel 串行化或拒绝；
-- Provider-native child 不成为新的 ZaoFu Agent/Task，也不能递归越过配置预算；
-- autoscale 只能在 `zf.yaml` 的 role policy 内增减兼容实例，不能修改 canonical topology；
-- aggregate、Verify 或 Judge 的文本不能绕过 Completion Gate 自行宣告 Goal 完成。
+### 如何区分两次尝试？
 
-## 7. 当前 Runtime 路径
+同一任务可能先后经过开发、验证和返工。排查时先记下运行编号，
+再到 **Loop** 选中目标任务的一次尝试，在**证据**中查看三个标识。
 
-```text
-zf start
-  -> load zf.yaml + project.state_dir
-  -> reconcile stale Research generations before transport startup
-  -> start tmux and/or stream-json transports and sidecars
-  -> EventWatcher tails events.jsonl
-  -> wake-worthy event calls WorkflowRuntimeCoordinator.run_once()
-  -> topology/profile selects mechanical next work
-     -> v3: declared stage/fanout/barrier route
-     -> v4 blocking canary: Task-local Impl/Verify/Integration operations
-  -> briefing + contract + required inputs reach worker
-  -> worker emits facts/results/evidence
-  -> reducers/gates update sanctioned state
-```
+| 标识 | 用途 |
+| --- | --- |
+| Attempt ID | 区分同一任务的不同执行尝试。 |
+| Event ID | 定位这次尝试的结束事件。 |
+| Trace ID | 在追踪记录中查找相关事件。 |
 
-Watcher 也周期 tick，用于 liveness、continuation、projection refresh 和恢复扫描。只启动
-tmux 而没有 watcher，长期 Workflow 可能不会继续推进。
+切到**比较**，可以并排查看同一任务的两次尝试，核对执行角色、耗时和证据。
 
-## 8. Task、Workflow 与 Run
+### 怎样确认已经交付？
 
-- Task 是带 `contract` 的 canonical 工作单元，包含行为、范围、验收、验证和 owner。
-- Workflow 是已注册 topology/route，不从聊天文本即时发明 Kernel 控制逻辑。
-- Task Map 连接 Goal Claims、Tasks、依赖、wave、scope 和 evidence producer。
-- 动态 Workflow 先形成 typed proposal；只有批准并冻结到 Run Contract 后才可执行。
-- TaskAttempt 在 transport 前持久化 identity/lease，迟到结果必须通过 currentness 校验。
-- Run 冻结本次 proposal/effective config/goal/generation，并收敛到排他 terminal。
-- `Task done` 不等于 Goal closed；Closure 和 Completion Gate 重新核对 mandatory Claims。
+对于启用目标跟踪的工作流，[完成检查](../../src/zf/runtime/goal_completion_gate.py)
+会核对验收证据和所选的交付策略。独立评审者判断测试是否真的覆盖了撤销行为。
+内核检查结果是否属于此次运行和对应版本，以及证据格式和审批是否符合要求。
 
-## 9. 交付与恢复闭环
+- **仅报告**（`report_only`）交付报告，保留目标分支原状。
+- **交付候选版本**（`ship_candidate`）在策略允许时将代码合入配置的目标分支。
+  有些项目需要单独批准这次合并。
+- 如果还有必需的[交付后检查](../../src/zf/runtime/delivery_phase.py)，
+  即使代码已合入，目标也可能仍在等待验收。
 
-| Loop | 形态 |
-|---|---|
-| Delivery | intake -> plan -> task map -> impl -> verify -> Thin Judge -> completion gate -> ship |
-| Quality | contract -> typed result -> evidence gate -> pass / negative handoff |
-| Recovery | failure/stall -> Supervisor -> Run Manager -> controlled action -> post-verify |
-| Harness improvement | repeated fingerprint -> Autoresearch -> isolated proposal -> verify/apply |
-| Human approval | Plan hold -> approve/reject -> execute、repair 或 stop |
+到 **Work items → Workflows → Artifacts** 查看 **Completion receipt**。
+交付代码时，把 **Shipped commit** 与目标分支的提交历史对照。
+[完成凭据](../../src/zf/runtime/goal_completion_receipt.py)将已完成的运行关联到
+相应的事件和证据。候选提交和最终合并提交可能有不同的 ID。
 
-Run continuation 每次只选择零或一个 current operation。重复无进展达到上限后必须带证据
-收敛为 blocked，而不是长期 active 或无限重试。
+## 5. Harness Engineering · 管理执行环境与证据
 
-## 10. 安全与约束
+### 智能体如何接手一项任务？
 
-- Worker/Agent 只能通过 `zf emit`、受控 CLI、artifact 或 controlled action 报告事实/意图。
-- Integrations 和 Web 不直接写 canonical business state。
-- Protected paths、scope、tool closure、budget、nonce/signature 等按 `zf.yaml` 生效。
-- Provider CLI 能修改代码并花费预算，真实运行前必须 validate、preflight 和审核 scope。
-- Operator token 不进入 provider session。
-- Project-specific acceptance、parity 和 semantic gates 属于 skills/prompts/artifacts；Kernel 只做机械可验证边界。
+角色代表一类职责，执行者是这个角色的一个实例。
+每次派工会产生一次**尝试（Attempt）**。
+内核为尝试记录租约，标明当前由谁执行。
+[编程助手的会话](../../src/zf/core/state/role_sessions.py)由运行时单独管理。
+即使验证者接着上一次的对话继续工作，内核仍能核对结果属于哪次尝试。
 
-部分安全能力需要显式配置。不要把“代码支持”误写为“所有项目默认启用”。
+[任务简报](../../src/zf/runtime/injection.py)提供具体任务、上下文、必需的 Skill
+和证据要求。Skill 说明工作方法，权限来自项目配置和获准的操作。
+Git 工作树隔离文件改动，智能体进程仍具有主机赋予的权限，也会消耗模型额度。
 
-## 11. `project.state_dir`
+### 去哪里查证？
 
-默认 `.zf/` 是运行态，不是源代码：
+从项目的 `zf.yaml` 读取 `project.state_dir`。相对路径以项目根目录为起点。
+根据你要回答的问题，可以查阅不同记录。
 
-| 内容 | 类型 |
-|---|---|
-| `events.jsonl` | append-only occurrence ledger |
-| `kanban.json`、`feature_list.json` | canonical current stores |
-| `task_attempts.json`、session stores | attempt/lease/session identity |
-| `artifacts/`、sidecars、accepted packages | 完整语义和证据 |
-| `projections/`、SQLite、Trace/Graph/Loop | 可重建读模型 |
-| `workdirs/` | 隔离 worktree/checkout |
-| `logs/`、transcripts | 运行日志和 provider payload |
+| 问题 | 记录 |
+| --- | --- |
+| 发生了什么？先后顺序如何？ | [EventLog](../../src/zf/core/events/log.py)读取 `events.jsonl` 及其归档。 |
+| 当前谁负责这项任务？ | [TaskStore](../../src/zf/core/task/store.py)维护当前任务状态和分派信息。 |
+| 智能体提交了什么？ | 产物保存方案、结果和测试记录。较大的内容保存在[附属文件](../../src/zf/runtime/sidecar_refs.py)中，通过引用和摘要核对。 |
+| 时间花在了哪里？ | **Loop** 展示各次尝试，**Traces** 关联事件。可选的[编程助手遥测](../../src/zf/runtime/provider_telemetry.py)帮助对照活动记录。 |
 
-不得手工编辑这些 canonical 文件。使用 Store/helper、`zf` CLI 或 controlled action。
+工作台根据这些记录生成只读视图。点击会改变运行状态的按钮时，工作台向内核
+提交经过身份验证的请求。执行者通过受支持的操作、事件和产物报告结果。
+恢复时请使用这些接口并保留原始运行文件。重建视图无法找回遗失的测试报告，
+仅凭事件日志也无法还原全部状态。
 
-## 12. 下一步
+## 在工作台追溯一条验收项
 
-- [从目标到可验证交付](concepts/delivery-control-model.md)
-- [Harness 运行流程](04-harness-runtime.md)
-- [Plan、Task Map 与调度](13-plan-task-map-orchestrator-dispatch.md)
-- [Product Fanout 真实 E2E](18-product-fanout-real-e2e.md)
-- [上下文、Artifact 与 Handoff](operations/context-handoff-artifacts.md)
-- [观察一次交付](operations/observe-delivery.md)
-- [恢复长期 Run](operations/recover-long-running-run.md)
+假设笔记 B 已归档，当前列表为 `[A, C]`。
+你想核对已经交付的代码是否满足“重复点击不会产生副本”这条要求。
+
+1. 在**工作项 → 工作流**中找到对应需求，记下运行编号。
+   查看执行方案，确认包含重复点击的验收条件。
+2. 打开**查看循环时间线**，选中针对组合后候选版本的验证尝试。
+   在**证据**里查看**结束事件**，有**来源事件**时沿着链接查找测试结果。
+3. 查看测试断言。第一次和第二次点击后，列表都应该是 `[A, B, C]`。
+   如果测试只检查 B 是否存在，就算列表变成了 `[A, B, B, C]`，
+   测试也会通过。
+4. 回到**产物**，核对同一次运行的交付记录。如果它指向另一个候选版本，
+   请先查清差异，再判断这份测试结果能否支持验收。
+
+[开始使用 ZaoFu](quickstart.md) · [返回首页](../../README.zh-CN.md)

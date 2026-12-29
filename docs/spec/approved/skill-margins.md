@@ -13,4 +13,4 @@
 
 ## 验收结果
 
-已完成三层配对评估和独立验收复测。保留本地协议、规格阈值及 Verify 和 Judge 裁决方法。优先试验精简计划讨论的按场景投递，现有证据不足以批量下线。逐项得分、未判定样本与后续候选见[归档任务](../../../tasks/done/2026-12-18-2326-approved-skill-margins.md)，重放方法见[操作手册](../../manual/operations/skill-scope-evaluation.md)。
+已完成三层配对评估和独立验收复测。保留本地协议、规格阈值及 Verify 和 Judge 裁决方法。优先试验精简计划讨论的按场景投递，现有证据不足以批量下线。逐项得分、未判定样本与后续候选见[归档任务](../../../tasks/done/2026-12-18-2326-approved-skill-margins.md)，重放方法见[操作手册](../../../scripts/skill-scope-evaluation.md)。
