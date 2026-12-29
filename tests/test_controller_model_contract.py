@@ -472,3 +472,75 @@ def test_guard_matches_codex_executor_header_for_both_client_protocols(upstream,
     assert len(proofs) == 2 and len({item["request_id"] for item in proofs}) == 2
     assert all(model_receipts.CODEX_ID.fullmatch(item["request_id"]) for item in proofs)
     assert model_receipts.response_id({"x-request-id": str(uuid4())}, True) is None
+
+
+def test_direct_codex_catalog_and_turn_efforts(managed, monkeypatch, upstream):
+    from zf.web.main_bot_runtime import provider_model_catalog
+
+    config, peer, context, credentials = managed
+    policy = CPAModelPolicy.parse(
+        {"version": 2, "access_path": "direct", "models": MODELS,
+         "defaults": dict.fromkeys(CLIENTS, "gpt-6-astra")}, CLIENTS,
+    )
+    config = replace(config, cpa_model_policy=policy, provider_modes=dict.fromkeys(CLIENTS, "managed_cpa"))
+    binding = config, credentials, context
+    key = context.project_root / "fixture"
+    key.write_text("loopback-only")
+    monkeypatch.setattr(cpa_client, "KEY_FILE", key)
+    monkeypatch.setenv("ZF_CPA_ACCESS_PATH", "direct")
+    monkeypatch.delenv("ZF_CPA_MODEL_GUARD", raising=False)
+    monkeypatch.setenv("ZF_CPA_CODEX_URL", upstream[0] + "/v1")
+    monkeypatch.setenv("ZF_CPA_CLAUDE_URL", upstream[0])
+    monkeypatch.setattr(execution, "project_binding", lambda _: binding)
+    monkeypatch.setattr(model_catalog, "project_binding", lambda _: binding)
+    levels = ["low", "medium", "high", "xhigh", "max", "ultra"]
+    rule = {"efforts": levels, "default": "low"}
+    settings = {"gpt-6-astra": rule, "kimi-k2.8-code": rule}
+
+    class Catalog(execution.WorkspaceTransport):
+        def request(self, method, path, body=None, **kwargs):
+            if path.endswith("/model-catalog"):
+                return dict(version=1, digest=policy.digest, client=body["client"],
+                            default="gpt-6-astra", models=["gpt-6-astra"],
+                            codex_reasoning=settings)
+            return super().request(method, path, body, **kwargs)
+
+    monkeypatch.setattr(model_catalog, "WorkspaceTransport", Catalog)
+    root = context.project_root
+    result = provider_model_catalog(root)
+    assert result["source"] == "runtime_profile" and not result["cached"]
+    assert result["session_defaults"] == dict(model="gpt-6-astra", effort="low", source="runtime_profile")
+    assert result["models"] == [dict(model="gpt-6-astra", label="gpt-6-astra", default=True,
+                                     efforts=levels, default_effort="low")]
+    assert provider_model_catalog(root, backend="claude-headless")["models"][0]["efforts"] == []
+    observed = []
+
+    class Agent:
+        backend_id = "codex-headless"
+
+        @execution.managed_turn
+        def run_turn(self, **values):
+            observed.append((values["model"], values.get("thinking_level")))
+            return SimpleNamespace(status="completed", provider_session_id="", usage={})
+
+    def turn(**kwargs):
+        Agent().run_turn(cwd=root, thread_id="main", **kwargs)
+
+    turn()
+    turn(thinking_level="xhigh")
+    turn(model="gpt-6-astra", thinking_level="ultra")
+    with pytest.raises(ProviderCallNotStarted, match="model_not_allowed"):
+        turn(model="kimi-k2.8-code", thinking_level="ultra")
+    settings["gpt-6-astra"] = {"default": "high", "efforts": ["high"]}
+    with pytest.raises(ProviderCallNotStarted, match="reasoning_effort_not_allowed"):
+        turn(thinking_level="ultra")
+    turn()
+    for invalid in ([], ["high", "high"], ["fake"], ["low"], [[]]):
+        settings["gpt-6-astra"] = {"default": "high", "efforts": invalid}
+        with pytest.raises(model_catalog.ModelAccessError, match="model_policy_version_mismatch"):
+            provider_model_catalog(root)
+    settings.clear()
+    assert provider_model_catalog(root)["models"][0]["efforts"] == []
+    turn()
+    assert observed == [("gpt-6-astra", level) for level in ("low", "xhigh", "ultra", "high", None)]
+    assert not peer.budgets and not upstream[1]
