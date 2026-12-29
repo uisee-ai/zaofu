@@ -1,17 +1,18 @@
 ---
 name: living-scenarios
-description: Create reproducible, interactive simulations from natural-language briefs. Use for what-if experiments, photoreal or cinematic 3D driving shots, braking films and perception demos, traffic, robotics, ecosystems and logistics with state-driven decisions or consequences. Skip static illustrations and purely decorative motion.
+description: Build interactive what-if simulations from photos, maps or language, including cinematic 3D driving, perception, traffic, robotics, logistics and ecosystems. Skip static art.
 ---
 
-# Living scenarios · 3.0
+# Living scenarios · 4.0
 
 Start with a question the viewer can answer by changing one thing. Pick a scene, one intervention and one visible consequence. Preserve the user's engine and delivery target. For an open brief, deliver one complete, playable experiment.
 
 ## Choose the applicable guides
 
+- For a road photo, site plan, GPX or GeoJSON, use [photo and map grounding](references/grounding.md). Identify what fixes scale and connect the traversable route before adding detail. Keep the image available for reprojection checks. If it is only a style reference, skip calibration.
+- For editable fleets, disruptions and branch comparisons, use [scenario edits and the airport example](references/scenario-edits.md). This guide includes a minimal recipe for use when only Markdown references are available.
 - For a photographic target, start with [reference matching](references/photorealism.md). Choose [the delivery renderer](references/renderer-selection.md) based on the viewer's required degrees of freedom. Use [asset preparation](references/asset-pipeline.md) for close-ups and [light and camera calibration](references/lighting-camera.md) for the shot.
 - Deliver a short clean proof before expanding. Lock a reference event and lens. Check a full-resolution crop and adjacent frames. Give visual defects priority over added features. Respect clean-frame requests even when normal scenario defaults would add overlays, controls, alternative outcomes or a new seed. Provide review tools outside the frame.
-
 - For a cinematic 3D brief or visual reference, read [shot design and rendering](references/cinematic.md). Extract the image's spatial cues and lighting hierarchy. Preserve free inspection and real depth.
 - For road simulations, autonomous agents or sensing, read [driving and perception](references/driving.md). Keep camera pose, state, overlays and display mode independent.
 - For before/after comparisons or high-fidelity delivery, apply [visual verification](references/visual-review.md). Reuse one scenario seed and comparable ticks.
@@ -33,5 +34,9 @@ For photographic briefs report visual, motion, interaction and simulation checks
 - Check an invariant every tick, such as no vehicle overlap or inventory conservation. Verify the event boundary, delayed response and recovery. Sample additional seeds and report any failure.
 - Inspect the delivered view in its target environment. Scrub backward, switch scenarios and generate another world. Confirm the scene and readouts agree. Check the main subject at a narrow width and in the opening frame.
 - Return the runnable scene, the recipe that reproduces the interesting moment, the measured difference and the limits of the model. Distinguish model-authored scenarios from live model calls.
+
+When using a skill reader, request only the relevant Markdown references by their relative paths after reading this method. Implement the recipe in the target project if the optional examples are unavailable.
+
+For the packaged airport, run `node scripts/check-apron.mjs` from this skill directory. The [airport guide](references/scenario-edits.md) also describes building the offline viewer.
 
 For the packaged traffic example, run `node scripts/replay.mjs` and `node scripts/check.mjs` from this skill directory. The example has no package dependencies. Adapt the dynamics to the domain.

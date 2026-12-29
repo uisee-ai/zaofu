@@ -127,7 +127,33 @@ def visible_models(config, credentials, client):
         return state["models"], state["at"]
 
 
-def options(binding, client, selection=None):
+_CODEX_EFFORTS = {"low", "medium", "high", "xhigh", "max", "ultra"}
+
+
+def _codex_reasoning(remote, allowed):
+    """Only advertise settings for admitted models visible to this Workspace key."""
+    configured = remote.get("codex_reasoning", {})
+    if not isinstance(configured, dict):
+        raise ModelAccessError("model_policy_version_mismatch", 409)
+    result = {}
+    for model in allowed:
+        if model not in configured:
+            continue
+        rule = configured[model]
+        levels = rule.get("efforts") if isinstance(rule, dict) else None
+        if (
+            not isinstance(levels, list)
+            or not levels
+            or not all(isinstance(v, str) and v in _CODEX_EFFORTS for v in levels)
+            or len(set(levels)) != len(levels)
+            or rule.get("default") not in levels
+        ):
+            raise ModelAccessError("model_policy_version_mismatch", 409)
+        result[model] = rule
+    return result
+
+
+def options(binding, client, selection=None, reasoning=None):
     from zf.integrations.controller.execution import current_policy
 
     config, credentials, context = binding
@@ -165,6 +191,8 @@ def options(binding, client, selection=None):
         for m, clients in policy.models.items()
         if client in clients and m in remote["models"] and m in visible
     ]
+    if reasoning is not None and client == "codex" and policy.direct:
+        reasoning.update(_codex_reasoning(remote, allowed))
     return allowed, checked
 
 
@@ -177,17 +205,29 @@ def check_access_path(policy):
 
 
 def resolve(binding, client, requested):
+    return resolve_turn(binding, client, requested, None)[0]
+
+
+def resolve_turn(binding, client, requested, effort):
+    """Resolve both values from the same current admission and discovery result."""
     policy = binding[0].cpa_model_policy
     check_access_path(policy)
     model = requested or policy.defaults[client]
-    allowed, _ = options(binding, client, model)
+    reasoning = {}
+    allowed, _ = options(binding, client, model, reasoning)
     if model not in allowed:
         raise ModelAccessError(
             "model_not_available"
             if client in policy.models.get(model, [])
             else "model_not_allowed"
         )
-    return model
+    rule = reasoning.get(model)
+    if rule:
+        if effort is None or effort == "":
+            effort = rule["default"]
+        elif effort not in rule["efforts"]:
+            raise ModelAccessError("reasoning_effort_not_allowed")
+    return model, effort
 
 
 def configured_client(root, client):
@@ -204,7 +244,8 @@ def web_catalog(root, client, *, state_dir=None, thread_key="", task_id=""):
     policy = binding[0].cpa_model_policy if binding else None
     if not policy or client not in policy.defaults:
         return None
-    models, checked = options(binding, client)
+    reasoning = {}
+    models, checked = options(binding, client, None, reasoning)
     default = policy.defaults[client]
     backend = "codex-headless" if client == "codex" else "claude-headless"
     session_model = None
@@ -217,6 +258,7 @@ def web_catalog(root, client, *, state_dir=None, thread_key="", task_id=""):
         session_model = (
             (thread.get("providers") or {}).get(backend, {}).get("cpa_model")
         )
+    selected = session_model if session_model in models else default if default in models else None
     return {
         "backend": backend,
         "profile_default": default,
@@ -225,15 +267,15 @@ def web_catalog(root, client, *, state_dir=None, thread_key="", task_id=""):
                 "model": m,
                 "label": m,
                 "default": m == default,
-                "default_effort": "",
-                "efforts": [],
+                "default_effort": reasoning.get(m, {}).get("default", ""),
+                "efforts": reasoning.get(m, {}).get("efforts", []),
             }
             for m in models
         ],
         "last_success": checked,
         "session_defaults": {
-            "model": session_model or default,
-            "effort": None,
+            "model": selected,
+            "effort": reasoning.get(selected, {}).get("default"),
             "source": "runtime_profile",
         },
     }
