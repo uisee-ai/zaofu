@@ -26,7 +26,18 @@ def spec():
         "visible_result": "Answer 42"}}
 
 
+def current_spec():
+    value = spec()
+    value["independent_checks"]["boundary_cases"] = [{
+        "case_id": "last-item", "input": "Submit the last remaining item",
+        "expected": "Answer 42", "acceptance_refs": [{"task_id": "TASK-1", "acceptance_id": "AC-1"}],
+    }]
+    return value
+
+
 def test_production_controller_registers_one_independent_product_gate():
+    from tests.test_plan_candidate_preflight import _task_map
+
     config = load_config(Path(__file__).parents[1] / "zf-prd-v5.2.yaml")
     stages = config.workflow.stages
     reader, = [s for s in stages if PRODUCT_AGENT in s.roles]
@@ -40,18 +51,19 @@ def test_production_controller_registers_one_independent_product_gate():
     assert all(PRODUCT_AGENT not in pool["role_instances"] for pool in metadata["task_pipeline"]["pools"].values())
 
     def validate(value):
-        return _product_acceptance_spec_errors(value, task_map={}, manifest={}, flow_kind="prd", flow_metadata=metadata)
+        return _product_acceptance_spec_errors(value, task_map=_task_map(), manifest={}, flow_kind="prd", flow_metadata=metadata)
 
     assert validate(_spec())
-    assert not validate(spec())
-    invalid = spec()
+    assert validate(spec())  # New production plans must cover the task map with boundary probes.
+    assert not validate(current_spec())
+    invalid = current_spec()
     invalid["independent_checks"].pop("browser_url")
     invalid["independent_checks"]["browser_not_applicable"] = "skip UI"
     assert validate(invalid)
 
 
-def _case(state, fault):
-    package, descriptor = _package(state, spec=spec())
+def _case(state, fault, *, plan=None, observe=None, actions=None):
+    package, descriptor = _package(state, spec=plan or spec())
     op = {**_discovery_operation(package), "role_instance": PRODUCT_AGENT, "workflow_run_id": RUN_ID,
           "operation_id": "product-op", "active_attempt_id": "product-attempt", "output_profile_revision": "1",
           "request_hash": "hash", "lease_id": "lease", "operation_type": "fanout_reader_child"}
@@ -62,7 +74,9 @@ def _case(state, fault):
         success_payload={}, run_id=RUN_ID, cli_command="zf")
     checks = json.loads((state / scratch).read_text())["product_acceptance_report"]["independent_checks"]
     _observe(checks)
-    return _submitted(state, fault, op, checks, descriptor)
+    if observe:
+        observe(checks)
+    return _submitted(state, fault, op, checks, descriptor, actions=actions)
 
 
 def _observe(checks):
@@ -75,7 +89,7 @@ def _observe(checks):
         row.update(trace_id="trace-x", observation=row["module"] + " processed message")
 
 
-def _submitted(state, fault, op, checks, descriptor):
+def _submitted(state, fault, op, checks, descriptor, *, actions=None):
     for key, changes in {
         "browser": {"reload": {"reloaded": True}, "origin": {"url": "http://localhost"},
                     "early": {"visible_text": "Queued"}, "runner": {"runner": "http"}},
@@ -96,7 +110,7 @@ def _submitted(state, fault, op, checks, descriptor):
         operation_id=op["operation_id"], workflow_run_id=RUN_ID, run_id="sent", role_instance=PRODUCT_AGENT,
         lease_id="transport"))
     body = dict(schema_version=SCHEMA, binding=binding, report_draft=json.dumps(checks),
-                completed_actions=["agent-browser snapshot"], claims_status="worker_report_unverified")
+                completed_actions=actions or ["agent-browser snapshot"], claims_status="worker_report_unverified")
     ref = write_immutable_json_sidecar(state, body, root="work-records", kind="worker_work_record",
                                        schema_version=SCHEMA, created_by=PRODUCT_AGENT)
     event = ZfEvent(type="worker.work_record.published", actor=PRODUCT_AGENT, origin="kernel",
@@ -170,7 +184,7 @@ def test_published_product_reader_observations_reach_discovery(tmp_path):
             "artifact_package": {"mode": "blocking"},
         }),
     )
-    package, descriptor = _package(state, spec=spec())
+    package, descriptor = _package(state, spec=current_spec())
     task_map = state / "artifacts/task_map.json"
     task_map.parent.mkdir(exist_ok=True)
     task_map.write_text(json.dumps({"schema_version": "task-map.v1", "tasks": []}))
@@ -203,10 +217,12 @@ def test_published_product_reader_observations_reach_discovery(tmp_path):
     scratch = json.loads((state / request["result_scratch_ref"]).read_text())
     checks = scratch["product_acceptance_report"]["independent_checks"]
     _observe(checks)
+    assert checks["boundary_results"] == [{"case_id": "last-item", "actual": ""}]
+    checks["boundary_results"][0]["actual"] = "Answer 42"
     receipt = publish_work_record(
         state_dir=state, event_log=log, operation_id=op["operation_id"], role=PRODUCT_AGENT,
         credential=token, request_id="proof", record_body={
-            "completed_actions": ["agent-browser snapshot"], "pending": [], "next_step": "submit",
+            "completed_actions": ["agent-browser snapshot [last-item] Answer 42"], "pending": [], "next_step": "submit",
             "evidence_files": [], "report_draft": json.dumps(checks)},
     )
     report = _report(descriptor)

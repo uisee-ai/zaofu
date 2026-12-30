@@ -22,6 +22,7 @@ import "./workflowGraph.css";
 import "./workflowDetails.css";
 import "./workflowIntake.css";
 import { preparationFeedback } from "./workflowProposalModel";
+const CandidateReaderRetry = lazy(() => import("./CandidateReaderRetry"));
 const CandidateRecoveryReview = lazy(() => import("./CandidateRecoveryReview"));
 const WorkflowStudio = lazy(() => import("./WorkflowStudio"));
 const WorkflowIndex = lazy(() => import("./WorkflowIndex"));
@@ -456,6 +457,12 @@ function WorkflowProposalWorkbench({
         {runId && <a href={`/?${loopUrl}`}>{t("查看循环时间线", "View loop timeline")} ↗</a>}</div>
     </section>}
     {runId && <WorkflowWaits inline projectId={projectId} waits={detail?.workflow_waits?.filter(wait => wait.run_id === runId)} />}
+    {runId && detail?.candidate_reader_retry?.run_id === runId && <Suspense fallback={null}>
+      <CandidateReaderRetry key={[projectId, selectedId, runId, detail.candidate_reader_retry.failure_event_id].join("/")}
+        projectId={projectId} requestId={selectedId} retry={detail.candidate_reader_retry}
+        disabled={!actionReady || Boolean(error || busyAction)} onAction={onAction}
+        onRefresh={async () => { await loadDetail(); await loadRequests(); }} />
+    </Suspense>}
     {runId && detail?.candidate_recovery?.status && <Suspense fallback={null}>
       <CandidateRecoveryReview key={[projectId, runId, detail.candidate_recovery.plan_id, detail.candidate_recovery.revision].join("/")}
         plan={detail.candidate_recovery} disabled={!actionReady || Boolean(error || busyAction)}

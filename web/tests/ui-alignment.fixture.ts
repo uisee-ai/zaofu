@@ -57,6 +57,12 @@ export async function installUiFixture(page: Page, options: { manyInbox?: boolea
         { id: "linked", path: "/workspace/linked", name: "linked", branch: "feature", head: "7654321" }],
     };
     else if (path.endsWith("/web-session")) json = runtime.web_session;
+    else if (path.endsWith("/kanban-agent/capabilities")) {
+      const source = (options.snapshot?.runtime ?? runtime) as { actions?: { allowed: string[] }; agent_surface?: object };
+      json = { project_id: project.project_id, allowed: source.actions?.allowed ?? [],
+        agent_surface: source.agent_surface ?? { configured_backend: "codex-headless",
+          backends: [{ id: "codex-headless", available: true, source: "headless" }] } };
+    }
     else if (/\/snapshot(?:\/(?:light|board|observability))?$/.test(path)) json = { seq: 1, generated_at: "2026-10-26T12:30:00Z", project, tasks: uiTasks, archive_tasks: [], agents: [], features: [], traces: [], fanouts: [], candidates: [], runs: [], active_runs: [], roles: [], workdirs: [], workers: [], skills: { pool: [], bindings: [] }, cost: { total: { usd: 0, input_tokens: 0, output_tokens: 0 }, by_role: {} }, runtime, ...options.snapshot };
     else if (path.endsWith("/health/summary")) json = { runtime_state: "running", live: true, seq: 1, task_counts: {}, active: 1, queued: 2, blocked: 1, projection: { state: "ready", lag: 0 } };
     else if (path.endsWith("/operator/inbox")) json = { summary: { total: items.length + 1, pending: items.length + 1, action_required_pending: items.length, notification_pending: 1, plan_approvals: items.length, attention: 0 }, items: [...items, delivery], pending: [...items, delivery], policy: {} };

@@ -591,7 +591,13 @@ test("a handoff prepares one task-bound workflow and never submits it on its own
 });
 
 test("a standalone task can open chat during a delayed detail read without a project snapshot", async ({ page }) => {
-  await installUiFixture(page);
+  const { writes } = await installUiFixture(page, { snapshot: { runtime: {
+    actions: { mutation_enabled: true, allowed: ["chat-orchestrator"] },
+  } } });
+  await page.route("**/webchat/model-catalog**", route => route.fulfill({ json: {
+    backend: "codex-headless", session_defaults: { model: "sample", effort: "low", source: "provider_config" },
+    models: [{ model: "sample", label: "Sample", default: true, default_effort: "low", efforts: ["low"] }],
+  } }));
   let release!: () => void;
   const waiting = new Promise<void>(resolve => { release = resolve; });
   const task = uiTasks[0];
@@ -613,5 +619,83 @@ test("a standalone task can open chat during a delayed detail read without a pro
     expect(snapshots).toBe(0);
     await button.click();
     await expect.poll(() => histories).toBeGreaterThan(0);
+    const panel = page.getByRole("region", { name: "Task conversation" });
+    await expect(panel.getByRole("button", { name: "Model and thinking effort" })).toContainText("Sample");
+    await panel.locator("textarea").fill("Review this task");
+    await panel.getByRole("button", { name: "Send", exact: true }).click();
+    await expect.poll(() => writes.filter(row => row.path.endsWith("/actions/chat-orchestrator"))).toHaveLength(1);
+    expect(snapshots).toBe(0);
   } finally { release(); }
 });
+
+test("standalone chat rejects stale capabilities and retries in place without sending a draft", async ({ page }) => {
+  const { writes } = await installUiFixture(page, { snapshot: { runtime: {
+    actions: { mutation_enabled: true, allowed: ["chat-orchestrator"] },
+  } } });
+  let attempts = 0;
+  let catalogReads = 0;
+  await page.route("**/kanban-agent/capabilities", route => {
+    attempts++;
+    if (attempts === 1) return route.fulfill({ status: 503, json: {} });
+    if (attempts === 2) return route.fulfill({ json: {
+      project_id: "other", allowed: ["chat-orchestrator"], agent_surface: { backends: [] },
+    } });
+    return route.fallback();
+  });
+  await page.route("**/webchat/model-catalog**", route => {
+    catalogReads++;
+    return route.fulfill({ json: { backend: "codex-headless", models: [], session_defaults: {} } });
+  });
+  await page.goto("/?project=ui-review&page=task&task=UI-101");
+  const chat = page.getByRole("region", { name: "Task conversation" });
+  const retry = chat.getByRole("button", { name: /Retry|重试/ });
+  const send = chat.getByRole("button", { name: "Send", exact: true });
+  await expect(retry).toBeVisible();
+  await chat.locator("textarea").fill("Preserve this draft");
+  await expect(send).toBeDisabled();
+  await retry.click();
+  await expect.poll(() => attempts).toBe(2);
+  await expect(retry).toBeVisible();
+  await expect(send).toBeDisabled();
+  expect(catalogReads).toBe(0);
+  await retry.click();
+  await expect.poll(() => catalogReads).toBe(1);
+  await expect(chat.locator("textarea")).toHaveValue("Preserve this draft");
+  await expect(send).toBeEnabled();
+  expect(writes).toEqual([]);
+});
+
+for (const edit of [false, true]) {
+  test(`a pending task send ${edit ? "preserves an edited draft" : "uses the resolved provider exactly once"}`, async ({ page }) => {
+    const { writes } = await installUiFixture(page, { snapshot: { runtime: {
+      actions: { allowed: ["chat-orchestrator"] },
+      agent_surface: { configured_backend: "antigravity-headless", backends: [
+        { id: "antigravity-headless", available: true, default: true }, { id: "codex-headless", available: true },
+      ] },
+    } } });
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/kanban-agent/capabilities", async route => { await waiting; await route.fallback(); });
+    await page.goto("/?project=ui-review&page=task&task=UI-101");
+    const chat = page.getByRole("region", { name: "Task conversation" });
+    const input = chat.locator("textarea");
+    try {
+      await input.fill("Inspect only");
+      await input.press("Enter");
+      if (edit) await input.fill("Edited while connecting");
+      else await input.press("Enter");
+      expect(writes).toEqual([]);
+    } finally { release(); }
+    await expect(chat.getByRole("button", { name: "Model and thinking effort" })).toContainText(/Antigravity/i);
+    if (edit) {
+      await expect(chat.getByRole("alert")).toContainText("draft changed");
+      await expect(input).toHaveValue("Edited while connecting");
+      expect(writes).toEqual([]);
+    } else {
+      await expect(input).toHaveValue("");
+      await expect.poll(() => writes.map(row => row.body.payload)).toEqual([
+        expect.objectContaining({ message: "Inspect only", backend: "antigravity-headless", task_id: "UI-101" }),
+      ]);
+    }
+  });
+}

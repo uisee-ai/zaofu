@@ -52,7 +52,7 @@ def _recent_decisions(state_dir: Path, scope: dict[str, str], since: str) -> lis
 
 def thread_context_snapshot(
     state_dir: Path, *, project_id: str, conversation_id: str, thread_id: str,
-    task_id: str, events: Sequence[ZfEvent], decisions_since: str = "",
+    task_id: str, events: Sequence[ZfEvent], decisions_since: str = "", task_conversation: bool = False,
 ) -> dict[str, Any]:
     """Collect operator decisions and open acceptance from their owning stores."""
     scope = dict(project_id=project_id, conversation_id=conversation_id, thread_id=thread_id)
@@ -72,7 +72,7 @@ def thread_context_snapshot(
     linked_task = task_id if thread_id == f"task:{task_id}" else ""
     if prd_events:
         current = list_thread_prds(state_dir, prd_events, project_id=project_id, thread_id=thread_id)["latest"]
-        if current and current["approval"]:
+        if current and current["approval"] and (not linked_task or current["approval"]["task_id"] == linked_task):
             approval = current["approval"]
             linked_task = approval["task_id"]
             snapshot["approved_prd"] = {
@@ -81,6 +81,15 @@ def thread_context_snapshot(
             }
     if linked_task:
         task = TaskStore(state_dir / "kanban.json").get(linked_task)
+        if (task_conversation and task and task.id == task_id and thread_id == f"task:{task_id}"
+                and conversation_id == f"kanban:{project_id}"):
+            # Keep the server-owned identity visible even for an archived task.
+            # Never take a title, status or task object from the request body.
+            snapshot["current_task"] = {
+                "task_id": task.id,
+                "title": " ".join(redact_text(task.title or "").split())[:360],
+                "status": task.status,
+            }
         if task and task.status not in TERMINAL_STATES and task.contract:
             snapshot["open_acceptance"] = {
                 "task_id": task.id,

@@ -520,8 +520,13 @@ def build_workflow_request_router(
                 pass
         from zf.runtime.candidate_recovery_decision import recovery_view
         from zf.runtime.workflow_owner_wait import owner_waits
+        from zf.web.projections.candidate_reader_retry import candidate_reader_retry
+
         body = redact_obj({
             "workflow_waits": owner_waits(events, run_id=str(lifecycle["run_id"])) if lifecycle.get("run_id") else [],
+            "candidate_reader_retry": candidate_reader_retry(
+                context.state_dir, context.config, events, str(lifecycle.get("run_id") or ""),
+            ) if not read_only and admission.get("request_id") == request_id else None,
             "candidate_recovery": recovery_view(context.state_dir, context.project_root, context.config, events,
                                                 str(lifecycle.get("run_id") or "")),
             "previous_proposal": previous,

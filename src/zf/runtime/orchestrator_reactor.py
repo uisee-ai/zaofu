@@ -4455,19 +4455,18 @@ class EventReactorMixin(
     def _settle_candidate_tasks_done(
         self, event: ZfEvent,
     ) -> WorkflowRuntimeDecision | None:
-        """Move a passed candidate's canonical tasks to done.
+        """Settle the admitted parent first, then eligible delivery tasks."""
+        moved: list[str] = []
+        if event.type == "run.goal.completed":
+            from zf.runtime.workflow_task_lifecycle import settle_workflow_managed_task_from_run_terminal
 
-        PRD/issue/refactor fanout emit a candidate/PDD-level ``judge.passed``
-        with NO single ``task_id`` — it covers every canonical task that
-        delivered into the passed candidate. The single-task path above can't
-        resolve them, so the kanban cards stayed active forever despite
-        judge.passed (ledger PRD e2e 2026-06-20: delivery layer reached
-        judge.passed but the projection layer never moved cards to done). Gate
-        strictly on candidate-level shape (empty task_id + a pdd_id) so a
-        per-task judge.passed never sweeps sibling tasks, then move every
-        active task sharing the candidate's feature_id or the candidate/container
-        task id itself.
-        """
+            parent = settle_workflow_managed_task_from_run_terminal(
+                task_store=self.task_store, event_writer=self.event_writer, terminal_event=event,
+            )
+            if parent is not None:
+                moved.append(parent.id)
+                self._refresh_task_doc_projection(parent, source_event=event.type)
+                self._project_task_completion(parent, event.type)
         if str(event.task_id or "").strip():
             return None
         payload = event.payload if isinstance(event.payload, dict) else {}
@@ -4480,7 +4479,6 @@ class EventReactorMixin(
         feature_id = str(payload.get("feature_id") or "").strip()
         if not pdd_id or not feature_id:
             return None
-        moved: list[str] = []
         from zf.runtime.goal_retained_task_settlement import retained_goal_terminal_task_ids
 
         current_tasks = self.task_store.list_all()
@@ -5716,6 +5714,7 @@ class EventReactorMixin(
             task = mark_workflow_fanout_anchor(
                 task,
                 request_id=str(payload.get("request_id") or ""),
+                request_revision=int(payload.get("request_revision") or 0),
                 workflow_run_id=str(
                     payload.get("workflow_run_id")
                     or payload.get("run_id")
@@ -6855,32 +6854,7 @@ class EventReactorMixin(
                     ))
                 except Exception:
                     pass
-                try:
-                    close_feature_if_all_tasks_done(
-                        state_dir=self.state_dir,
-                        task=task,
-                        task_store=self.task_store,
-                        event_writer=self.event_writer,
-                        event_log=self.event_log,
-                        actor="zf-cli",
-                        source="reactor_move",
-                        trigger_event=trigger_event,
-                    )
-                except Exception:
-                    pass
-                self._unblock_resolved_dependents(
-                    task_id,
-                    trigger_event=trigger_event,
-                )
-                try:
-                    from zf.core.state.role_sessions import RoleSessionRegistry
-
-                    RoleSessionRegistry(
-                        self.state_dir / "role_sessions.yaml",
-                        project_root=self.project_root,
-                    ).seal_task_stage_bindings_for_task(task_id)
-                except Exception:
-                    pass
+                self._project_task_completion(task, trigger_event)
             return True
         except InvalidTransition:
             try:
@@ -6899,6 +6873,34 @@ class EventReactorMixin(
             except Exception:
                 pass
             return False
+
+    def _project_task_completion(self, task: Task, trigger_event: str) -> None:
+        try:
+            close_feature_if_all_tasks_done(
+                state_dir=self.state_dir,
+                task=task,
+                task_store=self.task_store,
+                event_writer=self.event_writer,
+                event_log=self.event_log,
+                actor="zf-cli",
+                source="reactor_move",
+                trigger_event=trigger_event,
+            )
+        except Exception:
+            pass
+        self._unblock_resolved_dependents(
+            task.id,
+            trigger_event=trigger_event,
+        )
+        try:
+            from zf.core.state.role_sessions import RoleSessionRegistry
+
+            RoleSessionRegistry(
+                self.state_dir / "role_sessions.yaml",
+                project_root=self.project_root,
+            ).seal_task_stage_bindings_for_task(task.id)
+        except Exception:
+            pass
 
     def _unblock_resolved_dependents(
         self,

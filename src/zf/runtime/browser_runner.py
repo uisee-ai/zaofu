@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import hashlib
 import os
+import re
 from pathlib import Path
 import secrets
 import shlex
@@ -43,7 +44,7 @@ def runner_matches(expected: str) -> bool:
         return False
 
 
-def probe_browser(expected: str) -> bool:
+def probe_browser(expected: str, *, require_sandbox: bool = False) -> bool:
     """Keep both sessions open together. Close only these two, including on timeout."""
     if not runner_matches(expected):
         return False
@@ -59,7 +60,13 @@ def probe_browser(expected: str) -> bool:
             result = subprocess.run([str(runner_path()), "--session", name, *args],
                                     cwd=runner_path().parent, env=env, timeout=12, check=False,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            return result.returncode == 0 and (args[0] != "get" or result.stdout.strip() == b"about:blank")
+            if result.returncode != 0:
+                return False
+            if args == ("get", "text", "body"):
+                return all(re.search(check, result.stdout, re.I) for check in (
+                    rb"Seccomp-BPF sandbox\s+Yes\b", rb"PID namespaces\s+Yes\b",
+                ))
+            return args[0] != "get" or result.stdout.strip() == b"about:blank"
         except (OSError, subprocess.TimeoutExpired):
             return False
 
@@ -70,6 +77,9 @@ def probe_browser(expected: str) -> bool:
             if not run(opened[-1], "open", "about:blank"):
                 return False
         ready = all(run(name, "get", "url") for name in opened)
+        if ready and require_sandbox:
+            ready = all(run(name, "open", "chrome://sandbox/") and run(name, "get", "text", "body")
+                        for name in opened)
     finally:
         for name in opened:
             ready = run(name, "close") and ready
@@ -113,3 +123,19 @@ def browser_retry_guidance(role: str) -> str:
         "commands unchanged, including in a resumed shell. Use this runner for all browser sessions. "
         "Do not change the shared host or reuse the probe as product evidence. Report the measured outcome."
     )
+
+
+def reader_browser_environment(role: str, evidence_dir: Path, config) -> list[str]:
+    """Preflight the pinned local bundle before a verification Reader can use it."""
+    policy = getattr(getattr(config, "runtime", None), "reader_browser", None)
+    recovery = browser_environment(role)
+    if not policy or not policy.enabled:
+        return recovery
+    if not probe_browser(policy.runner_sha256, require_sandbox=True) or not runner_matches(policy.runner_sha256):
+        raise ValueError("reader_browser: pinned browser or Chromium sandbox preflight failed")
+    if recovery:
+        return recovery
+    suffix = hashlib.sha256(os.fsencode(evidence_dir)).hexdigest()[:16]
+    output = runner_path().parent.parent / ("isolated-" + suffix)
+    output.mkdir(mode=0o700)
+    return [f"AGENT_BROWSER_BIN={runner_path()}", f"AGENT_BROWSER_OUT_DIR={output}"]

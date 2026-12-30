@@ -333,10 +333,8 @@ def validate_acceptance_coverage(rows: list[dict], criteria: list[dict], *, all_
                          f"unknown={sorted(assigned-known)}")
 
 
-def validate_plan_assignment_coverage(spec: Mapping[str, Any], task_map: Mapping[str, Any]) -> None:
-    """The Plan must name stable AC IDs before assigning independent reviewers."""
-    if "candidate_reader_assignments" not in spec:
-        return
+def plan_acceptance_criteria(task_map: Mapping[str, Any]) -> tuple[list, list[dict]]:
+    """Resolve task-qualified criteria shared by Reader assignments and boundary checks."""
     criteria = []
     tasks = next((task_map[k] for k in ("tasks", "children", "task_order", "order")
                   if isinstance(task_map.get(k), list)), [])
@@ -355,6 +353,14 @@ def validate_plan_assignment_coverage(spec: Mapping[str, Any], task_map: Mapping
                 raise ValueError(f"scoped Candidate plan needs stable acceptance IDs for {task_id}")
             criteria.append({"source_task_id": task_id, "source_acceptance_id": ac_id,
                              "mandatory": ac.get("mandatory", True)})
+    return tasks, criteria
+
+
+def validate_plan_assignment_coverage(spec: Mapping[str, Any], task_map: Mapping[str, Any]) -> None:
+    """The Plan must name stable AC IDs before assigning independent reviewers."""
+    if "candidate_reader_assignments" not in spec:
+        return
+    tasks, criteria = plan_acceptance_criteria(task_map)
     known_tasks = {r["source_task_id"] for r in criteria}
     checks = integration_checks(spec).values()
     if any(set(c["task_ids"]) - known_tasks for c in checks):

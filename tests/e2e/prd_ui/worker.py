@@ -70,6 +70,9 @@ def candidate(project: Path, request: dict, operation: str, *, replan: bool = Fa
             "modules": ["cat", "filesystem"], "resource_scope": "process",
             "metric": "read_readme_ms", "p95_budget_ms": 1000, "min_samples": 3,
             "browser_not_applicable": "The README is read from a local shell without a browser.",
+            "boundary_cases": [{"case_id": "missing-readme", "input": "Read absent README.md",
+                                "expected": "exit 1", "acceptance_refs": [
+                                    {"task_id": task["task_id"], "acceptance_id": criterion["id"]}]}],
         }
     ports.append({"logical_name": "product_acceptance_spec", "body": acceptance})
     ready = {"status": "ready", "metadata": {"enrichment_contract": {"status": "fulfilled"}}}

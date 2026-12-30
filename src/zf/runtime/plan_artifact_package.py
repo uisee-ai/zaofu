@@ -730,9 +730,11 @@ def prepare_plan_artifact_package(
             return hydrate_sidecar_ref(state_dir, port).payload if port else None
 
         try:
-            if ((metadata or {}).get("product_acceptance") or {}).get("independent_role"):
+            policy = (metadata or {}).get("product_acceptance") or {}
+            if policy.get("independent_role"):
                 from zf.runtime.product_acceptance_agent import check_plan_policy
-                check_plan_policy(product_acceptance_spec, state_dir, workflow_run_id, events=event_list)
+                check_plan_policy(product_acceptance_spec, state_dir, workflow_run_id, events=event_list,
+                                  boundary_task_map=task_map if policy.get("boundary_cases_required") else None)
             product_acceptance_spec = bind_reader_obligations(product_acceptance_spec, candidate_team,
                 frozen="product_acceptance_spec" not in explicit_ports)
             validate_candidate_reader_inputs(product_acceptance_spec, metadata or {}, candidate_port_body)

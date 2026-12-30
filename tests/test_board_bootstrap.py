@@ -24,6 +24,37 @@ def test_task_reading_record_serves_the_selected_contract_without_event_replay(t
         assert client.get("/api/projects/missing-project/tasks/active/record").status_code == 404
 
 
+def test_standalone_task_can_read_chat_capabilities_without_snapshot_or_grant(tmp_path, monkeypatch):
+    (tmp_path / "events.jsonl").touch()
+    TaskStore(tmp_path / "kanban.json").add(Task(id="active", title="Active task"))
+    monkeypatch.setenv("ZF_KANBAN_AGENT_BACKEND", "codex-headless")
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "never-return-this-token")
+    monkeypatch.delenv("ZF_WEB_TRUSTED_SESSION", raising=False)
+    monkeypatch.delenv("ZF_WEB_PASSCODE", raising=False)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("chat capabilities must not read project snapshots or runtime history")
+
+    for name in ("_snapshot_slice", "_runtime", "_light_runtime_projection"):
+        monkeypatch.setattr(server, name, forbidden)
+    with TestClient(server.create_app(tmp_path, project_root=tmp_path)) as client:
+        response = client.get("/api/projects/default/kanban-agent/capabilities")
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        body = response.json()
+        assert set(body) == {"project_id", "allowed", "agent_surface"}
+        assert body["project_id"] == "default"
+        assert "chat-orchestrator" in body["allowed"]
+        assert body["agent_surface"]["configured_backend"] == "codex-headless"
+        assert any(row["id"] == "codex-headless" for row in body["agent_surface"]["backends"])
+        assert "never-return-this-token" not in response.text
+        assert client.get("/api/projects/missing-project/kanban-agent/capabilities").status_code == 404
+        # Project capabilities do not authorize requests.
+        assert client.get("/api/web-session").json()["actions_enabled"] is False
+        request = {"project_id": "default", "payload": {"message": "Check this task"}}
+        assert client.post("/api/projects/default/actions/chat-orchestrator", json=request).status_code == 403
+
+
 def test_real_route_reads_tasks_without_event_projection_or_unknown_metrics(tmp_path, monkeypatch):
     state = tmp_path / "custom-state"
     store = TaskStore(state / "kanban.json")
