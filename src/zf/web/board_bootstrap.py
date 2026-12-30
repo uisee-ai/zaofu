@@ -39,19 +39,31 @@ def _identity(state: Path) -> tuple:
     return tuple(result)
 
 
-def board_tasks(state_dir: Path, *, project_id: str) -> dict:
+def work_links(task) -> dict:
+    """Only the relationship keys required by the work item list."""
+    contract = task.contract
+    return {"feature_id": contract.feature_id, "parent_task_id": contract.parent_task_id,
+            "source_key": contract.source_key}
+
+
+def board_tasks(state_dir: Path, *, project_id: str, work_items: bool = False) -> dict:
     for _ in range(2):
         before = _identity(state_dir)
         store = TaskStore(state_dir / "kanban.json")
         active = store.list_all()
         all_tasks = store.list_all_with_archive()
         ready = {task.id for task in store.ready()}
+        if work_items:
+            from zf.web.projections.summaries import _build_delivery_features, _features
+
+            features = _features(state_dir, _build_delivery_features(state_dir, stored_only=True))
         if before != _identity(state_dir):
             continue
 
         def row(task):
             column = kanban_column_projection(task, ready=task.id in ready)
-            return {"id": task.id, "title": task.title, "status": task.status,
+            links = {"contract": {**work_links(task), "work_item_kind": task.contract.work_item_kind}} if work_items else {}
+            return {**links, "id": task.id, "title": task.title, "status": task.status,
                     "assigned_to": task.assigned_to or "", "priority": task.priority,
                     "retry_count": task.retry_count, "blocked_reason": task.blocked_reason,
                     "created_at": task.created_at, "phase": None,
@@ -60,6 +72,7 @@ def board_tasks(state_dir: Path, *, project_id: str) -> dict:
 
         return redact_obj({"schema_version": "board-tasks.v1", "project_id": project_id,
             "source": "TaskStore", "generated_at": datetime.now(timezone.utc).isoformat(),
+            **({"features": features} if work_items else {}),
             "tasks": [row(task) for task in active],
             "archive_tasks": [row(task) for task in all_tasks if task.status in {"done", "cancelled"}],
             "derived_state": "pending"})

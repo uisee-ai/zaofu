@@ -580,9 +580,12 @@ class RunProjector:
         return self.state_dir / "runs"
 
     def rebuild(self, *, write: bool = True) -> RunProjectionResult:
+        return self._project(self.event_log.read_all(), write=write)
+
+    def _project(self, events: Iterable[ZfEvent], *, write: bool) -> RunProjectionResult:
         runs: dict[str, dict[str, Any]] = {}
         active: dict[str, dict[str, Any]] = {}
-        for event in self.event_log.read_all():
+        for event in events:
             if event.type not in RUN_EVENT_TYPES:
                 continue
             run_id = _run_id_from_event(event)
@@ -713,12 +716,18 @@ def read_task_runs(
     project_root: Path,
     state_dir: Path,
     task_id: str,
+    events: Iterable[ZfEvent] | None = None,
 ) -> list[dict[str, Any]]:
     projector = RunProjector(project_root=project_root, state_dir=state_dir)
-    docs = [
-        *(projector.load_active().get("active_runs") or []),
-        *(projector.load_index().get("runs") or []),
-    ]
+    active = _read_json_obj(projector.runs_root / "active.json")
+    index = _read_json_obj(projector.runs_root / "index.json")
+    if not active or not index:
+        # Both missing files must use the same ledger cut. Caller-provided
+        # facts can only be used for this read, never to publish an archive.
+        result = projector.rebuild(write=False) if events is None else projector._project(events, write=False)
+        active = active or result.active
+        index = index or result.index
+    docs = [*(active.get("active_runs") or []), *(index.get("runs") or [])]
     return [
         item for item in docs
         if isinstance(item, dict) and str(item.get("test_task_id") or item.get("task_id") or "") == task_id

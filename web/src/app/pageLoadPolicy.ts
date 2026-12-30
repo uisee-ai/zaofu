@@ -42,7 +42,7 @@ const CHANNEL_CONVERSATION_ONLY_PREFIXES = [
   "channel.finding.",
 ] as const;
 
-export const BOARD_REFRESH_PAGES = new Set<PageId>(["board", "project", "task", "triage", "issues", "features"]);
+export const BOARD_REFRESH_PAGES = new Set<PageId>(["board", "project", "triage", "issues", "features"]);
 export const MEASURE_REFRESH_PAGES = new Set<PageId>([
   "delivery",
   "delivery-trace",
@@ -86,7 +86,6 @@ const OBSERVABILITY_SNAPSHOT_PAGES = new Set<PageId>([
 ]);
 
 const LIGHT_SNAPSHOT_PAGES = new Set<PageId>([
-  "task",
   "triage",
   "runtime",
   "settings",

@@ -110,6 +110,7 @@ from zf.runtime.channel_profiles import public_channel_profile_catalog
 from zf.web.projections.workspace import empty_runtime_projection as _empty_runtime_projection
 from zf.web.kanban_channel_context import kanban_channel_group_context
 from zf.web.projections.board_summary import board_snapshot_summary
+from zf.web.projections.page_sync import page_response
 from zf.runtime.channel_workflow_authority import (
     bind_task_channel_authority,
     channel_workflow_authority_error,
@@ -1712,12 +1713,12 @@ def create_app(
         ), request)
 
     @app.get("/api/projects/{project_id}/board-tasks")
-    def project_board_tasks(project_id: str) -> JSONResponse:
+    def project_board_tasks(project_id: str, work_items: bool = False) -> JSONResponse:
         from zf.web.board_bootstrap import board_tasks, BoardTasksChanged
         context = _resolve_api_project(project_id, default_project_id=default_project_id,
             default_state_dir=state_dir, default_config=config, default_project_root=project_root)
         try:
-            return JSONResponse(board_tasks(context.state_dir, project_id=project_id),
+            return JSONResponse(board_tasks(context.state_dir, project_id=project_id, work_items=work_items),
                                 headers={"Cache-Control": "no-store"})
         except (BoardTasksChanged, OSError, ValueError):
             return JSONResponse({"status": "unavailable"}, status_code=503,
@@ -1732,13 +1733,13 @@ def create_app(
             default_config=config,
             default_project_root=project_root,
         )
-        return _etag_json(board_snapshot_summary(_cached_project_snapshot(
-            context.state_dir,
-            slice_name="board",
-            cfg=context.config,
-            root=context.project_root,
+        board = board_snapshot_summary(_cached_project_snapshot(
+            context.state_dir, slice_name="board", cfg=context.config, root=context.project_root,
             token=_web_session_cookie(request),
-        )), request)
+        ))
+        if request.headers.get("x-zf-view") == "v1":
+            return page_response(request, context.state_dir, "board", board)
+        return _etag_json(board, request)
 
     @app.get("/api/projects/{project_id}/board-cards")
     def project_board_cards(project_id: str) -> JSONResponse:
@@ -1862,7 +1863,7 @@ def create_app(
         return JSONResponse(record)
 
     @app.get("/api/projects/{project_id}/tasks/{task_id}")
-    def project_task_detail(project_id: str, task_id: str) -> JSONResponse:
+    def project_task_detail(project_id: str, task_id: str, request: Request) -> JSONResponse:
         context = _resolve_api_project(
             project_id,
             default_project_id=default_project_id,
@@ -1878,7 +1879,7 @@ def create_app(
         )
         if detail is None:
             raise HTTPException(404, f"task {task_id!r} not found")
-        return JSONResponse(detail)
+        return page_response(request, context.state_dir, "task", detail)
 
     @app.get("/api/projects/{project_id}/tasks/{task_id}/timeline")
     def project_task_timeline(

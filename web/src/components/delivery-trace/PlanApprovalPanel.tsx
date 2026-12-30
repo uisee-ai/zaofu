@@ -1,3 +1,4 @@
+import { onPageChange } from "../../app/pageChanges";
 import { PlanPreviewOverlay } from "./PlanPreviewOverlay";
 import { InboxQueueItem } from "./InboxQueueItem";
 import { ScheduleNotices } from "../automations/ScheduleNotices";
@@ -73,6 +74,7 @@ function OperatorInboxPanel(
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [kindFilter, setKindFilter] = useState<InboxKindFilter>("all");
   const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(80);
   const [selectedId, setSelectedId] = useState("");
   const [retainedReadId, setRetainedReadId] = useState("");
   const alive = useRef(true);
@@ -169,18 +171,21 @@ function OperatorInboxPanel(
 
   const refresh = useCallback(async () => {
     await refreshInbox(true);
-  }, [refreshInbox]);
+  }, [projectId, refreshInbox]);
 
   useEffect(() => {
     void refreshInbox();
+    const unsubscribe = onPageChange(projectId || "", "inbox",
+      () => refreshInbox(false, true), () => inboxRefreshInFlight.current);
     const inboxTimer = setInterval(() => { if (!document.hidden) void refreshInbox(false, true); }, 15000);
     return () => {
+      unsubscribe();
       clearInterval(inboxTimer);
       inboxRequestGate.current.invalidate();
       inboxRequest.current?.abort();
       inboxRefreshInFlight.current = false;
     };
-  }, [refreshInbox]);
+  }, [projectId, refreshInbox]);
 
   useEffect(() => {
     const previous = previousLiveState.current;
@@ -343,6 +348,7 @@ function OperatorInboxPanel(
     const currentIndex = Math.max(0, filteredItems.findIndex((item) => item.id === (selectedItem?.id || selectedId)));
     const nextIndex = (currentIndex + direction + filteredItems.length) % filteredItems.length;
     setRetainedReadId("");
+    setLimit(current => Math.max(current, nextIndex + 1));
     setSelectedId(filteredItems[nextIndex].id);
   }, [filteredItems, selectedId, selectedItem?.id]);
 
@@ -479,7 +485,12 @@ function OperatorInboxPanel(
         </p>
       ) : (
         <div ref={listRef} className="operator-inbox-list" role="list" aria-busy={!hasLoadedInbox} aria-label={t("Operator inbox items")}>
-          {filteredItems.map((item) => renderRow(item))}
+          {filteredItems.slice(0, limit).map((item) => renderRow(item))}
+          {filteredItems.length > limit && <div role="listitem">
+            <button type="button" className="workbench-control" onClick={() => setLimit(limit + 80)}>
+              {t("Load more")} · {filteredItems.length - limit}
+            </button>
+          </div>}
         </div>
       )}
 

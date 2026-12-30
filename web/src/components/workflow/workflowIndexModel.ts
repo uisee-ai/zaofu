@@ -60,7 +60,7 @@ function origin(item: WorkflowRequest, t: Text) {
   return [source, types[kind] || kind].filter(Boolean).join(" · ");
 }
 
-export function workflowRows(requests: WorkflowRequest[], snapshot: Snapshot | null, project: string, t: Text) {
+export function workflowRows(requests: WorkflowRequest[], snapshot: Pick<Snapshot, "project" | "tasks" | "archive_tasks"> | null, project: string, t: Text) {
   const tasks = !snapshot || snapshot.project?.project_id !== project
     ? [] : [...(snapshot.tasks ?? []), ...(snapshot.archive_tasks ?? [])];
   const byTask = new Map(tasks.map(task => [task.id, task]));

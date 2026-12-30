@@ -117,7 +117,8 @@ import { BoardColumn } from "../components/kanban/BoardColumn";
 import { buildObservabilityEventWindow } from "./observabilityModel";
 import { buildProjectCostPresentation } from "./costPrecision";
 import { useProjectCost } from "./useProjectCost";
-import { notifyStreamResume, RECENT_EVENT_LIMIT } from "./projectStreamResume";
+import { notifyPageEvent, onPageChange } from "./pageChanges";
+import { notifyStreamResume, onStreamResume, RECENT_EVENT_LIMIT } from "./projectStreamResume";
 import { ProjectEventBus } from "./projectEventBus";
 import { pageTitle } from "./pageMetadata";
 import { useProjectRequestScope } from "./useProjectRequestScope";
@@ -614,8 +615,7 @@ export function App() {
       const fromBoard = allBoardTasks(boardSource, { includeArchived: true, includeHidden: true }).find((task) => task.id === selectedTaskId);
       if (fromBoard) return fromBoard;
     }
-    // Fall back to the independently-fetched task detail so the task page renders
-    // its header without waiting for the (shell) light snapshot to load/resolve.
+    // Standalone task pages own their record and do not load the whole board.
     if (taskDetail?.task && taskDetail.task.id === selectedTaskId) return taskDetail.task;
     return null;
   }, [selectedTaskId, boardSource, taskDetail]);
@@ -806,13 +806,18 @@ export function App() {
   }, [refresh]);
 
   useEffect(() => {
+    const board = snapshotLoadKindForPage(page) === "board";
+    const unsubscribe = board ? onPageChange(activeProjectId, "board", async () => {
+      const ticket = projectRequestScope.capture(activeProjectId);
+      try { await loadSnapshot(); }
+      catch (reason) { if (projectRequestScope.isCurrent(ticket)) setError(String(reason)); }
+    }) : undefined;
     liveRefreshRef.current = (event, reason) => {
-      // Trailing debounce: coalesce event bursts into one slice reload.
-      // A single real event still refreshes within ~1.5s.
+      // Preserve a deadline during continuous bursts, including on long runs.
       const scheduleSlice = (key: string, fn: () => void) => {
         const timers = sliceRefreshTimersRef.current;
         const existing = timers.get(key);
-        if (existing !== undefined) window.clearTimeout(existing);
+        if (existing !== undefined) return;
         timers.set(key, window.setTimeout(() => {
           timers.delete(key);
           fn();
@@ -854,7 +859,7 @@ export function App() {
         || eventType.startsWith("test.")
         || eventType.startsWith("judge.")
       ) {
-        if (BOARD_REFRESH_PAGES.has(page)) scheduleSlice("snapshot", () => void loadSnapshot());
+        if (!board && BOARD_REFRESH_PAGES.has(page)) scheduleSlice("snapshot", () => void loadSnapshot());
         if (MEASURE_REFRESH_PAGES.has(page)) scheduleSlice("delivery", () => void loadDeliveryFeatures());
         return;
       }
@@ -866,7 +871,7 @@ export function App() {
         || eventType.startsWith("ship.")
       ) {
         if (MEASURE_REFRESH_PAGES.has(page)) scheduleSlice("delivery", () => void loadDeliveryFeatures());
-        if (isObservabilityPage(page) || page === "issues" || page === "features") {
+        if (isObservabilityPage(page)) {
           scheduleSlice("snapshot", () => void loadSnapshot());
         }
         return;
@@ -880,10 +885,8 @@ export function App() {
         if (page === "runtime") scheduleSlice("snapshot", () => void loadSnapshot());
         return;
       }
-      if (eventType.startsWith("operator.") && page === "inbox") {
-        scheduleSlice("snapshot", () => void loadSnapshot());
-      }
     };
+    return unsubscribe;
   }, [activeProjectId, channelFeed, loadChannels, loadDeliveryFeatures, loadKanbanProposals, loadSnapshot, page]);
 
   // Unified header source (doc116 §5/§11.1): cheap canonical health, never
@@ -930,8 +933,10 @@ export function App() {
   const [loadedChat, setLoadedChat] = useState("");
   useEffect(() => { setLoadedChat(""); }, [activeProjectId, page]);
   const { inboxPendingCount, onInboxUpdate } = useInboxPendingCount(
-    reads.inbox, Boolean(access && activeProjectId), page === "inbox", actionResult,
-    (page === "chat" && loadedChat !== activeProjectId) || (page === "channels" && !channelDetail),
+    activeProjectId, reads.inbox, reads.count, Boolean(access && activeProjectId), page === "inbox", actionResult,
+    (page === "chat" && loadedChat !== activeProjectId) || (page === "channels" && !channelDetail)
+      || (page === "task" && !taskDetail && !taskLoadError)
+      || page === "workflows" || snapshotLoadKindForPage(page) === "board",
   );
 
 
@@ -1135,6 +1140,7 @@ export function App() {
       bus.subscribe(({ event, seq }) => {
         if (!projectRequestScope.isCurrent(ticket)) return;
         if (seq) lastSeqRef.current = Math.max(lastSeqRef.current, seq);
+        notifyPageEvent(projectId, event.type);
         setEvents((current) => prependEvent(current, event));
         const reader = taskRefresh.current;
         if (!reader || !event.task_id || !isTaskBusinessEvent(event.type)) return;
@@ -1203,8 +1209,10 @@ export function App() {
       if (!cancelled && pending) schedule();
     }
     if (readingTask) taskRefresh.current = { taskId, related: new Set(), schedule };
+    const unsubscribe = readingTask ? onStreamResume(activeProjectId, schedule) : undefined;
     void reload();
     return () => {
+      unsubscribe?.();
       cancelled = true;
       window.clearTimeout(timer);
       taskRefresh.current = null;
@@ -1955,6 +1963,7 @@ export function App() {
       onOpenTask={page === "board" ? openBoardTask : openTask}
       selectedTaskId={selectedTaskId}
       conversation={projectToolsAvailable && selectedTaskId && <TaskConversation
+        defer={!taskLoadError && taskDetail?.task?.id !== selectedTaskId}
         key={JSON.stringify([activeProjectId, selectedTaskId])}
         consumeTerminalQuote={consumeTerminalQuote}
         activeProjectId={activeProjectId} context={orchestratorContext} events={events} focusSignal={orchestratorFocusSignal}

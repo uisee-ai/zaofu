@@ -1,7 +1,8 @@
 import { ProjectDecisionLinks } from "../main-bot/ProjectDecisionLinks";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpDown, ChevronRight, GitBranch, CircleCheck, CircleAlert, CircleDashed, CirclePause, CircleX, LoaderCircle, MessageSquarePlus, RefreshCw, Search, X } from "lucide-react";
-import { getBoardSnapshot } from "../../api/client";
+import { onPageChange } from "../../app/pageChanges";
+import { getBoardSnapshot, getWorkflowArchive, getWorkflowTitles } from "../../api/client";
 import type { Snapshot } from "../../api/types";
 import { WorkItemTabs } from "../integrations/WorkItemTabs";
 import { usePlanText } from "./WorkflowExecutionPlan";
@@ -33,18 +34,47 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (list.current) list.current.scrollTop = query.scroll; }, [query.scroll]);
   const searchField = useRef<HTMLInputElement>(null);
-  const [archive, setArchive] = useState<Snapshot | null>(null);
+  const [archive, setArchive] = useState<Awaited<ReturnType<typeof getWorkflowArchive>> | null>(null);
+  const [limit, setLimit] = useState(80);
   const [partial, setPartial] = useState(false);
+  const [titles, setTitles] = useState<WorkflowRequest[]>([]);
+  useEffect(() => {
+    if (!loading || !project) return;
+    const controller = new AbortController();
+    void getWorkflowTitles(project, controller.signal).then(page => {
+      if (!controller.signal.aborted && page.derived_state === "pending" && Array.isArray(page.items)) {
+        setTitles(page.items);
+      }
+    }).catch(() => { /* The full request owns retries and errors. */ });
+    return () => controller.abort();
+  }, [loading, project]);
   const board = snapshot?.project?.project_id === project && snapshot.archive_tasks ? snapshot : null;
   // Opening a direct Request link must not require a board snapshot.
   useEffect(() => {
-    if (board || !project) return;
-    let active = true;
-    void getBoardSnapshot(project).then(data => {
-      if (active) { setArchive(data); setPartial(false); }
-    }).catch(() => { if (active) setPartial(true); });
-    return () => { active = false; };
-  }, [project, board]);
+    if (!project || loading) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let reading = false;
+    const load = async () => {
+      reading = true;
+      try {
+        const data = await getWorkflowArchive(project, signal).then(data => {
+          if (data?.project?.project_id !== project || !Array.isArray(data.archive_tasks)) {
+            throw new Error("Missing workflow archive");
+          }
+          return data;
+        }).catch(error => {
+          if (signal.aborted) throw error;
+          return getBoardSnapshot(project);
+        });
+        if (!signal.aborted) { setArchive(data); setPartial(false); }
+      } catch { if (!signal.aborted) setPartial(true); }
+      finally { reading = false; }
+    };
+    if (!board) void load();
+    const unsubscribe = onPageChange(project, "workflow", load, () => reading);
+    return () => { unsubscribe(); controller.abort(); };
+  }, [project, board, loading]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.key !== "/" || event.metaKey || event.altKey || event.ctrlKey || event.defaultPrevented
@@ -55,7 +85,8 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
-  const rows = workflowRows(requests, board ?? archive, project, t).map(row => ({ ...row, ...statusInfo(row.status, t) }));
+  const preview = loading && !requests.length;
+  const rows = workflowRows(preview ? titles : requests, archive ?? board, project, t).map(row => ({ ...row, ...statusInfo(row.status, t) }));
   const filters = [
     ["all", t("全部", "All")], ["attention", t("待处理", "Needs attention")], ["running", t("运行中", "Running")],
     ["paused", t("已暂停", "Paused")], ["completed", t("已完成", "Completed")], ["other", t("其他", "Other")],
@@ -103,6 +134,7 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
         </select>
       </label>
     </div>
+    {preview && titles.length > 0 && <small role="status">{t("正在核对当前运行状态…", "Checking current run status…")}</small>}
     {!board && partial && <small>{t("归档任务暂不可用。", "Archived tasks are temporarily unavailable.")}</small>}
     {error && <p role="alert">{error} <button onClick={refresh}>{t("重试", "Retry")}</button></p>}
     <div ref={list} className="wfi-list">
@@ -110,7 +142,7 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
         <span>{t("工作流与来源", "Workflow & source")}</span><span>{t("状态", "Status")}</span>
         <span>{t("最近阶段", "Latest stage")}</span><span>{agents}</span><span>{elapsed}</span><span title={tokensHint}>Tokens</span>
       </div>}
-      {matching.map(row => {
+      {matching.slice(0, limit).map(row => {
         const StatusIcon = statusIcons[row.tone as keyof typeof statusIcons] ?? CircleDashed;
         const link = new URLSearchParams({ project, page: "workflows", request: row.request });
         if (row.run) link.set("expected_run", row.run);
@@ -136,6 +168,9 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
             : <ChevronRight size={15} aria-hidden="true" />}
         </div>;
       })}
+      {matching.length > limit && <button type="button" onClick={() => setLimit(limit + 80)}>
+        {t("加载更多", "Load more")} · {matching.length - limit}
+      </button>}
       {!matching.length && !error && <div className="wfi-empty">
         <GitBranch size={27} /><h3>{loading ? t("加载工作流中…", "Loading workflows…")
           : rows.length ? t("没有匹配的工作流", "No matching workflows") : t("暂无工作流", "No workflows")}</h3>

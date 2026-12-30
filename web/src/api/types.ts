@@ -3400,6 +3400,7 @@ export interface LongRunTruthProjection {
 }
 
 export interface Snapshot {
+  snapshot_slice?: string;
   read_projection?: { state: "ready" | "building" | "refreshing" | "error"; generated_at_epoch?: number; source_cursor?: { source_seq?: number }; error?: string };
   seq: number;
   generated_at: string;

@@ -589,3 +589,29 @@ test("a handoff prepares one task-bound workflow and never submits it on its own
   expect(actions).toEqual(Array(5).fill({ task_id: "UI-101", prepare_issue_flow: true }));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("a standalone task can open chat during a delayed detail read without a project snapshot", async ({ page }) => {
+  await installUiFixture(page);
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const task = uiTasks[0];
+  let snapshots = 0;
+  let histories = 0;
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.includes("/snapshot/")) snapshots++;
+    if (path.endsWith("/agent-session/history")) histories++;
+  });
+  await page.route("**/tasks/UI-101/record", route => route.fulfill({ json: task }));
+  await page.route("**/tasks/UI-101", async route => { await waiting; await route.fallback(); });
+  try {
+    await page.goto("/?project=ui-review&page=task&task=UI-101");
+    await expect(page.locator(".reader-heading")).toContainText(task.title);
+    const button = page.locator(".reader-conversation").getByRole("button", { name: "Task conversation" });
+    await expect(button).toBeVisible();
+    expect(histories).toBe(0);
+    expect(snapshots).toBe(0);
+    await button.click();
+    await expect.poll(() => histories).toBeGreaterThan(0);
+  } finally { release(); }
+});

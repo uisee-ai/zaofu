@@ -1753,6 +1753,8 @@ def _row_event_dict(row: sqlite3.Row) -> dict[str, Any]:
 def _event_refs(payload: dict[str, Any]) -> Iterable[tuple[str, str]]:
     seen: set[tuple[str, str]] = set()
     for key, kind in _PAYLOAD_EVENT_REF_KEYS:
+        if key not in payload:
+            continue
         for ref_id in _payload_ref_values(payload, key):
             item = (kind, ref_id)
             if item in seen:

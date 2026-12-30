@@ -11,6 +11,7 @@ export function isRefreshNoiseEventType(eventType: string): boolean {
 }
 
 export function isTaskBusinessEvent(type: string): boolean {
+  if (type === "worker.progress" || type === "phase.progressed") return true;
   return /^(task|feature|dev|test|verify|review|judge|gate|candidate|fanout|workdir|run|ship|workflow|handoff|assignment)\./.test(type)
     && !isRefreshNoiseEventType(type);
 }
