@@ -4,8 +4,8 @@ import { studioFixture } from "./workflowStudio.fixture";
 
 test.use({ viewport: { width: 1460, height: 890 }, locale: "en-US" });
 
-async function openStudio(page: Page, { mismatch, graphReady, waitReason, fixture = studioFixture() }: {
-  mismatch?: boolean; graphReady?: Promise<void>; waitReason?: string; fixture?: ReturnType<typeof studioFixture>;
+async function openStudio(page: Page, { mismatch, graphReady, waitReason, tracePair, fixture = studioFixture() }: {
+  mismatch?: boolean; tracePair?: boolean; graphReady?: Promise<void>; waitReason?: string; fixture?: ReturnType<typeof studioFixture>;
 } = {}) {
   const spy = await installWorkspacePages(page);
   const { project, request, run, loop, graph, records, extra, ending } = fixture;
@@ -31,6 +31,10 @@ async function openStudio(page: Page, { mismatch, graphReady, waitReason, fixtur
   await page.route("**/events/evt-*", route => route.fulfill({ json: {
     event: records.find(e => route.request().url().endsWith("/" + e.id)),
   } }));
+  if (tracePair) await page.route("**/traces/run-42/spans?*", route => route.fulfill({ json: {
+      trace_id: "run-42", has_more: false, items: [{ trace_id: "run-42", kind: "task.attempt", task_id: "C-R1",
+        span_id: "try1", source_event_ids: ["evt-11", "evt-15"], status: "failed" }],
+    } }));
   await page.goto("/?project=" + project + "&page=workflows&request=" + request + "&expected_run=" + run);
   return spy;
 }
@@ -331,7 +335,8 @@ function projectedStudio() {
   graph.versions[1].event_id = extra.id;
   graph.timeline = [...graph.timeline, extra].sort((a, b) => a.seq - b.seq).map(e => {
     if (e.type.startsWith("task.attempt.")) {
-      return { ...e, attempt_id: "try1", workflow_run_id: run, causation_id: e.id === ending.id ? ending.causation_id : null };
+      return { ...e, attempt_id: "try1", workflow_run_id: run, attempt_start_id: e.id === ending.id ? "evt-11" : undefined,
+        causation_id: e.id === ending.id ? ending.causation_id : null };
     }
     return { ...e, plan: e.payload };
   });
@@ -363,14 +368,45 @@ test("a scoped graph supplies attempts and plan changes without global reads unt
   expect(errors).toEqual([]);
 });
 
-test("an attempt with a foreign run cannot bypass the independent evidence readers", async ({ page }) => {
+test("a late conflicting terminal cannot hide a successful redispatch or reappear via Loop", async ({ page }) => {
   const fixture = projectedStudio();
-  fixture.graph.timeline.find(e => e.id === "evt-15")!.workflow_run_id = "other";
-  const loop = page.waitForRequest("**/loop-view");
+  const timeline = fixture.graph.timeline;
+  const first = timeline.find(e => e.id === "evt-11")!;
+  const last = timeline.find(e => e.id === "evt-15")!;
+  timeline.push({ ...first, id: "retry", seq: 12, attempt_id: "retry" },
+    { ...last, id: "success", seq: 14, attempt_id: "retry", type: "task.attempt.succeeded", attempt_start_id: "retry" });
+  timeline.sort((a, b) => a.seq - b.seq);
+  first.attempt_conflict = last.attempt_conflict = true;
+  delete last.attempt_start_id;
   await openStudio(page, { fixture });
-  await loop;
-  await expect(page.locator(".ws-failure-history")).toContainText("Past failures · 1");
+  await expect(page.getByTitle("Incomplete data, retry")).toBeVisible();
+  await expect(page.locator(".ws-failure-history")).toHaveCount(0);
+  await page.locator('.ws-node [data-task="C-R1"]').click();
+  await expect(page.getByTestId("studio-log")).toContainText("1");
+  await expect(page.getByTestId("studio-inspector").locator("a").last()).toHaveAttribute("href", /from_attempt_event=success/);
 });
+
+for (const mode of ["foreign", "conflict", "legacy"]) {
+  test(`independent trace checks ${mode} attempt evidence without trusting Loop`, async ({ page }) => {
+    const fixture = projectedStudio();
+    const last = fixture.graph.timeline.find(e => e.id === "evt-15")!;
+    delete last.attempt_start_id;
+    if (mode === "foreign") last.workflow_run_id = "other";
+    if (mode === "conflict") {
+      last.attempt_conflict = true;
+      delete fixture.graph.timeline.find(e => e.id === "evt-11")!.attempt_id;
+    }
+    const trace = page.waitForRequest("**/traces/run-42/spans?*");
+    await openStudio(page, { fixture, tracePair: true });
+    await trace;
+    if (mode === "legacy") {
+      await expect(page.locator(".ws-failure-history")).toContainText("Past failures · 1");
+    } else {
+      await expect(page.getByTitle("Incomplete data, retry")).toBeVisible();
+      await expect(page.locator(".ws-failure-history")).toHaveCount(0);
+    }
+  });
+}
 
 test("a Loop 503 does not hold up the canvas or admit evidence from another trace", async ({ page }) => {
   await openStudio(page);

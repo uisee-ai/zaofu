@@ -27,6 +27,7 @@ interface Props {
   request: string;
   taskCanvas?: StudioGraph;
   awaitingDetail?: boolean;
+  previewExpired?: boolean;
   run: string;
   revision: number;
   digest: string;
@@ -55,14 +56,16 @@ export default function WorkflowStudio(props: Props) {
   useEffect(() => {
     if (props.plan && !verified) planView("proposal");
   }, [props.plan, verified]);
-  const initial = !props.plan && !error && (!graph || props.awaitingDetail) ? props.taskCanvas : undefined;
+  const initial = !props.previewExpired && !props.plan && !error && (!graph || props.awaitingDetail) ? props.taskCanvas : undefined;
   const visible = verified || initial;
   if (!visible && !props.plan) {
     return (
       <div className="ws-studio ws-message" role="status">
-        {error || graph
-          ? t("无法核对运行图，请重试或查看结构图。", "Cannot verify this run. Retry or inspect the structure.")
-          : t("正在加载执行画布…", "Loading execution graph…")}
+        {props.previewExpired && !error && (!graph || props.awaitingDetail)
+          ? t("任务快照已过期，正在核对最新执行图。", "Task snapshot expired. Checking the current graph.")
+          : error || graph
+            ? t("无法核对运行图，请重试或查看结构图。", "Cannot verify this run. Retry or inspect the structure.")
+            : t("正在加载执行画布…", "Loading execution graph…")}
         <button onClick={() => void refresh()}>
           <RefreshCw />
           {t("刷新", "Refresh")}

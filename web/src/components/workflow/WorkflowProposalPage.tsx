@@ -2,7 +2,7 @@ import { WorkflowDeliveryReview } from "./WorkflowDeliveryReview";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { Layers, ChevronDown, Ellipsis, Maximize, Maximize2, Minimize2, Moon, Sun, ArrowLeft, CircleAlert, CircleDot, Clock3, Coins, Files, History, Info, ListChecks, Network, RefreshCw, Users, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { getWorkflowRequestDetail, clarifyWorkflowRequest, prepareWorkflowProposal } from "../../api/client";
+import { clarifyWorkflowRequest, prepareWorkflowProposal } from "../../api/client";
 import type { ActionResponse, RecentEvent, Snapshot } from "../../api/types";
 import type { ProjectionKind } from "../../app/sharedTypes";
 import { asRecord, asRecordArray, asStringArray, textValue } from "../../app/shared";
@@ -51,7 +51,7 @@ export function WorkflowProposalPage(props: WorkflowProposalPageProps) {
 }
 
 function WorkflowProposalWorkbench({
-  actionReady,
+  actionReady: canAct,
   actionState,
   onAction,
   onOpenProjection,
@@ -87,8 +87,9 @@ function WorkflowProposalWorkbench({
   const [goalExpanded, setGoalExpanded] = useState(false);
   const reviewBusy = useRef(false);
   const [fromList, setFromList] = useState("");
-  const { requests, selectedId, setSelectedId, detail, loading, error, loadRequests, loadDetail, snapshotGraph }
+  const { requests, selectedId, setSelectedId, detail, loading, error, detailStale, loadRequests, loadDetail, recheckForStart, snapshotGraph }
     = useWorkflowRequests(projectId, reviewBusy, fromList);
+  const actionReady = canAct && !detailStale;
   // Start the task read before chunk downloads occupy every HTTP connection.
   useEffect(() => {
     if (fromList && fromList === selectedId) void loadStudio().catch(() => {});
@@ -171,7 +172,7 @@ function WorkflowProposalWorkbench({
     setBusyAction("workflow-start"); setFeedback(null);
     let applied = false;
     try {
-      const latest = await getWorkflowRequestDetail(requestId, projectId, new AbortController().signal);
+      const latest = await recheckForStart();
       if (!isCurrent()) return;
       if (latest.prd_blocker || !sameWorkflowVersion(detail, latest)) {
         throw new Error(latest.prd_blocker || t("方案已更新，请重新审阅。","Proposal changed. Refresh and review before submitting."));
@@ -326,7 +327,7 @@ function WorkflowProposalWorkbench({
     if (run) url.searchParams.set("expected_run", run);
     if (keepGraph) url.searchParams.set("graph", "studio");
     history.replaceState(null, "", url);
-    if (id && id === selectedId) void loadDetail();
+    if (id && id === selectedId) void loadDetail(true, "review");
   }
 
   const studio = !!runId && (preview || !!current) && !legacy && !ready && (section === "plan" || section === "graph");
@@ -414,7 +415,7 @@ function WorkflowProposalWorkbench({
             <button disabled={preview || !!busyAction} onClick={()=>setPanel("review")}>{uiText("Run Controls")}</button>
             <button disabled={preview || !!busyAction} onClick={openRaw}>{t("配置原文","Raw YAML")}</button>
             <button disabled={preview || !!busyAction} onClick={()=>switchGraph(true)}>{t("结构与角色","Structure and roles")}</button>
-            <button onClick={()=>{void loadRequests();void loadDetail();}}>{uiText("Refresh workflows")}</button>
+            <button onClick={()=>{void loadRequests();void loadDetail(true, "review");}}>{uiText("Refresh workflows")}</button>
           </div>
         </details>
         <button title={t("专注模式 · F","Focus mode · F")} onClick={()=>setFocus(!focus)}>{focus?<Minimize2/>:<Maximize2/>}</button>
@@ -443,7 +444,7 @@ function WorkflowProposalWorkbench({
         </button>
       </div>}
       {needsAnswers && !intake && <button className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("review")}>{uiText("Answer Questions")}</button>}
-      {(!intake || error) && <button aria-label={uiText("Refresh workflows")} className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => { void loadRequests(); void loadDetail(); }}><RefreshCw size={16} /></button>}
+      {(!intake || error) && <button aria-label={uiText("Refresh workflows")} className="icon-button" type="button" disabled={Boolean(busyAction)} onClick={() => { void loadRequests(); void loadDetail(true, "review"); }}><RefreshCw size={16} /></button>}
     </header>}
     {!studio && detail && !intake && <section className="workflow-goal-context" aria-label={uiText("Goal context")}>
       <div className="wfr-summary">
@@ -543,7 +544,7 @@ function WorkflowProposalWorkbench({
           <Suspense fallback={<p>{uiText("Loading graph…")}</p>}>
             <WorkflowStudio key={JSON.stringify([projectId,selectedId,runId,revision,digest])}
               project={projectId} request={selectedId} run={runId} revision={revision} digest={digest}
-              taskCanvas={snapshotGraph?.graph} awaitingDetail={preview}
+              taskCanvas={snapshotGraph?.graph} previewExpired={snapshotGraph?.expired} awaitingDetail={preview}
               count={setTaskCount} root={boundTask} observed={observed} recent={recentEvents} live={liveState} plan={section==="plan"}
               switchPlan={enabled=>changeView(enabled?"plan":"graph")} legacy={()=>switchGraph(true)}>
               {executionPlan}

@@ -69,10 +69,56 @@ def _ids(value: object) -> list[str]:
     return [key for key in value if isinstance(key, str)] if isinstance(value, list) else []
 
 
+_ATTEMPT_EVENTS = {
+    "task.attempt.started", "task.attempt.failed", "task.attempt.succeeded",
+    "task.attempt.completed", "task.attempt.cancelled",
+}
+
+
+def attempt_bindings_match(start: dict, end: dict) -> bool:
+    """Trace and Studio must reject conflicting declarations, even on a reused attempt ID."""
+    for field in ("workflow_run_id", "operation_id", "lease_id", "dispatch_id"):
+        first = str(start.get(field) or "").strip()
+        last = str(end.get(field) or "").strip()
+        if first and last and first != last:
+            return False
+    return True
+
+
+def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]]) -> None:
+    """Publish event references only. Group first so late duplicates invalidate earlier pairs."""
+    groups: dict[str, list[tuple[dict, ZfEvent]]] = {}
+    for row, (_, event) in zip(timeline, events, strict=True):
+        # Trace also closes attempts on supersession or dead-lettering. A
+        # later success must not take the place of either terminal event.
+        if event.type not in _ATTEMPT_EVENTS and event.type not in {"task.attempt.superseded", "task.attempt.deadlettered"}:
+            continue
+        attempt = str(event.payload.get("attempt_id") or "").strip()
+        if not attempt or event.origin not in {"", "kernel"}:
+            row["attempt_conflict"] = True
+            continue
+        groups.setdefault(attempt, []).append((row, event))
+
+    for group in groups.values():
+        first, start = group[0]
+        last, terminal = group[-1]
+        if first.get("attempt_id") and start.type == "task.attempt.started":
+            if len(group) == 1:
+                continue
+            if (len(group) == 2 and terminal.type != start.type and first["seq"] < last["seq"]
+                    and first["id"] != last["id"] and first["task_id"] == last["task_id"]
+                    and first["attempt_id"] == last.get("attempt_id")
+                    and attempt_bindings_match(start.payload, terminal.payload)):
+                last["attempt_start_id"] = first["id"]
+                continue
+        for row, _ in group:
+            row["attempt_conflict"] = True
+
+
 def studio_header(event: ZfEvent, run_id: str) -> dict:
     """Expose only the facts needed to pair attempts and reconstruct plan changes."""
     p = event.payload
-    if event.type in {"task.attempt.started", "task.attempt.succeeded", "task.attempt.failed"}:
+    if event.type in _ATTEMPT_EVENTS:
         attempt = p.get("attempt_id")
         if (event.origin in {"", "kernel"} and run_id and p.get("workflow_run_id") == run_id
                 and event.task_id and p.get("task_id", event.task_id) == event.task_id

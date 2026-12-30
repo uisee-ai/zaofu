@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import type { WorkflowRequestDetail } from "../../api/types";
 import type { StudioGraph } from "./sdlcGraphModel";
 
+// An unverified preview expires after one active workflow polling interval.
+export const PREVIEW_MS = 8_000;
+
 interface TaskSnapshot {
   schema_version: string;
   project_id: string;
@@ -40,7 +43,7 @@ function rowScope({ project_id, request_id, run_id, revision, proposal_digest }:
 // The list may show titles while the event ledger is still decoding. A bound
 // task snapshot makes the canvas usable without authorizing workflow actions.
 export function useTaskCanvas(project: string, request: string, detail: WorkflowRequestDetail | null) {
-  const [snapshot, set] = useState<{ root: string; graph: StudioGraph }>();
+  const [snapshot, set] = useState<{ root: string; graph: StudioGraph; expired?: boolean }>();
   const [read, setRead] = useState("");
   useEffect(() => {
     setRead("");
@@ -51,6 +54,10 @@ export function useTaskCanvas(project: string, request: string, detail: Workflow
     // this head start even if the server never returns the optional snapshot.
     const ready = () => { if (!controller.signal.aborted) setRead(request); };
     const timer = setTimeout(ready, 600);
+    const expiry = setTimeout(() => {
+      controller.abort();
+      set(previous => previous && { ...previous, expired: true });
+    }, PREVIEW_MS);
     const path = `/api/projects/${encodeURIComponent(project)}/workflow-requests/${encodeURIComponent(request)}/graph/tasks`;
     const expected = new URLSearchParams(location.search).get("expected_run");
     const reading = fetch(path, { signal: controller.signal, cache: "no-store", priority: "high" }).then(async response => {
@@ -64,7 +71,7 @@ export function useTaskCanvas(project: string, request: string, detail: Workflow
       set({ root: row.root_task_id, graph: canvas(row) });
     }).catch(() => { /* Optional on older servers. The normal detail and execution graph remain authoritative. */ });
     void reading.finally(() => { clearTimeout(timer); ready(); });
-    return () => { clearTimeout(timer); controller.abort(); };
+    return () => { clearTimeout(timer); clearTimeout(expiry); controller.abort(); };
   }, [project, request]);
   const scope = snapshot?.graph.scope;
   if (!scope || scope.project_id !== project || scope.request_id !== request) return { waiting: !!request && read !== request };

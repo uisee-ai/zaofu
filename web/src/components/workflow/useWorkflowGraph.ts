@@ -28,6 +28,8 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
     let forcePending = false;
     let dirtySeq = 0;
     let sourceSeq = 0;
+    let retriedSeq = 0;
+    let lastScope: WorkflowGraphResult["scope"] | undefined;
     let etag = "";
     let fullRequested = fullGraph;
     let structureGeneration = "";
@@ -82,6 +84,11 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
             if (structure) { fullRequested = true; pending = true; forcePending = true; etag = ""; return; }
             throw new Error("Workflow graph identity mismatch");
           }
+          if (fullGraph && lastScope && graph.scope.run_id === lastScope.run_id
+            && graph.scope.revision === lastScope.revision && graph.scope.proposal_digest === lastScope.proposal_digest
+            && graph.scope.head_seq < sourceSeq) {
+            throw new Error("Workflow graph sequence regressed");
+          }
           const isPartial = "partial" in graph && graph.partial === true;
           if (isPartial && (!graph.generation || graph.schema_version !== "sdlc-workbench-structure.v1")) {
             throw new Error("Workflow graph structure generation missing");
@@ -107,6 +114,7 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
             return;
           }
           if (!disposed) {
+            lastScope = graph.scope;
             sourceSeq = graph.scope.head_seq;
             etag = response.headers.get("ETag") || "";
             if (isPartial) {
@@ -131,6 +139,12 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
             }
             setState({ identity, graph, error: "", updatedAt: formatDateTime(new Date().toISOString(), undefined, true) });
           }
+        }
+        // An event can precede publication even when a conditional read returns
+        // 304. Give each newer cursor one catch-up read, then rely on polling.
+        if (fullGraph && !pending && dirtySeq > sourceSeq && dirtySeq > retriedSeq) {
+          retriedSeq = dirtySeq;
+          pending = true;
         }
       } catch (reason) {
         if (!disposed && structure && !structureFallbackUsed && !replacementScope) {
@@ -183,9 +197,17 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
       scheduler.visibilityChanged();
       if (document.visibilityState === "visible") signal(0, true);
     };
+    // Only interrupt this live Studio GET. Its own finally releases the
+    // in-flight slot before a reconnect can start another conditional read.
+    const offline = () => { if (fullGraph && !asOf) controller?.abort(); };
+    const online = () => signal(0, true);
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
     document.addEventListener("visibilitychange", visible);
     return () => {
       disposed = true; controller?.abort(); clearTimeout(initial); clearInterval(timer);
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", online);
       scheduler.cancel(); document.removeEventListener("visibilitychange", visible);
       if (invalidate.current === signal) invalidate.current = () => {};
       if (refreshRef.current === explicitRefresh) refreshRef.current = async () => {};

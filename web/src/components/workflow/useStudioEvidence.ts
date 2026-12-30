@@ -45,7 +45,12 @@ const empty: { spans: AttemptRef[]; endings: EventRecord[]; loading: boolean; li
 function pairedAttempts(events: StudioGraph["timeline"], run: string, root: string): typeof empty | undefined {
   const starts = new Map<string, (typeof events)[number] | null>();
   const spans: AttemptRef[] = [], endings: EventRecord[] = [];
+  let limited = false;
   for (const e of events) {
+    if (e.attempt_conflict) {
+      limited = true;
+      continue;
+    }
     if (!run || e.workflow_run_id !== run || !e.task_id || !e.attempt_id || !e.id ||
         (e.origin !== "" && e.origin !== "kernel")) return;
     const key = e.attempt_id;
@@ -54,8 +59,8 @@ function pairedAttempts(events: StudioGraph["timeline"], run: string, root: stri
       starts.set(key, e);
     } else {
       const first = starts.get(key);
-      if (!first || first.task_id !== e.task_id || first.seq >= e.seq || e.causation_id === undefined ||
-          (e.type !== "task.attempt.succeeded" && e.type !== "task.attempt.failed")) return;
+      if (!first || first.task_id !== e.task_id || first.seq >= e.seq ||
+          first.id !== e.attempt_start_id || e.causation_id === undefined) return;
       starts.set(key, null);
       endings.push(e);
       spans.push({
@@ -65,8 +70,9 @@ function pairedAttempts(events: StudioGraph["timeline"], run: string, root: stri
     }
   }
   // A live parent often stays open across all of its child deliveries.
-  if ([...starts.values()].some(e => e && e.task_id !== root)) return;
-  return { spans, endings, loading: false, limited: false };
+  const hasChildren = spans.some(s => s.task_id !== root);
+  limited ||= [...starts.values()].some(e => e && (e.task_id !== root || !hasChildren));
+  return { spans, endings, loading: false, limited };
 }
 
 // The parent is keyed by project, request, run and revision. Keep immutable
@@ -80,12 +86,18 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
   const timeline = graph.timeline;
   const run = graph.scope.run_id;
   const first = timeline[0]?.seq || 0;
-  const { latest, childStarts, terminalTypes, paired } = useMemo(() => {
+  const { latest, childStarts, terminalTypes, paired, requireTrace, conflicts } = useMemo(() => {
     const attempts = timeline.filter(e => /^task\.attempt\.(started|succeeded|failed|cancelled|completed)$/.test(e.type));
+    const hasChildren = attempts.some(e => e.task_id !== root);
     return {
       paired: pairedAttempts(attempts, run, root),
+      // Older Studio headers carried attempt IDs but no binding proof. A
+      // timestamp-only Loop entry cannot independently verify their leases.
+      requireTrace: attempts.some(e => e.attempt_id || e.attempt_conflict),
+      conflicts: new Set(attempts.filter(e => e.attempt_conflict || (e.workflow_run_id && e.workflow_run_id !== run))
+        .map(e => e.id)),
       latest: attempts.at(-1)?.id,
-      childStarts: attempts.filter(e => e.task_id !== root && e.type === "task.attempt.started"),
+      childStarts: attempts.filter(e => (!hasChildren || e.task_id !== root) && e.type === "task.attempt.started"),
       terminalTypes: unique(attempts.filter(e => e.type !== "task.attempt.started").map(e => e.type)).sort().join(","),
     };
   }, [timeline, root, run]);
@@ -97,6 +109,7 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
     setTrace((prev) => ({ ...prev, loading: true }));
     const ends = terminalTypes ? terminalTypes.split(",").map((type) => eventsOfType(project, type, first, signal)) : [];
     async function attempts() {
+      if (requireTrace) return readSpans(project, run, signal);
       // A global Loop rebuild can take seconds while the project is busy.
       // Bound this optional read independently of the trace fallback.
       const budget = AbortSignal.any([signal, AbortSignal.timeout(1000)]);
@@ -115,7 +128,8 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
     }
     void Promise.allSettled([attempts(), Promise.all(ends)] as const).then(([a, b]) => {
       if (signal.aborted) return;
-      const spans = a.status === "fulfilled" ? a.value : [];
+      const spans = a.status === "fulfilled"
+        ? a.value.filter(s => !s.source_event_ids.some(id => conflicts.has(id))) : [];
       const refs = new Set(
         spans.filter((s) => s.trace_id === run && s.kind === "task.attempt").flatMap((s) => s.source_event_ids),
       );
@@ -123,11 +137,11 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
         spans,
         endings: b.status === "fulfilled" ? b.value.flat() : [],
         loading: false,
-        limited: a.status === "rejected" || b.status === "rejected" || childStarts.some((e) => !refs.has(e.id)),
+        limited: !!conflicts.size || a.status === "rejected" || b.status === "rejected" || childStarts.some((e) => !refs.has(e.id)),
       });
     });
     return () => controller.abort();
-  }, [project, run, root, latest, terminalTypes, retry, first, fallback]);
+  }, [project, run, root, latest, terminalTypes, retry, first, fallback, requireTrace, conflicts]);
 
   // Prefer the scoped graph's plan fields. Raw event reads remain available
   // for older headers, independent admissions and on-demand evidence.

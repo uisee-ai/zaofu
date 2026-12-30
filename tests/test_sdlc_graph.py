@@ -768,3 +768,29 @@ def test_studio_timeline_exposes_only_scoped_attempt_and_plan_facts():
     assert timeline[5]["causation_id"] == "op-end"
     assert all("attempt_id" not in e for e in timeline[6:])
     assert "notes" in contract
+
+
+@pytest.mark.parametrize("key", ["operation_id", "lease_id", "dispatch_id", "workflow_run_id", "task_id"])
+def test_studio_rejects_conflicting_late_terminal_and_keeps_redispatch(key):
+    identity = {key: "private-old", "attempt_id": "A", "workflow_run_id": "run-a", "task_id": "T"}
+    retry = {**identity, "attempt_id": "B", "lease_id": "private-retry"}
+    events = [
+        ("started", identity), ("started", retry), ("succeeded", {k: v for k, v in retry.items() if k != "lease_id"}),
+        ("failed", {**identity, key: "private-new"}),
+    ]
+    rows = [ZfEvent(id=f"e{i}", type=f"task.attempt.{kind}", task_id="T", origin="kernel", payload=p)
+            for i, (kind, p) in enumerate(events, 1)]
+    timeline = build_sdlc_graph(sources(events=list(enumerate(rows, 1))), studio=True)["timeline"]
+    assert timeline[0]["attempt_conflict"] and timeline[3]["attempt_conflict"]
+    assert timeline[2]["attempt_start_id"] == "e2"
+    assert "private-" not in repr(timeline)
+
+
+@pytest.mark.parametrize("kinds", [("started", "started", "succeeded"), ("started", "failed", "succeeded"),
+                                   ("started", "superseded", "failed"), ("started", "deadlettered", "succeeded"),
+                                   ("failed", "started")])
+def test_studio_ambiguous_attempts_are_never_paired(kinds):
+    rows = [ZfEvent(type=f"task.attempt.{kind}", task_id="T", origin="kernel",
+                    payload={"attempt_id": "A", "workflow_run_id": "run-a"}) for kind in kinds]
+    timeline = build_sdlc_graph(sources(events=list(enumerate(rows, 1))), studio=True)["timeline"]
+    assert all(row.get("attempt_conflict") and "attempt_start_id" not in row for row in timeline)

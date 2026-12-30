@@ -13,7 +13,7 @@ from zf.runtime.goal_coverage_graph import build_goal_coverage_graph
 from zf.runtime.run_admission import request_admission_view
 from zf.runtime.operator_plan_preview import pending_plan_ids
 from zf.runtime.workflow_operation import reduce_workflow_operations
-from zf.runtime.sdlc_graph_timeline import build_timeline, studio_header
+from zf.runtime.sdlc_graph_timeline import bind_studio_attempts, build_timeline, studio_header
 from zf.runtime.workflow_trace_fanout import build_fanout_runs
 
 VIEWS = ["lifecycle", "modules", "workflow", "trace", "delivery", "timeline"]
@@ -524,6 +524,7 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
                            for d in goal_coverage.get("diagnostics", []))
     if studio:
         from zf.runtime.sdlc_studio import studio_graph
+        bind_studio_attempts(timeline, event_rows)
         return studio_graph(scope, nodes, edges, timeline, source["versions"])
     # Missing external integration is a capability, not a manufactured lifecycle node.
     capabilities = {"production": {"status": "unconnected", "reason": "未绑定部署环境与生产健康数据源"},
