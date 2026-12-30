@@ -99,7 +99,7 @@ export function useProjectStreamGapRecovery(
       if (selection === current.selectedChannelId
           && !nextChannels.channels.some(item => channelIdOf(item) === selection)) {
         // Changing selection starts its own scoped conversation read.
-        current.setSelectedChannelId(channelIdOf(nextChannels.channels[0]) || "ch-zaofu");
+        current.setSelectedChannelId(channelIdOf(nextChannels.channels[0]));
       }
     }
     if (nextProposals) current.setKanbanPendingProposals(nextProposals.items ?? []);

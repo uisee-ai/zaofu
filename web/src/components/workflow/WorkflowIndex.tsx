@@ -85,8 +85,11 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
-  const preview = loading && !requests.length;
-  const rows = workflowRows(preview ? titles : requests, archive ?? board, project, t).map(row => ({ ...row, ...statusInfo(row.status, t) }));
+  // Title previews and archived tasks cannot establish a workflow outcome.
+  const unverified = (loading || Boolean(error)) && !requests.length;
+  const preview = unverified && loading;
+  const rows = workflowRows(preview ? titles : requests, unverified ? null : archive ?? board, project, t)
+    .map(row => ({ ...row, ...statusInfo(preview ? "checking" : row.status, t) }));
   const filters = [
     ["all", t("全部", "All")], ["attention", t("待处理", "Needs attention")], ["running", t("运行中", "Running")],
     ["paused", t("已暂停", "Paused")], ["completed", t("已完成", "Completed")], ["other", t("其他", "Other")],
@@ -118,10 +121,10 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
         const count = key === "all" ? searched.length : searched.filter(row => row.group === key).length;
         if (key === "other" && !count && query.filter !== key) return null;
         return <button key={key} aria-pressed={key === query.filter} onClick={() => set({ filter: key })}>
-          {label} <span>{count}</span></button>;
+          {label} <span>{unverified ? "—" : count}</span></button>;
       })}</div>
       <label className="ix-search"><Search size={15} />
-        <input ref={searchField} type="search" aria-keyshortcuts="/" aria-label={search} placeholder={search} value={query.search}
+        <input ref={searchField} type="search" aria-keyshortcuts="/" aria-label={search} placeholder={t("搜索工作流", "Search workflows")} value={query.search}
           onChange={e => set({ search: e.target.value })} />
         {!query.search && <kbd aria-hidden="true">/</kbd>}
       </label>
@@ -134,10 +137,13 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
         </select>
       </label>
     </div>
-    {preview && titles.length > 0 && <small role="status">{t("正在核对当前运行状态…", "Checking current run status…")}</small>}
     {!board && partial && <small>{t("归档任务暂不可用。", "Archived tasks are temporarily unavailable.")}</small>}
     {error && <p role="alert">{error} <button onClick={refresh}>{t("重试", "Retry")}</button></p>}
-    <div ref={list} className="wfi-list">
+    <div ref={list} className="wfi-list" data-populated={matching.length > 0}>
+      {!matching.length && !error && loading && <div className="wfi-loading" role="status">
+        <LoaderCircle size={17} aria-hidden="true" />
+        {titles.length ? t("正在核对当前运行状态…", "Checking current run status…") : t("加载工作流中…", "Loading workflows…")}
+      </div>}
       {!!matching.length && <div className="wfi-grid wfi-columns">
         <span>{t("工作流与来源", "Workflow & source")}</span><span>{t("状态", "Status")}</span>
         <span>{t("最近阶段", "Latest stage")}</span><span>{agents}</span><span>{elapsed}</span><span title={tokensHint}>Tokens</span>
@@ -146,7 +152,7 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
         const StatusIcon = statusIcons[row.tone as keyof typeof statusIcons] ?? CircleDashed;
         const link = new URLSearchParams({ project, page: "workflows", request: row.request });
         if (row.run) link.set("expected_run", row.run);
-        const meta = [row.request || row.run, row.source, row.task].filter(Boolean).join("  ·  ");
+        const meta = [row.source, row.task, row.request || row.run].filter(Boolean).join("  ·  ");
         const title = <span className="wfi-title">
           <strong title={row.title}>{row.title}</strong><small title={meta}>{meta}</small>
         </span>;
@@ -171,11 +177,13 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
       {matching.length > limit && <button type="button" onClick={() => setLimit(limit + 80)}>
         {t("加载更多", "Load more")} · {matching.length - limit}
       </button>}
-      {!matching.length && !error && <div className="wfi-empty">
-        <GitBranch size={27} /><h3>{loading ? t("加载工作流中…", "Loading workflows…")
-          : rows.length ? t("没有匹配的工作流", "No matching workflows") : t("暂无工作流", "No workflows")}</h3>
-        {!loading && (!!rows.length ? <button onClick={() => update(defaultQuery)}><X size={14} />{t("清除筛选", "Clear filters")}</button>
-          : <p>{t("在对话中描述目标，生成的工作流将显示在这里。", "Describe a goal in chat. Its workflow will appear here.")}</p>)}
+      {!matching.length && !error && !loading && <div className="wfi-empty">
+        <GitBranch size={20} aria-hidden="true" />
+        <div>
+          <h3>{rows.length ? t("没有匹配的工作流", "No matching workflows") : t("暂无工作流", "No workflows")}</h3>
+          {!!rows.length ? <button onClick={() => update(defaultQuery)}><X size={14} />{t("清除筛选", "Clear filters")}</button>
+            : <p>{t("在对话中描述目标，生成的工作流将显示在这里。", "Describe a goal in chat. Its workflow will appear here.")}</p>}
+        </div>
       </div>}
     </div>
   </div>;

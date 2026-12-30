@@ -4,19 +4,24 @@ import { studioFixture } from "./workflowStudio.fixture";
 
 test.use({ viewport: { width: 1460, height: 890 }, locale: "en-US" });
 
-async function openStudio(page: Page, mismatch = false) {
+async function openStudio(page: Page, mismatch = false, graphReady?: Promise<void>, waitReason?: string) {
   const spy = await installWorkspacePages(page);
   const { project, request, run, loop, graph, records, extra, ending } = studioFixture();
   const result = { request_id: request, kind: "prd", task_id: "ROOT", status: "completed", revision: 1,
     run_id: run, proposal_digest: "dg", objective: "Review workflow", updated_at: ending.ts };
   await page.route("**/workflow-requests?observations=true", route => route.fulfill({ json: { items: [result] } }));
   await page.route("**/workflow-requests/" + request, route => route.fulfill({ json: {
+    workflow_waits: waitReason ? [{ run_id: run, task_id: "ROOT", owner: "run_manager",
+      reason: waitReason, event_id: "evt-wait", next_step: "review_blocker" }] : [],
     result, proposal: { stage_graph: { nodes: [{ id: "verify" }] } }, links: { run_id: run },
     operation: {}, artifacts: {}, requirement: { objective: result.objective },
     lifecycle: { submitted: true, terminal: "run.completed", activity: [] },
   } }));
   if (mismatch) graph.scope.run_id = "foreign";
-  await page.route("**/workflow-requests/" + request + "/graph?*", route => route.fulfill({ json: graph }));
+  await page.route("**/workflow-requests/" + request + "/graph?*", async route => {
+    await graphReady;
+    await route.fulfill({ json: graph });
+  });
   await page.route("**/loop-view", route => route.fulfill({ json: loop }));
   await page.route("**/events?type=*", route => route.fulfill({ json: {
     items: route.request().url().includes("task_map") ? [extra] : [ending], next_cursor: null,
@@ -121,4 +126,66 @@ test("each fixed canvas card receives pointer clicks and reopens the inspector",
   await expect(inspector.getByRole("heading")).toHaveText("Work B");
   expect(errors).toEqual([]);
   expect(writes).toEqual([]);
+});
+
+test("a pending graph leaves the proposal readable and does not replace it on arrival", async ({ page }) => {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await openStudio(page, false, ready);
+  await page.getByTestId("workflow-plan-plan").click();
+  const proposal = page.getByTestId("workflow-execution-plan");
+  await expect(proposal).toBeVisible();
+  await expect(page.getByTestId("studio-inspector")).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 600 });
+  const progress = page.getByText("Loading comparison and coverage…");
+  await expect(progress).toBeVisible();
+  expect(await progress.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(0);
+  const details = proposal.locator(".wf-plan-delta");
+  const summary = details.locator("summary");
+  await summary.click();
+  await expect(details).toHaveJSProperty("open", true);
+  await expect(summary).toBeFocused();
+  const scroll = page.locator(".ws-scroll");
+  const position = await scroll.evaluate(element => {
+    element.scrollTop = 75;
+    return element.scrollTop;
+  });
+  expect(position).toBeGreaterThan(0);
+  release();
+  await expect(page.getByTestId("workflow-studio")).toBeVisible();
+  await expect(proposal).toBeVisible();
+  await expect(details).toHaveJSProperty("open", true);
+  await expect(summary).toBeFocused();
+  await expect(scroll).toHaveJSProperty("scrollTop", position);
+  await expect(progress).toHaveCount(0);
+  await expect(page.locator(".ws-metrics")).toContainText("4 tasks");
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    expect(await page.locator(".ws-head, .ws-metrics, .ws-head nav, .ws-control").evaluateAll(nodes =>
+      nodes.every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+  }
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByTestId("studio-compare")).toBeVisible();
+});
+
+test("a long blocker leaves the plan visible and keeps its full explanation accessible", async ({ page }) => {
+  const reason = "The acceptance check is waiting for its reviewer. ".repeat(25);
+  await page.setViewportSize({ width: 390, height: 844 });
+  let release!: () => void;
+  const graph = new Promise<void>(resolve => { release = resolve; });
+  await openStudio(page, false, graph, reason);
+  await page.getByTestId("workflow-plan-plan").click();
+  const notice = page.getByTestId("workflow-waits");
+  const toggle = notice.locator("summary");
+  await expect(toggle).toContainText("Workflow blockers");
+  expect((await notice.boundingBox())!.height).toBeLessThan(130);
+  await expect(page.getByTestId("workflow-execution-plan")).toBeInViewport();
+  release();
+  await expect(page.getByTestId("workflow-studio")).toBeVisible();
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(notice.locator("article p").first()).toHaveText(reason);
+  await expect(notice.getByText("evt-wait")).toBeVisible();
+  await toggle.click();
+  await expect(notice.locator("article")).toBeHidden();
 });

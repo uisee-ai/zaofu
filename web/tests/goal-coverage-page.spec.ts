@@ -918,10 +918,12 @@ test("Delivery views bound live refreshes and Overview accepts task-only SSE", a
     }
     Object.defineProperty(window, "EventSource", { configurable: true, value: StableEventSource });
     const deliveryControls = window as unknown as {
+      __zfReadyStreams: () => number;
       __zfDisconnectDelivery: () => void;
       __zfEmitDeliveryEvent: (event: Record<string, unknown>) => void;
       __zfSetVisibility: (state: DocumentVisibilityState) => void;
     };
+    deliveryControls.__zfReadyStreams = () => sources.filter(source => !source.closed && source.onmessage).length;
     deliveryControls.__zfDisconnectDelivery = () => {
       for (const source of sources) {
         if (!source.closed) source.onerror?.(new Event("error"));
@@ -1010,6 +1012,10 @@ test("Delivery views bound live refreshes and Overview accepts task-only SSE", a
   await expect.poll(() => requests.deliveryTraceRequestCount()).toBe(5);
   // The request counter increments before the Overview response supplies its task scope.
   await expect(page.getByRole("heading", { name: "Task Progress", exact: true })).toBeVisible();
+  // Navigation reconnects the stream independently of the overview fetch.
+  // The mock has no replay buffer, so wait for a single active subscriber.
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { __zfReadyStreams: () => number }).__zfReadyStreams())).toBe(1);
   await emit({ type: "task.updated", task_id: "TASK-REPLAY", payload: {} });
   await expect.poll(() => requests.deliveryTraceRequestCount()).toBe(6);
   expect(maxActiveRequests).toBe(1);

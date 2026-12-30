@@ -8,6 +8,7 @@ import {
   PencilRuler,
   Timer,
 } from "lucide-react";
+import { TaskRunState } from "../kanban/TaskRunState";
 import { useTr } from "./api";
 import { stages, successful, type Delivery, type Stage, type WorkRow } from "./workItemsModel";
 
@@ -51,7 +52,11 @@ export function StageLabel({ stage }: { stage: Stage }) {
 }
 export function NextStep({ delivery }: { delivery: Delivery }) {
   const t = useTr();
+  if (delivery.workflow) return <span className="wi-next" data-attention={Boolean(delivery.attention)}>
+    <TaskRunState workflow={delivery.workflow} t={t} attention={delivery.attention} />
+  </span>;
   const signals: Record<Delivery["signal"], string> = {
+    workflow: t("工作流状态待核实", "Workflow status unconfirmed"),
     classify: t("待确认分类", "Classify issue"),
     unplanned: t("待安排", "Not scheduled"),
     submitted: t("已提交，等待执行状态", "Submitted · awaiting status"),

@@ -46,17 +46,14 @@ export default function WorkflowStudio(props: Props) {
   const t = useText();
   const { project, request, revision, run, digest, recent, live } = props;
   const { graph, error, refresh } = useWorkflowGraph(project, request, revision + ":" + digest, 0, recent, live, true);
-  if (
-    !graph ||
-    !("timeline" in graph) ||
-    !Array.isArray(graph.timeline) ||
-    !Array.isArray(graph.versions) ||
-    graph.scope.project_id !== project ||
-    graph.scope.run_id !== run ||
-    graph.scope.historical ||
-    graph.scope.revision !== revision ||
-    graph.scope.proposal_digest !== digest
-  ) {
+  const verified = graph && "timeline" in graph && Array.isArray(graph.timeline) && Array.isArray(graph.versions)
+    && graph.scope.project_id === project && graph.scope.run_id === run && !graph.scope.historical
+    && graph.scope.revision === revision && graph.scope.proposal_digest === digest ? graph : null;
+  const [planTab, planView] = useState<PlanTab>(props.plan ? "proposal" : "diff");
+  useEffect(() => {
+    if (props.plan && !verified) planView("proposal");
+  }, [props.plan, verified]);
+  if (!verified && !props.plan) {
     return (
       <div className="ws-studio ws-message" role="status">
         {error || graph
@@ -70,14 +67,31 @@ export default function WorkflowStudio(props: Props) {
       </div>
     );
   }
-  return <Board {...props} graph={graph} error={error} refresh={() => void refresh()} />;
+  // The proposal belongs to this request revision. Keep its scroll container,
+  // focus and open sections intact when graph-dependent controls become available.
+  const proposal = props.plan && (!verified || planTab === "proposal");
+  return <div className={proposal ? "ws-studio ws-pane" : "ws-studio"} data-testid={verified ? "workflow-studio" : undefined}>
+    {verified ? <Board {...props} graph={verified} error={error} refresh={() => void refresh()}
+      planTab={planTab} planView={planView} /> : (
+      <div className="ws-control" role="status">
+        {error || graph ? <>
+          {t("执行图无法核实，暂不能对比版本或查看覆盖情况。", "Cannot verify the graph. Compare and coverage are unavailable.")}
+          <button onClick={() => void refresh()}><RefreshCw />{t("重试", "Retry")}</button>
+        </> : <span className="ws-progress">{t("正在加载版本对比和验收覆盖…", "Loading comparison and coverage…")}</span>}
+      </div>
+    )}
+    {proposal && <div className="ws-scroll ws-proposal">{props.children}</div>}
+  </div>;
 }
 
 const subviews = ["studio", "stages", "attempts"] as const;
 type View = (typeof subviews)[number];
 type PlanTab = "diff" | "proposal" | "coverage";
-function Board(p: Props & { graph: SdlcGraph; error: string; refresh: () => void }) {
-  const { graph, project, root, plan } = p;
+function Board(p: Props & {
+  graph: SdlcGraph; error: string; refresh: () => void;
+  planTab: PlanTab; planView: (tab: PlanTab) => void;
+}) {
+  const { graph, project, root, plan, planTab, planView } = p;
   const t = useText();
   const { trace, history, pending, retry } = useStudioEvidence(project, root, graph);
   const model = useMemo(
@@ -90,7 +104,6 @@ function Board(p: Props & { graph: SdlcGraph; error: string; refresh: () => void
   }, [graph.nodes, p.count]);
   const params = new URLSearchParams(location.search);
   const [view, show] = useState<View>(() => subviews.find((x) => x === params.get("graph")) || "studio");
-  const [planTab, planView] = useState<PlanTab>("diff");
   const [selected, select] = useState<Selection>(() => ({ task: (params.get("node") || "").replace(/^task:/, "") }));
   const [panel, setPanel] = useState(() => innerWidth > 810);
   const [tab, switchTab] = useState<Tab>("detail");
@@ -172,6 +185,7 @@ function Board(p: Props & { graph: SdlcGraph; error: string; refresh: () => void
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
+        currentView === "proposal" ||
         popup ||
         document.querySelector("dialog[open]") ||
         e.defaultPrevented ||
@@ -234,47 +248,51 @@ function Board(p: Props & { graph: SdlcGraph; error: string; refresh: () => void
       );
     })
   );
+  const toolbar = (
+    <div className="ws-control">
+      <div className="ws-seg">{controls}</div>
+      <div className="ws-control-end">
+        {(trace.loading || pending) && (
+          <span className="ws-progress" title={t("补充尝试与计划记录", "Loading attempts and plans")}>
+            {t("加载中", "Loading")}
+          </span>
+        )}
+        {p.error || trace.limited || history?.incomplete ? (
+          <button
+            onClick={() => {
+              retry();
+              p.refresh();
+            }}
+            title={t("数据不完整，重试", "Incomplete data, retry")}
+          >
+            <RefreshCw />
+            {t("数据不完整，重试", "Partial data · retry")}
+          </button>
+        ) : null}
+        {currentView !== "studio" && current && (
+          <button
+            onClick={() => {
+              setPanel(true);
+              if (plan) planView("diff");
+            }}
+          >
+            <code>{short(task)}</code>
+          </button>
+        )}
+        {!showInspector && current && (!plan || planTab === "diff") && (
+          <button onClick={() => setPanel(true)} title={t("打开检查器", "Open inspector")}>
+            <PanelRightOpen />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+  if (currentView === "proposal") return toolbar;
   const claims = graph.nodes.filter((n) => n.kind === "claim");
   return (
-    <div className="ws-studio" data-testid="workflow-studio">
+    <>
       <div className="ws-pane" data-canvas={currentView === "studio"}>
-        <div className="ws-control">
-          <div className="ws-seg">{controls}</div>
-          <div className="ws-control-end">
-            {(trace.loading || pending) && (
-              <span className="ws-progress" title={t("补充尝试与计划记录", "Loading attempts and plans")}>
-                {t("加载中", "Loading")}
-              </span>
-            )}
-            {p.error || trace.limited || history?.incomplete ? (
-              <button
-                onClick={() => {
-                  retry();
-                  p.refresh();
-                }}
-                title={t("数据不完整，重试", "Incomplete data, retry")}
-              >
-                <RefreshCw />
-                {t("数据不完整，重试", "Partial data · retry")}
-              </button>
-            ) : null}
-            {currentView !== "studio" && current && (
-              <button
-                onClick={() => {
-                  setPanel(true);
-                  if (plan) planView("diff");
-                }}
-              >
-                <code>{short(task)}</code>
-              </button>
-            )}
-            {!showInspector && current && (!plan || planTab === "diff") && (
-              <button onClick={() => setPanel(true)} title={t("打开检查器", "Open inspector")}>
-                <PanelRightOpen />
-              </button>
-            )}
-          </div>
-        </div>
+        {toolbar}
         {currentView === "studio" && current ? (
           <StudioCanvas
             model={model}
@@ -288,9 +306,7 @@ function Board(p: Props & { graph: SdlcGraph; error: string; refresh: () => void
           />
         ) : (
           <div className="ws-scroll" ref={scroll} key={currentView}>
-            {currentView === "proposal" ? (
-              p.children
-            ) : currentView === "coverage" ? (
+            {currentView === "coverage" ? (
               <>
                 <div className="ws-line">
                   <h3>{t("验收覆盖", "Coverage")}</h3>
@@ -400,6 +416,6 @@ function Board(p: Props & { graph: SdlcGraph; error: string; refresh: () => void
           )}
         </dialog>
       )}
-    </div>
+    </>
   );
 }

@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import type { WorkflowWait } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { resolvedLanguage } from "../../lib/uiPreferences";
@@ -14,9 +15,9 @@ export function WorkflowWaits({ projectId, waits, inline }: Props) {
   const zh = resolvedLanguage(preferences) === "zh-CN";
   const text = (cn: string, en: string) => zh ? cn : en;
   if (!waits?.length) return null;
-  return <section className="wf-holds" aria-label={text("运行阻塞", "Workflow blockers")} data-testid="workflow-waits">
-    <header>{text("运行阻塞", "Workflow blockers")} · {waits.length}</header>
-    {waits.map(wait => <article key={wait.event_id}>
+  const label = text("运行阻塞", "Workflow blockers");
+  const heading = <>{label} · {waits.length}</>;
+  const entries = waits.map(wait => <article key={wait.event_id}>
       <strong>{wait.owner === "run_manager" ? "Run Manager" : text("工作流负责人", "Workflow owner")}</strong>
       <small>{wait.task_id || wait.run_id}</small>
       {wait.created_at && Number.isFinite(Date.parse(wait.created_at)) && <small>
@@ -35,6 +36,20 @@ export function WorkflowWaits({ projectId, waits, inline }: Props) {
       {inline ? <small>{wait.event_id}</small> : wait.request_id && <a href={`/?${new URLSearchParams({
         project: projectId, page: "workflows", request: wait.request_id, expected_run: wait.run_id,
       })}`}>{text("查看待决工作流", "Review pending workflow")} ↗</a>}
-    </article>)}
+    </article>);
+  const first = waits[0];
+  return <section className="wf-holds" aria-label={label} data-testid="workflow-waits">
+    {inline ? <details key={first.event_id}>
+      <summary>
+        <span>{heading}</span>
+        <span className="wf-hold-toggle">
+          <span className="wf-hold-open">{text("展开详情", "Show details")}</span>
+          <span className="wf-hold-close">{text("收起详情", "Hide details")}</span>
+          <ChevronDown size={14} aria-hidden />
+        </span>
+        <span className="wf-hold-preview">{first.reject_reason || first.reason || first.task_id || first.run_id}</span>
+      </summary>
+      {entries}
+    </details> : <><header>{heading}</header>{entries}</>}
   </section>;
 }

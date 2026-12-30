@@ -385,9 +385,11 @@ function WorkflowProposalWorkbench({
             {requests.map(r=><option key={textValue(r.request_id)} value={textValue(r.request_id)}>{textValue(r.objective)||textValue(r.request_id)} · R{textValue(r.revision)}</option>)}
           </select></label>
           <small data-phase={phase}>{reviewStatus || phases[phase]}</small></div>
-        <div><span>{textValue(current?.kind).toUpperCase()} · R{textValue(current?.revision)}</span><span><Clock3/>{duration(observed.elapsed)}</span>
-          {!!taskCount && <span><Layers/>{taskCount} {t("任务","tasks")}</span>}
-          <span><Users/>{observed.agents??"—"} Agent</span>
+        <div className="ws-metrics">
+          <span>{[textValue(current?.kind).toUpperCase(), current?.revision != null && "R" + current.revision].filter(Boolean).join(" · ")}</span>
+          <span title={t("历时","Elapsed")}><Clock3/>{duration(observed.elapsed)}</span>
+          {!!taskCount && <span><Layers/>{taskCount} {t("项任务", taskCount === 1 ? "task" : "tasks")}</span>}
+          <span><Users/>{observed.agents ?? "—"} {t("位 Agent", observed.agents === 1 ? "Agent" : "Agents")}</span>
           {boundTask&&<button onClick={()=>onSelectTask(boundTask)}>{boundTask}</button>}</div>
       </div>
       <nav>{sections.map(([id,Icon,label])=><button key={id} aria-pressed={section===id} disabled={!!busyAction}

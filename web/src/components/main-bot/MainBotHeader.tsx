@@ -74,7 +74,9 @@ export function MainBotHeader({
   const hint = [unreadHint, needsHint].filter(Boolean).join(" · ");
   const diffAdded = diff?.additions ?? diff?.insertions ?? 0;
   const diffRemoved = diff?.deletions ?? 0;
-  const hasDiff = diffAdded > 0 || diffRemoved > 0;
+  const known = diff && diff.available !== false && Array.isArray(diff.files);
+  const hasDiff = known && (diffAdded > 0 || diffRemoved > 0 || diff.files.length > 0);
+  const summary = !known ? t("Diff") : hasDiff ? `+${diffAdded} −${diffRemoved}` : t("clean");
 
   return (
     <>
@@ -187,7 +189,7 @@ export function MainBotHeader({
           type="button"
           className={`mb-diff-pill ${hasDiff ? "has-changes" : ""}`}
           data-testid="mb-header-diff-pill"
-          aria-label={t("Open Workspace Diff") + " · " + (hasDiff ? `+${diffAdded} −${diffRemoved}` : t("clean"))}
+          aria-label={t("Open Workspace Diff") + (known ? " · " + summary : "")}
           title={`${t("Open Workspace Diff")} (${diff?.branch || t("Workspace")})`}
           onClick={onOpenDiff}
         >
@@ -198,7 +200,7 @@ export function MainBotHeader({
               <span className="mb-stat-del">-{diffRemoved}</span>
             </>
           ) : (
-            <span className="mb-muted">{t("clean")}</span>
+            <span className="mb-muted">{summary}</span>
           )}
         </button>
 

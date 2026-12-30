@@ -696,7 +696,7 @@ export function App() {
     setSelectedChannelId((current) => (
       current && next.channels.some((item) => channelIdOf(item) === current)
         ? current
-        : channelIdOf(next.channels[0]) || "ch-zaofu"
+        : channelIdOf(next.channels[0])
     ));
     if (projectionNeedsFresh(next)) {
       const timers = sliceRefreshTimersRef.current;
@@ -712,7 +712,7 @@ export function App() {
           setSelectedChannelId((current) => (
             current && fresh.channels.some((item) => channelIdOf(item) === current)
               ? current
-              : channelIdOf(fresh.channels[0]) || "ch-zaofu"
+              : channelIdOf(fresh.channels[0])
           ));
         }).catch(() => undefined);
       }, 2500));
@@ -946,7 +946,7 @@ export function App() {
     for (const [key, value] of current.entries()) {
       if (
         (page === "observability" && key.startsWith("obs_"))
-        || (page === "behavior-loop" && BEHAVIOR_LOOP_QUERY_KEYS.has(key))
+        || (page === "behavior-loop" && current.get("page") === page && BEHAVIOR_LOOP_QUERY_KEYS.has(key))
         || PAGE_QUERY_KEYS[page]?.has(key)
       ) {
         params.set(key, value);
@@ -959,11 +959,14 @@ export function App() {
       params.set("view", viewMode);
       if (statusFilter !== "all") params.set("status", statusFilter);
     }
-    if (page === "channels") params.set("channel", selectedChannelId);
-    if (selectedTaskId && (page !== "board" || boardTaskOpen)) params.set("task", selectedTaskId);
+    if (page === "channels" && selectedChannelId) params.set("channel", selectedChannelId);
+    // The reader and event filters use the selection. Other destinations
+    // only inherit a task from an explicit link to that same page.
+    const explicitTask = page !== "board" && current.get("page") === page && current.get("task") === selectedTaskId;
+    if (selectedTaskId && (readingTask || isObservabilityPage(page) || explicitTask)) params.set("task", selectedTaskId);
     const planLocation = page === "inbox" && params.has("plan") ? window.location.hash : "";
     window.history.replaceState(page === "board" && boardTaskOpen ? window.history.state : null, "", `?${params.toString()}${planLocation}`);
-  }, [activeProjectId, page, overviewTab, selectedChannelId, selectedTaskId, statusFilter, boardTaskOpen, viewMode]);
+  }, [activeProjectId, page, overviewTab, selectedChannelId, selectedTaskId, statusFilter, boardTaskOpen, readingTask, viewMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1029,7 +1032,7 @@ export function App() {
             setChannelsPage(initialChannels);
             setChannelLoadError(null);
             if (!selectedChannelId || !initialChannels.channels.some((item) => channelIdOf(item) === selectedChannelId)) {
-              setSelectedChannelId(channelIdOf(initialChannels.channels[0]) || "ch-zaofu");
+              setSelectedChannelId(channelIdOf(initialChannels.channels[0]));
             }
             if (projectionNeedsFresh(initialChannels)) {
               const timers = sliceRefreshTimersRef.current;
@@ -1044,7 +1047,7 @@ export function App() {
                   setSelectedChannelId((current) => (
                     current && freshChannels.channels.some((item) => channelIdOf(item) === current)
                       ? current
-                      : channelIdOf(freshChannels.channels[0]) || "ch-zaofu"
+                      : channelIdOf(freshChannels.channels[0])
                   ));
                 }).catch(() => undefined);
               }, 2500));
@@ -1634,7 +1637,7 @@ export function App() {
     });
     const fallback = (channelsPage?.channels ?? [])
       .map((channel) => channelIdOf(channel))
-      .find((id) => id && id !== channelId) || "ch-zaofu";
+      .find((id) => id && id !== channelId) || "";
     setSelectedChannelId(fallback);
   }
 
@@ -2044,6 +2047,7 @@ export function App() {
 
       <main className={`workspace ${terminalOpen && projectToolsAvailable ? "has-web-terminal" : ""}`.trim()}>
         <WorkspaceRail
+          actionReady={actionGate.actionReady}
           accountControls={accountControls}
           actionResult={actionResult}
           activePage={page}
@@ -2074,7 +2078,7 @@ export function App() {
         <section className="board-panel" data-page={page}>
           {page === "settings" ? (
             <Suspense fallback={<div role="status">{t("Settings")}</div>}>
-              <SettingsRoute projectId={activeProjectId} writable={actionGate.actionReady} snapshot={snapshot} localAccount={localAccount}
+              <SettingsRoute workspaceProject={activeProject} projectId={activeProjectId} writable={actionGate.actionReady} snapshot={snapshot} localAccount={localAccount}
                 canChangePassword={Boolean(webSessionStatus?.actions_enabled)} />
             </Suspense>
           ) : !activeProjectId ? (
@@ -2166,6 +2170,7 @@ export function App() {
             ) : null
           ) : page === "channels" ? (
               <ChannelRoute
+                channelsLoaded={channelsPage !== null}
                 consumeTerminalQuote={consumeTerminalQuote}
                 actionReady={actionGate.actionReady}
                 actionResult={actionResult}

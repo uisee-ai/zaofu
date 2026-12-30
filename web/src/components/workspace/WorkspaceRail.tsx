@@ -26,6 +26,7 @@ function shouldShowRailActionResult(result: ActionResponse): boolean {
 
 export function WorkspaceRail({
   accountControls,
+  actionReady,
   actionResult,
   activePage,
   activeProjectId,
@@ -46,6 +47,7 @@ export function WorkspaceRail({
   snapshot,
 }: {
   accountControls?: ReactNode;
+  actionReady: boolean;
   actionResult: ActionResponse | null;
   activePage: PageId;
   activeProjectId: string;
@@ -65,7 +67,7 @@ export function WorkspaceRail({
   selectedChannelId: string;
   snapshot: Snapshot | null;
 }) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
   const agentsPage = document.querySelector<HTMLScriptElement>("script[data-team-agents]")?.dataset.teamAgents;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
@@ -276,8 +278,9 @@ export function WorkspaceRail({
                 </span>
                 <span className="muted">{channel.members?.length ?? 0}</span>
             </button>
-          )) : channelsLoaded ? (
-            <span className="empty-text">{t("No channels")}</span>
+          )) : channelsLoaded && activePage === "channels" ? (
+            <span className="empty-text">{actionReady ? t("No channels")
+              : language === "zh-CN" ? "当前会话没有可见频道" : "No channels visible"}</span>
           ) : (
             <button className="rail-nav-button" aria-label={t("Open Channels")} title={t("Open Channels")} type="button" onClick={() => openPage("channels")}>
               <span className="rail-nav-label">
@@ -286,7 +289,8 @@ export function WorkspaceRail({
               </span>
             </button>
           )}
-          <button className="rail-nav-button muted-action" aria-label={t("New Channel")} title={t("New Channel")} type="button" onClick={() => { setMobileOpen(false); onNewChannel(); }}>
+          <button className="rail-nav-button muted-action" aria-label={t("New Channel")} disabled={!actionReady} title={actionReady ? t("New Channel")
+            : language === "zh-CN" ? "授权后可创建频道" : "Authorize this session to create a channel."} type="button" onClick={() => { setMobileOpen(false); onNewChannel(); }}>
             <span className="rail-nav-label">
               <Plus aria-hidden="true" className="rail-nav-icon" size={16} strokeWidth={1.8} />
               <span>{t("New Channel")}</span>

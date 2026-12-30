@@ -506,6 +506,8 @@ function Rows({
   function render(row: WorkRow) {
     const { item, delivery } = row;
     const group = row.type === "goal" || row.type === "project";
+    const linkedBacklog = delivery.signal === "workflow" && row.tasks[0]?.status === "backlog";
+    const source = row.tasks[0]?.source === "main-bot-proposal" ? "Main Agent" : "ZaoFu";
     return (
       <button key={row.key} className="ix-work-row" aria-pressed={row.key === selected} onClick={() => select(row)}>
         <span className="wi-title">
@@ -532,14 +534,16 @@ function Rows({
             <>
               <span>{row.localKind === "feat" ? t("本地功能", "Local feature")
                 : row.localKind === "issue" ? t("本地工单", "Local issue") : "ZaoFu"}</span>
-              <small>{row.localKind && (row.tasks[0]?.source === "main-bot-proposal" ? "Main Agent · " : "ZaoFu · ")}
-                {row.goal?.status || row.tasks[0]?.status}</small>
+              <small>{linkedBacklog ? source : <>
+                {row.localKind && source + " · "}{row.goal?.status || row.tasks[0]?.status}
+              </>}</small>
             </>
           )}
         </span>
         {!board && <StageLabel stage={delivery.stage} />}
         <span className="wi-status">
           <NextStep delivery={delivery} />
+          {linkedBacklog && <span className="wi-task-state">{t("任务待办", "Task in backlog")}</span>}
           {group || row.children.length > 0 ? (
             <Counts row={row} />
           ) : delivery.reason ? (

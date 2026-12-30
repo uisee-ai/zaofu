@@ -24,12 +24,18 @@ export function useTeamPolling(project: string, enabled: boolean, interval: numb
 
   useEffect(() => {
     if (!enabled) return;
-    void refresh();
+    // Let a discarded mount or changed credential cancel its first request
+    // before it reaches the network, including the StrictMode effect probe.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled && !current.current) void refresh();
+    });
     const disconnect = onStreamResume(project, poll);
     window.addEventListener("online", poll);
     window.addEventListener("focus", poll);
     window.addEventListener("zf:dashboard-session-ready", refresh);
     return () => {
+      cancelled = true;
       current.current?.abort();
       current.current = undefined;
       disconnect();

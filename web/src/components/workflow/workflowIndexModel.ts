@@ -33,6 +33,7 @@ export function duration(seconds?: number) {
 
 export function statusInfo(status: string, t: Text) {
   const labels: Record<string, string> = {
+    checking: t("核实中", "Checking"), linked_task: t("关联任务", "Linked task"),
     proposed: t("待审批", "Awaiting approval"), clarifying: t("待澄清", "Clarification"),
     ready: t("待准备", "Ready"), draft: t("草稿", "Draft"),
     preparation_failed: t("准备失败", "Preparation failed"), preparation_blocked: t("准备受阻", "Preparation blocked"),
@@ -79,7 +80,7 @@ export function workflowRows(requests: WorkflowRequest[], snapshot: Pick<Snapsho
   });
   // Keep historical root tasks reachable even after their Request was archived.
   for (const task of tasks) {
-    if (task.contract?.parent_task_id || task.fanout?.child_id) continue;
+    if (task.parent_task_id || task.contract?.parent_task_id || task.fanout?.child_id) continue;
     const binding = task.task_card?.execution;
     const request = binding?.request_id || "";
     const run = binding?.workflow_run_id || "";
@@ -87,7 +88,7 @@ export function workflowRows(requests: WorkflowRequest[], snapshot: Pick<Snapsho
     if (run) seen.add("run:" + run);
     if (request) seen.add("request:" + request);
     rows.push({ request, run, task: task.id, title: task.title, fallback: true,
-      status: task.status, source: "ZaoFu", ...metrics() });
+      status: "linked_task", source: "ZaoFu", ...metrics() });
   }
   return rows;
 }

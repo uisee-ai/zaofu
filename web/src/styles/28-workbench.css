@@ -52,7 +52,12 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .general-setting-row p { margin: 2px 0 0; max-width: 330px; color: var(--text-secondary); font-size: var(--text-12-5); line-height: 1.45; }
 .general-setting-control { min-width: 0; max-width: 280px; }
 .general-setting-control select { width: 180px; max-width: 100%; height: 30px; font-size: var(--text-12-5); padding: 0 10px; border: 1px solid var(--input); background: var(--panel); border-radius: 6px; color: var(--text); }
-.settings-readonly { display: block; overflow-wrap: anywhere; font-size: var(--text-12-5); color: var(--text-secondary); text-align: right; }
+.settings-readonly { display: block; overflow-wrap: anywhere; font: var(--text-12-5)/1.6 var(--font-mono); color: var(--text); }
+.general-setting-control:has(.settings-readonly) { max-width: none; }
+.general-setting-row:has(.settings-readonly) .general-setting-label { color: var(--text-secondary); }
+@media (min-width: 1151px) {
+  .general-setting-row:has(.settings-readonly) { grid-template-columns: 132px minmax(0, 1fr); align-items: baseline; }
+}
 .settings-runtime { margin-top: 24px; font-size: var(--text-12); color: var(--text-secondary); }
 .settings-runtime summary { cursor: pointer; }
 .settings-runtime dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 20px; }
@@ -92,7 +97,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .settings-footnote { margin-top: 24px; color: var(--text-tertiary); font-size: var(--text-12); line-height: 1.65; }
 .settings-time-preview { display: flex; flex-direction: column; gap: 10px; margin-top: 24px; padding: 16px; background: var(--surface); border-radius: 6px; font-size: var(--text-13); }
 .settings-time-preview > span { color: var(--text-tertiary); font-size: var(--text-12); }
-@media (max-width: 1150px) { .general-settings-content { padding-inline: 24px; } .general-setting-row { grid-template-columns: 1fr; gap: 10px; } .settings-readonly { text-align: left; } }
+@media (max-width: 1150px) { .general-settings-content { padding-inline: 24px; } .general-setting-row { grid-template-columns: 1fr; gap: 10px; } }
 @media (max-width: 680px) { .general-settings-layout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } .general-settings-nav { display: flex; flex-wrap: wrap; gap: 4px; border-right: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); } .settings-nav-caption { display: none; } .general-settings-nav button { width: auto; white-space: nowrap; flex-shrink: 0; font-size: var(--text-12); padding: 0 8px; gap: 6px; } .general-settings-content { padding: 24px 16px; } }
 /* Project title, view tabs and tools are three distinct full-width rows. */
 .tasks-heading { display: flex; align-items: center; gap: 12px; height: 68px; min-height: 68px; padding: 18px 24px 10px; margin: 0; }
@@ -409,7 +414,9 @@ dialog.reader-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min
 .reader-conversation .headless-composer-footer { grid-column: 2; align-self: end; padding: 4px; }
 .reader-conversation .headless-composer:focus-within { border-color: var(--brand); }
 @media (max-width: 800px) {
-  .reader-toolbar { padding-inline: 12px; }
+  .reader-toolbar { padding-inline: 12px; gap: 6px; }
+  .reader-toolbar > button { flex: none; white-space: nowrap; }
+  .reader-toolbar > .mono { overflow-wrap: anywhere; }
   .reader-article { padding: 20px 18px 36px; }
   .reader-conversation { padding: 8px 18px max(10px, env(safe-area-inset-bottom)); }
 }

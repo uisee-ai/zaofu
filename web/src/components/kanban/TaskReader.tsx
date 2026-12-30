@@ -1,7 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, PanelRightOpen, Pencil } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, History, PanelRightOpen, Pencil } from "lucide-react";
 import type { ActionResponse, Task, TaskDetail } from "../../api/types";
 import { asRecord, asStringArray, textValue } from "../../app/shared";
+import { useUiPreferences } from "../../app/UiPreferences";
+import { formatDateTime } from "../../lib/uiPreferences";
+import { useTaskRequests } from "../integrations/useDeliveryLinks";
+import { stageName } from "../workflow/studioModel";
+import { TaskRunState } from "./TaskRunState";
+import { matchingWorkflow, taskWorkflow } from "./taskWorkflow";
 import { taskIsEffectivelyTerminal } from "../../lib/task-display";
 import { TaskFollowup } from "./TaskFollowup";
 import { TaskReadingBody } from "./TaskReadingBody";
@@ -146,6 +152,18 @@ function Dependencies({ ids, onOpenTask }: { ids: string[]; onOpenTask?: (id: st
 
 function TaskStatus({ execution, task, detail, projectId, onOpenTask }: Pick<Props, "detail" | "projectId" | "onOpenTask"> & { task: Task; execution: ReturnType<typeof taskExecution> }) {
   const terminal = taskIsEffectivelyTerminal(task);
+  const { preferences, language } = useUiPreferences();
+  const t = (cn: string, en: string) => language === "zh-CN" ? cn : en;
+  const binding = taskWorkflow(task, detail);
+  const linked = Boolean(projectId && !binding.conflict && (binding.runId || binding.requestId));
+  const requests = useTaskRequests(projectId || "", linked && !terminal && task.status === "backlog", detail?.events?.length);
+  const workflow = matchingWorkflow(task, requests?.items, detail);
+  const requestId = workflow?.requestId || binding.requestId;
+  const runId = workflow?.runId || binding.runId;
+  const verify = detail?.verify;
+  const lastFailure = verify?.state === "failed" && verify.latest;
+  const failedStage = lastFailure && textValue(lastFailure.payload?.stage_id);
+  const subject = lastFailure && (failedStage ? stageName(failedStage, t) : lastFailure.task_id || task.id);
   const pipeline = detail?.handoff_summary?.pipeline;
   const blockers = asStringArray(pipeline?.blockers);
   const dependencies = pipeline?.pipeline_stage === "dependency_blocked" ? blockers.filter(id => task.blocked_by?.includes(id)) : [];
@@ -165,19 +183,37 @@ function TaskStatus({ execution, task, detail, projectId, onOpenTask }: Pick<Pro
       }
     } else {
       reason = task.workflow_projection?.rework_reason || (attention?.required !== false && task.blocked_reason) ||
-        (detail?.verify?.state === "failed" && "验证失败") ||
+        (!lastFailure && verify?.state === "failed" && "验证失败") ||
         (["failed", "rejected"].includes(detail?.review?.state ?? "") && "评审未通过") || "";
     }
   }
   const required = asRecord((detail?.contract ?? task.contract)?.evidence_contract).required_manual_evidence;
   const refs = asRecord(required);
   const materials = typeof required === "string" ? [required] : asStringArray(Array.isArray(required) ? required : refs.refs || refs.required_refs || refs.artifacts);
-  return <div className="reader-status" aria-label="任务状态">
-    <span className={reason || invalid || execution.manualEvidence || dependencies.length ? "attention" : ""}>{invalid ? "待补充任务信息" : execution.label}</span>
-    {reason && reason !== execution.label && <span> · {reason}</span>}
-    {dependencies.length > 0 && <Dependencies ids={dependencies} onOpenTask={onOpenTask} />}
+  const label = invalid ? t("待补充任务信息", "Task information required")
+    : linked && !detail ? t("正在读取执行进度", "Loading task progress…")
+    : linked && execution.label === "任务待办" ? t("任务待办", "Task in backlog") : execution.label;
+  return <div className="reader-status" aria-label={t("任务状态", "Task status")}>
+    <div className="reader-current">
+      {linked && projectId && requestId && <a className="reader-run-link" href={"?" + new URLSearchParams({
+        project: projectId, page: "workflows", request: requestId, ...(runId ? { expected_run: runId } : {}),
+      })} title={runId || requestId}>
+        {workflow ? <TaskRunState workflow={workflow} t={t} />
+          : runId ? t("查看关联运行", "View linked run") : t("查看工作流", "View workflow")}
+        <ArrowUpRight size={14} aria-hidden />
+      </a>}
+      <span className={reason || invalid || execution.manualEvidence || dependencies.length ? "attention" : ""}>{label}</span>
+      {reason && reason !== execution.label && <span>{reason}</span>}
+      {dependencies.length > 0 && <Dependencies ids={dependencies} onOpenTask={onOpenTask} />}
+    </div>
+    {lastFailure && <div className="reader-verification">
+      <History size={15} aria-hidden />
+      <span>{t("上次验证失败", "Last verification failed")}</span>
+      <span title={failedStage || undefined}>{subject}</span>
+      {lastFailure.ts && <time dateTime={lastFailure.ts}>{formatDateTime(lastFailure.ts, preferences)}</time>}
+    </div>}
     {execution.manualEvidence && <>
-      {materials.length > 0 && <span> · {materials.join("、")}</span>}
+      {materials.length > 0 && <span>{materials.join("、")}</span>}
       <a href={`?page=runtime&project=${encodeURIComponent(projectId || "")}`}>查看运行处置请求</a>
     </>}
   </div>;

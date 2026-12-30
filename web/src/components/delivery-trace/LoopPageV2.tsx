@@ -1,3 +1,4 @@
+import { RetryRead, WorkspaceState } from "../workspace/WorkspaceState";
 // Loop page v2 — timeline + business-loop cards over loop-view.v1.
 // Design lineage: doc130 (stage-loop contract), doc131 §3.3/§8 (promise,
 // spine), 2026-07 five-run dry-run (mock v12 + gen3 reference prototypes).
@@ -134,8 +135,27 @@ const HEALTH_TONE: Record<string, string> = {
   idle: TONE.muted,
 };
 
+function LoopPending({ zh, project }: { zh: boolean; project?: string }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(id);
+  }, [project]);
+  return (
+    <WorkspaceState busy motif="timeline" title={zh ? "正在读取循环时间线" : "Loading loop timeline"}>
+      <p>{zh ? "正在汇总任务和事件证据，完成后自动显示。" : "Gathering task and event evidence. The timeline will appear automatically."}</p>
+      <div className="loop-wait" aria-hidden="true">
+        <span className="loop-wait-track" />
+        <span>{elapsed}{zh ? " 秒" : " s"}</span>
+      </div>
+      {project && <p className="state-reference">{project}</p>}
+    </WorkspaceState>
+  );
+}
+
 export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: Props) {
-  const { error, view } = useLoopViewResource({ liveEvents, liveState, projectId });
+  const { failed, retry, view } = useLoopViewResource({ liveEvents, liveState, projectId });
   const zh = useUiPreferences().language === "zh-CN";
   const [section, setSection] = useState("timeline");
   const [openLoop, setOpenLoop] = useState<string>("");
@@ -181,16 +201,21 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
     if (view.run.latched && worst) setOpenLoop(worst.id);
   }, [view]);
 
-  if (error) {
-    return <div className="loop-v2-page loop-v2-state tone-err">loop-view failed: {error}</div>;
-  }
-  if (!view || (projectId && view.project_id !== projectId)) {
-    return <div className="loop-v2-page loop-v2-state">{zh ? "正在加载循环…" : "Loading loop view…"}</div>;
+  const current = view && (!projectId || view.project_id === projectId);
+  const warning = failed && (
+    <WorkspaceState motif="unavailable" inset={!!current}
+      title={current
+        ? zh ? "刷新失败，当前显示上次读取的循环。" : "Refresh failed. Showing the last available loop view."
+        : zh ? "暂时无法读取循环。" : "Loop data is temporarily unavailable."}
+      action={<RetryRead label={zh ? "重试" : "Retry"} onClick={retry} />} />
+  );
+  if (!view || !current) {
+    return <div className="loop-v2-page loop-v2-state">{warning || <LoopPending zh={zh} project={projectId} />}</div>;
   }
 
   if (!wrongRun && view.timeline?.evidence && view.run.run_id) {
-    return <LoopStudio key={view.project_id + ":" + view.run.run_id} view={view} timeline={view.timeline}
-      evidence={view.timeline.evidence} run={view.run.run_id} />;
+    return <>{warning}<LoopStudio key={view.project_id + ":" + view.run.run_id} view={view} timeline={view.timeline}
+      evidence={view.timeline.evidence} run={view.run.run_id} /></>;
   }
   const { run, loops, faults, companions } = view;
   const sections = [
@@ -221,6 +246,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
       data-live-event-type={liveEvents[0]?.type ?? ""}
       data-testid="loop-page-v2"
     >
+      {warning}
       {(linkedRequest || wrongRun) && <div className="loop-context" role={wrongRun ? "alert" : undefined}>
         {linkedRequest && <a href={workflowReturn(projectId || view.project_id, params)}>
           <ArrowLeft size={14}/>{zh ? "返回工作流" : "Back to workflow"}

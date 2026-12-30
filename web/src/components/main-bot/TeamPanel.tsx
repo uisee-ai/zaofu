@@ -182,10 +182,26 @@ function GroupLinks({team}: {team: AgentTeam}) {
     <ArrowUpRight size={14}/></button>)}</>;
 }
 
-export function TeamPanel({team, onWorkflow, trees, checkout, shell, toDraft, returnToChat, browserEnabled}: {
+type TeamPanelProps = {
   onWorkflow: OpenWorkflow; toDraft: (text:string)=>void;
   team: AgentTeam; trees: ChatWorktree[]; checkout?: string; shell: React.RefObject<HTMLElement>; browserEnabled?: boolean; returnToChat: () => void;
-}) {
+};
+
+export function TeamPanel(props: TeamPanelProps) {
+  const local = useTeamText();
+  const { team } = props;
+  if (team.loaded) return <LoadedTeamPanel {...props} />;
+  return (
+    <div className="mb-surface-pane" role="status">
+      {team.error ? <>
+        {local("暂时无法读取团队成员。", "Team members are unavailable.")}
+        <button type="button" className="mb-btn-ghost" onClick={() => void team.refresh()}>{local("重试", "Retry")}</button>
+      </> : local("加载中…", "Loading…")}
+    </div>
+  );
+}
+
+function LoadedTeamPanel({team, onWorkflow, trees, checkout, shell, toDraft, returnToChat, browserEnabled}: TeamPanelProps) {
   function reveal(id: string) {
     returnToChat();
     requestAnimationFrame(() => {

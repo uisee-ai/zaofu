@@ -1,3 +1,4 @@
+import { useChatAccess } from "../../app/navigationReads";
 import { useEffect, useState } from "react";
 import { mbFetch } from "../../api/mainBotClient";
 import type { OperatorInboxItem } from "../../api/types";
@@ -7,27 +8,38 @@ import "../webchat/DecisionReview.css";
 
 export function ProjectDecisionLinks({ project, workflow = false }: { project: string; workflow?: boolean }) {
   const l = useTeamText();
-  const [data, setData] = useState<{ pending: OperatorInboxItem[]; recent: OperatorInboxItem[] }>();
+  const access = useChatAccess();
+  type Decisions = { pending: OperatorInboxItem[]; recent: OperatorInboxItem[] };
+  const [result, setResult] = useState<{ access: typeof access; data: Decisions }>();
+  const data = result?.access === access ? result.data : undefined;
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    let flight: AbortController;
+    let flight: AbortController | undefined;
     function load() {
+      if (!access.allows("decision-links")) return;
       flight?.abort();
       const controller = new AbortController();
       flight = controller;
-      mbFetch<NonNullable<typeof data>>(project, "/decision-links", { signal: controller.signal })
-        .then(result => { if (!controller.signal.aborted) { setData(result); setFailed(false); } })
-        .catch(() => { if (!controller.signal.aborted) { setData(undefined); setFailed(true); } });
+      mbFetch<Decisions>(project, "/decision-links", { signal: controller.signal })
+        .then(data => { if (!controller.signal.aborted) { setResult({ access, data }); setFailed(false); } })
+        .catch(error => {
+          if (controller.signal.aborted) return;
+          access.reject("decision-links", error);
+          setResult(undefined);
+          setFailed(true);
+        });
     }
-    setData(undefined);
+    setResult(undefined);
     setFailed(false);
+    if (!access.allows("decision-links")) return;
     load();
     window.addEventListener("focus", load);
     window.addEventListener(decisionChange, load);
-    return () => { flight.abort(); window.removeEventListener("focus", load); window.removeEventListener(decisionChange, load); };
-  }, [project]);
+    return () => { flight?.abort(); window.removeEventListener("focus", load); window.removeEventListener(decisionChange, load); };
+  }, [project, access]);
   const visible = (items: OperatorInboxItem[] = []) => items.filter(item => !workflow || item.subject_type === "task_workflow");
   const pending = visible(data?.pending), recent = visible(data?.recent);
+  if (!access.allows("decision-links")) return <small role="status">{l("授权后可查看个人决策", "Authorize this session to view personal decisions.")}</small>;
   if (failed) return <small role="status">{l("决策列表暂不可用", "Decision list unavailable")}</small>;
   if (!pending.length && !recent.length) return null;
   function originLink(item: OperatorInboxItem) {

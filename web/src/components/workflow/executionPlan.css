@@ -39,13 +39,19 @@
 .wf-plan-step summary { flex-wrap: nowrap; list-style: none; padding: 16px 18px; gap: 12px; }
 .wf-plan-step summary::-webkit-details-marker { display: none; }
 .wf-plan-step summary > span:nth-child(2) { flex: 1; min-width: 0; }
-.wf-plan-step summary strong { font-size: var(--text-14); font-weight: 550; }
-.wf-plan-step summary small { margin-top: 3px; }
-.wf-plan-step summary em { color: var(--brand); margin-left: 8px; font-style: normal; }
+.wf-plan-step summary strong { display: block; line-height: 1.45; font-size: var(--text-14); font-weight: 600; }
+.wf-plan-step summary small { margin-top: 3px; line-height: 1.5; font-weight: 400; }
+.wf-plan-step summary em { color: var(--brand-strong); margin-left: 8px; font-style: normal; font-weight: 500; }
+.wf-plan-step .wf-step-num {
+  width: 25px; border-radius: 0; background: none; font-variant-numeric: tabular-nums;
+  font-weight: 550; color: var(--text-tertiary);
+}
+.wf-plan-step[open] .wf-step-num { color: var(--brand-strong); }
+.wf-plan-step summary:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .wf-plan-step summary svg { color: var(--text-tertiary); }
 .wf-plan-step[open] summary svg { transform: rotate(90deg); }
 .wf-plan-step summary:hover, .wf-plan-step[open] summary { background: color-mix(in srgb, var(--brand) 4%, var(--panel)); }
-.wf-plan-step dl { margin: 4px 18px 8px 58px; font-size: var(--text-12); }
+.wf-plan-step dl { margin: 10px 18px 14px 55px; font-size: var(--text-12); }
 .wf-plan-step + details { border-top: 1px solid var(--line); }
 .wf-step-num {
   border-radius: 50%; width: 28px; height: 28px; display: grid; place-items: center; color: var(--brand);
@@ -119,7 +125,7 @@
   .wf-plan { grid-template-columns: 1fr; gap: 12px; padding: 12px; }
   .wf-plan-impact { grid-row: auto; }
   .wf-plan-impact, .wf-plan-delta { padding: 13px 15px; }
-  .wf-plan-step summary { padding: 13px; }
+  .wf-plan-step summary { padding: 13px 16px; gap: 10px; }
   .wf-plan-step dl { margin-left: 16px; }
   .wf-plan .wf-quote-stage { margin-left: 12px; }
   .wf-launch, .wf-inline-agent, .wf-plan-outcome { width: calc(100% - 24px); }
