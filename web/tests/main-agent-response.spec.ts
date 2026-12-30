@@ -49,7 +49,7 @@ async function conversation(page: Page, state: string, handedOff = false, plain 
   return { ...fixture, iso, update(next: string, steps?: object[]) { state = next; parts = steps; } };
 }
 
-test("in-flight access changes require one explicit follow-up and survive no reload", async ({page}, info) => {
+test("legacy in-flight access changes require one explicit follow-up and survive no reload", async ({page}, info) => {
   const {writes, update} = await conversation(page, "running");
   const shield = page.getByTestId("mb-permission-trigger");
   await shield.click();
@@ -803,7 +803,7 @@ test("only a confirmed project tool retry resolves an earlier attempt", async ({
   await expect(reads).not.toContainText("succeeded on retry");
 });
 
-test("Ask after a Full Access turn offers an explicit choice without dispatch", async ({page}) => {
+test("a past Full Access turn alone never restores privileges or prompts for a duplicate choice", async ({page}) => {
   const {writes} = await conversation(page, "completed");
   await page.route("**/webchat/runtime?**", async route => {
     const scope = {project_id:"ui-review",conversation_id:"kanban-agent:ui-review",thread_id:"orders"};
@@ -816,12 +816,7 @@ test("Ask after a Full Access turn offers an explicit choice without dispatch", 
   const trigger = page.getByTestId("mb-permission-trigger");
   const notice = page.getByTestId("mb-restore-access");
   await expect(trigger).toHaveAccessibleName("Permissions · Ask");
-  await notice.getByRole("button",{name:"Use Full Access in this chat"}).click();
-  await expect(trigger).toHaveAccessibleName("Permissions · Full Access");
-  await expect(notice).toHaveCount(0);
-  await page.reload();
-  await notice.getByRole("button",{name:"Keep Ask"}).click();
-  await expect(trigger).toHaveAccessibleName("Permissions · Ask");
+  await expect(page.getByTestId("mb-turn-user")).toHaveCount(1);
   await expect(notice).toHaveCount(0);
   expect(writes.filter(w=>w.path.endsWith("/chat-orchestrator"))).toHaveLength(0);
 });

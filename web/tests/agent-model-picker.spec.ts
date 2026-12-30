@@ -235,7 +235,7 @@ test("text-only sends require native support and stay restricted on an agent cha
   expect(sent()).toHaveLength(1);
 });
 
-test("reload restores this chat's model, effort and Plan but never Full Access", async ({ page }) => {
+test("local reload restores this chat's model, effort and Plan without a verified Gateway identity", async ({ page }) => {
   await openAgent(page);
   const picker = page.getByTestId("agent-model-picker");
   const tier = page.getByTestId("mb-permission-select");

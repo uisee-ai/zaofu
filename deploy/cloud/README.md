@@ -18,6 +18,19 @@ All reads share the existing turn budget, project scope and file checks.
 The Codex adapter reports verified dynamic tool outcomes, command exit codes and
 batch counts without copying document text, command arguments or stderr into
 diagnostics. A retry must start after a failed attempt in the same turn and use
-the same tool and arguments. Unmatched failures remain visible. The UI offers
-an explicit choice when a previous Full Access turn is followed by Ask after
-reopening the chat. It never elevates access or resubmits the task automatically.
+the same tool and arguments. Unmatched failures remain visible.
+
+## Chat permission choices
+
+A writable, verified Gateway session can save a preference directly from the permission
+selector. Preferences are scoped to the issuer, subject, workspace, project, conversation,
+thread and checkout. A new chat defaults to Ask. An earlier turn, browser storage or a
+fork cannot grant Full Access. Local and older workspaces keep Full Access in memory only.
+
+Deploy Controller support for the machine-only project sandbox eligibility check first.
+The workspace checks the current deployment, generation, project and policy when selecting
+or restoring Full Access and before a new message or queued request. The browser checks
+again on focus and every minute while Full Access is visible. A failed check falls back to
+Ask and keeps the draft. A confirmed revocation also resets the saved choice. Concurrent
+edits require the matching revision. A preference never replaces per-command admission or
+grants access to extra directories. Changing it never replays a message.

@@ -116,5 +116,3 @@ button.mb-response-line:hover { color: var(--text-primary); }
 
 .mb-retried { color: var(--ok-strong); font-size: var(--text-12); }
 .mb-action-detail > small { display: block; color: var(--text-secondary); padding: 4px 0; }
-.mb-permission-change[data-testid="mb-restore-access"] { flex-wrap: wrap; }
-.mb-permission-change[data-testid="mb-restore-access"] button:first-of-type { color: var(--brand); }
