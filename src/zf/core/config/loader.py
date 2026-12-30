@@ -4181,12 +4181,13 @@ def _build_runtime(
         raise ConfigError("runtime.autoresearch_resident.on_parent_terminal must be cancel, preserve or continue")
     from zf.core.config.durable_mailbox import parse_durable_mailbox
     from zf.core.config.host_verification import parse_host_verification
-    from zf.core.config.browser_recovery import parse_browser_recovery
+    from zf.core.config.browser_recovery import parse_browser_recovery, parse_reader_browser
     from zf.core.config.execution_preflight import parse_execution_preflight
     from zf.core.config.task_publication import parse_task_publication
     try:
         durable_mailbox = parse_durable_mailbox(data.get("durable_mailbox"))
         host_verification = parse_host_verification(data.get("host_verification"))
+        reader_browser = parse_reader_browser(data.get("reader_browser"))
         browser_recovery = parse_browser_recovery(data.get("browser_recovery"))
         if (host_verification.enabled and host_watchdog_seconds
                 and host_watchdog_seconds <= host_verification.timeout_seconds):
@@ -4714,6 +4715,7 @@ def _build_runtime(
         durable_mailbox=durable_mailbox,
         host_verification=host_verification,
         browser_recovery=browser_recovery,
+        reader_browser=reader_browser,
         execution_preflight=execution_preflight,
         task_publication=task_publication,
         run_manager=RuntimeRunManagerConfig(

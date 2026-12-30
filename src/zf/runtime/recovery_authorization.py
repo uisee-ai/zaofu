@@ -21,6 +21,7 @@ def run_grant_fields(config: ZfConfig | None) -> dict:
     authority = {
         "grant": asdict(grant),
         "host": asdict(config.runtime.host_verification),
+        **({"reader_browser": asdict(config.runtime.reader_browser)} if config.runtime.reader_browser.enabled else {}),
         **({"browser_recovery": asdict(config.runtime.browser_recovery)} if config.runtime.browser_recovery.enabled else {}),
         "repair": asdict(manager.source_repair),
         "publication": asdict(config.runtime.task_publication),

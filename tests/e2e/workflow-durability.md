@@ -274,6 +274,49 @@ retry's output directory. A session close stops only the labelled container
 bound to that session. Abandoned containers expire after 20 minutes.
 The kernel never runs project test commands in this preflight.
 
+### Use the sandbox on the first attempt
+
+Every verification and product-acceptance Reader gets a fresh private
+`ZF_EVIDENCE_DIR` on process launch. Keep temporary storage outside the
+project and candidate. Save screenshots there and submit the required files
+through the existing evidence protocol. A directory alone cannot prove a check.
+
+To bind the reviewed runner to these Readers, provision the bundle above.
+Use the executable from this checkout, Linux Python 3 and Docker. Check the
+bundle digest, then test both Chromium sandboxes as the service user.
+
+```bash
+python -c 'from zf.runtime.browser_runner import probe_browser, runner_digest
+value = runner_digest()
+print(value)
+raise SystemExit(0 if probe_browser(value, require_sandbox=True) else 1)'
+```
+
+Set the following policy under the project's runtime configuration in `zf.yaml`.
+This policy is independent of automatic recovery and grants no retry authority.
+
+```yaml
+reader_browser:
+  enabled: true
+  approval_ref: "<operator approval reference>"
+  runner_sha256: "<reviewed bundle digest>"
+```
+
+On launch the kernel checks the pin, two concurrent sessions, PID namespaces
+and the Seccomp-BPF sandbox. A failed check blocks launch. The Reader receives
+`AGENT_BROWSER_BIN`, an isolated output area and the runner first on its PATH.
+Keep init scripts in the candidate or in a private temporary directory. Use a
+new filename for each screenshot. Do not pass alternative browser binaries
+or sandbox overrides. The host launcher can enforce these constraints on
+calls through that tool. Continue to apply the provider's own process isolation
+and review actual session evidence.
+
+For a current candidate infrastructure failure, open its Workflow detail.
+Review the frozen version and failure, resolve the prerequisite, then confirm
+the retry with an explanation. The authenticated action rechecks the current
+failure and preserves the frozen candidate. A rejected product check needs
+the normal repair path.
+
 ### Authorize future runs
 
 In the runtime section of `zf.yaml`, opt in to exact command strings approved

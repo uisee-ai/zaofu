@@ -1,39 +1,211 @@
-#!/bin/bash
-# One sandboxed Chromium container per Agent Browser session. Never reuse the shared daemon.
-set -eu
-export PATH=/usr/bin:/bin
-root="${0%/*}"
-image=$(cat "$root/image")
-[[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 2
-[[ "${1:-}" == --session && -n "${2:-}" ]] || exit 2
-session="$2"
-shift 2
-command="${1:-}"
-if [[ "$command" == --json ]]; then command="${2:-}"; fi
-out="${AGENT_BROWSER_OUT_DIR:?isolated output directory required}"
-base="$HOME/.local/share/zaofu/browser"
-[[ "${out%/*}" == "$base" && "${out##*/}" =~ ^isolated-[a-f0-9]{16}$ ]] || exit 2
-umask 077
-mkdir -p -- "$out"
-[[ "$(realpath "$out")" == "$out" && -O "$out" ]] || exit 2
-key=$(printf '%s\0%s' "$out" "$session" | sha256sum | cut -c1-24)
-name="zf-agent-browser-recovery-$(id -u)-$key"
-exec 9>"$out/.$key.lock"
-flock -w 10 9
-if ! cid=$(docker container inspect --format '{{.Id}}' "$name" 2>/dev/null); then
-    if [[ "$command" == close ]]; then exit 0; fi
-    cid=$(docker run --rm --pull=never --init -d --name "$name" --label "zf.browser=$key" \
-        --network host --user "$(id -u):$(id -g)" --security-opt no-new-privileges \
-        --security-opt "seccomp=$root/seccomp.json" --read-only --cap-drop ALL --cap-add SYS_CHROOT \
-        --tmpfs /tmp:rw,size=384m --cpus 2 --pids-limit 512 --memory 1400m --shm-size 256m \
-        -e HOME=/tmp -e LANG=C.UTF-8 -e TOKIO_WORKER_THREADS=4 -e AGENT_BROWSER_NO_VERSION_CHECK=1 \
-        -e AGENT_BROWSER_IDLE_TIMEOUT_MS=180000 -e AGENT_BROWSER_ALLOWED_DOMAINS=localhost,127.0.0.1 \
-        -e AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/zf-chrome -e "ZF_CHROME=$(cat "$root/chromium-path")" \
-        -v "$root/chrome:/usr/local/bin/zf-chrome:ro" -v "$root/agent-browser.native:/usr/local/bin/agent-browser:ro" \
-        -v "$out:/out" -w /out --entrypoint sleep "$image" 1200)
-fi
-[[ $(docker inspect --format '{{index .Config.Labels "zf.browser"}}' "$cid") == "$key" ]] || exit 2
-if [[ "$command" == close ]]; then
-    trap 'docker stop --timeout 2 "$cid" >/dev/null' EXIT
-fi
-docker exec -i "$cid" agent-browser --session "$session" "$@"
+#!/usr/bin/python3 -I
+"""Run Agent Browser in a dedicated, sandboxed container per Reader session."""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import ExitStack
+from urllib.parse import urlsplit
+
+# Keep browser launch and connection options under the approved bundle's control.
+COMMANDS = frozenset("""
+    open get snapshot screenshot eval click dblclick hover fill type press keydown keyup
+    keyboard select check uncheck focus drag scroll scrollintoview wait find is mouse
+    back forward reload set tab frame dialog console errors trace close
+""".split())
+OPTIONS = frozenset("""
+    --json --full --annotate --interactive --compact --depth --selector --cursor
+    --name --exact --url --load --text --fn --timeout --stdin --base64 --color-scheme
+    --level --clear --help -i -c -d -s -C -b -h
+""".split())
+
+
+def require(ok: object, message: str) -> None:
+    if not ok:
+        raise ValueError(message)
+
+
+def parse(args: list[str]) -> tuple[str, str, list[str], Path | None]:
+    require(not any(os.environ.get(key) for key in (
+        "AGENT_BROWSER_ARGS", "AGENT_BROWSER_CDP", "AGENT_BROWSER_EXECUTABLE_PATH", "AGENT_BROWSER_AUTO_CONNECT",
+    )), "browser launch overrides are disabled")
+    session = os.environ.get("AGENT_BROWSER_SESSION", "default")
+    options = []
+    script = None
+    while args and args[0] in {"--session", "--json", "--init-script"}:
+        option, *args = args
+        if option == "--json":
+            options.append(option)
+            continue
+        require(args, "missing browser option value")
+        value, *args = args
+        if option == "--session":
+            session = value
+        else:
+            script = Path(value).absolute()
+    require(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}", session), "invalid session")
+    require(args and args[0] in COMMANDS, "unsupported isolated browser command")
+    require(all(not a.startswith("-") or a.split("=", 1)[0] in OPTIONS or re.fullmatch("-[0-9]+", a)
+                for a in args), "unsupported isolated browser option")
+    if args[0] == "open":
+        require(len(args) > 1, "missing URL")
+        url = urlsplit(args[1])
+        require(args[1] in {"about:blank", "chrome://sandbox/"} or (
+            url.scheme in {"http", "https"} and url.hostname in {"localhost", "127.0.0.1"}
+            and url.username is None and "\\" not in args[1]), "only loopback navigation is permitted")
+    return session, args[0], options + args, script
+
+
+def private(path: Path) -> None:
+    require(path.resolve(strict=True) == path and path.is_dir() and path.stat().st_uid == os.getuid()
+            and not path.stat().st_mode & 0o077, "expected a private directory")
+
+
+def read_file(path: Path, limit: int) -> bytes:
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        meta = os.fstat(stream.fileno())
+        require(stat.S_ISREG(meta.st_mode) and meta.st_uid == os.getuid() and meta.st_nlink == 1,
+                "expected an owned regular file")
+        data = stream.read(limit + 1)
+        require(0 < len(data) <= limit, "empty or oversized transfer")
+        return data
+
+
+def stage_script(path: Path, work: Path, stack: ExitStack) -> str:
+    require(path.resolve(strict=True) == path and path.suffix in {".js", ".mjs", ".cjs"}, "unsafe init script")
+    if not path.is_relative_to(Path.cwd()):
+        private(path.parent)
+        require(path.is_relative_to(Path(tempfile.gettempdir()).resolve())
+                or str(path.parent) == os.environ.get("ZF_EVIDENCE_DIR"), "unexpected init script location")
+    data = read_file(path, 1024 * 1024)
+    with tempfile.NamedTemporaryFile(dir=work, suffix=".js", delete=False) as stream:
+        staged = Path(stream.name)
+        stack.callback(staged.unlink, missing_ok=True)
+        stream.write(data)
+    return "/out/" + staged.name
+
+
+def screenshot(args: list[str], work: Path, stack: ExitStack) -> tuple[Path, Path] | None:
+    names = [i for i in range(args.index("screenshot") + 1, len(args)) if not args[i].startswith("-")]
+    if not names:
+        return None
+    require(len(names) == 1, "expected one screenshot path")
+    index = names[0]
+    path = Path(args[index])
+    folder = Path(os.environ.get("ZF_EVIDENCE_DIR", str(work)))
+    private(folder)
+    dest = folder / path.name if path.parent in {Path("."), Path("/out")} else path
+    require(dest.parent == folder and dest.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+            and not dest.exists() and not dest.is_symlink(), "expected a new screenshot in the evidence directory")
+    staged = work / (os.urandom(16).hex() + dest.suffix)
+    args[index] = "/out/" + staged.name
+    stack.callback(staged.unlink, missing_ok=True)
+    return staged, dest
+
+
+def docker(*args: str, capture: bool = False, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["/usr/bin/docker", *args], env={"PATH": os.defpath, "LANG": "C.UTF-8"},
+        stdin=None if args[0] == "exec" else subprocess.DEVNULL, capture_output=capture, check=check,
+    )
+
+
+def launch(root: Path, work: Path, key: str, command: str) -> str:
+    image = (root / "image").read_text().strip()
+    chrome = (root / "chromium-path").read_text().strip()
+    require(re.fullmatch("sha256:[a-f0-9]{64}", image) and chrome.startswith("/"), "invalid browser image")
+    name = f"zf-agent-browser-recovery-{os.getuid()}-{key}"
+    info = docker("container", "inspect", "--format", "{{.Id}}", name, capture=True, check=False)
+    if info.returncode:
+        if command == "close":
+            return ""
+        info = docker(
+            "run", "--rm", "--pull=never", "--init", "-d", "--name", name, "--label", f"zf.browser={key}",
+            "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}", "--security-opt", "no-new-privileges",
+            "--security-opt", f"seccomp={root}/seccomp.json", "--read-only", "--cap-drop", "ALL", "--cap-add",
+            "SYS_CHROOT", "--tmpfs", "/tmp:rw,size=384m", "--cpus", "2", "--pids-limit", "512",
+            "--memory", "1400m", "--shm-size", "256m", "-e", "HOME=/tmp", "-e", "LANG=C.UTF-8",
+            "-e", "TOKIO_WORKER_THREADS=4", "-e", "AGENT_BROWSER_NO_VERSION_CHECK=1",
+            "-e", "AGENT_BROWSER_IDLE_TIMEOUT_MS=180000", "-e", "AGENT_BROWSER_ALLOWED_DOMAINS=localhost,127.0.0.1,sandbox",
+            "-e", "AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/zf-chrome", "-e", f"ZF_CHROME={chrome}",
+            "-v", f"{root}/chrome:/usr/local/bin/zf-chrome:ro",
+            "-v", f"{root}/agent-browser.native:/usr/local/bin/agent-browser:ro",
+            "-v", f"{work}:/out", "-w", "/out", "--entrypoint", "sleep", image, "1200", capture=True,
+        )
+    cid = info.stdout.decode().strip()
+    identity = docker("inspect", "--format", '{{index .Config.Labels "zf.browser"}} {{.Image}}', cid, capture=True)
+    require(identity.stdout.decode().strip() == f"{key} {image}", "browser container identity mismatch")
+    return cid
+
+
+def main(root: Path, args: list[str]) -> int:
+    private(root)
+    require(root.name == "recovery" and root.parent.name == "browser" and ":" not in str(root), "invalid bundle")
+    out = Path(os.environ.get("AGENT_BROWSER_OUT_DIR", ""))
+    require(out.parent == root.parent and re.fullmatch("isolated-[a-f0-9]{16}", out.name), "missing isolated output")
+    out.mkdir(mode=0o700, exist_ok=True)
+    private(out)
+    if args in (["--version"], ["--help"]):
+        return subprocess.call([root / "agent-browser.native", *args], cwd=root,
+                               env={"PATH": os.defpath, "AGENT_BROWSER_NO_VERSION_CHECK": "1"})
+    session, command, args, script = parse(args)
+    key = hashlib.sha256(f"{out}\0{session}".encode()).hexdigest()[:24]
+    work = out / key
+    with ExitStack() as stack:
+        fd = os.open(out / f".{key}.lock", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        stack.callback(os.close, fd)
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                require(time.monotonic() < deadline, "browser session busy")
+                time.sleep(.05)
+        work.mkdir(mode=0o700, exist_ok=True)
+        private(work)
+        if script is not None:
+            index = int(args[0] == "--json")
+            args[index:index] = ["--init-script", stage_script(script, work, stack)]
+        transfer = screenshot(args, work, stack) if command == "screenshot" else None
+        cid = launch(root, work, key, command)
+        if command == "close":
+            if not any(work.iterdir()):
+                stack.callback(work.rmdir)
+            if not cid:
+                return 0
+            stack.callback(docker, "stop", "--timeout", "2", cid, capture=True)
+        result = docker("exec", "-i", cid, "/usr/local/bin/agent-browser", "--session", session, *args, check=False)
+        if result.returncode == 0 and transfer:
+            staged, dest = transfer
+            data = read_file(staged, 32 * 1024 * 1024)
+            with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as output:
+                stack.callback(os.unlink, output.name)
+                output.write(data)
+            os.link(output.name, dest)
+        if os.environ.get("ZF_EVIDENCE_DIR"):
+            record = dict(time=time.time(), session=key, command=command, status=result.returncode)
+            log = os.open(out / ".sessions.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(log, "a") as stream:
+                print(json.dumps(record), file=stream)
+        return result.returncode
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        sys.exit(main(Path(__file__).absolute().parent, sys.argv[1:]))
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        # Never echo host paths, Docker arguments or test inputs to a Reader.
+        detail = error if isinstance(error, ValueError) else "check bundle permissions and Docker availability"
+        print(f"Isolated Agent Browser unavailable: {detail}", file=sys.stderr)
+        sys.exit(2)

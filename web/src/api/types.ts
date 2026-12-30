@@ -314,7 +314,17 @@ export interface WorkflowWait {
   next_step: "inspect_evidence" | "review_blocker" | "review_request";
 }
 
+export interface CandidateReaderRetry {
+  run_id: string;
+  stage_id: string;
+  failure_event_id: string;
+  candidate_event_id: string;
+  target_commit: string;
+  reason: string;
+}
+
 export interface WorkflowRequestDetail {
+  candidate_reader_retry?: CandidateReaderRetry | null;
   workflow_waits?: WorkflowWait[];
   candidate_recovery?: CandidateRecovery;
   input_confirmation?: { source: string; digest: string; target: string; project: string } | null;
