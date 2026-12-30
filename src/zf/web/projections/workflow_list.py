@@ -76,7 +76,10 @@ def workflow_list(context, observations: bool) -> dict:
     events = page_events(context)
     from zf.runtime.run_admission import build_run_admission_projection, request_admission_view
 
+    from zf.runtime.workflow_activity import project_workflow_activity
+
     admission_projection = build_run_admission_projection(events)
+    phases: dict[str, str] = {}
     git_blockers = preparation_git_diagnostics(context.project_root)
     items: list[dict[str, Any]] = []
     for value in _stored_requests(context.state_dir):
@@ -103,8 +106,13 @@ def workflow_list(context, observations: bool) -> dict:
         )
         if preparation["status"] == "clarifying" and value.get("open_questions"):
             value = {**value, "open_questions": review_questions(value)}
+        run = projected["run_id"]
+        if run and admission.get("status") == "running" and run not in phases:
+            activity, _ = project_workflow_activity(events, run, admission=admission_projection)
+            phases[run] = activity["phase"]
         items.append({
             **value,
+            **({"activity_phase": phases[run]} if run in phases else {}),
             "task_id": project_request_task_id(context.state_dir, value),
             "status": preparation["status"],
             "preparation": preparation,

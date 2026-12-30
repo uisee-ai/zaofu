@@ -220,6 +220,12 @@ def evaluate_plan_candidate_preflight(
                 _error(errors, "frozen_candidate_consumer_missing", f"task_map.tasks[{task.get('task_id')}].evidence_contract",
                        "The pinned workflow must have a downstream Candidate Verify stage for deferred audit criteria.")
         errors.extend(_rolling_smoke_command_errors(task_map, metadata=metadata))
+        from zf.runtime.candidate_scope_review import validate_replan_paths
+
+        try:
+            validate_replan_paths(trigger, task_map)
+        except ValueError as exc:
+            _error(errors, "candidate_regression_scope_unassigned", "task_map.tasks", str(exc))
         if validation.passed:
             task_items: list[dict[str, Any]] = []
             try:

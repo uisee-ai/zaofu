@@ -5,7 +5,9 @@ import type { ActionResponse, OperatorInboxProjection } from "../api/types";
 
 // The rail and the decision panel count the same unresolved actions, including read items.
 function pendingCount(inbox: OperatorInboxProjection | null) {
-  return inbox?.summary.action_required_pending ?? inbox?.summary.pending ?? null;
+  if (!inbox) return null;
+  return (inbox.summary.action_required_pending ?? inbox.summary.pending ?? 0)
+    + (inbox.summary.workflow_waits ?? inbox.workflow_waits?.length ?? 0);
 }
 
 export function useInboxPendingCount(

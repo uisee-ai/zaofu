@@ -62,6 +62,11 @@ def _trigger(state, root, config, writer, approval):
     if (plan.review["blocker"] or body["review"] != plan.review or body["gate_tokens"] != plan.gates
             or body["plan_failure_id"] != plan.review["plan_failure_id"] or body["plan_id"] != plan.review["plan_id"]):
         raise ValueError(plan.review["blocker"] or "approval is no longer current")
+    if plan.review.get("mode") == "review_only":
+        from zf.runtime.candidate_rejected_review import review_request
+
+        writer.append(review_request(plan, approval), expected_offset=offset)
+        return True
     expected = _marker(plan, approval)
     if marker_id:
         marker = next(e for e in events if e.id == marker_id)

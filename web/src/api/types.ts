@@ -271,6 +271,7 @@ export interface WorkflowRequestsPage {
 }
 
 export interface CandidateRecovery {
+  mode?: "review_only";
   status: string;
   plan_id: string;
   revision: string;
@@ -301,6 +302,7 @@ export interface CandidateRecovery {
 }
 
 export interface WorkflowWait {
+  created_at?: string;
   run_id: string;
   request_id: string;
   event_id: string;
@@ -3579,6 +3581,7 @@ export interface OperatorInboxProjection {
     unread?: number;
     pending: number;
     action_required_pending?: number;
+    workflow_waits?: number;
     noise_pending?: number;
     notification_pending?: number;
     plan_approvals: number;

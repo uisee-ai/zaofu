@@ -414,7 +414,7 @@ function WorkflowProposalWorkbench({
       {(requests.length > 1 || (requests.length > 0 && error)) && <label className="workflow-selector">
         <select aria-label={uiText("Select workflow")} value={error && !detail ? "" : selectedId} disabled={Boolean(busyAction)} onChange={e => selectRequest(e.target.value)}>
           {error && !detail && <option value="" disabled>{uiText("Choose a workflow")}</option>}
-          {requests.map(item => <option key={textValue(item.request_id)} value={textValue(item.request_id)}>{textValue(item.request_id)} · {textValue(item.selected_flow_family) || textValue(item.kind).toUpperCase()} · {statusInfo(textValue(item.status), t).label} · R{textValue(item.revision)}</option>)}
+          {requests.map(item => <option key={textValue(item.request_id)} value={textValue(item.request_id)}>{textValue(item.request_id)} · {textValue(item.selected_flow_family) || textValue(item.kind).toUpperCase()} · {statusInfo(textValue(item.activity_phase) || textValue(item.status), t).label} · R{textValue(item.revision)}</option>)}
         </select>
       </label>}
       {intake && <div className="wf-intake-tools">

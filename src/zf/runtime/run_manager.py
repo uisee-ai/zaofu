@@ -8286,7 +8286,10 @@ def _settle_pending_action_effects(
         start = index
         if payload.get("action") in {"worker-lifecycle-recover", "semantic-replan-request"}:
             start = min(index, request_indexes.get(payload.get("effect_request_event_id"), index))
-        late_triage = correctable_timeout and payload.get("action") == "orchestrator-rework-triage"
+        from zf.runtime.candidate_review_effect import candidate_effect, review_effect
+
+        candidate_review = candidate_effect(payload)
+        late_triage = correctable_timeout and payload.get("action") == "orchestrator-rework-triage" and not candidate_review
         observed = (
             _observe_required_effect_sequence(
                 events[start + 1:],
@@ -8307,6 +8310,9 @@ def _settle_pending_action_effects(
                 None,
             )
         )
+        if candidate_review:
+            observed, applied = review_effect(events, payload)
+            expected = {observed.type} if applied else set()
         if payload.get("action") == "worker-lifecycle-recover" and required_sequence:
             from zf.runtime.worker_recovery_effect import observe_worker_recovery_effect
             observed = observe_worker_recovery_effect(

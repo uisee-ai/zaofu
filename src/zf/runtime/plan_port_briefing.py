@@ -144,6 +144,13 @@ def plan_port_contract_lines(*, flow_kind: str = "", software_program: bool = Fa
             "Reserve evidence_stage=post_delivery for explicitly required human acceptance."
         )
         lines.append(
+            "For each cross-task risk (migration, revocation, shared resources, replica takeover), "
+            "declare an integration_checks entry with check_id, task_ids, assertion and integration_check_ids "
+            "on an independent Reader. List affected existing tests in regression_paths. Identify a single "
+            "participating task covering each path in allowed_paths, or use verification_read_paths for "
+            "read-only regression checks. Preserve the original acceptance and do not widen permissions."
+        )
+        lines.append(
             "For mandatory browser journeys, identify how the independent Reader can run the application and "
             "exercise the UI. If host verification is needed, link the acceptance IDs to a runnable "
             "candidate_verify e2e command and declare individual evidence files in producer_paths under "
