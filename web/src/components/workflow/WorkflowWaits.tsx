@@ -2,7 +2,7 @@ import { ChevronDown } from "lucide-react";
 import type { WorkflowWait } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { resolvedLanguage } from "../../lib/uiPreferences";
-import { ProviderRecoveryCard } from "./ProviderRecoveryCard";
+import { ProviderRecoveryCard, providerLabel } from "./ProviderRecoveryCard";
 import "./workflowWaits.css";
 
 interface Props {
@@ -41,6 +41,8 @@ export function WorkflowWaits({ projectId, waits, inline }: Props) {
       })}`}>{text("查看待决工作流", "Review pending workflow")} ↗</a>}
     </article>);
   const first = waits[0];
+  const preview = first.provider ? `${first.provider.backend} · ${providerLabel(first.provider, zh)}`
+    : first.reject_reason || first.reason || first.task_id || first.run_id;
   return <section className="wf-holds" aria-label={label} data-testid="workflow-waits">
     {inline ? <details key={first.event_id}>
       <summary>
@@ -50,7 +52,7 @@ export function WorkflowWaits({ projectId, waits, inline }: Props) {
           <span className="wf-hold-close">{text("收起详情", "Hide details")}</span>
           <ChevronDown size={14} aria-hidden />
         </span>
-        <span className="wf-hold-preview">{first.reject_reason || first.reason || first.task_id || first.run_id}</span>
+        <span className="wf-hold-preview">{preview}</span>
       </summary>
       {entries}
     </details> : <><header>{heading}</header>{entries}</>}

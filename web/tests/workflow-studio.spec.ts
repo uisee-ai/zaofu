@@ -4,8 +4,8 @@ import { studioFixture } from "./workflowStudio.fixture";
 
 test.use({ viewport: { width: 1460, height: 890 }, locale: "en-US" });
 
-async function openStudio(page: Page, { mismatch, graphReady, waitReason, tracePair, fixture = studioFixture() }: {
-  mismatch?: boolean; tracePair?: boolean; graphReady?: Promise<void>; waitReason?: string; fixture?: ReturnType<typeof studioFixture>;
+async function openStudio(page: Page, { mismatch, graphReady, waitReason, provider, tracePair, fixture = studioFixture() }: {
+  mismatch?: boolean; tracePair?: boolean; graphReady?: Promise<void>; waitReason?: string; provider?: boolean; fixture?: ReturnType<typeof studioFixture>;
 } = {}) {
   const spy = await installWorkspacePages(page);
   const { project, request, run, loop, graph, records, extra, ending } = fixture;
@@ -13,8 +13,16 @@ async function openStudio(page: Page, { mismatch, graphReady, waitReason, traceP
     run_id: run, proposal_digest: "dg", objective: "Review workflow", updated_at: ending.ts };
   await page.route("**/workflow-requests?observations=true", route => route.fulfill({ json: { items: [result] } }));
   await page.route("**/workflow-requests/" + request, route => route.fulfill({ json: {
-    workflow_waits: waitReason ? [{ run_id: run, task_id: "ROOT", owner: "run_manager",
-      reason: waitReason, event_id: "evt-wait", next_step: "review_blocker" }] : [],
+    workflow_waits: [
+      ...(provider ? [{ run_id: run, request_id: request, task_id: "A", owner: "provider", reason: "network_error",
+        event_id: "evt-group", next_step: "provider_recheck", provider: { backend: "codex", kind: "network",
+          code: "network_error", reset_at: "", auto_retry: false, members: ["A", "B"].map(id => ({
+            instance_id: "worker-" + id, task_id: id, operation_id: "op-" + id, event_id: "evt-" + id,
+            state: "waiting", can_verify: false, can_recheck: true,
+          })) } }] : []),
+      ...(waitReason ? [{ run_id: run, task_id: "ROOT", owner: "run_manager",
+        reason: waitReason, event_id: "evt-wait", next_step: "review_blocker" }] : []),
+    ],
     result, proposal: { stage_graph: { nodes: [{ id: "verify" }] } }, links: { run_id: run },
     operation: {}, artifacts: {}, requirement: { objective: result.objective },
     lifecycle: { submitted: true, terminal: "run.completed", activity: [] },
@@ -202,6 +210,32 @@ test("a long blocker leaves the plan visible and keeps its full explanation acce
   await toggle.click();
   await expect(notice.locator("article")).toBeHidden();
 });
+
+for (const mixed of [false, true]) {
+  test(`folded provider waits preserve worker-specific rechecks, mixed=${mixed}`, async ({ page }) => {
+    const calls: unknown[] = [];
+    await openStudio(page, { provider: true, waitReason: mixed ? "Review the evidence" : undefined });
+    await page.route("**/actions/provider-recheck", route => {
+      calls.push(route.request().postDataJSON().payload);
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.getByTestId("workflow-plan-plan").click();
+    const notice = page.getByTestId("workflow-waits");
+    const summary = notice.locator("summary");
+    await expect(summary).toContainText(mixed ? "Workflow blockers" : "Worker status");
+    await expect(summary).toContainText("codex · Connection interrupted");
+    await expect(notice.locator("article").first()).toBeHidden();
+    await summary.click();
+    if (mixed) await expect(notice).toContainText("Review the evidence");
+    const workers = notice.locator(".wf-provider-worker");
+    await expect(workers).toHaveCount(2);
+    await workers.last().getByRole("button", { name: "Recheck" }).click();
+    await expect(workers.last().getByRole("status")).toContainText("Recheck requested");
+    await expect(workers.last().getByRole("button")).toHaveCount(0);
+    await expect(workers.first().getByRole("button")).toBeEnabled();
+    expect(calls).toEqual([{ run_id: "run-42", event_id: "evt-B" }]);
+  });
+}
 
 test("the inspector distinguishes current status from history and keeps dependency links scoped on mobile", async ({ page }) => {
   const { errors, writes } = await openStudio(page);
