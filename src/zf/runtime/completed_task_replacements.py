@@ -12,7 +12,7 @@ from zf.runtime.task_map_successor import task_map_successor_base_commit, task_m
 from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
 
 
-def _admitted_map_matches(state, source, port, body):
+def admitted_map_matches(state, source, port, body):
     """A fanout may admit its original JSON before the Plan archives a canonical copy."""
     ref, digest = source.get("task_map_ref"), source.get("task_map_digest")
     if (ref, digest) == (port["ref"], port["sha256"]):
@@ -21,6 +21,39 @@ def _admitted_map_matches(state, source, port, body):
         return False
     original = _json(state, {"ref": ref, "sha256": digest})
     return canonical_json_sha256(original) == canonical_json_sha256(body)
+
+
+def _replacement_authority(events, admission, package, prior_port, body, rows, removed):
+    """Gap amendments and full semantic replans have distinct sources of authority."""
+    if "amend" in body:
+        amend = body["amend"]
+        return (isinstance(amend, dict)
+                and amend.get("supersedes_task_map_ref") == prior_port["ref"]
+                and isinstance(amend.get("superseded_task_ids"), list)
+                and removed.issubset(amend["superseded_task_ids"]))
+
+    # Follow the admitted trigger. A missing or malformed amendment on a gap
+    # plan must never be interpreted as permission to replace a completed task.
+    plan = admission.payload
+    trigger = next((e for e in events[:events.index(admission)]
+                    if e.id == plan.get("trigger_event_id")), None)
+    if not trigger or trigger.type != "task_map.ready" or trigger.origin != "kernel":
+        return False
+    ready = trigger.payload
+    base = ready.get("source_commit")
+    if (ready.get("workflow_run_id") != package["workflow_run_id"]
+            or ready.get("stage_id") != package["producer_stage_id"]
+            or ready.get("replan_classification") != "oa_semantic_return_to_plan"
+            or ready.get("task_map_ref") != plan.get("task_map_ref")
+            or not isinstance(ready.get("task_ids"), list)
+            or not removed.issubset(ready["task_ids"]) or not base):
+        return False
+    for child, row in rows.items():
+        if removed.intersection(task_map_supersedes_task_ids(row)):
+            if (child not in plan["task_ids"] or task_map_successor_base_commit(row) != base
+                    or (plan.get("task_dispatch_base_commits") or {}).get(child) != base):
+                return False
+    return True
 
 
 def completed_task_replacements(state: Path, events: list, candidate: dict, done_ids: set[str]) -> dict:
@@ -48,13 +81,13 @@ def completed_task_replacements(state: Path, events: list, candidate: dict, done
             plans[ref] = package, port, body, _task_rows(body)
         return plans[ref]
 
-    pkg, port, _, rows = plan(current)
+    pkg, port, body, rows = plan(current)
     named_predecessors = {old for row in rows.values() for old in task_map_supersedes_task_ids(row)}
     missing = (historic - rows.keys()) | (historic & named_predecessors)
     if not missing:
         return {}
     if (pkg["task_map_generation"] != generation
-            or (candidate.get("task_map_ref"), candidate.get("task_map_digest")) != (port["ref"], port["sha256"])):
+            or not admitted_map_matches(state, candidate, port, body)):
         raise ValueError("Candidate replacement Plan differs from its frozen Task Map")
     done = {(e.task_id, e.payload.get("task_map_generation")): e for e in events
             if e.type == "task.done" and e.origin == "kernel" and e.payload.get("workflow_run_id") == run}
@@ -74,7 +107,7 @@ def completed_task_replacements(state: Path, events: list, candidate: dict, done
         original = admissions.get(ref[1])
         if (task_id not in prior_rows or package["task_map_generation"] != source["task_map_generation"]
                 or not original or original.id != source["generation_admitted_event_id"]
-                or not _admitted_map_matches(state, source, prior_port, prior_body)):
+                or not admitted_map_matches(state, source, prior_port, prior_body)):
             raise ValueError("Candidate predecessor does not belong to its original Plan: " + task_id)
         frontier = {task_id}
         retired = set()
@@ -93,9 +126,8 @@ def completed_task_replacements(state: Path, events: list, candidate: dict, done
             if removed:
                 if (not admission or admission.payload.get("task_map_generation") != package["task_map_generation"]
                         or admission.payload.get("plan_artifact_package_ref") != ref[0]
-                        or not _admitted_map_matches(state, admission.payload, port, body)
-                        or amend.get("supersedes_task_map_ref") != prior_port["ref"]
-                        or not removed.issubset(amend.get("superseded_task_ids") or [])):
+                        or not admitted_map_matches(state, admission.payload, port, body)
+                        or not _replacement_authority(events, admission, package, prior_port, body, rows, removed)):
                     raise ValueError("Candidate lacks an admitted amendment for completed Task: " + task_id)
                 if not removed.intersection(rows) <= dependency_anchors(rows, admission.payload, amend):
                     raise ValueError("Candidate retains a replaced writer: " + task_id)

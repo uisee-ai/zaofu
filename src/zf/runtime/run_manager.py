@@ -4173,6 +4173,7 @@ def build_repair_merge_queue(events: list[ZfEvent]) -> dict[str, Any]:
             "restart_request_event_id": str(
                 payload.get("restart_request_event_id") or ""
             ),
+            "operator_approval_required": bool(payload.get("operator_approval_required")),
             "apply_candidate": _repair_closeout_apply_candidate(payload),
             "validation": {},
             "status": "closeout_required",
@@ -4295,9 +4296,10 @@ def _repair_closeout_apply_candidate(payload: dict[str, Any]) -> dict[str, Any]:
     verification_plan = payload.get("verification_plan")
     verification_plan = verification_plan if isinstance(verification_plan, list) else []
     risk_value = str(risk.get("risk") or "unknown")
-    allowed = bool(risk.get("controlled_apply_allowed")) and risk_value == "low"
-    decision = ("controlled_apply_candidate" if allowed else
-                "human_approval_required" if risk_value == "high" else "policy_evaluation_required")
+    review = bool(payload.get("operator_approval_required")) or risk_value == "high"
+    allowed = not review and bool(risk.get("controlled_apply_allowed")) and risk_value == "low"
+    decision = ("human_approval_required" if review else
+                "controlled_apply_candidate" if allowed else "policy_evaluation_required")
     return {
         "schema_version": "run-manager.repair-closeout-apply-candidate.v1",
         "decision": decision,
@@ -9516,6 +9518,8 @@ def _pending_repair_apply_actions(
     out: list[dict[str, Any]] = []
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict) or str(item.get("status") or "") != "closeout_required":
+            continue
+        if item.get("operator_approval_required"):
             continue
         validation = item.get("validation")
         validation = validation if isinstance(validation, dict) else {}

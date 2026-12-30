@@ -122,3 +122,17 @@ def test_request_activity_and_count_use_the_same_owner_wait(tmp_path, monkeypatc
     assert item["status"] == "running" and item["activity_phase"] == "waiting_human"
     summary = client.get(base + "/operator/inbox", headers={"X-ZF-View": "count"}).json()["summary"]
     assert summary["action_required_pending"] == 0 and summary["workflow_waits"] == 1
+
+
+def test_actual_owner_wait_wins_over_earlier_approved_recovery():
+    from tests.test_workflow_owner_wait import event
+    from zf.runtime.workflow_activity import project_workflow_activity
+
+    events = history()
+    approval = event("candidate.recovery.decided", "approved", actor="web",
+                     recovery_case_id="old", decision="approve", reason="review", task_ids=[],
+                     review={"mode": "review_only", "workflow_run_id": "R",
+                             "plan_failure_id": "past", "task_map_generation": "rev"})
+    events.insert(1, approval)
+    activity, _ = project_workflow_activity(events, "R")
+    assert activity["owner_waits"] and activity["phase"] == "waiting_human"

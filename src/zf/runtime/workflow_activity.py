@@ -252,7 +252,12 @@ def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None
                   and all(scoped[indexes[eid]].origin == "kernel" for eid in op["source_event_ids"])):
                 active.append(key)
 
-    cases = build_recovery_case_projection(e for e in scoped if e.origin == "kernel")["cases"]
+    # Review submissions are observations. Their matching kernel receipts prove
+    # application. Never project a worker-supplied recovery case as authority.
+    cases = build_recovery_case_projection(
+        e for e in scoped if e.origin == "kernel" or (
+            e.type == "orchestrator.semantic.decision.submitted" and not e.payload.get("recovery_case_id"))
+    )["cases"]
     # Delivered advice remains auditable until the next controlled action.
     recovering = [c["recovery_case_id"] for c in cases
                   if c["status"] in {"action_planned", "applied", "diagnosing", "verifying"}
@@ -263,9 +268,12 @@ def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None
     if status == "running":
         if active:
             phase = "running"
-        elif any(c.get("recovery_status") in {"approved", "executing"} for c in cases):
+        elif waits:
+            phase = "waiting_human"
+        elif any(c.get("recovery_status") in {"approved", "executing"}
+                 and c["recovery_case_id"] in recovering for c in cases):
             phase = "recovering"
-        elif waits or (any(e.type == "human.escalate" for e in scoped) and CandidateAnchorWaits(events).run_waiting(run)):
+        elif any(e.type == "human.escalate" for e in scoped) and CandidateAnchorWaits(events).run_waiting(run):
             phase = "waiting_human"
         elif recovering or retry:
             phase = "recovering"

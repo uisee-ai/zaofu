@@ -80,12 +80,30 @@ def review_outcome(events: list[ZfEvent], request: ZfEvent) -> tuple[ZfEvent | N
     return None, False
 
 
+def _same_plan_retry(event: ZfEvent, failed: ZfEvent, previous: dict, ready: str) -> bool:
+    """A writer admission retry is caused by the failed map, not the original OA decision."""
+    p = event.payload
+    attempt = previous.get("rework_attempt")
+    return bool(ready and event.type in {"prd.requested", "prd.plan.requested"}
+                and event.actor == "zf-cli" and event.causation_id == failed.id
+                and p.get("rework_of") == ready and type(attempt) is int
+                and p.get("rework_attempt") == attempt + 1
+                and all(previous.get(k) and p.get(k) == previous[k] for k in (
+                    "task_map_generation", "plan_artifact_package_digest", "source_commit",
+                    "task_ids", "resume_scope", "rework_summary"))
+                and all(p.get(k) == previous.get(k) for k in ("task_map_digest", "rework_source"))
+                and (not p.get("orchestrator_decision_ref")
+                     or p["orchestrator_decision_ref"] == previous.get("orchestrator_decision_ref")))
+
+
 def review_plan_progress(events: list[ZfEvent], outcome: ZfEvent) -> dict:
     """Follow the same successor for automatic decisions and owner-authorized re-reviews."""
     from zf.runtime.candidate_recovery_plan import in_run
 
     run = outcome.payload["workflow_run_id"]
     marker = None
+    plan = {}
+    failure = None
     result = {"status": "verifying", "outcome_id": outcome.id}
     markers = set(outcome.payload["semantic_replan_event_ids"])
     for e in events:
@@ -101,13 +119,26 @@ def review_plan_progress(events: list[ZfEvent], outcome: ZfEvent) -> dict:
         if e.type in {"run.cancelled", "run.aborted", "run.failed", "run.completed", "run.goal.failed",
                       "run.goal.cancelled", "run.goal.completed"}:
             return {**result, "status": "superseded", "blocker": e.type}
-        if (e.type in {"prd.requested", "prd.plan.requested"} and p.get("rework_of") == marker["candidate_failure_id"]
+        if failure:
+            if _same_plan_retry(e, failure, plan, result.get("task_map_event_id", "")):
+                result = {"status": "verifying", "outcome_id": outcome.id,
+                          "successor_marker_id": result["successor_marker_id"], "plan_trigger_id": e.id}
+                plan, failure = p, None
+            continue
+        if (not plan and e.type in {"prd.requested", "prd.plan.requested"} and p.get("rework_of") == marker["candidate_failure_id"]
                 and p.get("orchestrator_decision_ref") == outcome.payload["decision_ref"]
                 and all(p.get(k) == marker.get(k) for k in ("task_map_generation", "plan_artifact_package_digest"))):
+            plan = p
             result["plan_trigger_id"] = e.id
         if (e.type == "fanout.started" and result.get("plan_trigger_id")
                 and p.get("trigger_event_id") == result["plan_trigger_id"]):
             result.update(started_event_id=e.id, fanout_id=p.get("fanout_id"))
+        ready = result.get("task_map_event_id")
+        if (ready and e.type == "prd.plan.failed" and p.get("failure_scope") == "plan_admission"
+                and p.get("trigger_event_id") == ready and e.causation_id == ready):
+            failure = e
+            result.update(status="failed", blocker=p.get("reason") or e.type)
+            continue
         if result.get("fanout_id") and p.get("fanout_id") == result["fanout_id"]:
             if e.type in {"prd.plan.failed", "fanout.cancelled"}:
                 return {**result, "status": "failed", "blocker": p.get("reason") or e.type}

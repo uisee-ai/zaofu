@@ -53,6 +53,7 @@ from zf.runtime.rsi_worktree_lifecycle import (
     repair_private_ref_name,
 )
 from zf.runtime.self_repair_process import LAUNCH_SCHEMA
+from zf.runtime.repair_authorization import supervised_repair_candidates
 from zf.runtime.sidecar_refs import sidecar_path
 
 CLOSEOUT_REQUIRED = "autoresearch.repair.closeout.required"
@@ -119,7 +120,7 @@ def _spawn_command(backend: str, *, worktree: Path, briefing: str,
     raise ValueError("unsupported self-repair backend")
 
 
-def _repair_provider_settings(state_dir: Path) -> tuple[str, str, str]:
+def _repair_provider_settings(state_dir: Path) -> tuple[str, str, str, bool]:
     from zf.core.config.loader import ConfigError
     from zf.core.config.project_context import resolve_project_context
     try:
@@ -130,11 +131,11 @@ def _repair_provider_settings(state_dir: Path) -> tuple[str, str, str]:
             load_config_with_explicit=True,
         )
     except (ConfigError, OSError):
-        return "", "", ""
+        return "", "", "", False
     if context.config is None:
-        return "", "", ""
+        return "", "", "", False
     config = context.config.runtime.run_manager.source_repair
-    return config.backend, config.model, config.model_reasoning_effort
+    return config.backend, config.model, config.model_reasoning_effort, supervised_repair_candidates(context.config)
 
 
 def harness_root(arg: str | None = None) -> Path:
@@ -174,7 +175,7 @@ def dispatch_pending_self_repairs(
     state_dir = Path(writer.event_log.path).parent
     assert_safe_harness_target(hroot, state_dir=state_dir, runner=subprocess.run)
     base_commit = _git_stdout(hroot, "rev-parse", "HEAD")
-    repair_backend, model, effort = _repair_provider_settings(state_dir) if spawn else ("", "", "")
+    repair_backend, model, effort, supervised = _repair_provider_settings(state_dir)
     backend = repair_backend or backend
     if tmp_root:
         base = Path(tmp_root)
@@ -194,6 +195,7 @@ def dispatch_pending_self_repairs(
                 base_commit=base_commit,
                 created_by=dispatch_actor,
                 source_root=hroot,
+                operator_approval_required=supervised,
             )
         except Exception as exc:
             writer.append(ZfEvent(
@@ -574,6 +576,7 @@ def emit_self_repair_closeouts(
         branch_head = _git_stdout(worktree, "rev-parse", "HEAD")
         base_commit = str(payload.get("base_commit") or "").strip()
         comparison_base = base_commit or root_head
+        approval_required = bool(repair_contract.get("operator_approval_required"))
         if branch_head == comparison_base and spawned_event is not None and process_result is not None:
             from zf.runtime.repair_candidate_publish import publish_repair_candidate
             from zf.core.config.loader import ConfigError
@@ -587,10 +590,13 @@ def emit_self_repair_closeouts(
                     load_config_with_explicit=True,
                 )
                 if context.config is not None:
+                    supervised = supervised_repair_candidates(context.config)
+                    approval_required = approval_required or supervised
                     published = publish_repair_candidate(
                         writer=writer, state_dir=state, harness=hroot,
                         root=worktree, payload=payload, contract=repair_contract,
                         policy=context.config.runtime.run_manager.source_repair,
+                        supervised=supervised,
                     )
                     branch_head = published or branch_head
             except (ConfigError, ValueError, OSError) as exc:
@@ -746,6 +752,7 @@ def emit_self_repair_closeouts(
                 "action": "operator_merge_or_cherry_pick_then_restart_decision",
                 "restart_required": restart["restart_required"],
                 "auto_merge": False,
+                "operator_approval_required": approval_required,
                 "dispatched_event_id": str(getattr(event, "id", "") or ""),
             },
             causation_id=causation_id or None,
