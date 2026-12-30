@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getEventsPage, getLoopView, getTraceEventRaw, getTraceSpans } from "../../api/client";
 import type { EventRecord, TraceLifecycleSpan } from "../../api/types";
-import type { SdlcGraph } from "./sdlcGraphModel";
+import type { StudioGraph } from "./sdlcGraphModel";
 import { extraAdmission, loopAttempts, type AttemptRef, planHistory, unique, type PlanHistory } from "./studioModel";
 
 async function eventsOfType(project: string, type: string, first: number, signal: AbortSignal) {
@@ -40,9 +40,38 @@ const empty: { spans: AttemptRef[]; endings: EventRecord[]; loading: boolean; li
   limited: false,
 };
 
+// Never infer attempt identity from timestamps or task order. Incomplete
+// snapshots and older servers still use the independent Loop/trace readers.
+function pairedAttempts(events: StudioGraph["timeline"], run: string, root: string): typeof empty | undefined {
+  const starts = new Map<string, (typeof events)[number] | null>();
+  const spans: AttemptRef[] = [], endings: EventRecord[] = [];
+  for (const e of events) {
+    if (!run || e.workflow_run_id !== run || !e.task_id || !e.attempt_id || !e.id ||
+        (e.origin !== "" && e.origin !== "kernel")) return;
+    const key = e.attempt_id;
+    if (e.type === "task.attempt.started") {
+      if (starts.has(key)) return;
+      starts.set(key, e);
+    } else {
+      const first = starts.get(key);
+      if (!first || first.task_id !== e.task_id || first.seq >= e.seq || e.causation_id === undefined ||
+          (e.type !== "task.attempt.succeeded" && e.type !== "task.attempt.failed")) return;
+      starts.set(key, null);
+      endings.push(e);
+      spans.push({
+        trace_id: run, task_id: e.task_id, kind: "task.attempt", span_id: "", loopId: e.attempt_id,
+        source_event_ids: [first.id, e.id], ended_at: e.ts, status: e.type.split(".").at(-1)!,
+      });
+    }
+  }
+  // A live parent often stays open across all of its child deliveries.
+  if ([...starts.values()].some(e => e && e.task_id !== root)) return;
+  return { spans, endings, loading: false, limited: false };
+}
+
 // The parent is keyed by project, request, run and revision. Keep immutable
 // event reads across refreshes, never across a change of run.
-export function useStudioEvidence(project: string, root: string, graph: SdlcGraph) {
+export function useStudioEvidence(project: string, root: string, graph: StudioGraph) {
   const [trace, setTrace] = useState(empty);
   const [history, setHistory] = useState<PlanHistory>();
   const [pending, setPending] = useState(true);
@@ -51,25 +80,27 @@ export function useStudioEvidence(project: string, root: string, graph: SdlcGrap
   const timeline = graph.timeline;
   const run = graph.scope.run_id;
   const first = timeline[0]?.seq || 0;
-  const { latest, childStarts, terminalTypes } = useMemo(() => {
+  const { latest, childStarts, terminalTypes, paired } = useMemo(() => {
     const attempts = timeline.filter(e => /^task\.attempt\.(started|succeeded|failed|cancelled|completed)$/.test(e.type));
     return {
+      paired: pairedAttempts(attempts, run, root),
       latest: attempts.at(-1)?.id,
       childStarts: attempts.filter(e => e.task_id !== root && e.type === "task.attempt.started"),
       terminalTypes: unique(attempts.filter(e => e.type !== "task.attempt.started").map(e => e.type)).sort().join(","),
     };
-  }, [timeline, root]);
+  }, [timeline, root, run]);
+  const fallback = !paired;
   useEffect(() => {
+    if (!fallback) return;
     const controller = new AbortController(),
       signal = controller.signal;
-    if (!latest) {
-      setTrace({ ...empty, loading: false });
-      return;
-    }
     setTrace((prev) => ({ ...prev, loading: true }));
     const ends = terminalTypes ? terminalTypes.split(",").map((type) => eventsOfType(project, type, first, signal)) : [];
     async function attempts() {
-      const loop = await getLoopView(project, { signal }).catch(() => null);
+      // A global Loop rebuild can take seconds while the project is busy.
+      // Bound this optional read independently of the trace fallback.
+      const budget = AbortSignal.any([signal, AbortSignal.timeout(1000)]);
+      const loop = await getLoopView(project, { signal: budget }).catch(() => null);
       if (signal.aborted) return [];
       const pairs = loop ? loopAttempts(graph, loop) : [];
       const matched = new Set(pairs.map((s) => s.source_event_ids[0]));
@@ -96,10 +127,10 @@ export function useStudioEvidence(project: string, root: string, graph: SdlcGrap
       });
     });
     return () => controller.abort();
-  }, [project, run, root, latest, terminalTypes, retry, first]);
+  }, [project, run, root, latest, terminalTypes, retry, first, fallback]);
 
-  // Graph events are headers. Fetch only creation, explicit edits and
-  // admissions, never the entire project log or unrelated task payloads.
+  // Prefer the scoped graph's plan fields. Raw event reads remain available
+  // for older headers, independent admissions and on-demand evidence.
   const candidates = useMemo(() => {
     const seen = new Set<string>();
     return timeline.filter((e) => {
@@ -122,6 +153,9 @@ export function useStudioEvidence(project: string, root: string, graph: SdlcGrap
       let partial = false;
       const admitted = graph.versions.filter((v) => v.admitted);
       const ids = new Set(candidates.map((e) => e.id));
+      for (const e of candidates) {
+        if (e.plan) cache.current.set(e.id, { ...e, payload: e.plan });
+      }
       if (admitted.some((v) => !ids.has(v.event_id))) {
         try {
           const rows = await eventsOfType(project, "task_map.admitted", first, signal);
@@ -159,5 +193,5 @@ export function useStudioEvidence(project: string, root: string, graph: SdlcGrap
     void read();
     return () => controller.abort();
   }, [project, root, run, key, retry]);
-  return { trace, history, pending, retry: () => reload((n) => n + 1) };
+  return { trace: paired ?? trace, history, pending, retry: () => reload((n) => n + 1) };
 }

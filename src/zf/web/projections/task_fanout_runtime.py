@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from zf.core.events.model import ZfEvent
 from zf.web.projections.fanouts import _fanout_child_projection, _fanout_progress
 
 
@@ -14,11 +15,12 @@ def _latest_task_fanout_runtimes(
     task_ids: set[str],
     *,
     include_report: bool = True,
+    rows: list[tuple[int, ZfEvent]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Read each manifest once for a board, retaining original seq/tie order."""
     from zf.web.projections.events import fanout_seq_maps
 
-    last_seq_by_fanout, started_seq_by_fanout = fanout_seq_maps(state_dir)
+    last_seq_by_fanout, started_seq_by_fanout = fanout_seq_maps(state_dir, rows=rows)
 
     winners: dict[str, tuple] = {}
     for manifest_path in sorted((state_dir / "fanouts").glob("*/manifest.json")):

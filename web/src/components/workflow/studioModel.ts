@@ -1,5 +1,5 @@
 import type { EventRecord, LoopViewProjection, TraceLifecycleSpan } from "../../api/types";
-import type { SdlcGraph, SdlcNode } from "./sdlcGraphModel";
+import type { StudioGraph, SdlcNode } from "./sdlcGraphModel";
 import { COLUMN_STEP, ROW_STEP } from "./studioLayout.js";
 
 type Observations = { operationTokens: Record<string, unknown> };
@@ -14,7 +14,7 @@ export const bad = (s: string) => ["failed", "blocked", "rejected", "error"].inc
 export const done = (s: string) => ["passed", "completed", "done", "succeeded", "settled", "closed", "approved"].includes(s);
 export const unique = <T>(values: T[]) => Array.from(new Set(values));
 export type Translator = (zh: string, en: string) => string;
-export type StudioEvent = Pick<SdlcGraph["timeline"][number], "id" | "seq" | "ts" | "type" | "task_id">;
+export type StudioEvent = Pick<StudioGraph["timeline"][number], "id" | "seq" | "ts" | "type" | "task_id">;
 export function stageName(stage: string, t: Translator) {
   const labels: Record<string, string> = {
     impl: t("实施", "Implementation"),
@@ -56,7 +56,7 @@ export type AttemptRef = Pick<
   TraceLifecycleSpan,
   "trace_id" | "span_id" | "task_id" | "kind" | "source_event_ids" | "status" | "ended_at"
 > & { loopId?: string };
-export function loopAttempts(graph: SdlcGraph, loop: LoopViewProjection): AttemptRef[] {
+export function loopAttempts(graph: StudioGraph, loop: LoopViewProjection): AttemptRef[] {
   if (loop?.project_id !== graph.scope.project_id || loop.run?.run_id !== graph.scope.run_id) return [];
   const rows: AttemptRef[] = [];
   const starts = new Map<string, StudioEvent[]>(),
@@ -124,7 +124,7 @@ export interface StudioTask {
   supersedes: string[];
 }
 export function buildStudio(
-  graph: SdlcGraph,
+  graph: StudioGraph,
   root: string,
   observations: Observations,
   spans: AttemptRef[],
@@ -267,7 +267,7 @@ export function contractOf(value: unknown, version: number): Contract | undefine
     ? { version, behavior: text(c.behavior), scope: strings(c.scope), verification: text(c.verification) }
     : undefined;
 }
-export function extraAdmission(e: EventRecord, graph: SdlcGraph, root: string) {
+export function extraAdmission(e: EventRecord, graph: StudioGraph, root: string) {
   const p = e.payload;
   return (
     !!root &&
@@ -279,7 +279,7 @@ export function extraAdmission(e: EventRecord, graph: SdlcGraph, root: string) {
     graph.versions.some((v) => v.admitted && v.ref === p.task_map_ref && !!v.digest && v.seq >= e.seq!)
   );
 }
-export function planHistory(graph: SdlcGraph, root: string, records: EventRecord[]): PlanHistory {
+export function planHistory(graph: StudioGraph, root: string, records: EventRecord[]): PlanHistory {
   const created = new Map<string, PlanTask>(),
     tasks = new Map<string, PlanTask>();
   const versions: PlanVersion[] = [],

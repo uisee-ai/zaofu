@@ -68,8 +68,8 @@ def test_cold_dependency_discovery_reuses_the_same_unchanged_ledger(setup, monke
         log = factory(*args, **kwargs)
         def read():
             reads.append(True)
-            return log.read_all()
-        return SimpleNamespace(read_all=read)
+            return log.read_all_readonly()
+        return SimpleNamespace(read_all_readonly=read)
     monkeypatch.setattr(cache, "event_log_from_project", observed)
     monkeypatch.setattr(read_model, "hydrate_events_by_ref", Mock(side_effect=AssertionError("decoded ledger was indexed again")))
     response = client.get(url(binding))
@@ -386,3 +386,52 @@ def test_graph_replays_run_recovery_with_its_own_request_id(setup):
         path = url(binding) + page
         assert client.get(path).json()["scope"]["activity"]["phase"] == "paused"
         assert client.get(path, params={"as_of": len(events)}).json()["scope"]["activity"] == current
+
+
+def test_studio_graph_is_smaller_and_isolated_from_full_and_historical_reads(setup):
+    client, service, binding = setup
+    submit(service, binding)
+    store = TaskStore(service.state_dir / "kanban.json")
+    store.add(Task(id="VISIBLE", title="Bound task", status="pending",
+                   execution_binding=TaskExecutionBinding(workflow_run_id="run-a")))
+    for name, kind in (("hidden", "worker.runtime.observed"), ("start", "task.attempt.started"),
+                       ("finish", "task.attempt.succeeded")):
+        service.writer.append(ZfEvent(id=name, origin="kernel", task_id="VISIBLE", type=kind,
+                                     payload={"workflow_run_id": "run-a", "attempt_id": "try-1",
+                                              "log": "EXTRA-PRIVATE-PAYLOAD"}))
+
+    path = url(binding)
+    full = client.get(path)
+    compact = client.get(path, params={"view": "studio"}, headers={"If-None-Match": full.headers["etag"]})
+    assert compact.status_code == 200, compact.text
+    graph = compact.json()
+    assert graph["schema_version"] == "sdlc-workbench-studio.v1"
+    assert graph["scope"]["head_seq"] == full.json()["scope"]["head_seq"]
+    assert graph["scope"]["run_id"] == "run-a"
+    assert len(compact.content) < len(full.content)
+    assert "EXTRA-PRIVATE-PAYLOAD" not in compact.text
+    assert [row["id"] for row in graph["timeline"] if row.get("task_id") == "VISIBLE"] == ["start", "finish"]
+    task = next(item for item in graph["nodes"] if item["id"] == "task:VISIBLE")
+    assert task["data"]["actual"]["title"] == "Bound task"
+    assert "contract" not in task["data"]["actual"]
+    headers = {"If-None-Match": compact.headers["etag"]}
+    assert client.get(path, params={"view": "studio"}, headers=headers).status_code == 304
+    assert client.get(path, headers=headers).json() == full.json()
+    historical = client.get(path, params={"view": "studio", "as_of": 1}, headers=headers)
+    assert historical.json() == oracle(client, service, binding, as_of=1)
+    service.writer.append(ZfEvent(id="more", type="task.updated", task_id="VISIBLE",
+                                 payload={"workflow_run_id": "run-a"}))
+    refreshed = client.get(path, params={"view": "studio"}, headers=headers)
+    assert refreshed.status_code == 200
+    assert refreshed.json()["timeline"][-1]["id"] == "more"
+
+
+def test_studio_cache_contention_does_not_block_a_canonical_response(setup):
+    client, service, binding = setup
+    submit(service, binding)
+    read_model.set_cached_projection(service.state_dir, "warmup", kind="test", source_seq=0, payload={})
+    with sqlite3.connect(read_model.db_path(service.state_dir)) as competing:
+        competing.execute("BEGIN IMMEDIATE")
+        response = client.get(url(binding), params={"view": "studio"})
+        assert response.status_code == 200
+        assert response.json()["scope"]["run_id"] == "run-a"

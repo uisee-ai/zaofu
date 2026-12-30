@@ -1,17 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Handle,
+  ViewportPortal,
   BaseEdge,
   useStore,
-  type EdgeProps,
   MiniMap,
-  Position,
   ReactFlow,
   ReactFlowProvider,
   useNodesInitialized,
   useReactFlow,
   getViewportForBounds,
-  type Edge,
   type Node,
   type NodeProps,
   type Viewport,
@@ -57,9 +54,9 @@ export function Mark({ status }: { status: string }) {
     </i>
   );
 }
-type Card = Node<{ task: StudioTask; picked: boolean; faded: boolean; compact: boolean; label: string; select: () => void }, "task">;
+type Card = Node<{ task: StudioTask; picked: boolean; faded: boolean; label: string; select: () => void }, "task">;
 function TaskCard({ data }: NodeProps<Card>) {
-  const { task, picked, faded, select, compact, label } = data;
+  const { task, picked, faded, select, label } = data;
   const fails = task.tries.filter((a) => bad(a.status)).length;
   const durationLabel = task.end > task.start && task.start ? duration(Math.floor((task.end - task.start) / 1000)) : "";
   const time = durationLabel.replace(/m \d+s$/, "m");
@@ -67,14 +64,12 @@ function TaskCard({ data }: NodeProps<Card>) {
   // Keep the full title in the inspector, tooltip and accessible name.
   const caption = task.name.replace(/^Plan rev \d+ (Repair|Assembly):\s+(?=\S)/i, "");
   return (
-    <div className="ws-node" data-active={picked} data-dim={faded} data-compact={compact} data-bad={bad(task.status) || task.status === "cancelled"}>
-      <Handle type="target" position={Position.Left} />
-      <Handle type="target" id="rev-in" position={Position.Top} />
+    <div className="ws-node" data-active={picked} data-dim={faded} data-bad={bad(task.status) || task.status === "cancelled"}>
       <button type="button" aria-pressed={picked} onClick={select} title={description} aria-label={description} data-task={task.id}>
         <span>
           <Mark status={task.status} />
           <code>{short(task.id)}</code>
-          {!compact && <small>
+          <small>
             {fails ? (
               <>
                 <CircleAlert size={12} /> {fails}
@@ -82,31 +77,32 @@ function TaskCard({ data }: NodeProps<Card>) {
             ) : (
               time
             )}
-          </small>}
+          </small>
         </span>
         <strong>{caption}</strong>
       </button>
-      <Handle type="source" position={Position.Right} />
-      <Handle type="source" id="rev-out" position={Position.Bottom} />
     </div>
   );
 }
-// Fixed-size cards keep their ports when the controlled nodes are replaced
-// on selection, zoom or a new evidence batch.
-function cardPorts(w: number, h: number): Card["handles"] {
-  return [
-    { type: "source", position: Position.Right, x: w, y: h / 2, width: 0, height: 0 },
-    { type: "target", position: Position.Left, x: 0, y: h / 2, width: 0, height: 0 },
-    { type: "source", id: "rev-out", position: Position.Bottom, x: w / 2, y: h, width: 0, height: 0 },
-    { type: "target", id: "rev-in", position: Position.Top, x: w / 2, y: 0, width: 0, height: 0 },
-  ];
-}
-function Connection({ data, style }: EdgeProps) {
-  return <BaseEdge path={String(data?.path)} style={style} interactionWidth={0} />;
-}
-
-const edgeTypes = { connection: Connection };
 const types = { task: TaskCard };
+type Wire = { id: string; source: string; target: string; path: string; revision: boolean };
+
+// Routing is fixed by the layout. Draw these read-only wires in one viewport
+// layer so each edge needs neither a store subscription nor measured handles.
+function wireLayer(wires: Wire[], selected: string) {
+  const background: ReactNode[] = [], foreground: ReactNode[] = [];
+  for (const wire of wires) {
+    const active = wire.source === selected || wire.target === selected;
+    const layer = active ? foreground : background;
+    layer.push(
+      <g key={wire.id} className="react-flow__edge" data-id={wire.id} role="img"
+        aria-label={`Edge from ${wire.source} to ${wire.target}`} data-revision={wire.revision} data-active={active}>
+        <BaseEdge path={wire.path} interactionWidth={0} />
+      </g>,
+    );
+  }
+  return <ViewportPortal><svg className="ws-wires">{background}{foreground}</svg></ViewportPortal>;
+}
 
 function canvasLayout(columns: ReturnType<typeof placeTasks>, links: Dependencies, narrow: boolean) {
   const width = narrow ? 292 : CARD_WIDTH;
@@ -119,7 +115,7 @@ function canvasLayout(columns: ReturnType<typeof placeTasks>, links: Dependencie
   }) : columns;
   const positions = new Map(placed.map(({ task, position }) => [task.id, position]));
   const route = routeEdges(columns);
-  const wires: Edge[] = [];
+  const wires: Wire[] = [];
   function connect(source: string, target: string, revision = false) {
     const a = positions.get(source), b = positions.get(target);
     if (!a || !b) return;
@@ -130,8 +126,7 @@ function canvasLayout(columns: ReturnType<typeof placeTasks>, links: Dependencie
       : route(source, target, revision);
     wires.push({
       id: [encodeURIComponent(source), encodeURIComponent(target), revision].join(":"),
-      source, target, type: "connection", data: { path, revision },
-      ...(revision && !narrow ? { sourceHandle: "rev-out", targetHandle: "rev-in" } : {}),
+      source, target, path, revision,
     });
   }
   for (const { task } of placed) {
@@ -142,7 +137,7 @@ function canvasLayout(columns: ReturnType<typeof placeTasks>, links: Dependencie
   const x = Math.min(...xs), y = Math.min(...ys);
   const bounds = { x, y, width: Math.max(...xs) + width - x, height: Math.max(...ys) + height - y };
   const key = JSON.stringify([narrow, [...positions]]);
-  return { placed, positions, wires, width, height, bounds, key, ports: cardPorts(width, height) };
+  return { placed, positions, wires, width, height, bounds, key };
 }
 
 // React Flow updates its transform on every pointer move. Only the numeric
@@ -190,31 +185,21 @@ function Diagram({ model, links, current, pick, state, change, canCompare, t }: 
   const { width: w, height: h, wires, placed, positions, bounds } = layout;
   const filtered = useMemo(() => model.list.filter(task => state.filter === "failed"
     ? hasFailures(task) : state.filter === "revised" && links.revisions.has(task.id)), [model, state.filter, links]);
-  const matching = new Set(filtered.map(task => task.id));
   const failedCount = menu === "filter" ? model.list.filter(hasFailures).length : 0;
-  const nodes: Card[] = placed.map(({ task, position }) => ({
-    id: task.id, position, type: "task", width: w, height: h, handles: layout.ports,
-    measured: { width: w, height: h },
-    data: {
-      task, picked: current.id === task.id, compact,
-      label: statusText(task.status, t), select: () => pick(task.id),
-      faded: !!state.filter && !matching.has(task.id),
-    },
-  }));
-  const edges = useMemo(() => wires.map(edge => {
-    const active = edge.source === current.id || edge.target === current.id;
-    const revision = edge.data?.revision;
-    return {
-      ...edge, zIndex: active ? 1 : 0,
-      style: {
-        stroke: active ? "var(--ws-accent)" : revision ? "var(--ws-link)" : "var(--ws-wire)",
-        strokeWidth: active ? 2.4 : 1.4,
-        strokeDasharray: revision ? "4 4" : undefined,
-        opacity: active ? 1 : narrow ? 0.18 : 0.52,
+  const nodes = useMemo<Card[]>(() => {
+    const matching = new Set(filtered.map(task => task.id));
+    return placed.map(({ task, position }) => ({
+      id: task.id, position, type: "task", width: w, height: h, handles: [],
+      measured: { width: w, height: h },
+      data: {
+        task, picked: current.id === task.id,
+        label: statusText(task.status, t), select: () => pick(task.id),
+        faded: !!state.filter && !matching.has(task.id),
       },
-    };
-  }), [wires, current.id, narrow]);
-  const revisions = wires.filter(e => e.data?.revision).length;
+    }));
+  }, [placed, filtered, w, h, current.id, state.filter, t, pick]);
+  const edges = useMemo(() => wireLayer(wires, current.id), [wires, current.id]);
+  const revisions = wires.filter(e => e.revision).length;
   const selected = positions.get(current.id);
   const lastLayout = useRef(state.viewport ? layout.key : "");
   const previousSize = useRef("");
@@ -307,12 +292,10 @@ function Diagram({ model, links, current, pick, state, change, canCompare, t }: 
     setQuery("");
   }
   return (
-    <div className="ws-canvas" data-folded={narrow} data-medium={medium} data-testid="studio-canvas">
+    <div className="ws-canvas" data-folded={narrow} data-medium={medium} data-compact={compact} data-testid="studio-canvas">
       <ReactFlow
         nodes={nodes}
-        edges={edges}
         nodeTypes={types}
-        edgeTypes={edgeTypes}
         nodesDraggable={false}
         nodesConnectable={false}
         nodesFocusable={false}
@@ -326,6 +309,7 @@ function Diagram({ model, links, current, pick, state, change, canCompare, t }: 
         onMoveEnd={(_, v) => change({ viewport: v })}
         proOptions={{ hideAttribution: true }}
       >
+        {edges}
         {state.mini && !narrow && (
           <MiniMap
             pannable

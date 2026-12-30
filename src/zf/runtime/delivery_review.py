@@ -49,7 +49,7 @@ class DeliveryReview:
         self.log = log
 
     def snapshot(self, run: str) -> dict:
-        events = self.log.read_all()
+        events = self.log.read_all_readonly()
         scoped = [e for e in events if e.origin == "kernel"
                   and (e.payload.get("workflow_run_id") or e.payload.get("run_id") or e.correlation_id) == run]
         current = next((e for e in reversed(scoped) if e.type in DELIVERY_CHECKPOINTS), None)

@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from zf.cli.flow import build_flow_intent
 from zf.core.events import ZfEvent
 from zf.web.projections.page_sync import page_events, page_response
+from zf.web.projections.workflow_request_state import workflow_request_state
 from zf.web.projections.workflow_list import (
     _bounded_json_body, _request_status, _workflow_synthesis_operation, workflow_archive, workflow_list, workflow_titles,
 )
@@ -409,7 +410,7 @@ def build_workflow_request_router(
         return page_response(request, context.state_dir, "workflow-detail", result)
 
     def read_workflow_request_detail(project_id: str, request_id: str, *, events=None, context=None,
-                                     as_mapping: bool = False) -> JSONResponse | dict:
+                                     as_mapping: bool = False, studio: bool = False) -> JSONResponse | dict:
         from zf.runtime.light_flow import light_flow_metadata
         from zf.runtime.workflow_review_candidate import review_candidate
         from zf.runtime.workflow_requests import hydrate_workflow_requirement, load_workflow_request
@@ -439,6 +440,25 @@ def build_workflow_request_router(
             proposal, _ = review_candidate(context.state_dir, result, events)
         except (ValueError, OSError, KeyError, TypeError):
             proposal = {}
+        from zf.runtime.run_admission import request_admission_view
+
+        state = workflow_request_state(context.state_dir, events)
+        run_id = str(result.get("run_id") or "")
+        admission = request_admission_view(events, request_id=request_id, run_id=run_id, projection=state.admission)
+        effective_run_id = str(admission.get("run_id") or run_id)
+        if (studio and as_mapping and run_id and effective_run_id == run_id
+                and admission.get("request_id", request_id) == request_id):
+            # Internal graph input only. Keep the final redaction at the graph boundary.
+            config = {}
+            descriptor = proposal.get("effective_config_ref")
+            if isinstance(descriptor, dict):
+                try:
+                    snapshot = hydrate_sidecar_ref(context.state_dir, descriptor).payload
+                    config = {"compiled_graph": snapshot.get("compiled_graph", {})}
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                    config = {"status": "unreadable"}
+            return {"result": result, "artifacts": {"effective_config": config}}
+
         for key in (
             "short_flow_spec_ref",
             "config_diff_ref",
@@ -470,16 +490,12 @@ def build_workflow_request_router(
             context.state_dir,
             str(result.get("workflow_input_manifest_ref") or ""),
         )
+        phase, waits = state.activity(events, effective_run_id) if admission.get("active") else ("", [])
         lifecycle = _workflow_request_lifecycle(
             events, state_dir=context.state_dir,
             request_id=request_id,
             proposal_digest=str(result.get("proposal_digest") or ""),
-            run_id=str(result.get("run_id") or ""),
-        )
-        admission = (
-            lifecycle.get("admission")
-            if isinstance(lifecycle.get("admission"), dict)
-            else {}
+            effective_run_id=effective_run_id, admission=admission, phase=phase,
         )
         operation = _workflow_synthesis_operation(
             context.state_dir,
@@ -497,7 +513,8 @@ def build_workflow_request_router(
         }
         preparation = preparation_view(
             effective_result, operation, failure=proposal_failure(events, effective_result, operation),
-            git_blockers=preparation_git_diagnostics(context.project_root),
+            git_blockers=(preparation_git_diagnostics(context.project_root)
+                          if not effective_run_id and effective_result["status"] == "ready" else None),
         )
         effective_result["status"] = preparation["status"]
         offer = None
@@ -519,11 +536,10 @@ def build_workflow_request_router(
             except (ValueError, TypeError, OSError):
                 pass
         from zf.runtime.candidate_recovery_decision import recovery_view
-        from zf.runtime.workflow_owner_wait import owner_waits
         from zf.web.projections.candidate_reader_retry import candidate_reader_retry
 
         body = redact_obj({
-            "workflow_waits": owner_waits(events, run_id=str(lifecycle["run_id"])) if lifecycle.get("run_id") else [],
+            "workflow_waits": waits,
             "candidate_reader_retry": candidate_reader_retry(
                 context.state_dir, context.config, events, str(lifecycle.get("run_id") or ""),
             ) if not read_only and admission.get("request_id") == request_id else None,
@@ -774,20 +790,14 @@ def _workflow_request_lifecycle(
     state_dir: Path,
     request_id: str,
     proposal_digest: str,
-    run_id: str,
+    effective_run_id: str,
+    admission: dict[str, Any],
+    phase: str,
 ) -> dict[str, Any]:
-    from zf.runtime.run_admission import build_run_admission_projection, request_admission_view
-    from zf.runtime.workflow_activity import project_workflow_activity
     from zf.web.projections.workflow_index import workflow_activity
 
     refs: dict[str, Any] = {}
     matched: list[Any] = []
-    projection = build_run_admission_projection(events)
-    admission = request_admission_view(
-        events, request_id=request_id, run_id=run_id, projection=projection,
-    )
-    # Synthesis operations have a workflow-request:* identity, not a Run.
-    effective_run_id = str(admission.get("run_id") or run_id or "")
     ref_keys = (
         "workflow_proposal_ref",
         "effective_config_ref",
@@ -871,8 +881,7 @@ def _workflow_request_lifecycle(
         "run_id": effective_run_id,
         "event_count": len(matched),
         "activity": workflow_activity(matched, request_id, effective_run_id),
-        "execution_phase": (project_workflow_activity(events, effective_run_id, admission=projection)[0]["phase"]
-                            if admission.get("active") else ""),
+        "execution_phase": phase,
         "refs": refs,
         "admission": admission,
     }

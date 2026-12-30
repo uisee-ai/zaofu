@@ -10,7 +10,8 @@ export interface SdlcGraph {
   goal_coverage?: { identity?: { goal_id?: string; workflow_run_id?: string } };
   plans: import("../../api/types").PlanPreview[];
   versions: { ref: string; digest: string; seq: number; event_id: string; admitted: boolean }[];
-  timeline: { seq: number; id: string; ts: string; type: string; task_id?: string; actor?: string; origin: string; payload: Record<string, unknown> }[];
+  timeline: { seq: number; id: string; ts: string; type: string; task_id?: string; actor?: string; origin: string; payload: Record<string, unknown>;
+    attempt_id?: string; workflow_run_id?: string; causation_id?: string | null; plan?: Record<string, unknown> }[];
   analysis: { intervals: { operation_id: string; task_id: string; role: string; status: string; start_ms: number | null; end_ms: number | null; duration_ms: number | null; queue_wait_ms: number | null }[]; critical_path: { status: string; node_ids: string[]; duration_ms: number | null; method: string } };
 }
 export interface SdlcStructure extends Pick<SdlcGraph, "scope" | "nodes" | "edges" | "diagnostics"> {
@@ -20,6 +21,7 @@ export interface SdlcStructure extends Pick<SdlcGraph, "scope" | "nodes" | "edge
   partial: true;
   generation: string;
 }
+export type StudioGraph = Pick<SdlcGraph, "scope" | "nodes" | "edges" | "timeline" | "versions">;
 export type WorkflowGraphResult = SdlcGraph | SdlcStructure;
 export const graphViews: [GraphView, string][] = [["workflow", "执行 Graph"], ["modules", "任务 Graph"], ["timeline", "Timeline"]];
 export const statusLabels: Record<string, string> = {

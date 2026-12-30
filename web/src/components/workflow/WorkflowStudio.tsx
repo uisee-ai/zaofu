@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Blocks, ChartGantt, GitCompare, GitFork, ListChecks, ListTree, PanelRightOpen, RefreshCw, X } from "lucide-react";
 import type { RecentEvent } from "../../api/types";
 import { getTraceEventRaw } from "../../api/client";
@@ -6,7 +6,7 @@ import { useUiPreferences } from "../../app/UiPreferences";
 import { useWorkflowGraph } from "./useWorkflowGraph";
 import { useStudioEvidence } from "./useStudioEvidence";
 import type { Observations } from "./workflowIndexModel";
-import type { SdlcGraph } from "./sdlcGraphModel";
+import type { StudioGraph } from "./sdlcGraphModel";
 import { buildStudio, dependencies, initialTask, short, stageName, statusText, type Translator } from "./studioModel";
 import { StudioCanvas, type CanvasState } from "./StudioCanvas";
 import { StudioInspector, type Tab } from "./StudioInspector";
@@ -25,6 +25,8 @@ import "./workflowStudio.css";
 interface Props {
   project: string;
   request: string;
+  taskCanvas?: StudioGraph;
+  awaitingDetail?: boolean;
   run: string;
   revision: number;
   digest: string;
@@ -40,20 +42,22 @@ interface Props {
 }
 function useText(): Translator {
   const { language } = useUiPreferences();
-  return (cn, en) => (language === "zh-CN" ? cn : en);
+  return useCallback<Translator>((cn, en) => (language === "zh-CN" ? cn : en), [language]);
 }
 export default function WorkflowStudio(props: Props) {
   const t = useText();
   const { project, request, revision, run, digest, recent, live } = props;
   const { graph, error, refresh } = useWorkflowGraph(project, request, revision + ":" + digest, 0, recent, live, true);
-  const verified = graph && "timeline" in graph && Array.isArray(graph.timeline) && Array.isArray(graph.versions)
+  const verified = !props.awaitingDetail && graph && "timeline" in graph && Array.isArray(graph.timeline) && Array.isArray(graph.versions)
     && graph.scope.project_id === project && graph.scope.run_id === run && !graph.scope.historical
     && graph.scope.revision === revision && graph.scope.proposal_digest === digest ? graph : null;
   const [planTab, planView] = useState<PlanTab>(props.plan ? "proposal" : "diff");
   useEffect(() => {
     if (props.plan && !verified) planView("proposal");
   }, [props.plan, verified]);
-  if (!verified && !props.plan) {
+  const initial = !props.plan && !error && (!graph || props.awaitingDetail) ? props.taskCanvas : undefined;
+  const visible = verified || initial;
+  if (!visible && !props.plan) {
     return (
       <div className="ws-studio ws-message" role="status">
         {error || graph
@@ -71,7 +75,7 @@ export default function WorkflowStudio(props: Props) {
   // focus and open sections intact when graph-dependent controls become available.
   const proposal = props.plan && (!verified || planTab === "proposal");
   return <div className={proposal ? "ws-studio ws-pane" : "ws-studio"} data-testid={verified ? "workflow-studio" : undefined}>
-    {verified ? <Board {...props} graph={verified} error={error} refresh={() => void refresh()}
+    {visible ? <Board {...props} snapshot={!!initial} graph={visible} error={error} refresh={() => void refresh()}
       planTab={planTab} planView={planView} /> : (
       <div className="ws-control" role="status">
         {error || graph ? <>
@@ -88,12 +92,13 @@ const subviews = ["studio", "stages", "attempts"] as const;
 type View = (typeof subviews)[number];
 type PlanTab = "diff" | "proposal" | "coverage";
 function Board(p: Props & {
-  graph: SdlcGraph; error: string; refresh: () => void;
+  snapshot: boolean; graph: StudioGraph; error: string; refresh: () => void;
   planTab: PlanTab; planView: (tab: PlanTab) => void;
 }) {
   const { graph, project, root, plan, planTab, planView } = p;
   const t = useText();
   const { trace, history, pending, retry } = useStudioEvidence(project, root, graph);
+  const reading = p.snapshot || p.awaitingDetail;
   const model = useMemo(
     () => buildStudio(graph, root, p.observed, trace.spans, trace.endings),
     [graph, root, p.observed, trace],
@@ -132,12 +137,13 @@ function Board(p: Props & {
     open(id);
   };
   const showInspector = panel && (!plan || planTab === "diff");
-  const choose = (s: Selection, log = false, reveal = true) => {
+  const choose = useCallback((s: Selection, log = false, reveal = true) => {
     select(s);
     if (reveal) setPanel(true);
     switchTab(log ? "log" : "detail");
     changeDetail("detail");
-  };
+  }, []);
+  const pick = useCallback((id: string, reveal?: boolean) => choose({ task: id }, false, reveal), [choose]);
   const order =
     view === "attempts" && !plan
       ? model.list.slice().sort((a, b) => (a.tries[0]?.start || Infinity) - (b.tries[0]?.start || Infinity))
@@ -146,13 +152,13 @@ function Board(p: Props & {
     if (order.length) choose({ task: order[(order.indexOf(current) + order.length + n) % order.length].id });
   };
   useEffect(() => {
-    if (!task) return;
+    if (!task || p.awaitingDetail) return;
     const url = new URL(location.href);
     if (url.searchParams.get("request") !== p.request) return;
     url.searchParams.set("graph", view);
     url.searchParams.set("node", "task:" + task);
     window.history.replaceState(window.history.state, "", url);
-  }, [p.request, task, view, plan]);
+  }, [p.request, task, view, plan, p.awaitingDetail]);
   useEffect(() => {
     const media = matchMedia("(max-width:810px)");
     const handle = () => setPanel(!media.matches);
@@ -207,7 +213,7 @@ function Board(p: Props & {
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   });
-  const common = { model, current, selection, choose, t, loading: trace.loading, limited: trace.limited };
+  const common = { model, current, selection, choose, t, loading: reading || trace.loading, limited: trace.limited };
   const choosePair = (next: Pair) => {
     compare(next);
     changeDetail("detail");
@@ -241,7 +247,7 @@ function Board(p: Props & {
     subviews.map((k, i) => {
       const Icon = [GitFork, Blocks, ChartGantt][i];
       return (
-        <button key={k} data-testid={"studio-" + k} aria-pressed={view === k} onClick={() => show(k)}>
+        <button key={k} data-testid={"studio-" + k} aria-pressed={view === k} disabled={p.snapshot && i !== 0} onClick={() => show(k)}>
           <Icon />
           {[t("任务依赖", "Dependencies"), t("阶段视图", "Stages"), t("时间线", "Timeline")][i]}
         </button>
@@ -252,7 +258,7 @@ function Board(p: Props & {
     <div className="ws-control">
       <div className="ws-seg">{controls}</div>
       <div className="ws-control-end">
-        {(trace.loading || pending) && (
+        {(reading || trace.loading || pending) && (
           <span className="ws-progress" role="status" title={t("补充尝试与计划记录", "Loading attempts and plans")}>
             {t("补充记录中", "Loading evidence")}
           </span>
@@ -298,7 +304,7 @@ function Board(p: Props & {
             model={model}
             links={links}
             current={current}
-            pick={(id, reveal) => choose({ task: id }, false, reveal)}
+            pick={pick}
             t={t}
             state={{ ...camera, early }}
             change={change}

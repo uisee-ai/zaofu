@@ -66,7 +66,7 @@ export function useWorkflowGraph(projectId: string, requestId: string, revision:
         if (etag) headers["If-None-Match"] = etag;
         if (!structure && structureGeneration) headers["X-ZF-Structure-Generation"] = structureGeneration;
         const suffix = structure ? "/graph/structure" : "/graph";
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow-requests/${encodeURIComponent(requestId)}${suffix}?as_of=${asOf}`, {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow-requests/${encodeURIComponent(requestId)}${suffix}?as_of=${asOf}${fullGraph ? "&view=studio" : ""}`, {
           signal: active.signal, cache: "no-store", headers,
         });
         if (response.status === 409 && !structure && structureGeneration) {

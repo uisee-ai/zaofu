@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+from zf.core.events import ZfEvent
+
 
 def _time(value):
     try:
@@ -51,3 +53,52 @@ def build_timeline(operations, nodes, edges):
     return {"intervals": intervals, "critical_path": {"status": "observed" if complete else "incomplete",
             "node_ids": path if complete else [], "duration_ms": duration if complete else None,
             "method": "DAG longest path; per-task union of observed operation intervals; excludes unmeasured waiting"}}
+
+
+def _plan_contract(value: object) -> dict:
+    if not isinstance(value, dict) or not value:
+        return {}
+    return {
+        "scope": _ids(value.get("scope")),
+        "behavior": value.get("behavior") if isinstance(value.get("behavior"), str) else "",
+        "verification": value.get("verification") if isinstance(value.get("verification"), str) else "",
+    }
+
+
+def _ids(value: object) -> list[str]:
+    return [key for key in value if isinstance(key, str)] if isinstance(value, list) else []
+
+
+def studio_header(event: ZfEvent, run_id: str) -> dict:
+    """Expose only the facts needed to pair attempts and reconstruct plan changes."""
+    p = event.payload
+    if event.type in {"task.attempt.started", "task.attempt.succeeded", "task.attempt.failed"}:
+        attempt = p.get("attempt_id")
+        if (event.origin in {"", "kernel"} and run_id and p.get("workflow_run_id") == run_id
+                and event.task_id and p.get("task_id", event.task_id) == event.task_id
+                and isinstance(attempt, str) and attempt):
+            return {"attempt_id": attempt, "workflow_run_id": run_id, "causation_id": event.causation_id}
+    elif event.type == "task_map.admitted":
+        digest = p.get("task_map_digest")
+        return {"plan": {"task_ids": _ids(p.get("task_ids")),
+                         "task_map_digest": digest if isinstance(digest, str) else ""}}
+    elif event.type == "task.created":
+        task = p.get("task")
+        if isinstance(task, dict) and task:
+            return {"plan": {"task": {"blocked_by": _ids(task.get("blocked_by")),
+                                       "contract": _plan_contract(task.get("contract"))}}}
+    elif event.type == "task.contract.update":
+        revision = p.get("contract_authority_sequence")
+        return {"plan": {
+            "contract_authority_sequence": revision if isinstance(revision, (str, int)) else None,
+            "reopened_from_terminal": p.get("reopened_from_terminal") is True,
+            "contract": _plan_contract(p.get("contract")),
+        }}
+    elif event.type == "task.updated":
+        updates = p.get("updates")
+        if isinstance(updates, dict) and isinstance(updates.get("blocked_by"), list):
+            return {"plan": {"updates": {"blocked_by": _ids(updates["blocked_by"])}}}
+        return {"plan": {}}
+    elif event.type == "task.superseded":
+        return {"plan": {}}
+    return {}

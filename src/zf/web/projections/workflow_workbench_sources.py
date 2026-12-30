@@ -145,7 +145,7 @@ def _task_records(store: TaskStore, run_id: str) -> tuple[list[Task], dict[str, 
     return list(current.values()), visible
 
 
-def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=None) -> dict[str, Any]:
+def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=None, studio: bool = False) -> dict[str, Any]:
     request = detail["result"]
     request_id = str(request["request_id"])
     run_id = str(request.get("run_id") or detail.get("links", {}).get("run_id") or "")
@@ -166,9 +166,8 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
     admissions = {e.id for _, e in scoped if e.type == "task_map.admitted" and e.origin == "kernel"}
     for seq, event in scoped:
         p = event.payload
-        if event.type in {"plan.approval.requested", "replan.requested", "task_map.ready"} or (
-            event.type == "approval.requested" and p.get("plan_preview")
-        ):
+        if not studio and (event.type in {"plan.approval.requested", "replan.requested", "task_map.ready"}
+                           or event.type == "approval.requested" and p.get("plan_preview")):
             plan_id = str(p.get("plan_id") or event.id)
             if plan_id not in seen_plans:
                 preview = build_plan_preview(context.state_dir, [e for _, e in scoped],
@@ -239,7 +238,7 @@ def read_workbench_sources(context, detail: dict, *, as_of: int = 0, all_events=
                        "revision": request.get("revision"), "run_id": run_id,
                        "proposal_digest": request.get("proposal_digest", ""),
                        "source_seq": source_seq, "head_seq": len(all_events), "historical": bool(as_of),
-                       **execution_scope(scoped, run_id, ledger=events, as_of=as_of, detail=detail)},
+                       **({} if studio else execution_scope(scoped, run_id, ledger=events, as_of=as_of, detail=detail))},
             "request": request, "requirement": detail.get("requirement", {}),
             "compiled": compiled, "events": scoped, "tasks": tasks, "goal_claim_set": goal_claim_set,
             "integration_revisions": _integration_revisions(context.state_dir, scoped, run_id),

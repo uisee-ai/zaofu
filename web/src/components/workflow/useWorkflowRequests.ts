@@ -5,11 +5,12 @@ import type { WorkflowRequestDetail } from "../../api/types";
 import { onPageChange } from "../../app/pageChanges";
 import { LatestRequestGate } from "../../app/latestRequestGate";
 import { textValue } from "../../app/shared";
+import { useTaskCanvas } from "./useTaskCanvas";
 import type { WorkflowRequest } from "./workflowProposalModel";
 
 // Owned by a project-keyed workbench. Selection changes invalidate detail reads
 // immediately; polling shares one timer and never stacks the same read.
-export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObject<boolean>) {
+export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObject<boolean>, fromList = "") {
   const [requests, setRequests] = useState<WorkflowRequest[]>([]);
   const [selectedId, setSelection] = useState(() => new URLSearchParams(window.location.search).get("request") || "");
   const selection = useRef(selectedId);
@@ -110,9 +111,9 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
       detailFlight.current = null;
     };
   }, [loadRequests]);
-  useEffect(() => { void loadDetail(false); }, [loadDetail]);
-
   const currentDetail = textValue(detail?.result.request_id) === selectedId ? detail : null;
+  const { waiting, snapshot } = useTaskCanvas(projectId, fromList === selectedId ? selectedId : "", currentDetail);
+  useEffect(() => { if (!waiting) void loadDetail(false); }, [loadDetail, waiting]);
   const preparing = ["queued", "running"].includes(textValue(currentDetail?.operation?.queue_status));
   useEffect(() => {
     const refresh = () => {
@@ -131,6 +132,6 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
     };
   }, [projectId, preparing, selectedId, loadRequests, loadDetail, reviewBusy]);
 
-  return { requests, selectedId, setSelectedId, detail: currentDetail, loading,
+  return { requests, snapshotGraph: detailError ? undefined : snapshot, selectedId, setSelectedId, detail: currentDetail, loading,
     error: detailError || listError, loadRequests, loadDetail };
 }

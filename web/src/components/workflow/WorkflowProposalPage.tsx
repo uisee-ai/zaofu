@@ -24,7 +24,8 @@ import "./workflowIntake.css";
 import { preparationFeedback } from "./workflowProposalModel";
 const CandidateReaderRetry = lazy(() => import("./CandidateReaderRetry"));
 const CandidateRecoveryReview = lazy(() => import("./CandidateRecoveryReview"));
-const WorkflowStudio = lazy(() => import("./WorkflowStudio"));
+const loadStudio = () => import("./WorkflowStudio");
+const WorkflowStudio = lazy(loadStudio);
 const WorkflowIndex = lazy(() => import("./WorkflowIndex"));
 type Section = "plan" | "graph" | "activity" | "artifacts";
 const WorkflowGraphWorkbench = lazy(() => import("./WorkflowGraphWorkbench"));
@@ -85,8 +86,13 @@ function WorkflowProposalWorkbench({
   const [panel, setPanel] = useState<"review" | "raw" | null>(null);
   const [goalExpanded, setGoalExpanded] = useState(false);
   const reviewBusy = useRef(false);
-  const { requests, selectedId, setSelectedId, detail, loading, error, loadRequests, loadDetail }
-    = useWorkflowRequests(projectId, reviewBusy);
+  const [fromList, setFromList] = useState("");
+  const { requests, selectedId, setSelectedId, detail, loading, error, loadRequests, loadDetail, snapshotGraph }
+    = useWorkflowRequests(projectId, reviewBusy, fromList);
+  // Start the task read before chunk downloads occupy every HTTP connection.
+  useEffect(() => {
+    if (fromList && fromList === selectedId) void loadStudio().catch(() => {});
+  }, [fromList, selectedId]);
   const pageRoot = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = pageRoot.current;
@@ -290,14 +296,18 @@ function WorkflowProposalWorkbench({
     if (reviewBusy.current) return;
     setAgentOpen(false); setPanel("raw");
   }
-  const objective = textValue(detail?.requirement.objective) || textValue(current?.objective);
+  const preview = !detail && !!snapshotGraph;
+  const objective = textValue(detail?.requirement.objective) || textValue(current?.objective)
+    || (preview ? textValue(requests.find(item => item.request_id === selectedId)?.objective) : "");
   const title = goalTitle(objective);
   const longObjective = objective.length > 72 && title !== objective;
   const displayedObjective = longObjective && !goalExpanded ? title : objective;
   const acceptance = asStringArray(detail?.requirement.acceptance);
-  const boundTask = textValue(current?.task_id);
+  const boundTask = textValue(current?.task_id) || (preview ? snapshotGraph.root : "");
   const sourceTask = new URLSearchParams(location.search).get("task") || "";
-  const runId = textValue(detail?.links.run_id || current?.run_id);
+  const runId = textValue(detail?.links.run_id || current?.run_id) || (preview ? snapshotGraph.graph.scope.run_id : "");
+  const revision = Number(current?.revision ?? snapshotGraph?.graph.scope.revision);
+  const digest = textValue(current?.proposal_digest ?? snapshotGraph?.graph.scope.proposal_digest);
   const loopUrl = new URLSearchParams({ project: projectId, page: "behavior-loop", request: selectedId, workflow_section: section,
     ...(boundTask ? { task: boundTask } : {}), ...(runId ? { expected_run: runId } : {}) });
 
@@ -307,6 +317,8 @@ function WorkflowProposalWorkbench({
     setLegacy(false);
     setView(keepGraph ? "graph" : null);
     setStageQuote(null); setPanel(null); setAgentOpen(false); setFeedback(null); setReviewStatus("");
+    const openCanvas = !!id && !selectedId && (!!run || loading);
+    setFromList(openCanvas ? id : "");
     setSelectedId(id);
     const url = new URL(location.href);
     for (const key of ["request", "expected_run", "task", "node", "graph", "section"]) url.searchParams.delete(key);
@@ -317,7 +329,7 @@ function WorkflowProposalWorkbench({
     if (id && id === selectedId) void loadDetail();
   }
 
-  const studio = !!runId && !!current && !legacy && !ready && (section === "plan" || section === "graph");
+  const studio = !!runId && (preview || !!current) && !legacy && !ready && (section === "plan" || section === "graph");
   useEffect(() => {
     if (!studio || panel || agentOpen) return;
     function key(event: KeyboardEvent) {
@@ -384,7 +396,7 @@ function WorkflowProposalWorkbench({
           <select value={selectedId} aria-label={uiText("Select workflow")} onChange={e=>selectRequest(e.target.value)} disabled={!!busyAction}>
             {requests.map(r=><option key={textValue(r.request_id)} value={textValue(r.request_id)}>{textValue(r.objective)||textValue(r.request_id)} · R{textValue(r.revision)}</option>)}
           </select></label>
-          <small data-phase={phase}>{reviewStatus || phases[phase]}</small></div>
+          <small data-phase={phase}>{preview ? t("任务快照", "Task snapshot") : reviewStatus || phases[phase]}</small></div>
         <div className="ws-metrics">
           <span>{[textValue(current?.kind).toUpperCase(), current?.revision != null && "R" + current.revision].filter(Boolean).join(" · ")}</span>
           <span title={t("历时","Elapsed")}><Clock3/>{duration(observed.elapsed)}</span>
@@ -392,16 +404,16 @@ function WorkflowProposalWorkbench({
           <span><Users/>{observed.agents ?? "—"} {t("位 Agent", observed.agents === 1 ? "Agent" : "Agents")}</span>
           {boundTask&&<button onClick={()=>onSelectTask(boundTask)}>{boundTask}</button>}</div>
       </div>
-      <nav>{sections.map(([id,Icon,label])=><button key={id} aria-pressed={section===id} disabled={!!busyAction}
+      <nav>{sections.map(([id,Icon,label])=><button key={id} aria-pressed={section===id} disabled={preview || !!busyAction}
         data-testid={"workflow-plan-"+id} onClick={()=>changeView(id)}><Icon/>{id==="plan"?t("执行计划","Plan"):label}</button>)}</nav>
       <div className="ws-actions">
         <button title={t("切换外观","Toggle theme")} onClick={()=>updatePreferences({theme:document.documentElement.dataset.theme==="dark"?"light":"dark"})}><Sun/><Moon/></button>
         <details onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false;}}>
           <summary title={t("更多","More")}><Ellipsis/></summary>
           <div onClick={e=>{e.currentTarget.closest("details")!.open=false;}}>
-            <button disabled={!!busyAction} onClick={()=>setPanel("review")}>{uiText("Run Controls")}</button>
-            <button disabled={!!busyAction} onClick={openRaw}>{t("配置原文","Raw YAML")}</button>
-            <button disabled={!!busyAction} onClick={()=>switchGraph(true)}>{t("结构与角色","Structure and roles")}</button>
+            <button disabled={preview || !!busyAction} onClick={()=>setPanel("review")}>{uiText("Run Controls")}</button>
+            <button disabled={preview || !!busyAction} onClick={openRaw}>{t("配置原文","Raw YAML")}</button>
+            <button disabled={preview || !!busyAction} onClick={()=>switchGraph(true)}>{t("结构与角色","Structure and roles")}</button>
             <button onClick={()=>{void loadRequests();void loadDetail();}}>{uiText("Refresh workflows")}</button>
           </div>
         </details>
@@ -470,7 +482,7 @@ function WorkflowProposalWorkbench({
         plan={detail.candidate_recovery} disabled={!actionReady || Boolean(error || busyAction)}
         onAction={onAction} onRefresh={async () => { await loadDetail(); await loadRequests(); }} />
     </Suspense>}
-    {runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} onStatus={setReviewStatus} />}
+    {detail && runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} onStatus={setReviewStatus} />}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}
     {phase === "blocked" && detail?.lifecycle.runtime_start_failed === true &&
       <div className="workflow-proposal-notice tone-error wf-start-failure" role="alert" data-testid="workflow-runtime-start-failure">
@@ -501,13 +513,13 @@ function WorkflowProposalWorkbench({
       <button aria-pressed={panel === "review"} disabled={!!busyAction} onClick={() => setPanel(panel === "review" ? null : "review")}>
         {submitted ? uiText("Run Controls") : t("详情", "Details")}</button>
     </nav>}
-    {!detail ? !error && <WorkflowEmpty title={uiText(loading ? "Loading workflows" : "Loading workflow")} /> :
-      <WorkflowPreviewReview key={`${projectId}:${selectedId}`} detail={detail} projectId={projectId} disabled={!actionReady || !!detail.prd_blocker} stageQuote={stageQuote}
+    {!detail && !preview ? !error && <WorkflowEmpty title={uiText(loading ? "Loading workflows" : "Loading workflow")} /> :
+      <WorkflowPreviewReview key={`${projectId}:${selectedId}`} detail={detail} projectId={projectId} disabled={!detail || !actionReady || !!detail.prd_blocker} stageQuote={stageQuote}
         anchor={agentAnchor} open={agentOpen} onOpen={() => setAgentOpen(true)} onClose={() => setAgentOpen(false)}
         onBusy={busy => { reviewBusy.current = busy; setBusyAction(current => busy ? "preview-review" : current === "preview-review" ? "" : current); }}
         onRefresh={async () => { await loadRequests(); await loadDetail(); }}>
       <div className={`workflow-graph-layout${intake ? " wf-intake-layout" : ""}${panel ? " has-panel" : ""}`}>
-        {intake && <main className="wf-intake-scroll" hidden={!showIntake}>
+        {detail && intake && <main className="wf-intake-scroll" hidden={!showIntake}>
           <div className="wf-intake-content">
             <header aria-label={uiText("Goal context")}>
               <div className="wf-intake-status" role="status">
@@ -524,19 +536,20 @@ function WorkflowProposalWorkbench({
             </p>}
           </div>
         </main>}
-        {showIntake ? null : section === "activity" || section === "artifacts" ? <main className="wf-review-scroll">
+        {showIntake ? null : detail && (section === "activity" || section === "artifacts") ? <main className="wf-review-scroll">
           <WorkflowRunPanels key={section} detail={detail} activity={section === "activity"}
             onRaw={openRaw} onOpenRun={id => onOpenProjection("run", id)} />
         </main> : studio ? <main className="workflow-graph-main">
           <Suspense fallback={<p>{uiText("Loading graph…")}</p>}>
-            <WorkflowStudio key={JSON.stringify([projectId,selectedId,runId,current?.revision,current?.proposal_digest])}
-              project={projectId} request={selectedId} run={runId} revision={Number(current?.revision)} digest={textValue(current?.proposal_digest)}
+            <WorkflowStudio key={JSON.stringify([projectId,selectedId,runId,revision,digest])}
+              project={projectId} request={selectedId} run={runId} revision={revision} digest={digest}
+              taskCanvas={snapshotGraph?.graph} awaitingDetail={preview}
               count={setTaskCount} root={boundTask} observed={observed} recent={recentEvents} live={liveState} plan={section==="plan"}
               switchPlan={enabled=>changeView(enabled?"plan":"graph")} legacy={()=>switchGraph(true)}>
               {executionPlan}
             </WorkflowStudio>
           </Suspense>
-        </main> : section === "plan" ? executionPlan : <main className="workflow-graph-main">
+        </main> : !detail ? null : section === "plan" ? executionPlan : <main className="workflow-graph-main">
           <Suspense fallback={<p>{uiText("Loading graph…")}</p>}>
             <WorkflowGraphWorkbench key={`${projectId}:${selectedId}`} projectId={projectId} requestId={selectedId}
               revision={`${detail.result?.revision}:${detail.result?.proposal_digest}`} goalObjective={objective}
@@ -545,7 +558,7 @@ function WorkflowProposalWorkbench({
               inspectingProposal={panel === "raw" && !submitted} onOpenRaw={openRaw} />
           </Suspense>
         </main>}
-        {panel && <aside className="workflow-review-drawer" aria-label={panel === "raw" ? uiText("Raw YAML") : uiText("Workflow Details")}>
+        {detail && panel && <aside className="workflow-review-drawer" aria-label={panel === "raw" ? uiText("Raw YAML") : uiText("Workflow Details")}>
           <header><div><h3>{panel === "raw" ? uiText("Raw YAML") : uiText("Workflow Details")}</h3><small>{uiText("Revision")} {textValue(current?.revision)} · {submitted ? uiText("Run snapshot") : uiText("Preview")}</small></div>
             {panel === "review" && <button type="button" disabled={Boolean(busyAction)} onClick={() => setPanel("raw")}>{uiText("Raw YAML")}</button>}
             <button type="button" aria-label={uiText("Close workflow panel")} disabled={Boolean(busyAction)} onClick={() => { setPanel(null); setAgentOpen(false); }}><X size={16} /></button>

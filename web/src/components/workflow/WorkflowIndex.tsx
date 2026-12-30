@@ -49,6 +49,7 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
     return () => controller.abort();
   }, [loading, project]);
   const board = snapshot?.project?.project_id === project && snapshot.archive_tasks ? snapshot : null;
+  const hasRequests = requests.length > 0;
   // Opening a direct Request link must not require a board snapshot.
   useEffect(() => {
     if (!project || loading) return;
@@ -71,10 +72,13 @@ export default function WorkflowIndex({ requests, snapshot, project, loading, er
       } catch { if (!signal.aborted) setPartial(true); }
       finally { reading = false; }
     };
-    if (!board) void load();
+    // Skip the archive scan when a user goes straight from a visible request
+    // to its canvas. An archive-only index still needs the scan immediately.
+    const timer = !board && hasRequests ? setTimeout(() => { if (!reading) void load(); }, 600) : undefined;
+    if (!board && !hasRequests) void load();
     const unsubscribe = onPageChange(project, "workflow", load, () => reading);
-    return () => { unsubscribe(); controller.abort(); };
-  }, [project, board, loading]);
+    return () => { clearTimeout(timer); unsubscribe(); controller.abort(); };
+  }, [project, board, loading, hasRequests]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.key !== "/" || event.metaKey || event.altKey || event.ctrlKey || event.defaultPrevented
