@@ -6,7 +6,7 @@
 Tell Main Agent what to change and how to check it. Invite reviewers, split work across Git worktrees, and ask another agent to verify the result. Return to the same work item across sessions to see what changed, which checks passed, and what the team delivered.
 
 <p align="center">
-  <a href="assets/readme/zaofu-threejs.mp4">▶ Watch the 84-second demo</a> ·
+  <a href="https://htmlpreview.github.io/?https://github.com/uisee-ai/zaofu/blob/dev_nightly_1225/assets/readme/watch.html">▶ Play the full demo (1:24)</a> ·
   <a href="#quick-start">Try it locally</a> ·
   <a href="docs/manual/architecture.en.md">How delivery works</a>
 </p>
@@ -15,9 +15,9 @@ Tell Main Agent what to change and how to check it. Invite reviewers, split work
 
 The road is wet. You’re traveling at 60 km/h when the car 18 meters ahead brakes hard. **Can your car still stop in time if it detects the danger 200 milliseconds later?**
 
-[![Play the ZaoFu demo. A silver car brakes behind another vehicle on a rain-slick highway in AERIS.](assets/readme/aeris.png)](assets/readme/zaofu-threejs.mp4)
+[![Preview of ZaoFu building the AERIS braking simulation. Open the full video.](assets/readme/aeris-preview.gif)](https://htmlpreview.github.io/?https://github.com/uisee-ai/zaofu/blob/dev_nightly_1225/assets/readme/watch.html)
 
-<p align="center"><sub>1:24 · Mandarin narration · Chinese subtitles · 1080p · 19.46 MB</sub></p>
+<p align="center"><sub>Mandarin narration · Chinese subtitles · 1080p · <a href="assets/readme/zaofu-threejs.mp4?raw=1">Download video (MP4, 19.46 MB)</a></sub></p>
 
 Describe the scenario in **Main Agent** and ask for a web app with adjustable parameters, camera controls and a timeline. Main Agent builds the interactive page using the project’s existing 3D scene and vehicle dynamics library. Review the code, approve the write, then open the app and test the result yourself.
 

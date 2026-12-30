@@ -6,7 +6,7 @@
 你可以在 Main Agent 里提出需求、定下验收标准，让编程智能体分组评审、并行开发、独立验证。即使换了会话，你也能从同一个工作项查到代码改动、测试结果和最终交付物。
 
 <p align="center">
-  <a href="assets/readme/zaofu-threejs.mp4">▶ 观看 84 秒演示</a> ·
+  <a href="https://htmlpreview.github.io/?https://github.com/uisee-ai/zaofu/blob/dev_nightly_1225/assets/readme/watch.html">▶ 在线播放完整演示（1:24）</a> ·
   <a href="#快速开始">在本地试一次</a> ·
   <a href="docs/manual/architecture.md">了解交付流程</a>
 </p>
@@ -15,9 +15,9 @@
 
 雨后，前车突然急刹。时速 60 公里，车距 18 米，**如果主车晚 200 毫秒感知到危险，还能及时停住吗？**
 
-[![点击播放造父演示。AERIS 仿真中，银灰色汽车在雨后的快速路上跟随前车制动。](assets/readme/aeris.png)](assets/readme/zaofu-threejs.mp4)
+[![造父演示预览，从输入需求到雨天制动仿真。点击打开完整视频。](assets/readme/aeris-preview.gif)](https://htmlpreview.github.io/?https://github.com/uisee-ai/zaofu/blob/dev_nightly_1225/assets/readme/watch.html)
 
-<p align="center"><sub>1 分 24 秒 · 普通话讲解 · 中文字幕 · 1080p · 19.46 MB</sub></p>
+<p align="center"><sub>普通话讲解 · 中文字幕 · 1080p · <a href="assets/readme/zaofu-threejs.mp4?raw=1">下载完整视频 (MP4, 19.46 MB)</a></sub></p>
 
 在 **Main Agent** 里描述场景，要求生成一个能调参数、换视角、拖动时间轴的网页。主助手复用项目已有的三维场景和动力学库，写出交互代码。你可以先审阅改动，确认写入后再打开网页，亲手验证结果。
 
