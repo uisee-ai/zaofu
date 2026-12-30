@@ -126,8 +126,24 @@ class MainAgentSkills:
             self.tool_bytes += size
         return True, payload
 
+    def _references(self, name: str, paths: list[str]) -> tuple[bool, str]:
+        # Keep the same per-document policy and accounting as individual calls.
+        # Do not return attacker-controlled paths or error details for denied items.
+        if (not 1 <= len(paths) <= 12 or not all(isinstance(p, str) and 0 < len(p) <= 320 for p in paths)
+                or len(set(paths)) != len(paths) or "SKILL.md" in paths):
+            self.denied += 1
+            return False, "Expected 1-12 different reference paths."
+        items = []
+        for i, path in enumerate(paths):
+            ok, value = self._read(name, path, "tool")
+            items.append({"index": i, "ok": ok, **(json.loads(value) if ok else {"error": value})})
+        return all(item["ok"] for item in items), _json({"items": items})
+
     def execute(self, name: str, args: dict) -> tuple[bool, str]:
         with self.lock:
+            if (name == "read_skill" and isinstance(args, dict) and set(args) == {"name", "paths"}
+                    and isinstance(args["name"], str) and isinstance(args["paths"], list)):
+                return self._references(args["name"], args["paths"])
             if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
                 return False, "Invalid method arguments."
             if name == "list_skills" and not args:

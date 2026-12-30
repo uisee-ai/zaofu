@@ -69,6 +69,7 @@ interface MainBotComposerProps {
   checkout: ChatCheckoutState;
   onOpenDiff: () => void;
   permissionTier: PermissionTier;
+  permissionBusy?: boolean;
   onBrowserCheck?: () => void;
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
@@ -182,6 +183,7 @@ export function MainBotComposer({
   checkout,
   onOpenDiff,
   permissionTier,
+  permissionBusy,
   onPermissionTierChange,
   onBrowserCheck,
   activeRunId,
@@ -829,7 +831,7 @@ export function MainBotComposer({
             {morePanel === "permissions" && (
               <div className="mb-mini-popover mb-more-actions" role="dialog" aria-label={t("Permissions")}>
                 {PERMISSION_TIERS.map((tier) => <button key={tier.id} type="button" autoFocus={tier.id === permissionTier} aria-pressed={tier.id === permissionTier}
-                  disabled={tier.id === "text" && !picker.supportsText}
+                  disabled={permissionBusy || (tier.id === "text" && !picker.supportsText)}
                   title={tier.id === "text" && !picker.supportsText ? t("Text only is unavailable for this agent.") : t(permissionDescription(tier, provider))}
                   onClick={() => { permission.choose(tier.id); setMorePanel(null); shieldButton.current?.focus(); }}>
                   <span>{t(tier.label)}</span>{tier.id === permissionTier && <Check size={14} />}
@@ -882,7 +884,7 @@ export function MainBotComposer({
           <div className="mb-control-right">
             {toast && <span className="mb-composer-toast" role="status">{toast}</span>}
             <AgentModelPicker picker={picker} onModelEntry={() => setMorePanel(null)}
-              permissionTier={permissionTier} onPermissionTierChange={onPermissionTierChange} />
+              permissionTier={permissionTier} permissionBusy={permissionBusy} onPermissionTierChange={permission.choose} />
             <div className="mb-popover-anchor">
               <button type="button" ref={contextButton} className="mb-icon-btn mb-context-ring"
                 aria-label={[t("Context usage"), percentLabel].filter(Boolean).join(" · ")} aria-expanded={morePanel === "context"}

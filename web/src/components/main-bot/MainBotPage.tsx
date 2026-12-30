@@ -19,12 +19,7 @@ import { PageReview } from "./PageReview";
 import { currentContextUsage } from "./contextUsage";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  cancelWebChatQueue,
-  controlWebChatTurn,
-  forkWebChatMessage,
-  postAction,
-} from "../../api/client";
+import { cancelWebChatQueue, controlWebChatTurn, forkWebChatMessage, postAction } from "../../api/client";
 import {
   clearMainBotThread,
   compactMainBotThread,
@@ -36,7 +31,8 @@ import {
 } from "../../api/mainBotClient";
 import type { RecentEvent, WebChatInteraction } from "../../api/types";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
-import { rememberForkSettings, useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker";
+import { useChatPermission } from "./useChatPermission";
+import { rememberForkSettings, useAgentModelPicker } from "./useAgentModelPicker";
 import { HandoffNotice, MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
@@ -136,7 +132,6 @@ function MainBotConversation({
   const handoffTask = activeThread?.l1_read_only_lock?.read_only ? activeThread.l1_read_only_lock.task_id : null;
   const conversationId = (activeThread?.project_id === projectId && activeThread.conversation_id)
     || overview?.conversation_id || `kanban-agent:${projectId}`;
-  const [permissionTier, setPermissionTier] = useThreadPermission(projectId, effectiveThreadId);
   const [draft, setDraft] = useThreadDraft(projectId, effectiveThreadId);
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
   const currentScope = useRef(workflowScope);
@@ -146,6 +141,9 @@ function MainBotConversation({
   const [matched, setMatched] = useState<MainBotWorkflowPreviewTarget | null>(null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
+  const permission = useChatPermission(activeThread?.project_id || projectId, effectiveThreadId,
+    checkout.ready ? checkoutId || "" : undefined, overview?.thread_permissions === true);
+  const {tier: permissionTier, choose: setPermissionTier} = permission;
   const fileScope = JSON.stringify([workflowScope, checkoutId]);
   const boundary = events.find(event => event.payload?.thread_id === effectiveThreadId
     && (event.type === "agent.session.compacted" || event.type === "agent.session.cleared"));
@@ -469,7 +467,7 @@ function MainBotConversation({
 
   // Main Composer submit (handles slash commands + normal send/steer/queue + image/chip serialization)
   const handleSubmit = async (mode: "send" | "steer" | "queue", followup?: string) => {
-    if (handoffTask || sending || !runtime) return;
+    if (handoffTask || sending || permission.busy || !runtime) return;
     if (followup && (activeTurn || draft || chips.length || runtime.thread_id !== effectiveThreadId)) return;
     const rawText = followup || draft.trim();
     if (!rawText && chips.length === 0) return;
@@ -570,6 +568,7 @@ function MainBotConversation({
       flashStatus(t("Review version changed. Refresh the diff and reselect the lines."));
       return;
     }
+    if (mode !== "steer" && permissionTier === "full" && (!await permission.confirm() || !isCurrent())) return;
     if (mode !== "send") {
       setSending(true);
       try {
@@ -736,7 +735,7 @@ function MainBotConversation({
           {...headerPanels}
           activeThread={activeThread}
           effectiveThreadId={effectiveThreadId}
-          statusBanner={statusBanner}
+          statusBanner={statusBanner || permission.warning}
           diff={diff}
           onRenameThread={handleRenameThread}
           onPromoteScratch={handlePromoteScratch}
@@ -816,7 +815,8 @@ function MainBotConversation({
           blockedFollowup={!!pendingInteractions.length || runtime?.queue?.some(item => item.state === "queued")}
           activeRunId={activeTurn?.current_attempt_id || activeTurn?.turn_id || null}
           canSteer={canSteer}
-          sending={sending || !runtime}
+          sending={sending || !runtime || permission.busy}
+          permissionBusy={permission.busy}
           contextUsage={contextUsage}
           openStash={openStash && !!overview}
           onStashOpened={onStashOpened}

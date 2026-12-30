@@ -16,7 +16,7 @@ from zf.web.managed_project_tools import ProjectTools
 from zf.web.project_sandbox import check_directory, directory_id, pinned, run_isolated
 
 MODE = "project-shell-v1"
-SKILL_MODE = "project-shell-v2"
+SKILL_MODE = "project-shell-v3"
 GUIDANCE = (
     "Use project_shell for local work. Only the selected checkout and system runtime are visible. "
     "The shell has private temporary storage and no network. Check project manifests, local node_modules "
@@ -93,9 +93,16 @@ class ProjectCommandTools(ProjectTools):
             context += (
                 " Check the current turn's method descriptions against the user's goal. "
                 "For a clear specialist match, call read_skill before drafting unless the body is already "
-                "supplied. Read only relevant linked references. Skip optional methods when they add no value. "
+                "supplied. For multiple linked references use one read_skill(name, paths=[...]) call. "
+                "Keep successful items when another item fails. Pass the complete result to the model without exposing method text in chat. Never assume "
+                "a top-level .content or slice it. If processing a text block, parse its JSON text first "
+                "and check that the document content is a string. Skip irrelevant methods. "
                 "Use read_guide for PRDs or Plans only when writing or reviewing those documents."
             )
+        if os.environ.get("ZF_PROJECT_SANDBOX"):
+            context += (" Cloud commands run offline on a temporary project copy. Use relative paths. "
+                        "Only successful commands can persist file changes. Git metadata, secrets, hidden "
+                        "files, dependency directories and links are excluded. Do not use native apply_patch.")
         if self.writable:
             return GUIDANCE + context + (
                 " ZaoFu runs project_shell separately from the provider's native sandbox. "
@@ -118,9 +125,13 @@ class ProjectCommandTools(ProjectTools):
                   ["directory", "command"]),
         ]
         if self.skills:
-            read = _spec("read_skill", "Read a method by name, then optionally a linked Markdown guide "
-                         "with path relative to that method (references/...). No scripts.", ["name"])
-            read["inputSchema"]["properties"]["path"] = {"type": "string"}
+            read = _spec("read_skill", "Read the main method by name first. Then use path for one linked "
+                         "Markdown file or paths for several, using an array of references/*.md paths. "
+                         "The tool returns JSON text: {name,path,content} or {items:[{index,ok,...}]}. "
+                         "Use the full returned text, not result.content. Check each item. No scripts.", ["name"])
+            props = read["inputSchema"]["properties"]
+            props["path"] = {"type": "string"}
+            props["paths"] = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 12}
             specs.extend([_spec("list_skills", "List available optional methods for this checkout.", []), read])
         if self.project_id and self.project_root:
             specs.append(_spec("workflow_status", "Read workflow progress and blockers for this thread only.", []))
@@ -161,6 +172,8 @@ class ProjectCommandTools(ProjectTools):
 
     def execute(self, name: str, args: dict) -> tuple[bool, str]:
         try:
+            if self.skills and name in ("list_skills", "read_skill"):
+                return self.skills.execute(name, args)
             if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
                 raise ValueError
             if name == "workflow_status" and not args and self.project_id and self.project_root:
@@ -168,8 +181,6 @@ class ProjectCommandTools(ProjectTools):
 
                 result = thread_workflow_status(self.project_root, self.state, self.project_id, self.thread)
                 return True, json.dumps(result, ensure_ascii=False)
-            if self.skills and name in ("list_skills", "read_skill"):
-                return self.skills.execute(name, args)
             if name == "read_guide" and set(args) == {"name"}:
                 from zf.web.headless_methods import read_builtin_guide
 
@@ -194,6 +205,9 @@ class ProjectCommandTools(ProjectTools):
             with pinned(self.root) as fd:
                 if directory_id(os.fstat(fd)) != self.identity:
                     raise ValueError
+                if os.environ.get("ZF_PROJECT_SANDBOX"):
+                    from zf.web.cloud_sandbox import execute
+                    return execute(self, fd, command)
                 return run_isolated(self.root, fd, command, writable=self.writable, state=self.state)
         except (OSError, ValueError, RuntimeError):
             return False, "Command rejected. Check the directory, project boundary or sandbox availability."

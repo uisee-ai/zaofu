@@ -219,6 +219,9 @@ def _message_event_payload(message: HeadlessMessage) -> dict[str, Any]:
     tool_outcome = message.raw.get("tool_outcome")
     if message.type == "tool_result" and isinstance(tool_outcome, str) and tool_outcome in {"completed", "failed", "cancelled", "unknown"}:
         payload["status"] = tool_outcome
+        from zf.web.project_tool_results import feedback_fields
+
+        payload.update(feedback_fields(message))
     call_id = message.raw.get("call_id")
     if message.type in {"tool_use", "tool_result"} and isinstance(call_id, str) and 0 < len(call_id) <= 256:
         payload["tool_call_id"] = call_id

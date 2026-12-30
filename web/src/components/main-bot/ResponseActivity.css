@@ -113,3 +113,6 @@ button.mb-response-line:hover { color: var(--text-primary); }
 @media (hover: none) {
   .mb-turn .mb-turn-hover-actions { opacity: 1; }
 }
+
+.mb-retried { color: var(--ok-strong); font-size: var(--text-12); }
+.mb-action-detail > small { display: block; color: var(--text-secondary); padding: 4px 0; }

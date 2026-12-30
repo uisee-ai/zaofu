@@ -344,6 +344,9 @@ class DurablePartRecorder:
                 "completed", "failed", "cancelled", "unknown",
             ):
                 refs["tool_outcome"] = message.raw["tool_outcome"]
+                from zf.web.project_tool_results import feedback_fields
+
+                refs.update(feedback_fields(message))
             if message.type == "status" and message.raw.get("public_commentary_id"):
                 refs["commentary_id"] = str(message.raw["public_commentary_id"])[:256]
             if message.raw.get("item_type") == "collabAgentToolCall" and message.raw.get("native_children"):
