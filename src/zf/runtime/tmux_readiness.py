@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from zf.runtime.provider_interactive_prompt import (
-    provider_interactive_prompt_marker,
+    provider_interactive_prompt_marker, recheck_blocker,
 )
 from zf.runtime.tmux import TmuxError
 
@@ -201,10 +201,11 @@ class TmuxReadinessMixin:
         try:
             screen = self.tmux.capture_pane(role_name, lines=0)
         except Exception:
-            return ""
+            return recheck_blocker(role_name, "", "")
         launch = self._launch_records.get(role_name, {})
         backend = str(launch.get("backend") or "")
-        return provider_interactive_prompt_marker(str(screen), backend=backend)
+        marker = provider_interactive_prompt_marker(str(screen), backend=backend)
+        return recheck_blocker(role_name, str(screen), marker)
 
     def _assert_mailbox_notice_screen(self, role_name: str, *, input_started: bool) -> None:
         # Only a captured, nonempty live pane can admit the next input boundary.
@@ -279,7 +280,7 @@ class TmuxReadinessMixin:
             "pane_alive": pane_alive,
             "current_command": current_command,
             "process_probe": self._pane_process_probe(role_name),
-            "last_screen_excerpt": excerpt,
+            "last_screen_excerpt": "[private verification link]" if "accounts.google.com/" in str(screen).lower() else excerpt,
         }
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import re
 from typing import Any
 
@@ -19,6 +21,11 @@ _CODEX_REFRESH_ERROR = re.compile(
     r"(?m)^\s*■\s+your\s+access\s+token\s+could\s+not\s+be\s+refreshed\s+because\s+"
     r"you\s+have\s+since\s+logged\s+out\s+or\s+signed\s+in\s+to\s+another\s+account\."
     r"\s+please\s+sign\s+in\s+again\.\s*$"
+)
+
+_VALIDATION_WARNING = re.compile(
+    r"(?m)^\s*⚠\ufe0f?\s*verification required\s*\n\s*error id:\s*"
+    r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-\d+\s*$"
 )
 
 _INTERACTIVE_PROMPT_MARKERS: tuple[tuple[str, str], ...] = (
@@ -71,6 +78,9 @@ def provider_interactive_prompt_marker(screen: str, *, backend: str = "") -> str
     for marker, needle in _INTERACTIVE_PROMPT_MARKERS:
         if needle in text:
             return marker
+    if backend in {"", "antigravity"} and (warning := _VALIDATION_WARNING.search(text)):
+        if not re.search(r"esc to (?:cancel|interrupt)|^\s*>[^\S\n]*\S", text[warning.end():], re.M):
+            return "validation_required"
     return ""
 
 
@@ -94,3 +104,35 @@ def live_provider_interactive_prompt_marker(transport: Any, role_name: str) -> s
 
 
 __all__ = ["provider_interactive_prompt_marker", "live_provider_interactive_prompt_marker"]
+
+
+def idle_prompt(screen: str, code: str) -> bool:
+    """A completed error banner above an empty composer is distinct from an approval modal."""
+    marker = provider_interactive_prompt_marker(screen, backend="antigravity")
+    if marker and not (marker == code == "validation_required"):
+        return False
+    if re.search(r"esc to (?:cancel|interrupt)|\b(?:allow|deny|confirm|approve)\b", screen, re.I):
+        return False
+    return bool(re.search(r"(?m)^[ \t]*>[ \t]*\n(?:[─━ \t\n]*\n)?[ \t]*\? for shortcuts\b", screen))
+
+
+_recheck: ContextVar[tuple[str, str] | None] = ContextVar("provider_recheck", default=None)
+
+
+@contextmanager
+def authorized_recheck(instance: str, screen: str):
+    """Bind one kernel continuation to the exact idle screen it just inspected."""
+    token = _recheck.set((instance, screen))
+    try:
+        yield
+    finally:
+        _recheck.reset(token)
+
+
+def recheck_blocker(instance: str, screen: str, marker: str) -> str:
+    expected = _recheck.get()
+    if not expected:
+        return marker
+    if expected != (instance, screen) or not idle_prompt(screen, "validation_required"):
+        return "provider_screen_changed"
+    return "" if marker == "validation_required" else marker

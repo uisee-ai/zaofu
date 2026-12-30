@@ -1727,6 +1727,12 @@ class RuntimeProviderHomeConfig:
 
 
 @dataclass
+class ProviderRecoveryConfig:
+    auto_resume_quota: bool = False
+    account_aliases: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class RuntimeConfig:
     durable_mailbox: DurableMailboxConfig = field(default_factory=DurableMailboxConfig)
     host_watchdog_seconds: float = 0.0  # opt-in external main-loop watchdog
@@ -1760,6 +1766,7 @@ class RuntimeConfig:
     web_terminal: RuntimeWebTerminalConfig = field(
         default_factory=RuntimeWebTerminalConfig,
     )
+    provider_recovery: ProviderRecoveryConfig = field(default_factory=ProviderRecoveryConfig)
 
 
 @dataclass

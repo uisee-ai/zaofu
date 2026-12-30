@@ -258,7 +258,15 @@ def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None
                   if c["status"] in {"action_planned", "applied", "diagnosing", "verifying"}
                   and not c.get("diagnosis_delivered_event_id")]
     waits = (owner_waits(events, run_id=run, admission=admission)
-             if status in {"running", "paused"} and any(e.type == "human.escalate" for e in scoped) else [])
+             if status in {"running", "paused"} and any(
+                 e.type in {"human.escalate", "provider.failure.detected"} for e in scoped) else [])
+    held = {m["operation_id"] for w in waits for m in w.get("provider", {}).get("members", [])}
+    if held:
+        active = [key for key in active if key not in held]
+        blocked.extend(sorted(held.difference(blocked)))
+        for op in operations:
+            if op["operation_id"] in held:
+                op["provider_wait"] = True
     phase = status
     if status == "running":
         if active:
@@ -273,6 +281,11 @@ def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None
             phase = "blocked"
         else:
             phase = "waiting"
+    if status == "running" and held and not active:
+        automatic = all(w.get("provider") and all(
+            m["state"] in {"requested", "checking"} or (m["state"] == "waiting" and w["provider"]["auto_retry"])
+            for m in w["provider"]["members"]) for w in waits)
+        phase = "recovering" if automatic else "waiting_human"
     return {**({"owner_waits": waits} if waits else {}), "phase": phase, "admission": status, "task_map_generation": generation, "active_operation_ids": active,
             "blocked_operation_ids": blocked, "retry_operation_ids": retry,
             "recovery_case_ids": recovering if status == "running" else []}, operations

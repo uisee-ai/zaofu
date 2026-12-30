@@ -254,7 +254,16 @@ class CallResultAdmissionService(CallResultAuthorityMixin):
         ))
         issues.extend(self._control_result_identity_issues(envelope, adapted))
         if not reader_failed and envelope["execution"]["status"] == "completed":
+            from zf.runtime.provider_recovery import provider_blocks_success
             from zf.runtime.task_handoff_receipt import handoff_admission_issues
+
+            if provider_blocks_success(self.state_dir, self.event_log.read_all(),
+                                       operation_identity["workflow_run_id"], operation_identity["operation_id"]):
+                return CallResultAdmissionOutcome(
+                    status="provider_wait", mode=mode, operation_id=operation_identity["operation_id"],
+                    issues=({"field": "execution", "code": "provider_failure_pending",
+                             "message": "Resolve the external provider failure before submitting success."},),
+                )
 
             issues.extend(handoff_admission_issues(
                 self.state_dir, self.event_log.read_all(), dict(operation or {}),

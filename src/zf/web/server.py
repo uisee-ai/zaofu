@@ -126,6 +126,8 @@ from zf.runtime.operator_reliability import (
 from zf.runtime.pause_lifecycle import project_pause_lifecycle
 from zf.core.workspace.web_account import LocalAccount
 from zf.web.local_login import LocalLoginMiddleware, current_grant
+from zf.web.human_decision_action import DECISIONS as _HUMAN_DECISION_ACTIONS
+from zf.web.provider_action import PROVIDER_ACTIONS, handle_provider_action
 from zf.runtime.provider_capabilities import (
     project_provider_capabilities,
     provider_capability_for_backend,
@@ -465,16 +467,8 @@ def _server_git_commit() -> str:
 
 
 _SERVER_GIT_COMMIT = _server_git_commit()
-_HUMAN_DECISION_ACTIONS = {
-    "human-decision-approve-controlled-action",
-    "human-decision-request-autoresearch",
-    "human-decision-safe-halt",
-    # Dismiss: resolve the inbox item without instructing the run — the only
-    # exit for decisions whose run is stopped/archived (they were pinned on
-    # the badge forever). Consumers ignore unknown decision values safely.
-    "human-decision-dismiss",
-}
 _ACTION_ALIASES = {
+    *PROVIDER_ACTIONS,
     "dispatch",
     "dispatch-task",
     "rerun-verify",
@@ -2989,7 +2983,8 @@ def create_app(
             source_session_id=str(raw_payload.get("source_session_id") or ""),
         )
         status_code = int(result.pop("_status_code", 200))
-        return JSONResponse(result, status_code=status_code)
+        headers = {"Cache-Control": "no-store"} if action_name == "provider-verification-link" else None
+        return JSONResponse(result, status_code=status_code, headers=headers)
 
     @app.get("/api/provider-health")
     def provider_health() -> JSONResponse:
@@ -5771,6 +5766,9 @@ def _web_action(
     configured_token = os.environ.get("ZF_WEB_ACTION_TOKEN", "")
     supplied = x_zf_web_token or _bearer_token(authorization)
     token_ok = bool(configured_token and supplied and secrets.compare_digest(supplied, configured_token))
+    if action_name in PROVIDER_ACTIONS:
+        return handle_provider_action(state_dir, config, action_name, payload, scoped=bool(project_id and not legacy_route),
+                                      authenticated=token_ok or _web_session_token_valid(web_session_token))
     if action_name in {"task-host-assist", "candidate-continue", "child-rebuild"} and not token_ok:
         return {"_status_code": 403, "ok": False, "status": "unauthorized",
                 "reason": f"{action_name} requires the explicit operator action token"}

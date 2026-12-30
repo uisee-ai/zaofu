@@ -878,6 +878,11 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     # ZF-PWF-STOP-GUARD-001 (doc 41 §4.5, candidate I64): worker
     # provider Stop hook check — recorded for audit; hook exit code
     # 2 blocks the stop when gates are missing.
+    "provider.failure.detected",
+    "provider.failure.recheck_requested",
+    "provider.failure.retry_started",
+    "provider.failure.retry_failed",
+    "provider.failure.resolved",
     "provider.stop.check",
     # ZF-LH-SPEC-PROMOTE-001 (doc 26 §4.1, doc 40 §6 I56): after
     # judge.passed, kernel records whether the verified behavior was

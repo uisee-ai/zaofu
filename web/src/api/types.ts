@@ -307,11 +307,27 @@ export interface WorkflowWait {
   request_id: string;
   event_id: string;
   task_id: string;
-  owner: "run_manager" | "workflow_owner";
+  owner: "run_manager" | "workflow_owner" | "provider";
+  provider?: {
+    backend: string;
+    code: string;
+    kind: "verification" | "authentication" | "network" | "quota" | "permission" | "session" | "unknown";
+    reset_at: string;
+    auto_retry: boolean;
+    members: Array<{
+      instance_id: string;
+      task_id: string;
+      operation_id: string;
+      event_id: string;
+      state: "waiting" | "requested" | "checking" | "manual";
+      can_verify: boolean;
+      can_recheck: boolean;
+    }>;
+  };
   reason: string;
   resume_condition?: string;
   reject_reason?: string;
-  next_step: "inspect_evidence" | "review_blocker" | "review_request";
+  next_step: "inspect_evidence" | "review_blocker" | "review_request" | "provider_recheck";
 }
 
 export interface CandidateReaderRetry {
@@ -3712,6 +3728,7 @@ export interface OperatorInputResponse {
 }
 
 export interface ActionResponse {
+  verification_url?: string;
   request_id?: string;
   ok: boolean;
   status: string;

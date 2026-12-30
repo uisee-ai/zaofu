@@ -569,6 +569,9 @@ def reconcile_task_attempts(runtime: Any) -> int:
             )
         ):
             changed += 1
+    from zf.runtime.provider_recovery import reconcile_provider_failures
+
+    changed += reconcile_provider_failures(runtime, store, events)
     expired_rows = store.expire(now_iso=_now(), is_expired=_expired)
     mark_expired_task_pipeline_attempts(
         store,
