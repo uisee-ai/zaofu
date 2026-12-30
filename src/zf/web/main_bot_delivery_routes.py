@@ -38,18 +38,18 @@ def build_delivery_router(*, resolve_ctx, mutation_auth_error, session_cookie, w
             raise HTTPException(403, "检查接续资格需要操作员令牌。")
         return resolve_ctx(project), auth
 
-    def read(ctx, project, request, thread, run=""):
+    def read(ctx, project, request, thread, run="", *, detail_thread=""):
         log = event_log_from_project(ctx.state_dir, config=ctx.config)
         try:
             return delivery_feed(ctx, log, project, thread=thread, selected_run=run,
-                                 operator=bool(web_action and _operator(request)))
+                                 detail_thread=detail_thread, operator=bool(web_action and _operator(request)))
         except (OSError, ValueError) as exc:
             raise HTTPException(409, "原始交付记录缺失或冲突。") from exc
 
     @router.get(path)
-    def deliveries(project_id: str, request: Request, thread_id: str = ""):
+    def deliveries(project_id: str, request: Request, thread_id: str = "", detail_thread_id: str = ""):
         ctx, _ = authorized(request, project_id)
-        feed, _ = read(ctx, project_id, request, thread_id)
+        feed, _ = read(ctx, project_id, request, thread_id, detail_thread=detail_thread_id)
         return JSONResponse(feed, headers=_HEADERS)
 
     def selection(ctx, project, request, body, fields):

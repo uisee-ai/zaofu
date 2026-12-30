@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useTeamPolling } from "../main-bot/useTeamPolling";
+import { useCallback, useRef, useState } from "react";
 import { ArrowUpRight, Check, CircleAlert, GitBranch, History, LockKeyhole, Moon, Orbit, Send } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
 import { teamRequestId, useTeamText, type SwarmLink, type SwarmTarget } from "../main-bot/useAgentTeam";
@@ -24,25 +25,17 @@ export function useSwarmTopic(project:string,channel:string,topic:string,enabled
   const selected=choice?.scope===scope ? choice.id : linked;
   const rows=enabled && feed?.scope===scope ? feed.rows : undefined;
   const error=enabled && feed?.scope===scope ? feed.error : "";
-  const seq=useRef(0);
-  const refresh=useCallback(async()=>{
+  const read=useCallback(async(signal:AbortSignal)=>{
     if (!enabled) return;
-    const ticket=++seq.current;
     try {
-      const result=await mbFetch<{swarms:Swarm[]}>(project,"/channel-teams?"+new URLSearchParams({channel,topic}));
-      if (ticket===seq.current) setFeed({scope,rows:result.swarms});
+      const result=await mbFetch<{swarms:Swarm[]}>(project,"/channel-teams?"+new URLSearchParams({channel,topic}),{signal});
+      if (!signal.aborted) setFeed({scope,rows:result.swarms});
     } catch(e) {
-      if (ticket===seq.current) setFeed({scope,error:String(e)});
+      if (!signal.aborted) setFeed({scope,error:String(e)});
     }
   },[project,channel,topic,scope,enabled]);
   const running=rows?.some(s=>s.boards?.[0]?.phase==="pending" || s.members.some(m=>last(m).active));
-  useEffect(()=>{
-    if (!enabled) return;
-    void refresh();
-    const timer=window.setInterval(()=>{if(!document.hidden)void refresh();},running?1600:10000);
-    window.addEventListener("focus",refresh);
-    return ()=>{++seq.current;window.clearInterval(timer);window.removeEventListener("focus",refresh);};
-  },[running,refresh,enabled]);
+  const refresh=useTeamPolling(project, enabled,running?1600:10000,read);
   const swarm=rows?.find(s=>s.id===selected) || (selected ? undefined : rows?.find(s=>!s.archived) || rows?.[0]);
   return {project,drafts:drafts.current,rows,swarm,refresh,error,select:(id:string)=>choose({scope,id})};
 }

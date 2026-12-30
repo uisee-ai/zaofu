@@ -1,3 +1,5 @@
+import { getBoardTasks, type BoardTaskBootstrap } from "../../api/client";
+import { allBoardTasks } from "../../app/shared";
 import { usePermissionChange } from "./PermissionChange";
 import { CheckoutBar, type ChatCheckoutState } from "./CheckoutBar";
 import {
@@ -90,7 +92,6 @@ interface MainBotComposerProps {
   onPromoteQueueItem?: (item: WebChatQueueItem) => Promise<void>;
   leasedQueueIds?: string[];
   onRefreshRuntime: () => Promise<void>;
-  tasks: Array<{ id: string; title: string; status: string }>;
   promptHistory: string[];
   onSubmit: (mode: "send" | "steer" | "queue", followup?: string) => Promise<void>;
   onStopRun: () => Promise<boolean>;
@@ -202,7 +203,6 @@ export function MainBotComposer({
   onPromoteQueueItem,
   leasedQueueIds,
   onRefreshRuntime,
-  tasks,
   promptHistory,
   onSubmit,
   onStopRun,
@@ -313,6 +313,20 @@ export function MainBotComposer({
       });
     return () => controller.abort();
   }, [needsCatalog, scope, projectId, provider, checkoutId, checkout.ready]);
+
+  const wantsTasks = activeTrigger?.symbol === "#" || activeTrigger?.symbol === "@";
+  const [board, setBoard] = useState<BoardTaskBootstrap>();
+  useEffect(() => {
+    if (!wantsTasks || !projectId) return;
+    const controller = new AbortController();
+    void getBoardTasks(projectId, controller.signal).then(data => {
+      if (!controller.signal.aborted && data.project_id === projectId && Array.isArray(data.tasks)) setBoard(data);
+    }).catch(() => { /* File suggestions remain usable without task data. */ });
+    return () => controller.abort();
+  }, [projectId, wantsTasks]);
+  const tasks = useMemo(() => board?.project_id === projectId ? allBoardTasks(board).map(task => ({
+    id: task.id, title: task.title || task.id, status: task.status || "todo",
+  })) : [], [board, projectId]);
 
   const fileQuery = activeTrigger?.symbol === "@" ? activeTrigger.query : undefined;
   const fileScope = JSON.stringify([projectId, threadId, checkoutId, fileQuery]);

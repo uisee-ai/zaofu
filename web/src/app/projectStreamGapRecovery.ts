@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
 import {
-  getChannelConversation,
   getChannels,
   getDeliveryFeatures,
   getKanbanPendingProposals,
@@ -9,14 +8,12 @@ import {
   type PendingKanbanProposal,
 } from "../api/client";
 import type {
-  ChannelDetail,
   ChannelsPage,
   DeliveryFeaturesPage,
   RecentEvent,
   Snapshot,
 } from "../api/types";
 import { channelIdOf } from "./shared";
-import { LatestRequestGate } from "./latestRequestGate";
 import type { PageId } from "./sharedTypes";
 import { pageLoadsDeliveryFeatures, snapshotLoadKindForPage } from "./pageLoadPolicy";
 import { loadPageSnapshot } from "./pageSnapshot";
@@ -32,8 +29,7 @@ interface ProjectStreamGapRecoveryOptions {
   setChannelsPage: (value: ChannelsPage) => void;
   setChannelLoadError: (value: string | null) => void;
   setSelectedChannelId: (value: string) => void;
-  setChannelDetail: (value: ChannelDetail) => void;
-  channelDetailRequestGate: LatestRequestGate;
+  refreshChannel: () => Promise<void>;
   setKanbanPendingProposals: (value: PendingKanbanProposal[]) => void;
   setError: (value: string | null) => void;
 }
@@ -86,19 +82,9 @@ export function useProjectStreamGapRecovery(
       throw new Error("stream recovery snapshot belongs to another project");
     }
 
-    let nextChannelDetail: ChannelDetail | undefined;
-    let channelDetailTicket = 0;
-    let recoveredChannelId = current.selectedChannelId;
-    if (nextChannels) {
-      if (!recoveredChannelId || !nextChannels.channels.some((item) => channelIdOf(item) === recoveredChannelId)) {
-        recoveredChannelId = channelIdOf(nextChannels.channels[0]) || "ch-zaofu";
-      }
-      channelDetailTicket = current.channelDetailRequestGate.issue();
-      nextChannelDetail = await getChannelConversation(
-        recoveredChannelId,
-        projectId,
-        { requireFresh: true },
-      );
+    const selection = current.selectedChannelId;
+    if (nextChannels && selection && nextChannels.channels.some(item => channelIdOf(item) === selection)) {
+      await current.refreshChannel();
     }
 
     current = optionsRef.current;
@@ -110,9 +96,10 @@ export function useProjectStreamGapRecovery(
     if (nextChannels) {
       current.setChannelsPage(nextChannels);
       current.setChannelLoadError(null);
-      current.setSelectedChannelId(recoveredChannelId);
-      if (nextChannelDetail && current.channelDetailRequestGate.isCurrent(channelDetailTicket)) {
-        current.setChannelDetail(nextChannelDetail);
+      if (selection === current.selectedChannelId
+          && !nextChannels.channels.some(item => channelIdOf(item) === selection)) {
+        // Changing selection starts its own scoped conversation read.
+        current.setSelectedChannelId(channelIdOf(nextChannels.channels[0]) || "ch-zaofu");
       }
     }
     if (nextProposals) current.setKanbanPendingProposals(nextProposals.items ?? []);

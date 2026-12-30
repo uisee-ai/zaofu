@@ -103,7 +103,9 @@ def build_recovery_router(*, resolve_ctx, mutation_auth_error, session_cookie) -
         from zf.web.main_bot_swarm import turn_topics
 
         ctx = resolve_ctx(project_id)
-        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+        from zf.web.projections.page_sync import page_events
+
+        events = page_events(ctx)
         parents = team_parents(ctx.state_dir, project_id)
         origins = turn_topics(ctx.state_dir, project_id, browser_scope(ctx, request)) if parents else {}
         links = []
@@ -131,6 +133,9 @@ def build_recovery_router(*, resolve_ctx, mutation_auth_error, session_cookie) -
                 "created_ts": row["created_at"], "actions": [], "unread": False,
                 "deep_link": f"/?{params}", "deep_link_label": "回父聊天审批" if parent else "在对话中查看",
             })
+        if request.headers.get("x-zf-view") == "count":
+            return JSONResponse({"pending": [{"id": link["id"]} for link in links]},
+                                headers={"Cache-Control": "private, no-store"})
         recent = []
         for row in decision_receipts(ctx, events, project_id):
             params = urlencode({"project": project_id, "page": "chat", "focusThread": row["thread_id"],
@@ -150,7 +155,7 @@ def build_recovery_router(*, resolve_ctx, mutation_auth_error, session_cookie) -
         if (error := denied(request)) is not None:
             return error
         ctx = resolve_ctx(project_id)
-        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()
         rows = decision_receipts(ctx, events, project_id, thread=thread_id, decision=decision, revision=rev, digest=proof)
         return JSONResponse({"receipts": rows}, headers={"Cache-Control": "no-store"})
 
