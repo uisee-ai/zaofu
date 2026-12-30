@@ -96,6 +96,10 @@ class ProjectCommandTools(ProjectTools):
                 "supplied. Read only relevant linked references. Skip optional methods when they add no value. "
                 "Use read_guide for PRDs or Plans only when writing or reviewing those documents."
             )
+        if os.environ.get("ZF_PROJECT_SANDBOX"):
+            context += (" Cloud commands run offline on a temporary project copy. Use relative paths. "
+                        "Only successful commands can persist file changes. Git metadata, secrets, hidden "
+                        "files, dependency directories and links are excluded. Do not use native apply_patch.")
         if self.writable:
             return GUIDANCE + context + (
                 " ZaoFu runs project_shell separately from the provider's native sandbox. "
@@ -194,6 +198,9 @@ class ProjectCommandTools(ProjectTools):
             with pinned(self.root) as fd:
                 if directory_id(os.fstat(fd)) != self.identity:
                     raise ValueError
+                if os.environ.get("ZF_PROJECT_SANDBOX"):
+                    from zf.web.cloud_sandbox import execute
+                    return execute(self, fd, command)
                 return run_isolated(self.root, fd, command, writable=self.writable, state=self.state)
         except (OSError, ValueError, RuntimeError):
             return False, "Command rejected. Check the directory, project boundary or sandbox availability."
