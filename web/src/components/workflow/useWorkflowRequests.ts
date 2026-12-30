@@ -90,7 +90,7 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
     }
   }, [projectId, setSelectedId]);
 
-  const loadDetail = useCallback(async (force = true, intent: "sync" | "review" = "sync") => {
+  const loadDetail = useCallback(async (force = true, intent: "sync" | "review" | "preparing" = "sync") => {
     if (reviewBusy.current || !projectId || !selectedId || selection.current !== selectedId) return;
     if (detailFlight.current && !force) return;
     detailFlight.current?.abort();
@@ -102,14 +102,22 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
     try {
       const read = (signal: AbortSignal) => getWorkflowRequestDetail(selectedId, projectId, signal);
       let next: WorkflowRequestDetail;
+      // Preparing already has a fast poll. Warn at the normal deadline, but
+      // let its single in-flight request finish before starting another.
+      const preparing = intent === "preparing";
+      const warning = preparing ? window.setTimeout(() => {
+        if (current()) setDetailError(timedOut);
+      }, PREVIEW_MS) : undefined;
       try {
-        next = await readWithin(controller.signal, PREVIEW_MS, read);
+        next = await readWithin(controller.signal, preparing ? LONG_READ_MS : PREVIEW_MS, read);
       } catch (error) {
         if (error !== timedOut || !current()) throw error;
         // A timed-out preview must disappear. A verified view can retain its
         // selection and historical cursor, but becomes read-only during retry.
         setDetailError(timedOut);
         next = await readWithin(controller.signal, LONG_READ_MS, read);
+      } finally {
+        window.clearTimeout(warning);
       }
       if (!current()) return;
       if (textValue(next.result.request_id) !== selectedId) throw new Error("Workflow detail identity mismatch");
@@ -151,12 +159,10 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
   useEffect(() => { if (!waiting) void loadDetail(false); }, [loadDetail, waiting]);
   const preparing = ["queued", "running"].includes(textValue(currentDetail?.operation?.queue_status));
   useEffect(() => {
-    const refresh = () => {
-      void loadRequests(false);
-      void loadDetail(false);
-    };
-    const unsubscribe = onPageChange(projectId, "workflow",
-      () => Promise.all([loadRequests(false), loadDetail(false)]),
+    const refresh = () => Promise.all([
+      loadRequests(false), loadDetail(false, preparing ? "preparing" : "sync"),
+    ]);
+    const unsubscribe = onPageChange(projectId, "workflow", refresh,
       () => !!(listFlight.current || detailFlight.current || reviewBusy.current));
     const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, preparing ? 1500 : selectedId ? PREVIEW_MS : LONG_READ_MS);
     window.addEventListener("online", refresh);
@@ -180,8 +186,8 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
   const detailStale = detailError === timedOut;
   const error = detailStale
     ? currentDetail
-      ? t("详情刷新超时，当前内容可能已过时。正在自动重试，操作暂时停用。",
-          "Refresh timed out. Details may be stale. Actions are paused while retrying.")
+      ? t("详情刷新超时，当前内容可能已过时。核对期间操作暂时停用。",
+          "Refresh timed out. Details may be stale. Actions are paused until the details are verified.")
       : t("工作流详情读取超时，已隐藏旧数据。正在自动重试。", "Workflow details timed out. Old data is hidden. Retrying automatically.")
     : detailError || (listError === timedOut
       ? t("工作流列表读取超时，请刷新或等待自动重试。", "Workflow list timed out. Refresh or wait for an automatic retry.")
