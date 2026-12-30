@@ -29,6 +29,7 @@ import { getOperatorInbox, getPlanPreview, postAction } from "../../api/client";
 import type { OperatorInboxItem, OperatorInboxProjection, PlanPreview } from "../../api/types";
 import { LatestRequestGate } from "../../app/latestRequestGate";
 import { planEvidenceIncomplete, resolvePlanPreviewItem } from "./planReviewModel";
+import { providerLabel } from "../workflow/ProviderRecoveryCard";
 import { WorkflowWaits } from "../workflow/WorkflowWaits";
 import { INBOX_VIEWS as VIEW_OPTIONS, inboxItemsForView, inboxStatusLabel, type InboxView } from "./inboxViewModel";
 
@@ -47,7 +48,7 @@ export function PlanApprovalPanel(props: { readOnly?: boolean; projectId: string
 function OperatorInboxPanel(
   { projectId, liveState, autoOpenPlanId, onInboxUpdate, readOnly: sessionReadOnly = false }: { readOnly?: boolean; projectId: string; liveState?: string; autoOpenPlanId?: string | null; onInboxUpdate?: (inbox: OperatorInboxProjection | null) => void },
 ) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
   const [mobileDetail, setMobileDetail] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const queueFocus = useRef<HTMLElement | null>(null);
@@ -473,9 +474,9 @@ function OperatorInboxPanel(
           {waits?.map(wait => (
             <button key={wait.event_id} type="button" aria-pressed={activeWait.event_id === wait.event_id}
               onClick={() => { setWaitId(wait.event_id); setMobileDetail(true); }}>
-              <strong>{t("Workflow blocker")}</strong>
-              <small>{wait.task_id || wait.run_id}</small>
-              <span>{wait.reason}</span>
+              <strong>{wait.provider ? providerLabel(wait.provider, language === "zh-CN") : t("Workflow blocker")}</strong>
+              <small>{wait.provider ? wait.provider.backend : wait.task_id || wait.run_id}</small>
+              <span>{wait.provider ? wait.provider.members.map(m => m.instance_id).join(" · ") : wait.reason}</span>
             </button>
           ))}
         </div>

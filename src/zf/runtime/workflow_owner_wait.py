@@ -23,9 +23,16 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
     """Resolve pending decisions to accepted requests, excluding unrelated and terminal runs."""
     from zf.runtime.run_manager import _blocking_human_decisions
 
-    if not any(e.type == "human.escalate" and (not run_id or run_of(e) == run_id) for e in events):
+    from zf.runtime.provider_gate_projection import provider_waits
+
+    human = any(e.type == "human.escalate" and (not run_id or run_of(e) == run_id) for e in events)
+    provider = any(e.type == "provider.failure.detected" and (not run_id or run_of(e) == run_id) for e in events)
+    if not human and not provider:
         return []
     admission = admission or build_run_admission_projection(events)
+    result = provider_waits(events, run_id, admission) if provider else []
+    if not human:
+        return result
     pending = {row["event_id"]: row for row in _blocking_human_decisions(events)}
     accepted = {}
     rejected = {}
@@ -67,7 +74,6 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
                 if isinstance(findings, list) and findings and isinstance(findings[0], dict):
                     detail = _message(findings[0].get("message"))
             notices.append((run, event, detail, evidence))
-    result = []
     for run, event, detail, evidence in notices:
         entry = admission.runs.get(run)
         if not entry or entry.status not in {"running", "paused"}:

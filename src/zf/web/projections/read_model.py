@@ -1220,6 +1220,7 @@ def operator_inbox(
     project_root: Path | None = None,
 ) -> dict[str, Any] | None:
     from zf.runtime.channel_prd_inbox import PRD_EVENT_PREFIXES, PRD_EVENT_TYPES
+    from zf.runtime.provider_gate_projection import PROVIDER_GATE_EVENTS
     from zf.runtime.delivery_review import DELIVERY_CHECKPOINTS
     from zf.runtime.run_admission import RUN_TERMINAL_EVENT_TYPES
     from zf.runtime.operator_inbox import (
@@ -1269,7 +1270,7 @@ def operator_inbox(
         OWNER_VISIBLE_MESSAGE_REQUESTED,
         "owner.visible_message.superseded",
         "schedule.definition.changed",
-        "workflow.operation.settled",
+        *sorted(PROVIDER_GATE_EVENTS),
         *PRD_EVENT_TYPES,
         *DELIVERY_CHECKPOINTS, *RUN_TERMINAL_EVENT_TYPES, "workflow.invoke.accepted",
         "channel.question.opened",

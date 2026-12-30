@@ -1,6 +1,7 @@
 import type { WorkflowWait } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { resolvedLanguage } from "../../lib/uiPreferences";
+import { ProviderRecoveryCard } from "./ProviderRecoveryCard";
 import "./workflowWaits.css";
 
 interface Props {
@@ -14,9 +15,11 @@ export function WorkflowWaits({ projectId, waits, inline }: Props) {
   const zh = resolvedLanguage(preferences) === "zh-CN";
   const text = (cn: string, en: string) => zh ? cn : en;
   if (!waits?.length) return null;
-  return <section className="wf-holds" aria-label={text("运行阻塞", "Workflow blockers")} data-testid="workflow-waits">
-    <header>{text("运行阻塞", "Workflow blockers")} · {waits.length}</header>
+  const title = waits.every(w => w.provider) ? text("执行器状态", "Worker status") : text("运行阻塞", "Workflow blockers");
+  return <section className="wf-holds" aria-label={title} data-testid="workflow-waits">
+    <header>{title} · {waits.length}</header>
     {waits.map(wait => <article key={wait.event_id}>
+      {wait.provider ? <ProviderRecoveryCard wait={wait} projectId={projectId} zh={zh} /> : <>
       <strong>{wait.owner === "run_manager" ? "Run Manager" : text("工作流负责人", "Workflow owner")}</strong>
       <small>{wait.task_id || wait.run_id}</small>
       {wait.created_at && Number.isFinite(Date.parse(wait.created_at)) && <small>
@@ -32,6 +35,7 @@ export function WorkflowWaits({ projectId, waits, inline }: Props) {
           ? text("核对原始请求，使用当前可用的审批入口。", "Check the original request for available review actions.")
           : text("核对失败记录，补齐所需输入。此记录未附审批操作。", "Check the failed step and supply missing inputs. This notice carries no approval action.")}</p>
       {wait.resume_condition && <small>{wait.resume_condition}</small>}
+      </>}
       {inline ? <small>{wait.event_id}</small> : wait.request_id && <a href={`/?${new URLSearchParams({
         project: projectId, page: "workflows", request: wait.request_id, expected_run: wait.run_id,
       })}`}>{text("查看待决工作流", "Review pending workflow")} ↗</a>}
