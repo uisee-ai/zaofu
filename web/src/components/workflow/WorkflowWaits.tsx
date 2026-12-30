@@ -19,6 +19,11 @@ export function WorkflowWaits({ projectId, waits, inline }: Props) {
     {waits.map(wait => <article key={wait.event_id}>
       <strong>{wait.owner === "run_manager" ? "Run Manager" : text("工作流负责人", "Workflow owner")}</strong>
       <small>{wait.task_id || wait.run_id}</small>
+      {wait.created_at && Number.isFinite(Date.parse(wait.created_at)) && <small>
+        {text("开始等待", "Waiting since")} <time dateTime={wait.created_at}>
+          {new Date(wait.created_at).toLocaleString(zh ? "zh-CN" : "en-US")}
+        </time>
+      </small>}
       <p>{wait.reason || text("等待负责人核对本次运行", "Waiting for the owner to review this run")}</p>
       {wait.reject_reason && <p><b>{text("退回理由", "Reason for return")}</b>　{wait.reject_reason}</p>}
       <p>{wait.next_step === "inspect_evidence"

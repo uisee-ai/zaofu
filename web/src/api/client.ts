@@ -1522,7 +1522,7 @@ export async function getInboxCount(projectId: string, signal: AbortSignal): Pro
   const data = await response.json();
   const existing = new Set(data.ids ?? data.items?.map((row: { id: string }) => row.id));
   const extra = personal?.pending?.filter((row: { id: string }) => !existing.has(row.id)).length || 0;
-  return (data.summary.action_required_pending ?? data.summary.pending) + extra;
+  return (data.summary.action_required_pending ?? data.summary.pending) + (data.summary.workflow_waits ?? 0) + extra;
 }
 
 export async function getOperatorInbox(projectId?: string, signal?: AbortSignal): Promise<OperatorInboxProjection> {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -165,13 +166,19 @@ def register_headless_prd(
     for candidate in action_json_candidates(result.reply):
         try:
             envelope = json.loads(candidate)
-        except ValueError:
+        except json.JSONDecodeError as exc:
+            if re.match(r'\s*\{\s*"prd_draft"\s*:', candidate):
+                return replace(result, ok=False, status="failed",
+                    error=f"PRD 未登记。请修正 JSON 第 {exc.lineno} 行第 {exc.colno} 列的格式后重试。")
             continue
-        if not isinstance(envelope, dict) or set(envelope) != {"prd_draft"}:
+        if not isinstance(envelope, dict) or "prd_draft" not in envelope:
             continue
+        if set(envelope) != {"prd_draft"}:
+            return replace(result, ok=False, status="failed", error="PRD 未登记。请单独提交 prd_draft。")
         draft = envelope["prd_draft"]
-        if not isinstance(draft, dict) or not isinstance(draft.get("markdown"), str):
-            return result
+        if (not isinstance(draft, dict) or not isinstance(draft.get("markdown"), str)
+                or not draft["markdown"].strip()):
+            return replace(result, ok=False, status="failed", error="PRD 未登记。缺少 prd_draft.markdown 正文。")
         markdown = draft["markdown"]
         source = turn_started.payload
         quote = draft.get("source_quote")
@@ -198,6 +205,6 @@ def register_headless_prd(
                 )
         except (MainBotPrdError, OSError, SidecarRefError) as exc:
             code = getattr(exc, "code", "write_failed")
-            return replace(result, reply=f"PRD 未登记（{code}）。\n\n{markdown}\n\n请核对后手动发布。")
+            return replace(result, ok=False, status="failed", error=f"PRD 未登记（{code}）。", reply=f"PRD 未登记（{code}）。\n\n{markdown}\n\n请核对后手动发布。")
         return replace(result, reply=f"已登记 PRD v{published['revision']}《{published['title']}》，请审阅。")
     return result

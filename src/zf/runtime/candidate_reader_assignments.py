@@ -37,13 +37,18 @@ def _row_fields(row: Any, path: str, *, required: set[str], optional: tuple[str,
 
 
 def integration_checks(spec: Mapping[str, Any]) -> dict[str, dict]:
+    from zf.runtime.candidate_scope_review import concrete_path
+
     rows = spec.get("integration_checks", [])
     if not isinstance(rows, list):
         raise ValueError("Candidate integration_checks must be a list")
     checks = {}
     for index, row in enumerate(rows):
         path = f"Candidate integration_checks[{index}]"
-        _row_fields(row, path, required={"check_id", "task_ids", "assertion"})
+        _row_fields(row, path, required={"check_id", "task_ids", "assertion"}, optional=("regression_paths",))
+        paths = row.get("regression_paths", [])
+        if not isinstance(paths, list) or not all(concrete_path(p) for p in paths) or len(paths) != len(set(paths)):
+            raise ValueError(f"{path}.regression_paths requires distinct concrete repository paths")
         if not _identifier(row["check_id"]):
             raise ValueError(f"{path}.check_id must be a nonempty trimmed string")
         if row["check_id"] in checks:
@@ -351,8 +356,13 @@ def validate_plan_assignment_coverage(spec: Mapping[str, Any], task_map: Mapping
             criteria.append({"source_task_id": task_id, "source_acceptance_id": ac_id,
                              "mandatory": ac.get("mandatory", True)})
     known_tasks = {r["source_task_id"] for r in criteria}
-    if any(set(c["task_ids"]) - known_tasks for c in integration_checks(spec).values()):
+    checks = integration_checks(spec).values()
+    if any(set(c["task_ids"]) - known_tasks for c in checks):
         raise ValueError("Candidate integration check names a task outside the Plan")
+    from zf.runtime.candidate_scope_review import validate_regression_paths
+
+    for check in checks:
+        validate_regression_paths(tasks, check.get("regression_paths", []), participants=check["task_ids"])
     validate_acceptance_coverage(spec["candidate_reader_assignments"], criteria)
     _validate_scoped_commands(tasks)
 

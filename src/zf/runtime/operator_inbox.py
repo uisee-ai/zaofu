@@ -352,7 +352,7 @@ def build_operator_inbox(
         "is_derived_projection": True,
         "summary": {
             "total": len(ordered), "pending": len(pending),
-            "action_required_pending": len(pending),
+            "action_required_pending": len(pending), "workflow_waits": len(waits),
             "plan_approvals": sum(item.get("kind") == "plan_approval" for item in ordered),
             "approvals": sum(item.get("kind") == "approval" for item in ordered),
             "unread": sum(bool(item.get("unread")) for item in pending),
