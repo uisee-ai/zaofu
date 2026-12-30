@@ -283,3 +283,62 @@ test("starting a Light workflow and approving its verified candidate are separat
     target_commit: checkpoint.target_commit, acknowledged: true, evidence: "AC-05 审批" });
   expect(errors).toEqual([]);
 });
+
+test("a stale plan stays readable but cannot launch until the detail retry succeeds", async ({ page }) => {
+  await page.clock.install();
+  const { detail, errors, writes } = await setupReview(page);
+  const submit = page.getByTestId("workflow-start");
+  await expect(submit).toBeEnabled();
+  let reads = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/workflow-requests/REQ-UI", async route => {
+    ++reads;
+    await held;
+    await route.fulfill({ json: detail });
+  });
+  await page.clock.fastForward(8_500);
+  await expect.poll(() => reads).toBe(1);
+  await page.clock.fastForward(8_500);
+  await expect.poll(() => reads).toBe(2);
+  await expect(page.getByRole("alert")).toContainText("详情刷新超时");
+  await expect(page.getByTestId("workflow-execution-plan")).toBeVisible();
+  await expect(submit).toBeDisabled();
+  release();
+  await expect(submit).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+for (const changed of [false, true]) {
+  const approval = changed ? "a revised PRD approval" : "the original PRD approval";
+  test(`a pre-launch timeout never replays a write and respects ${approval}`, async ({ page }) => {
+    await page.clock.install();
+    const { detail, errors, writes } = await setupReview(page);
+    const submit = page.getByTestId("workflow-start");
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    await page.route("**/workflow-requests/REQ-UI", async route => {
+      if (++reads === 1) await held;
+      await route.fulfill({ json: detail });
+    });
+    await submit.click();
+    await expect.poll(() => reads).toBe(1);
+    if (changed) detail.prd_review_event_id = "another-approval";
+    await page.clock.fastForward(31_000);
+    await expect(page.getByTestId("workflow-proposal-feedback")).toContainText("核对超时");
+    await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+    release();
+    await page.clock.runFor(500);
+    if (changed) {
+      await expect(page.getByRole("alert")).toContainText("PRD approval changed");
+      await expect(submit).toBeDisabled();
+      await page.getByRole("button", { name: "刷新工作流", exact: true }).click();
+    }
+    await expect(submit).toBeEnabled();
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}

@@ -102,7 +102,7 @@ def page_response(request: Request, state_dir: Path, kind: str, data: dict) -> J
             previous = old
         if current != old:
             read_model.set_cached_projection(state_dir, key, kind="page-v1", source_seq=0,
-                                             payload={"manifest": current})
+                                             payload={"manifest": current}, timeout=0.025)
     except (OSError, sqlite3.Error, ValueError, TypeError):
         # A disposable projection must not prevent a canonical read.
         return JSONResponse(data, headers=headers)

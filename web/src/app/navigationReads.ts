@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef } from "react";
-import { getInboxCount, getOperatorInbox, invalidateProjectReadCache } from "../api/client";
+import { ChatReadAccess, getInboxCount, getOperatorInbox, invalidateProjectReadCache } from "../api/client";
 import { scheduleApi, type Overview } from "../components/automations/scheduleModel";
 import { integrationRequest } from "../api/integrations";
 import type { Integrations } from "../components/integrations/api";
@@ -62,10 +62,12 @@ export class ViewRead<T> {
   }
 }
 
-function createReads(project: string) {
+function createReads(project: string, writable: boolean) {
+  const chatAccess = new ChatReadAccess(writable);
   return {
-    count: new ViewRead(signal => getInboxCount(project, signal)),
-    inbox: new ViewRead(signal => getOperatorInbox(project, signal)),
+    chatAccess,
+    count: new ViewRead(signal => getInboxCount(project, signal, chatAccess)),
+    inbox: new ViewRead(signal => getOperatorInbox(project, signal, chatAccess)),
     schedules: new ViewRead(signal => scheduleApi<Overview>(project, undefined, "", undefined, signal)),
     work: new ViewRead(signal => integrationRequest<Integrations>(project, undefined, signal)),
     scroll: new Map<string, number>(),
@@ -74,8 +76,14 @@ function createReads(project: string) {
 
 export const NavigationReads = createContext<ReturnType<typeof createReads> | null>(null);
 
+const guestAccess = new ChatReadAccess(false);
+
+export function useChatAccess() {
+  return useContext(NavigationReads)?.chatAccess ?? guestAccess;
+}
+
 export function useNavigationReads(project: string, access: string, page: PageId, writable: boolean) {
-  const reads = useMemo(() => createReads(project), [project, access]);
+  const reads = useMemo(() => createReads(project, !!access && writable), [project, access, writable]);
   const previous = useRef({ project, access });
   useLayoutEffect(() => {
     const prior = previous.current;

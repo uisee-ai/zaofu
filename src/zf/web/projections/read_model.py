@@ -131,14 +131,13 @@ def db_path(state_dir: Path) -> Path:
     return Path(state_dir) / "projections" / "read_model.sqlite"
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def _connect(path: Path, *, timeout: float = 30) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30)
+    conn = sqlite3.connect(path, timeout=timeout)
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=30000")
         return conn
     except BaseException:
         conn.close()
@@ -1103,8 +1102,12 @@ def set_cached_projection(
     kind: str,
     source_seq: int,
     payload: dict[str, Any],
+    timeout: float = 30,
 ) -> None:
-    with closing(_connect(db_path(state_dir))) as conn, conn:
+    # Serialize before taking SQLite's writer slot. Callers that can return a
+    # canonical result without this cache may choose a shorter contention wait.
+    encoded = json.dumps(payload, ensure_ascii=False, default=str)
+    with closing(_connect(db_path(state_dir), timeout=timeout)) as conn, conn:
         _ensure_schema(conn)
         conn.execute(
             """
@@ -1116,7 +1119,7 @@ def set_cached_projection(
                 key,
                 kind,
                 int(source_seq),
-                json.dumps(payload, ensure_ascii=False, default=str),
+                encoded,
                 _now(),
             ),
         )

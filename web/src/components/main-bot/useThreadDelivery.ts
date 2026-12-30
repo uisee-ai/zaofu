@@ -1,3 +1,4 @@
+import { useChatAccess } from "../../app/navigationReads";
 import type { AgentTeam } from "./useAgentTeam";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { takeFirstDraft } from "./firstDraft";
@@ -59,35 +60,38 @@ export function matchesDelivery(items: Delivery[], request?: unknown, task?: unk
 }
 
 export function useThreadDelivery(project: string, thread: string, events: RecentEvent[], checkout?: ChatWorktree) {
-  const [feed, update] = useState<DeliveryFeed>();
-  const [failed, setFailed] = useState("");
-  const last = useRef<DeliveryFeed>();
+  const access = useChatAccess();
+  type Read = { access: typeof access; feed: DeliveryFeed };
+  const [result, update] = useState<Read>();
+  const [failed, setFailed] = useState<typeof access>();
+  const last = useRef<Read>();
   const inflight = useRef<AbortController>();
-  const current = feed?.project_id === project ? feed : undefined;
+  const current = access.allows("deliveries") && result?.access === access && result.feed.project_id === project ? result.feed : undefined;
   const items = useMemo(() => current?.items.filter(x => x.thread_id === thread && !x.detail_deferred) ?? [], [current, thread]);
 
   const refresh = useCallback(async (trigger: "refresh" | "poll" = "refresh") => {
-    if (!project) return;
-    const c = beginDeliveryRead(inflight, trigger, () => setFailed(project));
+    if (!project || !access.allows("deliveries")) return;
+    const c = beginDeliveryRead(inflight, trigger, () => setFailed(access));
     if (!c) return;
     try {
       const query = new URLSearchParams({ detail_thread_id: thread });
       const data = await mbFetch<DeliveryFeed>(project, `/deliveries?${query}`, {signal: c.signal});
       if (c.signal.aborted || data.project_id !== project || !Array.isArray(data.items)) return;
-      if (last.current?.project_id === project && last.current.sequence > data.sequence) return;
+      if (last.current?.access === access && last.current.feed.sequence > data.sequence) return;
       const ids = new Set<string>();
       data.items = data.items.filter(row => {
         if (!row.id || !row.thread_id || !row.run_id || ids.has(row.id)) return false;
         ids.add(row.id);
         return true;
       });
-      last.current = data;
-      update(data);
-      setFailed("");
+      last.current = { access, feed: data };
+      update(last.current);
+      setFailed(undefined);
       return data;
     } catch (err) {
       if (c.signal.aborted) return;
-      setFailed(project);
+      access.reject("deliveries", err);
+      setFailed(access);
       if (err instanceof Error && "status" in err && (err.status === 401 || err.status === 403 || err.status === 404)) {
         last.current = undefined;
         update(undefined);
@@ -95,17 +99,18 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
     } finally {
       c.finish();
     }
-  }, [project, thread]);
+  }, [project, thread, access]);
 
   const signal = events.find(ev => /^(run\.goal\.|workflow\.|candidate\.|owner\.|task\.|repair\.)/.test(ev.type || ""));
   const change = signal?.id || signal?.seq || signal?.ts;
   useEffect(() => {
-    if (!change) return;
+    if (!change || !access.allows("deliveries")) return;
     const timer = window.setTimeout(() => void refresh("poll"), 250);
     return () => window.clearTimeout(timer);
-  }, [change, refresh]);
+  }, [change, refresh, access]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
+    if (!project || !access.allows("deliveries")) return;
     const visible = () => { if (!document.hidden) void refresh(); };
     window.addEventListener("online", visible);
     window.addEventListener("zf:dashboard-session-ready", visible);
@@ -118,9 +123,9 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
       window.removeEventListener("zf:dashboard-session-ready", visible);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [refresh]);
+  }, [refresh, access, project]);
 
-  return { feed: current, items, refresh, error: !!project && failed === project, checkout };
+  return { feed: current, items, refresh, error: !!project && failed === access, checkout };
 }
 
 export const DeliveryContext = createContext<(ReturnType<typeof useThreadDelivery> & {team?: AgentTeam; browserEnabled?: boolean; openBrowser?: () => void}) | null>(null);

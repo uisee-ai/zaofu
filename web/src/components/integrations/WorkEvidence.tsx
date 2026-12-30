@@ -229,7 +229,7 @@ export function GoalDetail(props: DetailProps) {
       )}
       {row.type === "task" && <div className="ix-row">
         <button onClick={() => onTask(row.id)}>{t("打开任务", "Open task")}</button>
-        {(run || request) && <a href={"?" + new URLSearchParams({
+        {(run || request) && <a className="wi-run-link" href={"?" + new URLSearchParams({
           project, ...(request ? { page: "workflows", request } : { page: "behavior-loop", task: row.id }),
           ...(run ? { expected_run: run } : {}),
         })} title={run || request}>

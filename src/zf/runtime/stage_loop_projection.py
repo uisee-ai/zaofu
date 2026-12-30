@@ -21,6 +21,7 @@ from typing import Any
 from zf.core.events.factory import event_log_from_project
 from zf.core.events.model import ZfEvent
 from zf.core.security.redaction import redact_obj
+from zf.runtime.run_scope import event_run_id, run_aliases
 
 SCHEMA_VERSION = "loop-view.v1"
 LOOP_VIEW_CACHE_REVISION = "6"
@@ -135,14 +136,10 @@ def _read_events(state_dir: Path, *, config: Any | None) -> list[tuple[int, ZfEv
 
 
 def _latest_run_events(
-    events: list[tuple[int, ZfEvent]],
+    events: list[tuple[int, ZfEvent]], aliases: dict[str, str],
 ) -> tuple[str, list[tuple[int, ZfEvent]]]:
     """Select the latest Goal run while preserving original event sequence."""
 
-    from zf.runtime.run_scope import event_run_id, run_aliases
-
-    rows = [event for _, event in events]
-    aliases = run_aliases(rows)
     if not aliases:
         return "", events
     selected = ""
@@ -343,7 +340,7 @@ _SUBSCRIBER_RESULTS = (
 
 
 def _subscriber_chains(events: list[tuple[int, ZfEvent]]) -> list[dict[str, Any]]:
-    """event → subscriber → result(131 §8.1),每类 trigger 取首例。"""
+    """Pair the first trigger of each kind with its next result."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for i, (seq, event) in enumerate(events):
@@ -351,7 +348,8 @@ def _subscriber_chains(events: list[tuple[int, ZfEvent]]) -> list[dict[str, Any]
             continue
         nxt = next(((s2, e2) for s2, e2 in events[i + 1:] if e2.type in _SUBSCRIBER_RESULTS), None)
         if not nxt:
-            continue
+            # No subsequent trigger can have a result in this suffix either.
+            break
         seen.add(event.type)
         p2 = _payload(nxt[1])
         out.append({
@@ -603,12 +601,14 @@ def build_loop_view(
     project_id: str = "",
     events: list[tuple[int, ZfEvent]] | None = None,
     generated_at: str | None = None,
+    aliases: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     state_dir = Path(state_dir)
     events = list(events) if events is not None else _read_events(state_dir, config=config)
-    all_events = events
+    if aliases is None:
+        aliases = run_aliases(event for _, event in events)
     all_event_count = len(events)
-    run_id, events = _latest_run_events(events)
+    run_id, events = _latest_run_events(events, aliases)
     run_scoped = len(events) != all_event_count
     counts = _type_counts(events)
     spine_attempts = None if run_scoped else _load_projection(state_dir, "task_attempts")
@@ -623,8 +623,6 @@ def build_loop_view(
     # The legacy business view tolerates unscoped records for a single run.
     # Identity-bound comparisons must not assign those records to that run.
     if run_id:
-        from zf.runtime.run_scope import event_run_id, run_aliases
-        aliases = run_aliases(event for _, event in all_events)
         timeline_events = [(seq, event) for seq, event in events
                            if event_run_id(event, aliases=aliases) == run_id]
     else:

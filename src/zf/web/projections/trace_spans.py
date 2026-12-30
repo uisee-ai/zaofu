@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from zf.core.config.schema import ZfConfig
+from zf.runtime.sdlc_graph_timeline import attempt_bindings_match
 from zf.web.projections.events import _events_with_seq
 from zf.web.projections.trace_pages import (
     _bounded_limit,
@@ -326,17 +327,8 @@ def _pair_is_proven(
             start_event, "id", None
         ):
             return False
-    if kind == "task.attempt":
-        for field in (
-            "workflow_run_id",
-            "operation_id",
-            "lease_id",
-            "dispatch_id",
-        ):
-            started = str(start_payload.get(field) or "").strip()
-            ended = str(terminal_payload.get(field) or "").strip()
-            if started and ended and started != ended:
-                return False
+    if kind == "task.attempt" and not attempt_bindings_match(start_payload, terminal_payload):
+        return False
     start_task = str(getattr(start_event, "task_id", "") or "")
     terminal_task = str(getattr(terminal_event, "task_id", "") or "")
     return not (start_task and terminal_task and start_task != terminal_task)

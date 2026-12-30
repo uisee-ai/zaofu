@@ -1,3 +1,4 @@
+import { useChatAccess } from "../../app/navigationReads";
 import { useCallback, useEffect, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { getMainBotModelCatalog, type MainBotModelCatalog, type MainBotModelOption } from "../../api/mainBotClient";
@@ -28,17 +29,18 @@ export function rememberForkSettings(project: string, thread: string, choice: Ch
 
 export function useThreadPermission(project: string, thread: string) {
   const key = "zf.chat.mode.v1:" + JSON.stringify([project, thread]);
-  const [mode, set] = useState<{key:string; tier:PermissionTier}>();
+  const access = useChatAccess();
+  const [mode, set] = useState<{key:string; tier:PermissionTier; access: typeof access}>();
   let tier: PermissionTier = "ask";
   try {
     const stored = localStorage.getItem(key);
     if (stored === "plan" || stored === "text") tier = stored;
   } catch { /* Use Ask. */ }
   // A privileged selection is ephemeral and must never follow a switch or reload.
-  useEffect(() => { set(prev => prev?.key === key ? prev : undefined); }, [key]);
-  return [mode?.key === key ? mode.tier : tier, (next: PermissionTier) => {
+  useEffect(() => { set(prev => prev?.key === key && prev.access === access ? prev : undefined); }, [key, access]);
+  return [mode?.key === key && mode.access === access ? mode.tier : tier, (next: PermissionTier) => {
     remember(key, next === "plan" || next === "text" ? next : "ask");
-    set({key, tier:next});
+    set({key, tier:next, access});
   }] as const;
 }
 
@@ -48,7 +50,9 @@ export function modelEffort(model: MainBotModelOption, preferred?: string | null
 
 export function useAgentModelPicker(project: string, thread: string, defaults: { thread?: string; workspace?: string }) {
   const { text, language } = useUiPreferences();
+  const access = useChatAccess();
   const scope = JSON.stringify([project, thread]);
+  const catalogScope = JSON.stringify([project, thread, access.revision]);
   const [entry, show] = useState<"model" | "permissions" | null>(null);
   const open = entry !== null;
   const [revision, refresh] = useState(0);
@@ -59,7 +63,7 @@ export function useAgentModelPicker(project: string, thread: string, defaults: {
   }, [recheck]);
   const [choice, setChoice] = useState<(Choice & { scope: string }) | null>(null);
   const [loaded, setLoaded] = useState<{ scope: string; catalogs: Catalogs }>({ scope: "", catalogs: {} });
-  const check = useProviderCheck(project, scope, true, revision);
+  const check = useProviderCheck(project, catalogScope, true, revision);
   const detected = check?.providers;
   const agents = MAIN_BOT_PROVIDERS.filter(({ id }) => detected?.some(row => row.id === id && row.available));
   const key = "zf.chat.model.v1:" + scope;
@@ -74,8 +78,9 @@ export function useAgentModelPicker(project: string, thread: string, defaults: {
     return row?.available ? "" : providerReason(row?.reasons?.chat || row?.login, language === "zh-CN");
   };
   const reason = reasonFor(provider);
-  const blocked = reason && label + " · " + reason;
-  const catalogs = loaded.scope === scope ? loaded.catalogs : {};
+  const blocked = access.ready ? reason && label + " · " + reason
+    : language === "zh-CN" ? "授权后可发送消息" : "Authorize this session to send messages.";
+  const catalogs = loaded.scope === catalogScope ? loaded.catalogs : {};
   const catalog = blocked ? undefined : catalogs[provider];
   const sessionDefaults = catalog?.session_defaults;
   // A local Codex default can be absent from model/list. Keep it without changing the advertised choices.
@@ -98,24 +103,24 @@ export function useAgentModelPicker(project: string, thread: string, defaults: {
   const effort = model ? modelEffort(model, preferredEffort) : "";
   const wanted = (open ? agents.map((a) => a.id) : agents.filter((a) => a.id === provider).map((a) => a.id)).join(",");
 
-  useEffect(() => { show(null); }, [scope]);
+  useEffect(() => { show(null); }, [catalogScope]);
   useEffect(() => {
-    if (!project || !wanted) return;
+    if (!access.ready || !project || !wanted) return;
     const controller = new AbortController();
     const publish = (id: MainBotProviderId, result: MainBotModelCatalog | null) => {
       if (controller.signal.aborted) return;
-      setLoaded((prev) => ({ scope, catalogs: { ...(prev.scope === scope ? prev.catalogs : {}), [id]: result } }));
+      setLoaded((prev) => ({ scope: catalogScope, catalogs: { ...(prev.scope === catalogScope ? prev.catalogs : {}), [id]: result } }));
     };
     for (const id of wanted.split(",") as MainBotProviderId[]) {
       // A completed catalogue belongs to this project and thread. Retry failed reads on reopen.
-      if (loaded.scope === scope && loaded.catalogs[id]) continue;
+      if (loaded.scope === catalogScope && loaded.catalogs[id]) continue;
       void getMainBotModelCatalog(project, id, thread, false, controller.signal)
         .then((result) => publish(id, result.backend === id && Array.isArray(result.models) ? result : null), () => publish(id, null));
     }
     return () => controller.abort();
     // Changes to completed reads must not abort sibling requests.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, thread, scope, wanted, open]);
+  }, [project, thread, catalogScope, wanted, open, access]);
 
   return {
     agents, catalogs, provider, label, model, effort, open, entry, setEntry, project, blocked, reasonFor, recheck,

@@ -407,3 +407,37 @@ check(pendingPlan.workflows[1].requestId === "request-prd", "a pending proposal 
   check(model.features.length === 1 && model.features[0].tasks.length === 2, "pending Feat retains children");
   check(!model.standalone.length && !model.workflows.length, "internal fanout does not create a row");
 }
+
+{
+  const anchor = bound("ROOT", "run", "request");
+  anchor.status = anchor.task_card!.lifecycle.canonical_status = anchor.task_card!.lifecycle.display_status = "backlog";
+  anchor.task_card!.execution = { request_id: "request", workflow_run_id: "run", state: "backlog" };
+  anchor.task_card!.owner.actor_id = "";
+  anchor.work_item_kind = "feat";
+  anchor.workflow_phase = "plan";
+  anchor.fanout = { child_id: "orchestrator", workflow_run_id: "run" };
+  const request = { request_id: "request", run_id: "run", task_id: "ROOT", status: "running", revision: 4 };
+  const project = (items: Record<string, unknown>[]) => workModel([], [], [anchor], [], items).features[0];
+  const active = project([request]);
+  check(active.delivery.workflow?.revision === 4 && active.delivery.workflow.status === "running", "Show the pinned workflow separately from its backlog anchor");
+  check(matchesWork(active, { ...initialFilters, quick: "active" }) && !matchesWork(active, { ...initialFilters, quick: "ready" }),
+    "The active filter matches the confirmed workflow");
+  for (const rows of [[], [{ ...request, task_id: "other" }], [{ ...request, run_id: "previous" }],
+    [{ ...request, request_id: "unrelated" }], [{ ...request, status: "completed" }], [{ ...request, status: "paused" }]]) {
+    const row = project(rows);
+    check(!matchesWork(row, { ...initialFilters, quick: "active" }), "A historical ID is not evidence of active work");
+  }
+  const quick = (row: typeof active, value: string) => matchesWork(row, { ...initialFilters, quick: value });
+  for (const phase of ["waiting_human", "blocked", "failed", "paused", "waiting"]) {
+    const row = project([{ ...request, activity_phase: phase }]);
+    check(!quick(row, "ready") && !quick(row, "active"), `A ${phase} run is neither unstarted nor actively executing`);
+    check(quick(row, "attention") === ["waiting_human", "blocked", "failed"].includes(phase),
+      `The attention filter respects the ${phase} workflow phase`);
+  }
+  check(quick(project([{ ...request, activity_phase: "recovering" }]), "active"), "Recovery is ongoing work");
+  check(quick(project([{ ...request, status: "queued" }]), "ready"), "A queued request has not started");
+  check(!quick(project([]), "ready"), "Missing workflow evidence is not proof the run is unstarted");
+  anchor.task_card!.execution = { state: "backlog" };
+  check(project([]).delivery.signal === "unplanned" && matchesWork(project([]), { ...initialFilters, quick: "ready" }),
+    "An unassigned backlog item is not in progress solely because of a planning stage");
+}

@@ -12,6 +12,7 @@ from zf.runtime.workflow_git_readiness import preparation_git_diagnostics
 from zf.runtime.workflow_preparation_view import preparation_view, proposal_failure
 from zf.runtime.workflow_task_binding import project_request_task_id
 from zf.web.projections.page_sync import page_events
+from zf.web.projections.workflow_request_state import workflow_request_state
 
 
 def workflow_archive(context, project_id: str) -> dict:
@@ -26,13 +27,13 @@ def workflow_archive(context, project_id: str) -> dict:
     active = {task.id for task in store.list_all()}
     roots = [task for task in records if not task.contract.parent_task_id
              and (task.id in active or task.status in {"done", "cancelled"})]
-    children = _latest_task_fanout_runtimes(state, active, include_report=False)
+    events = page_events(context) if roots else ()
+    rows = list(enumerate(events, 1))
+    children = _latest_task_fanout_runtimes(state, active, include_report=False, rows=rows) if roots else {}
     roots = [task for task in roots if not children.get(task.id, {}).get("child_id")]
     tasks, archive = [], []
     if roots:
-        events = page_events(context)
-        executions = board_executions(state, context.project_root, context.config, roots,
-                                      list(enumerate(events, 1)), run_aliases(events))
+        executions = board_executions(state, context.project_root, context.config, roots, rows, run_aliases(events))
         for task in roots:
             execution = executions[task.id]
             binding = {key: execution.get(key, "") for key in ("workflow_run_id", "request_id")}
@@ -74,20 +75,18 @@ def workflow_titles(context) -> dict:
 
 def workflow_list(context, observations: bool) -> dict:
     events = page_events(context)
-    from zf.runtime.run_admission import build_run_admission_projection, request_admission_view
+    from zf.runtime.run_admission import request_admission_view
 
-    from zf.runtime.workflow_activity import project_workflow_activity
-
-    admission_projection = build_run_admission_projection(events)
+    state = workflow_request_state(context.state_dir, events)
     phases: dict[str, str] = {}
-    git_blockers = preparation_git_diagnostics(context.project_root)
+    git_blockers = None
     items: list[dict[str, Any]] = []
     for value in _stored_requests(context.state_dir):
         admission = request_admission_view(
             events,
             request_id=str(value.get("request_id") or ""),
             run_id=str(value.get("run_id") or ""),
-            projection=admission_projection,
+            projection=state.admission,
         )
         requirement = _bounded_json_body(
             context.state_dir,
@@ -101,6 +100,8 @@ def workflow_list(context, observations: bool) -> dict:
         )
         projected = {**value, "status": _request_status(value, admission, operation),
                      "run_id": str(admission.get("run_id") or value.get("run_id") or "")}
+        if git_blockers is None and not projected["run_id"] and projected["status"] == "ready":
+            git_blockers = preparation_git_diagnostics(context.project_root)
         preparation = preparation_view(
             projected, operation, failure=proposal_failure(events, projected, operation), git_blockers=git_blockers,
         )
@@ -108,8 +109,7 @@ def workflow_list(context, observations: bool) -> dict:
             value = {**value, "open_questions": review_questions(value)}
         run = projected["run_id"]
         if run and admission.get("status") == "running" and run not in phases:
-            activity, _ = project_workflow_activity(events, run, admission=admission_projection)
-            phases[run] = activity["phase"]
+            phases[run], _ = state.activity(events, run)
         items.append({
             **value,
             **({"activity_phase": phases[run]} if run in phases else {}),

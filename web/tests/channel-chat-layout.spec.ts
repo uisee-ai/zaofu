@@ -89,7 +89,9 @@ for (const sameResponder of [false, true]) {
 
     await page.getByTestId("channel-header-members").click();
     await expect(page.locator(".channel-drawer")).toContainText("Channel Moderator");
-    await expect(page.locator(".channel-drawer")).toContainText(sameResponder ? "同一成员" : "默认回复");
+    const roles = page.locator(".channel-drawer .channel-member-role-summary .status-pill");
+    await expect(roles).toHaveText(sameResponder
+      ? ["Moderator and default responder"] : ["Moderator", "Default responder"]);
     await page.getByTestId("channel-header-members").click();
     await page.getByTestId("channel-header-failures").click();
     await expect(page.locator(".channel-drawer")).not.toContainText("0 running");

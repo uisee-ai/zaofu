@@ -1,0 +1,136 @@
+/* Keep task state alongside the ID, leaving the full width for the title. */
+.ws-inspector .ws-identity { gap: 10px; }
+.ws-inspector .ws-identity > button {
+  padding-inline: 0;
+  color: var(--ws-soft);
+}
+.ws-inspector .ws-identity code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-inspector .ws-identity .ws-state {
+  margin: 0 auto 0 0;
+  gap: 5px;
+  color: var(--ws-soft);
+}
+.ws-inspector .ws-state[data-active=true] { color: var(--ws-accent); }
+.ws-inspector .ws-state[data-active=true] .ws-mark {
+  background: var(--ws-accent);
+  color: var(--ws-bg);
+}
+.ws-inspector .ws-identity > span:last-child { gap: 0; }
+.ws-inspector .ws-identity > span button { width: 29px; height: 29px; }
+.ws-inspector header > h3 {
+  display: block;
+  -webkit-line-clamp: unset;
+  max-height: 5.8em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  margin: 9px 0 10px;
+  font-size: var(--text-16);
+  line-height: 1.45;
+  letter-spacing: -.015em;
+}
+.ws-inspector header nav [aria-pressed=true] {
+  color: var(--ws-accent);
+  font-weight: 550;
+  border-bottom-width: 2px;
+}
+.ws-inspector header nav [aria-pressed=true] small { background: var(--ws-tint); }
+
+/* Historical attempts and declared revisions remain distinct from the current status. */
+.ws-inspector > .ws-inside {
+  color: var(--ws-soft);
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
+}
+.ws-inspector > .ws-inside dl { gap: 8px 10px; margin: 2px 0; }
+.ws-inspector > .ws-inside dt { font-size: var(--text-12); }
+.ws-inspector > .ws-inside dd { color: var(--ws-ink); }
+.ws-inspector > .ws-inside dd button { max-width: 100%; text-align: start; }
+.ws-inspector .ws-dots i[data-bad=false][data-done=false] { background: var(--ws-wire); }
+.ws-inspector .ws-failure-history {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  color: var(--ws-soft);
+  font-size: var(--text-12);
+}
+.ws-inspector .ws-failure-history .ws-ref { margin-left: auto; }
+.ws-inspector .ws-inside .ws-revision {
+  background: var(--ws-layer);
+  padding: 7px 10px;
+  border: none;
+  margin: 10px 0 0;
+  font-size: var(--text-12);
+}
+.ws-inspector .ws-revision code { overflow-wrap: anywhere; }
+.ws-inspector .ws-inside .ws-revision > .ws-between { margin-top: 2px; }
+.ws-inspector .ws-inside .ws-revision button:hover { background: var(--ws-tint); }
+
+/* Align large fan-ins by ID. Narrow layouts give task names their own line. */
+.ws-inspector .ws-direction {
+  margin: 10px 0 2px;
+  color: var(--ws-muted);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+.ws-inspector .ws-related .ws-rel {
+  display: grid;
+  grid-template-columns: 14px min(31%, 11ch) minmax(0, 1fr) 15px;
+  align-items: center;
+  gap: 2px 7px;
+  width: calc(100% + 12px);
+  margin-inline: -6px;
+  padding: 6px;
+  text-align: start;
+}
+.ws-inspector .ws-related .ws-rel code { font-size: var(--text-12); color: var(--ws-ink); }
+.ws-inspector .ws-related .ws-rel > svg { color: var(--ws-muted); }
+.ws-inspector .ws-related .ws-rel small { display: none; }
+.ws-inspector .ws-related .ws-rel span {
+  grid-column: 3;
+  grid-row: 1;
+  color: var(--ws-soft);
+  font-size: var(--text-12);
+}
+@container (max-width: 810px) {
+  .ws-inspector .ws-related .ws-rel {
+    grid-template-columns: 14px minmax(0, 1fr) auto 15px;
+    padding-block: 8px;
+  }
+  .ws-inspector .ws-related .ws-rel small { display: block; }
+  .ws-inspector .ws-related .ws-rel span { grid-column: 2 / -1; grid-row: 2; }
+  .ws-inspector .ws-identity > span button { width: 32px; height: 32px; }
+}
+.ws-inspector .ws-related .ws-rel:hover { background: var(--ws-tint); }
+.ws-inspector .ws-related .ws-rel:hover code { color: var(--ws-accent); }
+.ws-inspector .ws-inside summary { overflow-wrap: anywhere; }
+.ws-inspector .ws-inside summary i { flex: none; }
+.ws-inspector .ws-inside .ws-proof { color: var(--ws-ink); }
+.ws-inspector .ws-inside .ws-proof:hover { color: var(--ws-accent); }
+
+.ws-studio .ws-inspector footer > a { min-height: 36px; }
+.ws-studio .ws-inspector footer > a:last-child {
+  background: var(--ws-accent);
+  border-color: var(--ws-accent);
+  color: var(--ws-bg);
+}
+.ws-studio .ws-inspector footer > a:last-child:hover {
+  background: color-mix(in srgb, var(--ws-accent) 88%, var(--ws-ink));
+  color: var(--ws-bg);
+}
+
+/* Reserve space for the detail scroller on short screens. */
+@media (max-height: 680px) {
+  .ws-studio .ws-inspector header { padding-top: 5px; }
+  .ws-inspector header > h3 { max-height: 2.9em; margin: 3px 0; }
+  .ws-studio .ws-inspector footer { padding-block: 6px; }
+}
+@media (max-height: 490px) {
+  .ws-studio .ws-inspector { overflow-y: auto; overscroll-behavior: contain; }
+  .ws-inspector > .ws-inside { flex: none; overflow: visible; }
+  .ws-inspector header > h3 { max-height: none; }
+}

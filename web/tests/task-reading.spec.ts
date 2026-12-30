@@ -699,3 +699,63 @@ for (const edit of [false, true]) {
     }
   });
 }
+
+for (const narrow of [false, true]) {
+  test(`a backlog anchor separates the pinned workflow from a past verification, narrow=${narrow}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: narrow ? 390 : 1440, height: 900 });
+    await page.addInitScript(zh => localStorage.setItem("zf.uiPreferences.v1",
+      JSON.stringify({ language: zh ? "zh-CN" : "en" })), narrow);
+    const execution = { request_id: "Q", workflow_run_id: "R" };
+    const task = { ...uiTasks[0], id: "TASK-KITE-CLOUD-SANDBOX-1228", status: "backlog", execution_binding: { request_id: "Q", workflow_run_id: "" } };
+    await installUiFixture(page, { snapshot: { tasks: [task] } });
+    const ts = "2026-12-29T10:50:07Z";
+    await page.route(`**/tasks/${task.id}`, route => route.fulfill({ json: {
+      task, execution, contract: {}, events: [], verify: { state: "failed", latest: { ts, payload: { stage_id: "prd-lanes-verify" } } },
+    } }));
+    await page.route("**/workflow-requests", route => route.fulfill({ json: {
+      items: [{ task_id: task.id, request_id: "Q", run_id: "R", status: "running", revision: 4 }],
+    } }));
+    await page.goto(`/?project=ui-review&page=board&task=${task.id}`);
+    const status = page.locator(".reader-status");
+    if (narrow) await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await expect(status.getByRole("link")).toContainText(narrow ? "工作流运行中" : "Workflow running");
+    await expect(status.getByRole("link")).toContainText("R4");
+    await expect(status.locator(".reader-current")).toContainText(narrow ? "任务待办" : "Task in backlog");
+    await expect(status.getByRole("link")).toHaveAttribute("href", /request=Q&expected_run=R/);
+    await expect(status).not.toContainText("等待流程启动");
+    const history = status.locator(".reader-verification");
+    await expect(history).toContainText(narrow ? "上次验证失败" : "Last verification failed");
+    await expect(history.locator('[title="prd-lanes-verify"]')).toHaveText(narrow ? "并行验证" : "Parallel checks");
+    await expect(history.locator("time")).toHaveAttribute("datetime", ts);
+    expect(await status.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.locator(".reader-heading").screenshot({ path: info.outputPath("workflow-heading.png") });
+    if (narrow) {
+      const toolbar = page.locator(".reader-toolbar");
+      await expect(toolbar.locator(".mono")).toHaveText(task.id);
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(await toolbar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        expect(await toolbar.locator(":scope > button").evaluateAll(buttons =>
+          buttons.length === 2 && buttons.every(button => button.clientHeight < 36))).toBe(true);
+      }
+    }
+  });
+}
+
+test("a task feature source opens that exact feature under Work items", async ({ page }) => {
+  const feature = { id: "F&2", title: "Cloud workspace", status: "active", priority: 2 };
+  const sibling = { ...feature, id: "F1", title: "Personal workspace" };
+  const task = { ...uiTasks[0], contract: { feature_id: feature.id } };
+  const { writes } = await installUiFixture(page, { snapshot: { features: [sibling, feature], tasks: [task] } });
+  await page.route("**/tasks/UI-101", route => route.fulfill({ json: {
+    task, contract: task.contract, events: [], properties: { source: { kind: "feature", ...feature }, upstream: [], downstream: [], children: [] },
+  } }));
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto("/?project=ui-review&page=task&task=UI-101");
+  const properties = page.getByRole("complementary", { name: "任务属性" });
+  await properties.getByRole("link", { name: feature.title }).click();
+  await expect(page).toHaveURL(url => url.searchParams.get("page") === "features"
+    && url.searchParams.get("work") === "goal:" + feature.id);
+  await expect(page.getByRole("complementary", { name: feature.title })).toBeVisible();
+  expect(writes).toEqual([]);
+});
