@@ -194,6 +194,9 @@ function coalesceProcessParts(rawParts: MainBotTurnPart[]): MainBotTurnPart[] {
           target.content = [target.content, snippet].filter(Boolean).join("\n");
         }
         if (target.status !== "failed") target.status = part.status === "committed" ? "completed" : part.status;
+        if (part.payload?.tool_feedback && target.status === part.status) {
+          target.payload = { ...target.payload, tool_feedback: part.payload.tool_feedback };
+        }
         target.state = target.status;
         target.created_at = part.created_at || target.created_at;
       }
@@ -344,7 +347,8 @@ export function applyLiveStreamEvent(
       part_id: partId,
       kind: "tool",
       created_at: ts,
-      payload: { tool_call_id: payload.tool_call_id, result: kind === "tool_result" },
+      payload: { tool_call_id: payload.tool_call_id, result: kind === "tool_result",
+        tool_feedback: payload.tool_feedback ?? previous?.payload?.tool_feedback },
       title: String(payload.title || toolName || previous?.title || "Tool"),
       tool_name: toolName || previous?.tool_name,
       command: command || previous?.command,

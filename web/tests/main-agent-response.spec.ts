@@ -775,3 +775,53 @@ test("image and PDF links use passive media views with zoom and pagination",asyn
   await expect(reader).toContainText("2 / 2");
   await expect(reader.locator("iframe, object, embed")).toHaveCount(0);
 });
+
+test("only a confirmed project tool retry resolves an earlier attempt", async ({page}) => {
+  const {update} = await conversation(page, "running");
+  const result = (id:string, name:string, outcome:string, feedback:object) => [
+    {kind:"tool_use", refs:{tool_call_id:id, tool_name:name}},
+    {kind:"tool_result", refs:{tool_call_id:id,tool_name:name,tool_outcome:outcome,tool_feedback:feedback}},
+  ];
+  update("completed", [
+    ...result("a","project_shell","failed",{exit_code:1}),
+    ...result("b","project_shell","completed",{exit_code:0,retry_of:"a"}),
+    ...result("c","read_skill","failed",{read_count:2,requested_count:3}),
+    ...result("d","read_skill","completed",{read_count:7,requested_count:7}),
+  ]);
+  await page.reload();
+  await page.getByTestId("mb-response-toggle").click();
+  const shell = page.getByTestId("mb-part-card-shell");
+  await expect(shell).toContainText("1 succeeded on retry");
+  await shell.getByRole("button").click();
+  await expect(shell).toContainText("Command exited with code 1");
+  await expect(shell).toContainText("Command exited with code 0");
+  const reads = page.getByTestId("mb-part-card-read");
+  await expect(reads).toContainText("Failed attempts: 1");
+  await reads.getByRole("button").click();
+  await expect(reads).toContainText("Read 2 of 3 documents");
+  await expect(reads).toContainText("Read 7 of 7 documents");
+  await expect(reads).not.toContainText("succeeded on retry");
+});
+
+test("Ask after a Full Access turn offers an explicit choice without dispatch", async ({page}) => {
+  const {writes} = await conversation(page, "completed");
+  await page.route("**/webchat/runtime?**", async route => {
+    const scope = {project_id:"ui-review",conversation_id:"kanban-agent:ui-review",thread_id:"orders"};
+    return route.fulfill({json:{...scope, capabilities:{}, interactions:[],queue:[],threads:[],artifacts:[],
+      turns:[{...scope,turn_id:"current",state:"completed",permission_profile:"workspace_writer",
+        backend:"codex-headless",request:{payload:{checkout_id:"primary"}}}],
+      messages:[{role:"user",message_id:"question",content:"Check"}]}});
+  });
+  await page.reload();
+  const trigger = page.getByTestId("mb-permission-trigger");
+  const notice = page.getByTestId("mb-restore-access");
+  await expect(trigger).toHaveAccessibleName("Permissions · Ask");
+  await notice.getByRole("button",{name:"Use Full Access in this chat"}).click();
+  await expect(trigger).toHaveAccessibleName("Permissions · Full Access");
+  await expect(notice).toHaveCount(0);
+  await page.reload();
+  await notice.getByRole("button",{name:"Keep Ask"}).click();
+  await expect(trigger).toHaveAccessibleName("Permissions · Ask");
+  await expect(notice).toHaveCount(0);
+  expect(writes.filter(w=>w.path.endsWith("/chat-orchestrator"))).toHaveLength(0);
+});

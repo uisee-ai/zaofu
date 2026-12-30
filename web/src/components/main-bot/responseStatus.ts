@@ -99,3 +99,25 @@ export function responseStatus(turn: Status, now = Date.now()) {
 export function showResponseActivity(turn: Pick<MainBotRenderedTurn, "state" | "parts">): boolean {
   return turn.state.toLowerCase() !== "completed" || turn.parts.length > 0;
 }
+
+export function projectResult(part: MainBotTurnPart) {
+  const data = part.payload?.tool_feedback;
+  return data && typeof data === "object" ? data as Record<string, unknown> : {};
+}
+
+// Success elsewhere in a response is not evidence for this specific attempt.
+export function recoveredCalls(parts: MainBotTurnPart[]) {
+  const resolved = new Set<MainBotTurnPart>();
+  const previous = new Map<string, MainBotTurnPart>();
+  for (const part of parts) {
+    const id = part.payload?.tool_call_id;
+    if (typeof id !== "string" || !id || !["read_skill", "project_shell"].includes(part.tool_name || "")) continue;
+    const retry = projectResult(part).retry_of;
+    const earlier = typeof retry === "string" && retry !== id ? previous.get(retry) : undefined;
+    if (part.status === "completed" && earlier?.status === "failed" && earlier.tool_name === part.tool_name) {
+      resolved.add(earlier);
+    }
+    previous.set(id, part);
+  }
+  return resolved;
+}

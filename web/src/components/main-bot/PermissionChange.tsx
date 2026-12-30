@@ -14,6 +14,11 @@ export function usePermissionChange(active: WebChatTurn | null | undefined, turn
   busy: boolean, submit: (mode: "send", followup: string) => Promise<void>) {
   const { t } = useUiPreferences();
   const [pending, setPending] = useState<{ id: string; checkout: string; next: PermissionTier }>();
+  const [dismissed, dismiss] = useState("");
+  const latest = turns[0];
+  const lastCheckout = latest?.request?.checkout_id || latest?.request?.payload?.checkout_id || "primary";
+  const offer = !active && !pending && tier === "ask" && latest?.state === "completed"
+    && turnTier(latest) === "full" && latest.turn_id !== dismissed && checkout === lastCheckout;
   const turn = pending && turns.find(item => item.turn_id === pending.id);
   const current = turnTier(active);
   const label = (id: PermissionTier) => t(PERMISSION_TIERS.find(row => row.id === id)!.label);
@@ -34,6 +39,7 @@ export function usePermissionChange(active: WebChatTurn | null | undefined, turn
     setPending(active && current && next !== current && current !== "text" && next !== "text"
       && checkout && (!original || original === checkout)
       ? { id: active.turn_id, next, checkout } : undefined);
+    if (latest) dismiss(latest.turn_id);
     select(next);
   }
   const ready = !active && !invalid && turn && ["completed", "failed", "interrupted"].includes(turn.state);
@@ -46,6 +52,10 @@ export function usePermissionChange(active: WebChatTurn | null | undefined, turn
       void submit("send", t("Continue my previous request with the new permissions. Keep the original constraints and skip completed steps."));
     }}>{t("Continue previous task with {next}").replace("{next}", label(tier))}</button>
     <button type="button" onClick={() => { setPending(undefined); select("ask"); }}>{t("Cancel")}</button>
+  </div> : offer ? <div className="mb-permission-change" data-testid="mb-restore-access">
+    <span>{t("Last turn used Full Access. This message uses Ask.")}</span>
+    <button type="button" onClick={() => choose("full")}>{t("Use Full Access in this chat")}</button>
+    <button type="button" onClick={() => dismiss(latest.turn_id)}>{t("Keep Ask")}</button>
   </div> : null;
   return { choose, notice };
 }
