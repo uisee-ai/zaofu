@@ -17,6 +17,7 @@ from zf.runtime.orchestrator_agent_decision_apply import apply_orchestrator_agen
 from zf.runtime.orchestrator_agent_semantic_failure import request_semantic_failure_checkpoint
 from zf.runtime.recovery_case import build_recovery_case_projection
 from zf.runtime.run_manager import _settle_pending_action_effects, run_manager_tick
+from zf.runtime.workflow_activity import project_workflow_activity
 from zf.web.projections.workspace import _project_action_envelope
 from zf.web.server import _web_action
 
@@ -59,7 +60,14 @@ def test_review_receipt_requires_scope_and_published_replan(tmp_path):
         cases = build_recovery_case_projection(rt.event_log.read_all())["cases"]
         return next(c["status"] for c in cases if c["recovery_case_id"] == pending.payload["recovery_case_id"])
 
+    def active_review():
+        observed = [replace(e, origin="") if e.type == "orchestrator.semantic.decision.submitted" else e
+                    for e in rt.event_log.read_all()]
+        activity, _ = project_workflow_activity(observed, RUN)
+        return pending.payload["recovery_case_id"] in activity["recovery_case_ids"]
+
     assert case_status() == "verifying"
+    assert active_review()
     plan, = [e for e in events if e.type in {"prd.requested", "prd.plan.requested"}]
     for source in ["unrelated", plan.id]:
         rt.event_writer.emit("fanout.started", actor="zf-cli", payload={
@@ -69,6 +77,7 @@ def test_review_receipt_requires_scope_and_published_replan(tmp_path):
         rt.event_writer.emit("task.pipeline.generation.admitted", actor="zf-cli", payload={
             "workflow_run_id": RUN, "trigger_event_id": ready.id, "task_map_generation": "new"})
         assert (case_status() == "resolved") == (source == plan.id)
+        assert not active_review()  # Both supersession and resolution end the previous recovery.
 
 
 @pytest.fixture
@@ -191,3 +200,51 @@ def test_review_restarts_once_through_owner_action(rejected, monkeypatch, fault)
         assert current()["status"] == ("recovered" if key == ready.id and generation == "new" else "verifying")
     rt.event_writer.emit("run.completed", actor="zf-cli", payload={"workflow_run_id": RUN})
     assert current()["status"] == "recovered"
+
+
+@pytest.mark.parametrize("fault", ["", "wrong_run", "wrong_failure", "old_attempt", "wrong_scope",
+                                  "wrong_baseline", "lost_evidence", "wrong_ready", "untrusted"])
+def test_review_tracks_only_bound_kernel_retry_after_map_admission_failure(fault):
+    from zf.runtime.candidate_review_effect import review_plan_progress
+
+    def event(kind, key, cause=None, **fields):
+        return ZfEvent(type=kind, id=key, actor="zf-cli", origin="kernel", causation_id=cause,
+                       payload={"workflow_run_id": RUN, **fields})
+
+    outcome = event("orchestrator.semantic.decision.applied", "effect", "submitted",
+                    semantic_replan_event_ids=["marker", "first"], decision_ref="decision")
+    scope = dict(task_map_generation="old", plan_artifact_package_digest="package",
+                 task_ids=["A"], source_commit="frozen", resume_scope="failed_children_only",
+                 rework_summary={"failure_fingerprint": "fp", "candidate_obligations": ["finding"]})
+    events = [
+        event("orchestrator.replan_requested", "marker", "submitted", candidate_failure_id="failed", **scope),
+        event("prd.requested", "first", rework_of="failed", orchestrator_decision_ref="decision",
+              rework_attempt=1, **scope),
+        outcome,
+        event("fanout.started", "start", trigger_event_id="first", fanout_id="one"),
+        event("task_map.ready", "ready", fanout_id="one"),
+        event("prd.plan.failed", "rejected", "ready", trigger_event_id="ready",
+              failure_scope="plan_admission", reason="invalid package"),
+    ]
+    assert review_plan_progress(events, outcome)["status"] == "failed"
+    retry = event("prd.requested", "second", "rejected", rework_of="ready", rework_attempt=2,
+                  fanout_id="one", **scope)
+    retry.payload.update({
+        "wrong_run": {"workflow_run_id": "elsewhere"}, "old_attempt": {"rework_attempt": 1},
+        "wrong_scope": {"task_ids": ["B"]}, "wrong_baseline": {"source_commit": "another"},
+        "lost_evidence": {"rework_summary": {}}, "wrong_ready": {"rework_of": "unrelated"},
+    }.get(fault, {}))
+    if fault == "wrong_failure":
+        retry.causation_id = "other"
+    if fault == "untrusted":
+        retry.origin = "agent"
+    events.extend([retry, event("fanout.started", "again", trigger_event_id="second", fanout_id="two"),
+                   event("task_map.ready", "ready2", fanout_id="two")])
+    result = review_plan_progress(events, outcome)
+    assert result["status"] == ("failed" if fault else "verifying")
+    events.append(event("task.pipeline.generation.admitted", "new", trigger_event_id="ready2",
+                        task_map_generation="new", fanout_id="two"))
+    result = review_plan_progress(events, outcome)
+    assert result["status"] == ("failed" if fault else "recovered")
+    if not fault:
+        assert result["fanout_id"] == "two" and "blocker" not in result

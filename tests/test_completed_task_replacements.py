@@ -14,7 +14,7 @@ from zf.runtime.plan_artifact_package import write_plan_artifact_package
 from zf.runtime.task_contract_snapshot import write_task_contract_snapshot
 
 
-def replacement_case(state, fault="", *, composed=False, retained=None, anchor=None, parallel=False):
+def replacement_case(state, fault="", *, composed=False, retained=None, anchor=None, parallel=False, full=False):
     events = []
     previous = {}
 
@@ -46,7 +46,10 @@ def replacement_case(state, fault="", *, composed=False, retained=None, anchor=N
         amended = ({"supersedes_task_map_ref": previous["task_map_ref"],
                     "superseded_task_ids": [] if fault == "undeclared" and index == 2 else predecessors}
                    if predecessors else {})
-        task_map = sidecar({"tasks": rows, "amend": amended})
+        body = {"tasks": rows}
+        if not full or fault == "bad_amend":
+            body["amend"] = {} if fault == "bad_amend" else amended
+        task_map = sidecar(body)
         package = _package(state, generation=generation_id)
         next(port for port in package["produced"] if port["logical_name"] == "task_map").update(
             ref=task_map["ref"], sha256=task_map["sha256"])
@@ -58,7 +61,15 @@ def replacement_case(state, fault="", *, composed=False, retained=None, anchor=N
             "task_map_generation": generation_id, "plan_artifact_package_ref": pd["ref"],
             "plan_artifact_package_digest": pd["sha256"], "task_map_ref": task_map["ref"],
             "task_map_digest": task_map["sha256"], "candidate_ref": "refs/heads/candidate/product"}
-        event("task.pipeline.generation.admitted", {**binding, "task_ids": ids,
+        trigger = {}
+        if full and predecessors:
+            ready = event("task_map.ready", {
+                "stage_id": package["producer_stage_id"], "task_map_ref": task_map["ref"],
+                "replan_classification": "oa_semantic_return_to_plan", "task_ids": predecessors,
+                "source_commit": base})
+            ready.actor = "zf-cli"
+            trigger = {"trigger_event_id": ready.id}
+        event("task.pipeline.generation.admitted", {**binding, **trigger, "task_ids": ids,
               "task_dispatch_base_commits": {tid: base for tid in ids},
               "schema_version": "task-pipeline-generation.v1"})
         for tid in ids:
@@ -153,7 +164,7 @@ def test_retained_dependency_rewrite_preserves_ambiguous_edges_for_refresh(fault
     assert _rebind_dependencies(original, current, replacements) == original
 
 
-@pytest.mark.parametrize("generation", ["g1", "g2"])
+@pytest.mark.parametrize("generation", ["g1", "g2", "g3"])
 @pytest.mark.parametrize("fault", ["", "content", "digest", "untrusted"])
 def test_admission_can_have_an_independently_pinned_serialization(tmp_path, fault, generation):
     latest, events = replacement_case(tmp_path)
@@ -170,6 +181,9 @@ def test_admission_can_have_an_independently_pinned_serialization(tmp_path, faul
     events[events.index(source)] = replace(source, origin="agent" if fault == "untrusted" else "kernel",
         payload={**source.payload, "task_map_ref": str(transport.relative_to(tmp_path)),
                  "task_map_digest": "a" * 64 if fault == "digest" else digest})
+    if generation == "g3":
+        latest.update(task_map_ref=str(transport.relative_to(tmp_path)),
+                      task_map_digest="a" * 64 if fault == "digest" else digest)
     if fault:
         with pytest.raises(ValueError):
             completed_task_replacements(tmp_path, events, latest, {"OLD", "X", "Y", "FINAL"})
@@ -302,3 +316,37 @@ def test_refreeze_surfaces_one_bound_diagnostic_and_preserves_original_receipt(t
     assert blocked.correlation_id == "run-1" and blocked.causation_id == contexts["TASK-B"]["generation_admitted_event_id"]
     assert blocked.payload["candidate_head_commit"] == before.payload["candidate_head_commit"]
     assert blocked.payload["diagnosis_owner"] == "run_manager" and blocked.payload["reason"] == "missing immutable parent Task Map"
+
+@pytest.mark.parametrize("fault", [
+    "", "bad_amend", "missing_trigger", "foreign", "untrusted", "other_map", "wrong_base",
+    "other_scope", "other_kind", "unselected", "unverified_cosuccessor", "orphan", "missing_freeze",
+])
+def test_full_replan_requires_admitted_scope_and_verified_lineage(tmp_path, fault):
+    latest, events = replacement_case(tmp_path, fault, full=True)
+    trigger = next(e for e in events if e.type == "task_map.ready")
+    admission = next(e for e in events if e.payload.get("trigger_event_id") == trigger.id)
+    if fault == "missing_trigger":
+        events.remove(trigger)
+    if fault == "missing_freeze":
+        events.remove(next(e for e in events if e.type == "candidate.ready"))
+    if fault == "untrusted":
+        trigger.origin = "agent"
+    if fault == "unselected":
+        admission.payload["task_ids"] = ["X"]
+    trigger.payload.update({
+        "foreign": {"workflow_run_id": "other"},
+        "other_map": {"task_map_ref": "elsewhere"},
+        "wrong_base": {"source_commit": "a" * 40},
+        "other_scope": {"task_ids": ["UNRELATED"]},
+        "other_kind": {"replan_classification": "gap"},
+    }.get(fault, {}))
+    done = {"OLD", "X", "Y", "FINAL"}
+    if fault:
+        with pytest.raises(ValueError):
+            completed_task_replacements(tmp_path, events, latest, done)
+    else:
+        proof = completed_task_replacements(tmp_path, events, latest, done)
+        assert len(proof["OLD"]) == 2
+        validate_completed_task_replacements(tmp_path, events, {
+            **latest, "completed_task_ids": ["FINAL"], "superseded_task_ids": ["OLD", "X", "Y"],
+            "completed_task_replacements": proof})
