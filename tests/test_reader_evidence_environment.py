@@ -181,3 +181,32 @@ def test_product_acceptance_briefing_uses_the_pinned_browser_on_the_first_attemp
     assert "ZF_EVIDENCE_DIR" in text and "AGENT_BROWSER_BIN" in text
     assert "Never disable the sandbox" in text
     assert os.environ["PATH"] not in text
+
+
+@pytest.mark.parametrize("name", ["dev-lane-0", "judge-prd", "research_root"])
+def test_unbound_live_role_outside_reader_evidence_stays_alive(launch, name):
+    runtime, transport, _ = launch
+    role = runtime._find_role_by_instance(name)
+    transport.alive.add(role.instance_id)
+    runtime._role_lifecycle_registry().update_instance_meta(role.instance_id, lifecycle_state="active")
+    for attempt in ("dispatch-1", "dispatch-2"):
+        ready, rotation = runtime._prepare_reader_fanout_context(
+            role=role, task_id="task", trace_id="trace", state="idle",
+            provider_session_replaced=False, dispatch_id=attempt,
+        )
+        assert ready and not rotation
+        assert transport.is_alive(role.instance_id) and not transport.terminated
+
+
+@pytest.mark.parametrize("state", ["busy", "blocked_human", "pending_recycle", "recycling", "respawning"])
+def test_unbound_nonidle_evidence_reader_stays_alive(launch, state):
+    runtime, transport, _ = launch
+    role = runtime._find_role_by_instance("verify-lane-0")
+    transport.alive.add(role.instance_id)
+    runtime._role_lifecycle_registry().update_instance_meta(role.instance_id, lifecycle_state="active")
+    ready, reason = runtime._prepare_reader_fanout_context(
+        role=role, task_id="task", trace_id="trace", state=state,
+        provider_session_replaced=False, dispatch_id="dispatch-1",
+    )
+    assert not ready and "worker_state:" + state in reason["defer_reason"]
+    assert transport.is_alive(role.instance_id) and not transport.terminated
