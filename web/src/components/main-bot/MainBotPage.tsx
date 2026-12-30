@@ -42,6 +42,7 @@ import { HandoffNotice, MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
 import { DecisionFocus } from "./DecisionFocus";
+import { SwarmSession } from "./SwarmSession";
 import { swarmCommand, useAgentTeam, useSwarmReturn, useTeamText, type SwarmTarget } from "./useAgentTeam";
 import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
@@ -699,6 +700,7 @@ export function MainBotPage({
   return (
     <DeliveryContext.Provider value={{...delivery, team, browserEnabled: overview?.browser_enabled,
       openBrowser: () => { team.visit("browser"); openRightTabByUser("team"); }}}>
+    <SwarmSession team={team} showChat={()=>{if(compact)setRightOpen(false);}}>
     <TurnDiffContext.Provider value={{ ...turnDiff, files, projectId, checkoutId, root: checkout.selected?.path, thread: effectiveThreadId }}>
     <div
       ref={shell}
@@ -734,6 +736,8 @@ export function MainBotPage({
           workspaceTools={workspaceTools}
           hasUnread={unread.size > 0}
           teamCount={team.approvals.length}
+          swarmLabel={teamText("发起 Swarm","Start Swarm")}
+          onSwarm={()=>{if(!team.swarmDraft)team.suggestSwarm("","launch");openRightTabByUser("team");}}
           needsCount={overview?.counts?.needs_you ?? 0}
           newChatActions={!(compact && sidebarOpen) && newChat}
           {...headerPanels}
@@ -880,6 +884,7 @@ export function MainBotPage({
       {/* RIGHT SURFACE: Diff, Files, Checkpoints, Memory, Side /btw, HTML Preview */}
       {rightOpen && (
         <MainBotRightSurface
+          swarmView={team.section==="members" && !!(team.openedSwarm || team.swarmDraft)}
           teamPanel={<TeamPanel onWorkflow={openWorkflow} browserEnabled={overview?.browser_enabled} key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
             toDraft={text => setDraft(prev => [prev, text].filter(Boolean).join("\n\n"))}
             shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}
@@ -995,6 +1000,7 @@ export function MainBotPage({
       )}
     </div>
     </TurnDiffContext.Provider>
+    </SwarmSession>
     </DeliveryContext.Provider>
   );
 }

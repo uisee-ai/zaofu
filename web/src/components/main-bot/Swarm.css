@@ -122,7 +122,6 @@
 .zs-progress summary,.zs-summary summary {display:flex;align-items:center;gap:8px}
 .zs-progress summary::-webkit-details-marker,.zs-summary summary::-webkit-details-marker {display:none}
 .zs-progress[open] summary svg:last-child,.zs-summary[open] summary svg:last-child {transform:rotate(180deg)}
-.zs-progress progress {width:66px;height:6px;accent-color:var(--accent-teal)}
 .zs-progress .zs-line {margin-top:6px;padding-top:6px}
 .zs-progress .zs-line + .zs-line {border-top:1px solid var(--border)}
 .zs-board .zs-design {font-size:var(--text-12);font-weight:450;color:var(--text-secondary);margin:4px 0}
@@ -161,3 +160,77 @@
 .zs-citation input,.zs-citation pre,.zs-citation code {min-width:0;max-width:100%;font-size:12px}
 .zs-citation input {display:block;width:100%;margin-top:6px}
 .zs-citation pre {white-space:pre-wrap;max-height:12rem;overflow:auto}
+
+/* Swarm shares the chat surface. Only explicit decisions interrupt the conversation. */
+.zt-team.zt-summary:has(.zs-digest):not(:has(.zt-peek article, .zs-shortcut, .zt-row)) {
+  background:transparent;border:0;box-shadow:none;overflow:visible
+}
+.zs-digest {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:6px 0;min-width:0;overflow-wrap:anywhere}
+.zs-request {
+  max-width:90%;white-space:pre-wrap;justify-self:end;background:var(--surface-2);padding:13px 16px;
+  border-radius:16px 16px 5px 16px;font-size:var(--text-14);line-height:1.75
+}
+.zs-request b {color:var(--brand);font-weight:550;margin-right:5px}
+.zt-summary .zs-team-link {
+  justify-self:start;display:flex;gap:8px;align-items:center;max-width:100%;background:none;border:0;
+  color:var(--text-secondary);padding:3px 0;font-size:var(--text-13)
+}
+.zs-team-link>span,.zs-roster>span {display:flex;padding-left:5px}
+:is(.zs-team-link,.zs-roster) .zs-avatar {
+  margin-left:-6px;width:28px;height:28px;border:2px solid var(--surface-1);border-radius:50%;
+  font-size:var(--text-12);display:grid;place-items:center
+}
+.zs-digest .zs-last p {
+  margin:0;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;
+  font-size:var(--text-14);line-height:1.75
+}
+.zs-last b {display:flex;align-items:center;gap:6px;font-size:var(--text-13);color:var(--accent-teal);margin-bottom:6px}
+.zs-digest .zs-drawer {padding:0;min-width:0;outline-offset:5px;border-radius:12px}
+.zs-digest .zs-check {margin:0 0 10px;background:var(--surface-1);padding:16px;border:1px solid var(--border);border-radius:14px;box-shadow:0 3px 12px #16172908}
+.zs-digest .zs-controls :is(button,textarea) {margin:0}
+.zs-digest .zs-controls .zs-line button {padding:0;border:0;color:var(--brand);font-size:var(--text-12)}
+.zs-digest .zs-check textarea {field-sizing:content;max-height:9em}
+.zs-check code,.zs-check small {overflow-wrap:anywhere;white-space:pre-wrap}
+.zs-digest .zs-check .zs-send {justify-self:start}
+.zs-main-board .zs-phase {margin:3px 0}
+.zs-main-board .zs-phase button {border:0;background:transparent;color:var(--text-secondary)}
+.zs-workspace .zs-crumb strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:54%;color:var(--text-primary);font-weight:550}
+.zs-workspace .zs-crumb a {flex-shrink:0}
+.zs-drawer button.zs-jump {background:var(--zs-wash);color:var(--brand);border:0}
+.zs-main-board .zs-history {margin-bottom:14px}
+.zs-main-board:has(.zs-history) .zs-summary {scroll-margin-top:48px}
+.zs-workspace .zs-modes {display:flex;gap:3px;padding:3px;border-radius:10px;background:var(--surface-2)}
+.zs-workspace .zs-modes :is(button,label) {
+  display:flex;align-items:center;justify-content:center;gap:6px;position:relative;flex:1;
+  background:transparent;border:0;padding:7px 4px;font-size:var(--text-13);font-weight:500;
+  color:var(--text-secondary);border-radius:8px;cursor:pointer;min-width:0
+}
+.zs-workspace .zs-modes :is([aria-pressed=true],label.is-selected) {
+  color:var(--text-primary);box-shadow:0 1px 4px #26264413;background:var(--surface-1)
+}
+.zt-panel .zs-modes label input {position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;width:100%;height:100%}
+.zs-modes label:focus-within {outline:2px solid var(--brand)}
+.zs-roster,.zs-roster label {display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:var(--text-13)}
+.zs-roster>b {font-weight:550}
+.zt-team .zs-roster label {display:flex}
+.zt-team .zs-roster label select {min-height:26px;width:auto;padding:2px 6px;margin:0}
+.zs-scopes details {border-bottom:1px solid var(--border);padding:11px 0;min-width:0}
+.zs-scopes details[open] {padding-bottom:16px}
+.zs-scopes summary {font-size:var(--text-13);cursor:pointer;overflow-wrap:anywhere}
+.zs-scopes summary small {padding-left:16px;margin-top:3px}
+.zt-panel .zs-scopes label {margin-top:10px}
+.zs-launch [role=alert] {color:var(--destructive)}
+.zs-launch .zs-advanced summary {cursor:pointer}
+@container (max-width:365px) {
+  .zs-roster>span {display:none}
+  .zs-workspace .zs-modes :is(button,label) {font-size:var(--text-12)}
+}
+.zs-digest .zs-check .zs-version {padding:0;margin:0;border:0;font-size:var(--text-12);color:var(--text-secondary)}
+.zs-review-note {padding:5px 0;line-height:1.6}
+@container (max-width:540px) {
+  .mb-header-right .zt-trigger span {display:none}
+  .mb-thread-header:has(.zs-trigger) {gap:4px;padding-inline:8px}
+  .mb-thread-header:has(.zs-trigger) .mb-header-right {gap:2px}
+}
+.zs-options {display:flex;gap:7px;flex-wrap:wrap}
+.zs-options button[aria-pressed=true] {background:var(--zs-wash);border-color:var(--brand);color:var(--brand)}

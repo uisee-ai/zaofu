@@ -81,7 +81,7 @@ test("a board shares only its goal and confirms the exact writer check", async (
   });
   await page.route("**/main-bot/threads/Dev/review/checks",r=>{
     requests.push(r.request().postDataJSON());
-    return r.fulfill({json:{check:{status:"failed"}}});
+    return r.fulfill({json:{check:{status:"passed",tree:check.tree,head:check.head}}});
   });
   await page.goto("/?project=ui-review&page=channels&channel=ch-search&thread=main&preview=swarm&swarm=bound");
   const byId=(id:string)=>page.getByTestId(id);
@@ -109,6 +109,13 @@ test("a board shares only its goal and confirms the exact writer check", async (
   await byId("board-confirm-test").click();
   await expect.poll(()=>requests.length).toBe(2);
   expect(requests[1]).toEqual({...check,confirmed:true});
+  await expect(byId("swarm-board")).toContainText("Check recorded");
+  await expect(byId("board-confirm-test")).toHaveCount(0);
+  board.posts[0]={...board.posts[0],check:{...check,tree:"changed-tree",request_id:"needs-new-confirmation"}};
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(byId("swarm-board")).toContainText("changed-tree");
+  await expect(byId("board-confirm-test")).toBeEnabled();
+  expect(requests).toHaveLength(2);
   const combined = {...check,checkout_id:board.id,tree:"combined-tree",request_id:"combined-request",
     path:"test_combined.py",command:"python -m pytest -- test_combined.py",version:"v2"};
   board.posts[0] = {...board.posts[0],stage:"team_verify",sender:"PM",check:combined};
@@ -564,6 +571,103 @@ test("narrow Channel follows new board posts locally and keeps private history s
   await page.reload();
   await expect(id("board-phase")).toHaveAttribute("data-phase","reviewed");
   await expect(id("channel-swarm")).not.toContainText("Private Dev");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("the chat decision is unique, scoped, and waits for explicit confirmation", async ({page},testInfo)=>{
+  const {errors}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const link={id:"rule",parent:"parent",channel:"ch-csv",topic:"main",archived:"",phase:"pending",
+    label:"CSV import",roster:["PM","Rows","QA"]};
+  const board={id:"rule-review",phase:"pending",mode:"ask",quality:true,revision:2,armed:true,
+    names:{PM:"PM",Rows:"Rows",QA:"QA"},coordinator:"PM",verifier:"QA",goal:"Check CSV error locations",
+    summary:"",reason:"",rework_author:"Rows",clarification:{number:2,version:"rule-v2",
+      question:"Which line should be shown?\nA. File line\nB. Data row"},
+    posts:[{number:1,sender:"PM",target:"Rows",stage:"work",state:"answered",body:"Offsets",answer:"Check row offsets"}]};
+  const members=link.roster.map(name=>({id:name,name,role:"review",checkout_id:"primary",backend:"codex-headless",branch:"csv",
+    turns:[{turn_id:name,created:"2026-12-30T09:00:00Z",active:false,state:"completed",message:"private message",area:"board:run",answer:"",interactions:[]}]}));
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{default_thread_id:"parent",project_id:"ui-review",
+    conversation_id:"kanban-agent:ui-review",threads:[{thread_id:"parent",title:"Import",has_team:true,bucket:"active"}],
+    counts:{},child_activities:[]}}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    if(r.request().method()==="GET")return r.fulfill({json:{members,swarms:[link]}});
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true}});
+  });
+  const reviewed={...board,phase:"reviewed",summary:"Import ready",clarification:undefined,posts:[...board.posts,
+    {number:2,sender:"Rows",target:"QA",stage:"verify",state:"answered",answer:"Individual check passed"},
+    {number:3,sender:"PM",target:"QA",stage:"design_review",state:"answered",answer:"Final report verified"}]};
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{...link,
+    members:members.map(m=>({...m,history:m.turns})),boards:[requests.length ? reviewed : board]}]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await id("summary-swarm-open").click();
+  await expect(id("swarm-graph")).toBeVisible();
+  await expect(id("swarm-clarification")).toHaveCount(1);
+  await expect(id("swarm-resolve-author")).toBeDisabled();
+  await page.getByRole("button",{name:"File line",exact:true}).click();
+  await expect(id("swarm-goal-change")).toHaveValue("File line");
+  expect(requests).toEqual([]);
+  await id("swarm-resolve-author").scrollIntoViewIfNeeded();
+  await testInfo.attach("decision",{body:await page.screenshot(),contentType:"image/png"});
+  await id("swarm-resolve-author").click();
+  await expect.poll(()=>requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({action:"swarm_board_change",id:board.id,swarm:"rule",
+    goal:board.goal+"\nFile line",resolution:"rule-v2",revision:2,affected:["Rows"],confirmed:true});
+  await expect(id("swarm-digest")).toContainText("Final report verified");
+  await expect(id("swarm-digest")).not.toContainText("Individual check passed");
+  await expect(id("swarm-clarification")).toHaveCount(0);
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole("button",{name:"Close context panel"}).click();
+  await id("mb-composer-textarea").fill("Unsent question");
+  await id("summary-swarm-open").click();
+  await id("board-tab-graph").click();
+  await testInfo.attach("compactGraph",{body:await page.screenshot(),contentType:"image/png"});
+  await id("swarm-graph").getByRole("button",{name:"Rows Answered"}).click();
+  await expect(page.locator(".zt-inspector")).toContainText("Rows");
+  await page.getByRole("button",{name:"Close context panel"}).click();
+  await expect(id("mb-composer-textarea")).toHaveValue("Unsent question");
+  expect(requests).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("a compact chat opens a new read-only draft and rejects overlapping worker scopes", async ({page},testInfo)=>{
+  await page.setViewportSize({width:390,height:844});
+  const {errors}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const writes:unknown[]=[];
+  await page.route("**/main-bot/providers",r=>r.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{team:""}},
+  ]}}));
+  await page.route("**/main-bot/threads/*/team**",r=>{
+    if(r.request().method()!=="GET")writes.push(r.request().postDataJSON());
+    return r.fulfill({json:{members:[],swarms:[]}});
+  });
+  await page.route("**/main-bot/checkouts*",r=>r.fulfill({json:{host:"local",default_id:"primary",branches:["main"],
+    worktrees:["primary","messages","rows"].map(name=>({id:name,branch:name==="primary"?"main":"dev/"+name,
+      name,path:"/sample/"+name,linked:name!=="primary",head:"1234567"}))}}));
+  await page.route("**/main-bot/files?**",r=>r.fulfill({json:{items:["rows.py","messages.py","test_rows.py","test_messages.py",
+    "test_combined.py"].map(path=>({path,kind:"text",size:20}))}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await id("mb-composer-textarea").fill("Keep this private draft");
+  await id("swarm-open-draft").click();
+  await expect(id("launch-goal")).toHaveValue("");
+  await expect(id("launch-writers")).not.toBeChecked();
+  await id("launch-goal").fill("Edit rows.py and messages.py with 2 workers");
+  await id("launch-writers").check();
+  await expect(id("launch-confirm")).toBeEnabled();
+  const launch=id("swarm-launch");
+  await expect(launch.locator('[name="tree0"]')).toHaveValue("rows");
+  await expect(launch.locator('[name="tree1"]')).toHaveValue("messages");
+  await expect(launch.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).resolves.toBe(true);
+  await testInfo.attach("compact",{body:await page.screenshot(),contentType:"image/png"});
+  await launch.locator(".zs-scopes summary").first().click();
+  await launch.locator('[name="files0"]').fill("messages.py");
+  await expect(id("launch-confirm")).toBeDisabled();
+  await expect(launch).toContainText("Allowed files must be distinct");
+  await id("swarm-back").click();
+  await expect(id("mb-composer-textarea")).toHaveValue("Keep this private draft");
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });

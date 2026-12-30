@@ -9,6 +9,7 @@ import { BoardChecks } from "./BoardChecks";
 import { optionsFor, ProviderOptions, useProviders, type Backend } from "./ProviderOptions";
 import { TeamAgenda, InterviewActions, TeamFeed } from "./TeamAgenda";
 import { MemberIcon, MemberLabel, turnPreview, memberTitle, messagePreview, memberOrder, Outcome, pending, readyForReview, Status } from "./TeamIdentity";
+import { SwarmDigest, useSwarmSession } from "./SwarmSession";
 import { SwarmLinks, SwarmShortcut, SwarmWorkspace, type OpenWorkflow } from "./SwarmLinks";
 import "./TeamPanel.css";
 import "./TeamWorkspace.css";
@@ -130,16 +131,19 @@ export function TeamSummary({team, open}: {team: AgentTeam; open: () => void}) {
   const [delivery, setDelivery] = useState("");
   const [expanded, expand] = useState(false);
   const selected = team.members.find(m => m.turns.some(t => t.turn_id === delivery));
-  const rows=memberOrder(team);
+  const session=useSwarmSession();
+  const current=session?.board ? session.swarm : undefined;
+  const rows=memberOrder(team).filter(m=>!session?.link?.roster.includes(m.id) || !current || pending(latest(m)) || readyForReview(team,latest(m)));
   const scheduled=team.agenda.filter(j=>j.phase==="pending");
   const running=rows.filter(m=>latest(m).active).length;
   const limit=Math.max(rows.length===4 ? 4 : 3, rows.filter(m=>pending(latest(m)) || readyForReview(team,latest(m))).length);
   return <section className="zt-team zt-summary" data-testid="team-summary">
-    <div className="zt-row">
+    <SwarmDigest team={team} open={open}/>
+    {(!current || rows.length>0) && <div className="zt-row">
       <strong className="zt-title"><Users size={16}/>{l("团队进度","Team progress")} <span>{rows.length}</span></strong>
       <button className="zt-quiet" onClick={()=>{team.focus("");open();}}>{l("打开团队","Open team")}<ChevronRight size={14}/></button>
-    </div>
-    {team.swarms.filter(s=>!s.archived).map(link=><SwarmShortcut key={link.id} link={link} summary
+    </div>}
+    {team.swarms.filter(s=>!s.archived && s.id!==current?.id).map(link=><SwarmShortcut key={link.id} link={link} summary
       open={()=>{team.viewSwarm(link.id);open();}}/>)}
     <GroupLinks team={team}/>
     <div className="zt-peek">

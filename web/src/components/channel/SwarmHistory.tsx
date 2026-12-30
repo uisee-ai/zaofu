@@ -122,7 +122,8 @@ function Members({board,visit}:{board:Board;visit?:Visit}) {
   const rows=Object.entries(board.names).map(([id,name])=>{
     const role=id===board.coordinator ? l("协调者","Coordinator") : id===board.verifier ? l("复核者","Verifier") : l("作者","Author");
     const last=recent.find(p=>p.target===id || p.sender===id);
-    const task=recent.find(p=>p.target===id && !p.superseded);
+    const tasks=recent.filter(p=>p.target===id && !p.superseded);
+    const task=tasks.find(p=>p.state==="running") || tasks[0];
     const model=board.models?.[id] || task?.model;
     const retired=board.retired?.includes(id);
     const paused=board.pause?.member===id;
@@ -165,7 +166,11 @@ function SearchBox({value,set,label}:{value:string;set:(query:string)=>void;labe
 function useReplay(board:Board) {
   const [step, seek]=useState(0);
   const [playing, play]=useState(false);
-  const events=(board.timeline || []).filter(e=>e.state!=="reserved");
+  const recorded=(board.timeline || []).filter(e=>e.state!=="reserved");
+  // A new post can appear before its first recorded transition. Replay only the recorded prefix.
+  const numbers=new Set(board.posts.map(p=>p.number));
+  const gap=recorded.findIndex(e=>!numbers.has(e.number));
+  const events=gap<0 ? recorded : recorded.slice(0,gap);
   const frame=events[step-1];
   useEffect(()=>{
     if (!playing) return;
@@ -221,12 +226,14 @@ function version(p:Post) {
   return [p.state,p.superseded,p.verdict,p.decision,p.turn_id].join("/");
 }
 
-export function History({board,onMember}:{board:Board;onMember?:Visit}) {
+export function History({board,onMember,main=false}:{board:Board;onMember?:Visit;main?:boolean}) {
   const l=useTeamText();
   const labels=useLabels();
-  const [tab,choose]=useState("posts");
+  const [chosen,choose]=useState<string>();
+  const tab=chosen ?? (main && board.phase==="pending" && board.posts.length ? "graph" : "posts");
   const replay=useReplay(board);
   const {visible,frame,dates}=replay;
+  useEffect(()=>{if(!chosen && board.posts.length) choose(tab);},[chosen,tab,board.posts.length]);
   const [term,search]=useState("");
   const [from,sender]=useState("");
   const [to,recipient]=useState("");
@@ -253,9 +260,9 @@ export function History({board,onMember}:{board:Board;onMember?:Visit}) {
   const reset=()=>{search("");sender("");recipient("");};
   const options=Object.entries(board.names).map(([id,name])=><option key={id} value={id}>@{name}</option>);
   const modes=[
-    ["posts",l("看板","Board"),List,visible.length],
-    ["members",l("成员","Members"),Users,Object.keys(board.names).length],
-    ["graph",l("关系图","Graph"),Network,null]
+    ["graph",l("协作图","Graph"),Network,null],
+    ["posts",l("动态","Activity"),List,visible.length],
+    ["members",l("成员","Members"),Users,Object.keys(board.names).length]
   ] as const;
   return <div className="zs-history" ref={history}>
     <div className="zs-tools">
@@ -297,6 +304,6 @@ export function History({board,onMember}:{board:Board;onMember?:Visit}) {
       <Posts board={board} posts={results} dates={dates} replay={!!frame} firstNew={live ? updates[0]?.number : undefined}/>
     </>}
     {tab==="members" && <Members board={board} visit={onMember}/>}
-    {tab==="graph" && <SwarmGraph board={board} posts={visible} current={frame?.number}/>}
+    {tab==="graph" && <SwarmGraph board={board} posts={visible} current={frame?.number} onMember={onMember} labels={labels} all={()=>choose("posts")}/>}
   </div>;
 }

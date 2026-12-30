@@ -3,7 +3,7 @@ import { Archive, ArrowLeft, ArrowUpRight, ChevronRight, Hash, Link2, Orbit, X }
 import { getChannels } from "../../api/client";
 import type { ChannelSummary } from "../../api/types";
 import { type AgentTeam, type SwarmLink, useTeamText } from "./useAgentTeam";
-import { useSwarmTopic } from "../channel/ChannelSwarm";
+import { useSwarmSession } from "./SwarmSession";
 import { SwarmBoard } from "../channel/SwarmBoard";
 import type { MainBotWorkflowPreviewTarget } from "./types";
 import { SwarmLaunch, type LaunchOptions } from "./SwarmLaunch";
@@ -16,16 +16,11 @@ function LinkedBoard({team, link, onWorkflow, keepOpen}: {
   team: AgentTeam; link:AgentTeam["swarms"][number]; onWorkflow:OpenWorkflow;
 }) {
   const l = useTeamText();
-  const {rows, error, refresh} = useSwarmTopic(team.project, link.channel, link.topic, true);
-  const swarm = rows?.find(s => s.id===link.id && s.parent===team.parent);
-  const phase=swarm?.boards?.[0]?.phase;
-  useEffect(()=>{
-    if (phase && phase!==link.phase) void team.refresh();
-  },[phase,link.phase,team.refresh]);
+  const {swarm,error,refresh,loaded,showDecision}=useSwarmSession()!;
   if (error) return <p role="alert">{error}</p>;
-  if (!swarm) return <p>{rows ? l("请刷新关联。","Refresh the link.") : l("读取看板…","Loading board…")}</p>;
+  if (!swarm || swarm.id!==link.id) return <p>{loaded ? l("请刷新关联。","Refresh the link.") : l("读取看板…","Loading board…")}</p>;
   return <section className="zs-drawer zs-main-board" data-testid="main-swarm-board">
-    <SwarmBoard swarm={swarm} project={team.project} enabled refresh={refresh} onMember={team.swarmDraft ? undefined : id=>team.focus(id)}
+    <SwarmBoard showDecision={showDecision} swarm={swarm} project={team.project} enabled refresh={refresh} onMember={team.swarmDraft ? undefined : id=>team.focus(id)}
       updateGoal={team.swarmDraft?.intent==="update" ? team.swarmDraft.text : undefined}
       initialGoal={team.swarmDraft?.intent==="review" ? team.swarmDraft.text : undefined} onStarted={()=>{keepOpen();team.clearSwarmDraft();}} onWorkflow={onWorkflow}/>
   </section>;
@@ -60,12 +55,11 @@ export function SwarmWorkspace({team,onWorkflow,...options}:LaunchOptions & {tea
   return <section className="zs-workspace" data-testid="swarm-workspace">
     <div className="zs-crumb">
       <button className="zt-quiet" onClick={back} data-testid="swarm-back"><ArrowLeft size={15}/>{l("团队","Team")}</button>
-      <span>/</span><Orbit size={15}/>Swarm
+      <span>/</span><strong>{launch?l("发起协作","Start collaboration"):link?.label}</strong>
       {!launch && link && <ChannelLink project={team.project} link={link}/>}
     </div>
     {launch && draft ? <SwarmLaunch key={draft.nonce} team={team} {...options}/> :
       link ? <>
-        <h2>{link.label}</h2>
         <LinkedBoard key={link.id+":"+draft?.nonce} team={team} link={link} onWorkflow={onWorkflow}
           keepOpen={()=>team.viewSwarm(link.id)}/>
       </> : <>

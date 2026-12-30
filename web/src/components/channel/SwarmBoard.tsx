@@ -5,6 +5,7 @@ import { teamRequestId, useTeamText } from "../main-bot/useAgentTeam";
 import type { OpenWorkflow } from "../main-bot/SwarmLinks";
 import type { Swarm } from "./ChannelSwarm";
 import { CheckCheck, ChevronDown, CircleDot, FileText } from "lucide-react";
+import { SwarmDecision, needsDecision } from "./SwarmDecision";
 import { SwarmControls } from "./SwarmControls";
 import { History, useLabels } from "./SwarmHistory";
 
@@ -50,7 +51,7 @@ function Progress({board}:{board:Board}) {
   const count=list.filter(([,row])=>row.verified).length;
   return <details className="zs-progress" data-testid="board-progress">
     <summary><CheckCheck size={15}/><b>{l("复核通过","Verified")} {count}/{list.length}</b>
-      <progress max={list.length} value={count}/><ChevronDown size={14}/>
+      <ChevronDown size={14}/>
     </summary>
     <div className="zs-line">
       <small>{l("剩余轮次","Turns left")} {turns_left} · {l("提问","Questions")} {questions_left}</small>
@@ -94,7 +95,8 @@ function WorkflowHandoff({swarm,board,open}:{swarm:Swarm;board:Board;open:OpenWo
   </details>;
 }
 
-export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updateGoal, onStarted, onWorkflow, onMember}: {
+export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updateGoal, onStarted, onWorkflow, onMember, showDecision}: {
+  showDecision?:()=>void;
   onMember?:(id:string)=>void;
   initialGoal?:string; updateGoal?:string; onStarted?:()=>void; onWorkflow?:OpenWorkflow;
   swarm: Swarm; project: string; enabled: boolean; refresh: ()=>Promise<void>;
@@ -119,20 +121,6 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
   const combinedFailure = board?.review_history?.some(r=>r.stage==="team_verify" && r.check_status==="failed" && !r.superseded);
   const ready = swarm.members.every(m=>m.history.at(-1)?.state==="completed" && !m.pending);
   const allowed = reviewers.length>=2 && swarm.members.length>=3 && swarm.members.length<=8;
-  const check = async (post:Post, review:Check) => {
-    pending(true); fail("");
-    try {
-      if (post.stage==="team_verify") {
-        await mbFetch(project, "/threads/"+encodeURIComponent(swarm.parent)+"/team", {
-          method:"POST",body:{action:"swarm_board_check",id:board?.id,swarm:swarm.id,channel:swarm.channel,
-            topic:swarm.topic,check:review,confirmed:true},
-        });
-      } else await mbFetch(project, "/threads/"+encodeURIComponent(post.sender)+"/review/checks", {
-        method:"POST", body:{...review,confirmed:true},
-      });
-    } catch(e) { fail(String(e)); }
-    finally { await refresh(); pending(false); }
-  };
   const submit = async (op: "start"|"resume"|"stop")=>{
     const scope = {action:"swarm_board_"+op, swarm:swarm.id, channel:swarm.channel, topic:swarm.topic};
     const body = op === "start" ? {...scope, goal:goal.trim(), coordinator, verifier, quality, confirmed:true,
@@ -227,6 +215,16 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
             <button data-testid="board-stop" disabled={busy||!enabled} onClick={()=>void submit("stop")}>{l("停止后续派发","Stop new turns")}</button>
           </>}
         </div>
+        {needsDecision(board) && !swarm.archived && enabled && (showDecision ?
+          <button className="zs-jump" onClick={showDecision}>{l("在对话中处理","Respond in chat")}</button>
+          : <SwarmDecision key={[board.id,board.pause?.turn,board.clarification?.version,board.revision].join("/")}
+            {...{board,swarm,project,refresh,enabled}}/>)}
+        {board.phase==="reviewed" && board.summary && <details className="zs-summary" data-testid="board-summary">
+          <summary><FileText size={16}/>{l("查看完整交付","Read full delivery")}<ChevronDown size={15}/></summary>
+          {board.final_review && <p data-testid="swarm-final-review">{reviewReceipt(board,l)}</p>}
+          <SwarmEvidenceSummary board={board}/>
+        </details>}
+        {showDecision && !updateGoal && <History key={board.id} board={board} onMember={onMember} main/>}
         <div className="zs-overview">
           <details className="zs-goal"><summary title={board.goal}>
             {l("共同目标","Shared goal")}<span> · {board.goal}</span>
@@ -243,7 +241,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
             <p>{entry.goal}</p><small>{l("已撤销审核","Invalidated reviews")} · {Object.keys(entry.invalidated).length}</small>
           </div>)}
         </details>}
-        {running && board.armed && !swarm.archived && enabled && <SwarmControls key={[board.id,board.pause?.turn,board.clarification?.version,board.revision,updateGoal].join("/")}
+        {running && board.armed && !swarm.archived && enabled && !board.pause && !board.clarification && <SwarmControls key={[board.id,board.revision,updateGoal].join("/")}
           {...{board,swarm,project,refresh,updateGoal}} done={onStarted}/>}
         {board.reason && <p role="status">{board.reason}</p>}
         {board.phase==="blocked" && earlyRevision && !combinedFailure && <p className="zs-meta">
@@ -252,31 +250,11 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
              "No combined test failed on record. Start a new board to specify the integration failure or accept the earlier discovery as the goal.")}
         </p>}
         {board.mode==="ask" && <p className="zs-meta">{l("只读评审，未执行独立测试。","Read-only review. No independent tests run.")}</p>}
-        {running && !board.pause && !board.clarification && board.posts.map(p=>p.state==="awaiting_check" && p.check &&
-          <section key={p.number} className="zs-check">
-            <b>{p.stage==="team_verify" ? l("在临时副本测试已复核的组合版本","Test the reviewed combination in a temporary copy")
-              : "@"+board.names[p.sender]+" · "+l("在成员工作树运行测试","Run in the member checkout")}</b>
-            {p.stage==="team_verify" && <small>{l("不会合并分支。测试通过后仍需 QA 复核。",
-              "Branches stay separate. A passing test still requires QA review.")}</small>}
-            <code>{p.check.command}</code>
-            <small>HEAD {p.check.head} · tree {p.check.tree} · blob {p.check.blob}</small>
-            <p>{l("将在主机执行此版本的项目代码。请先检查工作树和测试文件。",
-              "Runs this version of project code on the host. Inspect the checkout and test file first.")}</p>
-            <button type="button" className="zs-send" data-testid={p.stage==="team_verify"?"board-confirm-combined":"board-confirm-test"}
-              disabled={busy||!enabled||!board.armed} onClick={()=>void check(p,p.check!)}>
-              {l("确认运行此版本的测试","Run test on this version")}
-            </button>
-          </section>)}
         {(board.design || board.quality) && <div className="zs-line zs-design" data-testid="design-status">
           <b>{l("终稿复核","Final review")} · {board.phase==="reviewed" ? l("通过","Passed")
             : l("尚未通过","Pending approval")}</b>
           <small>{board.profiles?.join(" · ")} {l("修正","Corrections")} {Math.max(0,board.posts.filter(p=>p.stage==="draft" && !p.superseded).length-1)}/2</small>
         </div>}
-        {board.phase==="reviewed" && board.summary && <details className="zs-summary" data-testid="board-summary">
-          <summary><FileText size={16}/>{l("查看完整交付","Read full delivery")}<ChevronDown size={15}/></summary>
-          {board.final_review && <p data-testid="swarm-final-review">{reviewReceipt(board,l)}</p>}
-          <SwarmEvidenceSummary board={board}/>
-        </details>}
         <div className="zs-actions">
         {board.phase==="reviewed" && enabled && !swarm.archived && onWorkflow &&
           <WorkflowHandoff key={"handoff-"+board.id} board={board} swarm={swarm} open={onWorkflow}/>}
@@ -284,7 +262,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
           <summary>{l("发起新一轮协作","Start a new board")}</summary>{setup}
         </details>}
         </div>
-        <History key={board.id} board={board} onMember={onMember}/>
+        {(!showDecision || !!updateGoal) && <History key={board.id} board={board} onMember={onMember}/>}
       </>}
       {swarm.boards?.slice(1).map(b=><details key={b.id}><summary>{b.goal} · {new Date(b.created).toLocaleString()}</summary>
         <p>{b.summary||b.reason}</p><History board={b}/></details>)}

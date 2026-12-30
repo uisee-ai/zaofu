@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
+import { decisionPrompt } from "../main-bot/swarmPlan";
 import { mbFetch } from "../../api/mainBotClient";
 import { teamRequestId, useTeamText } from "../main-bot/useAgentTeam";
 import type { Board, Post } from "./SwarmBoard";
 import type { Swarm } from "./ChannelSwarm";
 
-export function SwarmControls({board,swarm,project,refresh,updateGoal,done}:{
+export function SwarmControls({board,swarm,project,refresh,updateGoal,done,chat=false}:{
+  chat?:boolean;
   board:Board; swarm:Swarm; project:string; refresh:()=>Promise<void>; updateGoal?:string; done?:()=>void;
 }) {
   const l=useTeamText();
@@ -19,7 +21,12 @@ export function SwarmControls({board,swarm,project,refresh,updateGoal,done}:{
   const [member,pick]=useState(pause?.member||authors[0]);
   const [replacement,replace]=useState("");
   const [busy,setBusy]=useState(false);
-  const needsAnswer=busy||!goal.trim()||goal.length>600||goal.trim()===board.goal;
+  const [answer,reply]=useState("");
+  const [full,editFull]=useState(false);
+  const resolved=chat && question && !full ? [board.goal,answer.trim()].join("\n").trim() : goal.trim();
+  const quick=chat && !!question && !full;
+  const {prompt,choices}=decisionPrompt(question?.question || "");
+  const needsAnswer=busy||!resolved||resolved.length>600||resolved===board.goal.trim()||(quick && !answer.trim());
   const [error,fail]=useState("");
   const request=useRef<{digest:string;id:string}>();
   async function send(action:string,fields:Record<string,unknown>) {
@@ -47,31 +54,49 @@ export function SwarmControls({board,swarm,project,refresh,updateGoal,done}:{
   return <div className="zs-controls">
     {error && <p role="alert">{error}</p>}
     {question ? <section className="zs-check" data-testid="swarm-clarification">
-      <b>#{question.number} · {l("请确认业务规则","Decision needed")}</b><p>{question.question}</p>
-      <label>{l("将答复写入完整目标","Include your decision in the full goal")}
-        <textarea data-testid="swarm-goal-change" rows={5} value={goal} maxLength={600} onChange={e=>edit(e.target.value)}/></label>
-      {owner && <div className="zs-check" data-testid="swarm-targeted">
-        <small>{l("仅当答复只影响这位作者时选择。保留其他已验收版本，重新验证该作者与团队组合，需重新批准测试。",
-          "Use only if this decision affects one author. Keep other verified versions and repeat individual and team checks with fresh approval.")}</small>
-        <button type="button" disabled={needsAnswer} className="zs-send" data-testid="swarm-resolve-author"
-          onClick={()=>void send("change",{goal:goal.trim(),resolution:question.version,affected:[owner]})}>
-          {l("仅重新派工","Reassign only")} @{board.names[owner]}</button>
-      </div>}
-      <small>{l("全部作者将按新目标重做并重新复核，原审批不转移。",
-        "All authors will be replanned and reviewed. Previous approvals do not carry over.")}</small>
-      <button data-testid="swarm-resolve" className={owner ? undefined : "zs-send"} disabled={needsAnswer}
-        onClick={()=>void send("change",{goal:goal.trim(),resolution:question.version})}>{owner ? l("重新派工全队","Replan entire team") : l("确认规则并重新派工","Confirm and replan")}</button>
+      <b>#{question.number} · {l("请确认业务规则","Decision needed")}</b>
+      <p>{quick ? prompt : question.question}</p>
+      {quick && choices.length>0 && <div className="zs-options">{choices.map(option=>
+        <button key={option} type="button" aria-pressed={answer===option} onClick={()=>reply(option)}>{option}</button>
+      )}</div>}
+      {quick ? <>
+        <textarea data-testid="swarm-goal-change" rows={answer.length>50 ? 3 : 1}
+          aria-label={l("追加到团队目标","Append to the team goal")} placeholder={l("输入或补充规则","Add a rule")}
+          value={answer} onChange={e=>reply(e.target.value)}/>
+        <div className="zs-line">
+          <small>{l("追加到团队目标","Append to the team goal")} · {resolved.length}/600</small>
+          <button type="button" className="zt-quiet" onClick={()=>{edit(resolved);editFull(true);}}>
+            {l("编辑完整目标","Edit full goal")}</button>
+        </div>
+      </> : <label>{l("将答复写入完整目标","Include your decision in the full goal")}
+        <textarea data-testid="swarm-goal-change" rows={5} value={goal} maxLength={600} onChange={e=>edit(e.target.value)}/></label>}
+      <small>{owner
+        ? l("仅重新派工一人会保留其他已验收版本。受影响的成员和组合需重新复核，测试需重新授权。",
+          "Reassigning one author keeps other verified work. Recheck affected work and the combination with fresh approvals.")
+        : l("全部作者将按新目标重做并重新复核，原审批不转移。",
+          "All authors will be replanned and reviewed. Previous approvals do not carry over.")}</small>
+      <div className="zs-options" data-testid={owner ? "swarm-targeted" : undefined}>
+        {owner && <button type="button" disabled={needsAnswer} className="zs-send" data-testid="swarm-resolve-author"
+          onClick={()=>void send("change",{goal:resolved,resolution:question.version,affected:[owner]})}>
+          {l("仅重新派工","Reassign only")} @{board.names[owner]}</button>}
+        <button data-testid="swarm-resolve" className={owner ? undefined : "zs-send"} disabled={needsAnswer}
+          onClick={()=>void send("change",{goal:resolved,resolution:question.version})}>{owner ? l("重新派工全队","Replan entire team") : l("确认规则并重新派工","Confirm and replan")}</button>
+      </div>
     </section> : pause ? <section data-testid="swarm-paused" className="zs-check">
       <b>@{board.names[pause.member]} · {pause.kind==="quota" ? l("额度或调用频率受限","Quota or rate limit")
         :pause.kind==="cancelled" ? l("成员已中止","Member cancelled") : l("回合中断","Turn interrupted")}</b>
-      <small>{l("派工已暂停。可在限额恢复后重试，或指定同一工具可用的模型。重试不沿用审批。",
+      <small>{pause.kind!=="quota" ? l("保留已完成的工作。重试中断的回合，新的执行请求仍需授权。",
+        "Keep completed work and retry the interrupted turn. New execution requests require approval.") :
+        l("派工已暂停。可在限额恢复后重试，或指定同一工具可用的模型。重试不沿用审批。",
         "Dispatch paused. Retry after recovery or choose a supported model. Approvals are never reused.")}</small>
       {pause.at && pause.retry_after && <small data-testid="swarm-retry-time">
         {l("服务建议重试时间","Suggested retry time")} · {new Date(1000*(pause.at+pause.retry_after)).toLocaleString()}
       </small>}
+      <details><summary>{canReplace ? l("更换模型或成员","Change model or member") : l("更换模型","Change model")}</summary>
       {modelField}
       {canReplace && <label>{l("替补名称，留空重试原成员","Replacement name, blank to retry")}
         <input data-testid="swarm-replacement" maxLength={40} value={replacement} onChange={e=>replace(e.target.value)}/></label>}
+      </details>
       {replacement.trim() && <small>{l("替补使用新的会话和原工作范围。未完成的工作将重新分配。",
         "Use a fresh thread and the original scope. Replan unfinished assignments.")}</small>}
       <button data-testid="swarm-recover" className="zs-send" disabled={busy}

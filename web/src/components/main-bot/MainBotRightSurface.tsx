@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import {
   ArrowUpRight,
-  Brain,
+  Brain, Orbit,
   Users,
   ListChecks,
   Code2,
@@ -55,6 +55,7 @@ import {
 
 interface MainBotRightSurfaceProps {
   operations: OperationsContext;
+  swarmView?:boolean;
   teamPanel: React.ReactNode;
   checkoutId?: string;
   projectId: string;
@@ -113,7 +114,7 @@ const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string;
 ];
 
 export function MainBotRightSurface({
-  operations, teamPanel,
+  operations, teamPanel, swarmView,
   checkoutId,
   projectId,
   conversationId,
@@ -303,6 +304,7 @@ export function MainBotRightSurface({
     await onSendSideChat(trimmed);
   };
 
+  const swarm=swarmView && activeTab==="team";
   return (
     <aside
       className="mb-right-surface"
@@ -313,7 +315,7 @@ export function MainBotRightSurface({
         <div ref={tabs} className="mb-surface-tabs" role="tablist" aria-label={t("Context tabs")}>
           {SURFACE_TABS.map((tab) => {
             if (tab.id !== activeTab && !["diff", "operations", "files"].includes(tab.id)) return null;
-            const Icon = tab.icon;
+            const Icon = swarm && tab.id===activeTab ? Orbit : tab.icon;
             const isSelected = activeTab === tab.id;
             const badge =
               tab.id === "diff" && reviewNotes.length > 0
@@ -326,14 +328,15 @@ export function MainBotRightSurface({
                 key={tab.id}
                 type="button"
                 role="tab"
-                title={t(tab.title)}
+                title={swarm && isSelected ? "Swarm" : t(tab.title)}
+                aria-label={swarm && isSelected ? "Swarm" : t(tab.label)}
                 aria-selected={isSelected}
                 data-testid={`mb-surface-tab-${tab.id}`}
                 className={`mb-surface-tab ${isSelected ? "is-active" : ""}`}
                 onClick={() => { if (!isSelected) onSelectTab(tab.id); }}
               >
                 <Icon size={13} strokeWidth={1.9} />
-                <span>{t(tab.label)}</span>
+                {(!swarm || isSelected) && <span>{swarm ? "Swarm" : t(tab.label)}</span>}
                 {badge !== null && <span className="mb-tab-badge">{badge}</span>}
               </button>
             );
