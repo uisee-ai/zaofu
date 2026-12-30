@@ -36,7 +36,11 @@ htmlcov/
 !/docs/spec/approved/
 /docs/spec/approved/*
 !/docs/spec/approved/*.md
+
+# Keep generated artifacts and reports local, including nested reports.
 artifacts/
+reports/
+
 backlogs/
 tasks/
 # Publish approved work only. Legacy local task files stay private.
@@ -53,7 +57,6 @@ tasks/
 prompt/
 prompts/
 ideas/
-reports/
 slides/
 record/
 records/
