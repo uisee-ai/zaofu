@@ -1,3 +1,4 @@
+import { useTeamPolling } from "./useTeamPolling";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { controlWebChatTurn } from "../../api/client";
 import { mbFetch } from "../../api/mainBotClient";
@@ -64,7 +65,6 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const pending = useRef("");
   const request = useRef<{key:string; id:string}>();
   const [fetchError, setFetchError] = useState({ scope, message: "" });
-  const seq = useRef(0);
   const members = useMemo(() => feed?.scope === scope ? feed.members : [], [feed, scope]);
   const approvals = useMemo(() => members.flatMap(m => latest(m).interactions.filter(i => i.status === "pending")
     .map(i => ({ ...i, request: { ...i.request, team_member: m.name, team_branch: m.branch, team_brief: latest(m).message } }))), [members]);
@@ -77,35 +77,22 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const ticks = JSON.stringify(active.filter(g => !g.background && (
     !members.some(m => m.id === g.member && latest(m).active) || Date.now() >= g.expires * 1000
   )).map(({id, checkout_id}) => ({id, checkout_id})));
-  const refresh = useCallback(async () => {
+  const read = useCallback(async (signal: AbortSignal) => {
     if (current.current !== scope) return;
-    const id = ++seq.current;
     try {
-      const data = await mbFetch<{members: Member[]; swarms?:SwarmLink[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path);
-      if (id === seq.current && Array.isArray(data.members)) {
+      const data = await mbFetch<{members: Member[]; swarms?:SwarmLink[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path, { signal });
+      if (!signal.aborted && Array.isArray(data.members)) {
         setFeed({ scope, members: data.members, swarms:data.swarms || [], groups: data.groups || [], goals:data.goals || [], agenda:data.agenda || [] });
         setFetchError({ scope, message: "" });
       }
     } catch (e) {
-      if (id === seq.current) {
+      if (!signal.aborted) {
         setFeed(undefined);
         setFetchError({ scope, message: String(e) });
       }
     }
   }, [project, path, scope]);
-  useEffect(() => {
-    if (!enabled && !running) return;
-    void refresh();
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, running ? 1500 : 10000);
-    window.addEventListener("focus", refresh);
-    window.addEventListener("zf:dashboard-session-ready", refresh);
-    return () => {
-      ++seq.current;
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("zf:dashboard-session-ready", refresh);
-    };
-  }, [enabled, refresh, running]);
+  const refresh = useTeamPolling(project, enabled || running, running ? 1500 : 10000, read);
   useEffect(() => {
     if (!enabled || ticks === "[]") return;
     let live = true, sending = false;

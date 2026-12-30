@@ -1220,6 +1220,7 @@ def operator_inbox(
     project_root: Path | None = None,
 ) -> dict[str, Any] | None:
     from zf.runtime.channel_prd_inbox import PRD_EVENT_PREFIXES, PRD_EVENT_TYPES
+    from zf.runtime.provider_gate_projection import PROVIDER_GATE_EVENTS
     from zf.runtime.delivery_review import DELIVERY_CHECKPOINTS
     from zf.runtime.run_admission import RUN_TERMINAL_EVENT_TYPES
     from zf.runtime.operator_inbox import (
@@ -1269,7 +1270,7 @@ def operator_inbox(
         OWNER_VISIBLE_MESSAGE_REQUESTED,
         "owner.visible_message.superseded",
         "schedule.definition.changed",
-        "workflow.operation.settled",
+        *sorted(PROVIDER_GATE_EVENTS),
         *PRD_EVENT_TYPES,
         *DELIVERY_CHECKPOINTS, *RUN_TERMINAL_EVENT_TYPES, "workflow.invoke.accepted",
         "channel.question.opened",
@@ -1753,6 +1754,8 @@ def _row_event_dict(row: sqlite3.Row) -> dict[str, Any]:
 def _event_refs(payload: dict[str, Any]) -> Iterable[tuple[str, str]]:
     seen: set[tuple[str, str]] = set()
     for key, kind in _PAYLOAD_EVENT_REF_KEYS:
+        if key not in payload:
+            continue
         for ref_id in _payload_ref_values(payload, key):
             item = (kind, ref_id)
             if item in seen:

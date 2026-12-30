@@ -294,10 +294,10 @@ def test_pending_proposals_reports_ledger_read_failure(tmp_path: Path, monkeypat
     client = TestClient(create_app(state_dir, project_root=tmp_path))
     project_id = client.get("/api/snapshot").json()["project"]["project_id"]
 
-    def fail_read(_self: EventLog) -> list[ZfEvent]:
+    def fail_read(_self: EventLog) -> tuple[ZfEvent, ...]:
         raise OSError("private filesystem detail")
 
-    monkeypatch.setattr(EventLog, "read_all", fail_read)
+    monkeypatch.setattr(EventLog, "read_all_readonly", fail_read)
     response = client.get(f"/api/projects/{project_id}/kanban-agent/pending-proposals")
     assert response.status_code == 503
     assert response.json()["detail"] == "pending proposals unavailable"

@@ -274,6 +274,49 @@ retry's output directory. A session close stops only the labelled container
 bound to that session. Abandoned containers expire after 20 minutes.
 The kernel never runs project test commands in this preflight.
 
+### Use the sandbox on the first attempt
+
+Every verification and product-acceptance Reader gets a fresh private
+`ZF_EVIDENCE_DIR` on process launch. Keep temporary storage outside the
+project and candidate. Save screenshots there and submit the required files
+through the existing evidence protocol. A directory alone cannot prove a check.
+
+To bind the reviewed runner to these Readers, provision the bundle above.
+Use the executable from this checkout, Linux Python 3 and Docker. Check the
+bundle digest, then test both Chromium sandboxes as the service user.
+
+```bash
+python -c 'from zf.runtime.browser_runner import probe_browser, runner_digest
+value = runner_digest()
+print(value)
+raise SystemExit(0 if probe_browser(value, require_sandbox=True) else 1)'
+```
+
+Set the following policy under the project's runtime configuration in `zf.yaml`.
+This policy is independent of automatic recovery and grants no retry authority.
+
+```yaml
+reader_browser:
+  enabled: true
+  approval_ref: "<operator approval reference>"
+  runner_sha256: "<reviewed bundle digest>"
+```
+
+On launch the kernel checks the pin, two concurrent sessions, PID namespaces
+and the Seccomp-BPF sandbox. A failed check blocks launch. The Reader receives
+`AGENT_BROWSER_BIN`, an isolated output area and the runner first on its PATH.
+Keep init scripts in the candidate or in a private temporary directory. Use a
+new filename for each screenshot. Do not pass alternative browser binaries
+or sandbox overrides. The host launcher can enforce these constraints on
+calls through that tool. Continue to apply the provider's own process isolation
+and review actual session evidence.
+
+For a current candidate infrastructure failure, open its Workflow detail.
+Review the frozen version and failure, resolve the prerequisite, then confirm
+the retry with an explanation. The authenticated action rechecks the current
+failure and preserves the frozen candidate. A rejected product check needs
+the normal repair path.
+
 ### Authorize future runs
 
 In the runtime section of `zf.yaml`, opt in to exact command strings approved
@@ -360,9 +403,24 @@ mandatory journey, user-visible result, module order and performance budget.
   "modules": ["web", "gateway", "worker"],
   "metric": "first_visible_reply",
   "p95_budget_ms": 1000,
-  "min_samples": 3
+  "min_samples": 3,
+  "boundary_cases": [{
+    "case_id": "reply-isolated",
+    "acceptance_refs": [{"task_id": "TASK-CHAT", "acceptance_id": "AC-1"}],
+    "input": "Two users submit different messages concurrently. Read user A's reply.",
+    "expected": "Answer 42"
+  }]
 }
 ```
+
+New independent product plans require a nonempty list of boundary cases
+covering each mandatory Task Map criterion. Use short unique case IDs. Group
+criteria only if the same probe actually tests them. Freeze concrete inputs
+and compact single-line expected observations before implementation. Test
+distinct surfaces separately. For ordering, include reversed inputs, true ties
+and adjacent values at the supported precision. For timestamps with fractional
+seconds, include different microseconds in the same millisecond. Previously
+admitted Plans retain their original contract.
 
 Use `tenant` or `process` as the resource scope. For a non-browser product,
 omit the URL and provide `browser_not_applicable` with a concrete reason.
@@ -380,7 +438,13 @@ entrypoint before dispatch. Keep credentials out of evidence.
 3. Record all positive raw latency samples in milliseconds. ZaoFu computes
    nearest-rank p95 and checks it against the approved budget. Capture a
    trace with the same ID and a concrete result at every declared boundary.
-4. Fill `product_acceptance_report.independent_checks` in the supplied shape.
+4. Run every planned counterexample independently. Record one
+   `{"case_id":"reply-isolated","actual":"Answer 42"}` per case in
+   `product_acceptance_report.independent_checks.boundary_results`. Report
+   observed values, including failures. For each case include exactly one
+   redacted completed action line ending with `[reply-isolated] Answer 42`
+   (substitute the actual case ID and result). Keep inputs and expected values
+   in the Plan. A mismatch is a product gap. Missing observations block a pass.
    Use the Reader's `zf artifact recover` instructions to publish a work
    record with `zf artifact work-record publish`. Set `report_draft` to the
    JSON string of these exact measurements before the derived `p95_ms`.

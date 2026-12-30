@@ -1,7 +1,8 @@
 import { useListPosition } from "../../app/navigationReads";
 import { WorkItemTabs } from "./WorkItemTabs";
 import { LoadingStatus } from "../common/LoadingStatus";
-import { useMemo, useState, type ReactNode } from "react";
+import { getWorkSummary } from "../../api/client";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   Columns3,
@@ -46,14 +47,29 @@ type Props = {
 export default function WorkItems({ project, view, snapshot, writable, onOpenPage, onSelectTask, onDiscuss }: Props) {
   const t = useTr();
   const local = snapshot?.project.project_id && snapshot.project.project_id !== project ? null : snapshot;
+  const [summary, setSummary] = useState<Awaited<ReturnType<typeof getWorkSummary>>>();
+  const complete = local?.snapshot_slice === "board" || Boolean(local && !local.snapshot_slice);
+  useEffect(() => {
+    if (!project || complete) return;
+    const controller = new AbortController();
+    void getWorkSummary(project, controller.signal).then(data => {
+      if (!controller.signal.aborted && data.project_id === project && data.source === "TaskStore"
+        && Array.isArray(data.features) && Array.isArray(data.tasks) && Array.isArray(data.archive_tasks)) {
+        setSummary(data);
+      }
+    }).catch(() => { /* The full snapshot owns errors and retries. */ });
+    return () => controller.abort();
+  }, [project, complete]);
+  const preview = !complete && summary?.project_id === project ? summary : undefined;
   // The authenticated membership projection can change when a board event creates a task.
   const state = useIntegrations(project, writable, local?.seq, true);
   const items = state.data?.items ?? [];
   const bindings = state.data?.bindings ?? [];
-  const delivery = useDeliveryLinks(project, local?.tasks, local?.seq);
+  const delivery = useDeliveryLinks(project, complete ? local?.tasks : undefined, local?.seq);
   const model = useMemo(
-    () => workModel(state.data?.items ?? [], local?.features ?? [], delivery.tasks ?? [], local?.archive_tasks, delivery.requests),
-    [state.data, local, delivery.tasks, delivery.requests],
+    () => workModel(state.data?.items ?? [], preview?.features ?? local?.features ?? [],
+      preview?.tasks ?? delivery.tasks ?? [], preview?.archive_tasks ?? local?.archive_tasks, delivery.requests),
+    [state.data, preview, local, delivery.tasks, delivery.requests],
   );
   const [views, setViews] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -78,6 +94,7 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
   const secondary = goals ? model.candidates : model.standalone;
   const extra = current.extra ?? (!primary.length && secondary.length > 0 && Boolean(state.data || !writable));
   const pool = extra ? secondary : primary;
+  const [limit, setLimit] = useState(80);
   const rows = pool.filter((row) => matchesWork(row, filters));
   const selection = pool.find((r) => r.key === selected[0]);
   // Resolve child navigation via the current hierarchy so revoked or moved children disappear.
@@ -115,7 +132,7 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
   const attentionCount = primary.filter((r) => r.delivery.attention).length;
   const extraLabel = goals ? t("待纳入功能", "Feature candidates") : t("独立任务", "Standalone tasks");
   const viewLabel = goals ? t("功能", "Features") : t("工单", "Issues");
-  const loading = writable && !state.data && !state.error;
+  const loading = (writable && !state.data && !state.error) || (!complete && !rows.length && !state.error);
   const listRef = useListPosition(view, !loading && rows.length > 0 && !activeFilters && !filters.query);
   const setup = !loading && writable && !state.error && !bindings.length;
   const connect = (
@@ -165,6 +182,9 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
           {state.error} <button onClick={() => void state.reload()}>{t("重试", "Retry")}</button>
         </p>
       )}
+      {preview && <small role="status" className="wi-hint">
+        {t("正在更新执行状态和关联记录…", "Updating execution status and linked records…")}
+      </small>}
       {delivery.partial && (
         <small>
           {t(
@@ -288,7 +308,12 @@ export default function WorkItems({ project, view, snapshot, writable, onOpenPag
       <div className={"wi-panes" + (detail ? " wi-open" : "")}>
         <div ref={listRef} className="wi-results" aria-busy={loading || state.cached}>
           {rows.length > 0 ? (
-            <Rows rows={rows} board={board} selected={selection?.key} select={select} />
+            <>
+              <Rows rows={board ? rows : rows.slice(0, limit)} board={board} selected={selection?.key} select={select} />
+              {!board && rows.length > limit && <button type="button" onClick={() => setLimit(limit + 80)}>
+                {t("加载更多", "Load more")} · {rows.length - limit}
+              </button>}
+            </>
           ) : (
             loading ? (
               <LoadingStatus>{t("正在读取工作项…", "Loading work items…")}</LoadingStatus>

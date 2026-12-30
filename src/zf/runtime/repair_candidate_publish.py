@@ -19,8 +19,10 @@ def _changed_paths(root: Path, base: str) -> list[str]:
 
 
 def publish_repair_candidate(*, writer, state_dir: Path, harness: Path, root: Path,
-                             payload: dict, contract: dict, policy) -> str:
-    if not (policy.enabled and policy.publish_candidate and policy.apply_policy == 'verified_checkpoint_apply'):
+                             payload: dict, contract: dict, policy, supervised: bool = False) -> str:
+    if not (policy.enabled and policy.publish_candidate and (
+            policy.apply_policy == 'verified_checkpoint_apply'
+            or (supervised and policy.apply_policy == 'proposal_only'))):
         return ''
     with locked_path(state_dir / 'locks' / 'repair-candidate-publish'):
         if (root.is_symlink() or root.resolve() != root or Path(git(root, 'rev-parse', '--show-toplevel')) != root

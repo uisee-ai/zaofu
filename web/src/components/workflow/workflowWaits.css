@@ -49,3 +49,20 @@
   overflow-wrap: anywhere;
   overflow: hidden;
 }
+
+.wf-provider-worker { margin-top: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.wf-provider-worker span { color: var(--text-secondary); margin-inline-start: 4px; }
+.wf-provider-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wf-provider-actions button {
+  margin-top: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--brand);
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+.wf-provider-actions button:hover { border-color: currentColor; }
+.wf-provider-actions button:disabled { opacity: .65; cursor: progress; }

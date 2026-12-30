@@ -1937,7 +1937,7 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         if (not discovery_stage or metadata["product_acceptance"]["mode"] != "blocking"
                 or sum(role["name"] == PRODUCT_AGENT for role in roles) != 1):
             raise WorkflowProfileError("product-acceptance requires an independent blocking discovery Reader")
-        metadata["product_acceptance"]["independent_role"] = PRODUCT_AGENT
+        metadata["product_acceptance"].update(independent_role=PRODUCT_AGENT, boundary_cases_required=True)
         discovery_stage["criteria"]["instructions"] = [*_POST_VERIFY_DISCOVERY_INSTRUCTIONS, *ACCEPTANCE_METHOD]
     if discovery_stage:
         stages.append(discovery_stage)

@@ -123,3 +123,28 @@ def test_slim_hydration_keeps_tool_call_identity_and_outcome(tmp_path: Path) -> 
     tool = read_model.hydrate_events(state_dir, slim=True)[0]
     assert tool.payload["tool_call_id"] == "call-1"
     assert tool.payload["status"] == "failed"
+
+
+def test_indexed_query_reuses_one_handle_per_segment_run(tmp_path, monkeypatch):
+    from zf.core.events.segments import hydrate_indexed_events
+
+    path = tmp_path / "events.jsonl"
+    log = EventLog(path)
+    for i in range(4):
+        log.append(ZfEvent(type="channel.message.posted", id=f"e{i}", payload={"text": "消息"}))
+    lines = path.read_bytes().splitlines(keepends=True)
+    rows = [(path.name, sum(map(len, lines[:i])), len(line)) for i, line in enumerate(lines)]
+    opened = []
+    original = Path.open
+
+    def observe(self, mode="r", *args, **kwargs):
+        handle = original(self, mode, *args, **kwargs)
+        if self == path and mode == "rb":
+            opened.append(handle)
+        return handle
+
+    monkeypatch.setattr(Path, "open", observe)
+    positions = [rows[2], rows[0], rows[3], ("missing.jsonl", 0, 1), rows[1]]
+    assert [row.id for row in hydrate_indexed_events(tmp_path, iter(positions))] == ["e2", "e0", "e3", "e1"]
+    assert len(opened) == 2
+    assert all(handle.closed for handle in opened)

@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef } from "react";
-import { getOperatorInbox } from "../api/client";
+import { getInboxCount, getOperatorInbox, invalidateProjectReadCache } from "../api/client";
 import { scheduleApi, type Overview } from "../components/automations/scheduleModel";
 import { integrationRequest } from "../api/integrations";
 import type { Integrations } from "../components/integrations/api";
@@ -26,6 +26,8 @@ export class ViewRead<T> {
     this.incoming = undefined;
     this.snapshot = undefined;
   }
+
+  loading() { return !!this.pending; }
 
   read() {
     if (this.pending) return this.pending;
@@ -62,6 +64,7 @@ export class ViewRead<T> {
 
 function createReads(project: string) {
   return {
+    count: new ViewRead(signal => getInboxCount(project, signal)),
     inbox: new ViewRead(signal => getOperatorInbox(project, signal)),
     schedules: new ViewRead(signal => scheduleApi<Overview>(project, undefined, "", undefined, signal)),
     work: new ViewRead(signal => integrationRequest<Integrations>(project, undefined, signal)),
@@ -73,8 +76,18 @@ export const NavigationReads = createContext<ReturnType<typeof createReads> | nu
 
 export function useNavigationReads(project: string, access: string, page: PageId, writable: boolean) {
   const reads = useMemo(() => createReads(project), [project, access]);
+  const previous = useRef({ project, access });
+  useLayoutEffect(() => {
+    const prior = previous.current;
+    // Effect replay on mount must not invalidate the initial in-flight read.
+    if (prior.project && (project !== prior.project || (prior.access && access !== prior.access))) {
+      invalidateProjectReadCache(prior.project);
+    }
+    previous.current = { project, access };
+  }, [project, access]);
   useLayoutEffect(() => () => {
     reads.inbox.invalidate();
+    reads.count.invalidate();
     reads.schedules.invalidate();
     reads.work.invalidate();
   }, [reads]);

@@ -50,6 +50,7 @@ from zf.web.main_bot_threads import (
     derive_thread_bucket,
     execute_thread_clear,
     execute_thread_compact,
+    overview_task_attention,
 )
 from zf.web.projections.request_util import _request_json
 
@@ -214,7 +215,7 @@ def build_main_bot_router(
         return JSONResponse(result, status_code=result.pop("_status_code", 200))
 
     @router.get("/api/projects/{project_id}/main-bot/overview")
-    def overview(project_id: str, include_archived: bool = False) -> JSONResponse:
+    def overview(project_id: str, include_archived: bool = False, include_needs_you: bool = True) -> JSONResponse:
         ctx = resolve_ctx(project_id)
         meta_store = MainBotThreadMetaStore(ctx.state_dir)
         default_tid = f"kanban:{project_id}"
@@ -292,7 +293,7 @@ def build_main_bot_router(
             from zf.runtime.kanban_plan_requests import pending_kanban_plan_requests
             from zf.runtime.kanban_proposals import pending_kanban_proposals
 
-            events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+            events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
             pending_proposals = pending_kanban_proposals(events)
             pending_plans = pending_kanban_plan_requests(events)
         except Exception:
@@ -386,13 +387,6 @@ def build_main_bot_router(
             "qoder-headless": {"effective_driver": "acp"},
         }
 
-        try:
-            from zf.web.projections.workbench_cache import WorkbenchProjectionCache
-
-            l3_needs_you = WorkbenchProjectionCache(ctx.state_dir).query_needs_you(limit=30)
-        except Exception:
-            l3_needs_you = {"view": "needs_you", "total_count": 0, "needs_you_task_ids": [], "items": []}
-
         return JSONResponse({
             "schema_version": "main-bot-overview.v1",
             "project_id": project_id,
@@ -401,7 +395,7 @@ def build_main_bot_router(
             "browser_enabled": bool(getattr(getattr(ctx.config, "browser", None), "enabled", False)),
             "counts": counts,
             "threads": enriched,
-            "l3_needs_you": l3_needs_you,
+            **({"l3_needs_you": overview_task_attention(ctx.state_dir)} if include_needs_you else {}),
             "child_activities": child_items,
             "pending_plan_requests": pending_plans[:20],
             "provider_drivers": provider_drivers,
@@ -915,7 +909,7 @@ def build_main_bot_router(
         from zf.web.main_bot_prd import MainBotPrdError, preview_main_bot_prd
 
         ctx = resolve_ctx(project_id)
-        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
         try:
             return JSONResponse(
                 preview_main_bot_prd(
@@ -936,7 +930,7 @@ def build_main_bot_router(
         from zf.web.main_bot_prd import list_thread_prds
 
         ctx = resolve_ctx(project_id)
-        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
         return JSONResponse(
             list_thread_prds(
                 ctx.state_dir,

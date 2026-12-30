@@ -139,15 +139,14 @@ def pending_candidate_reviews(*, state_dir: Path, config: Any, events: list[ZfEv
             "expected_downstream_events": ["orchestrator.semantic.failure.requested"],
             "effect_expected_events": [
                 "orchestrator.semantic.decision.applied",
-                "orchestrator.semantic.decision.admitted",
             ],
             "effect_failure_events": [
                 "orchestrator.semantic.checkpoint.rejected",
                 "orchestrator.semantic.decision.rejected",
+                "orchestrator.semantic.rework.rejected",
             ],
             "continuation_expected_events": [
                 "orchestrator.semantic.decision.applied",
-                "orchestrator.semantic.decision.admitted",
             ],
             "verify_condition": "expected_downstream_event:orchestrator.semantic.failure.requested",
         })

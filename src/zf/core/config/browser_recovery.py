@@ -25,3 +25,26 @@ def parse_browser_recovery(raw) -> BrowserRecoveryConfig:
                                    or not re.fullmatch("[0-9a-f]{64}", policy.runner_sha256))):
         raise ValueError("browser_recovery needs explicit approval, exact commands and a pinned runner SHA-256")
     return policy
+
+
+@dataclass
+class ReaderBrowserConfig:
+    """A pinned host tool for verification Readers. Grants no retry authority."""
+
+    enabled: bool = False
+    approval_ref: str = ""
+    runner_sha256: str = ""
+
+
+def parse_reader_browser(raw: object) -> ReaderBrowserConfig:
+    if raw is None:
+        return ReaderBrowserConfig()
+    if not isinstance(raw, dict) or set(raw) - set(ReaderBrowserConfig.__dataclass_fields__):
+        raise ValueError("runtime.reader_browser requires a known policy mapping")
+    policy = ReaderBrowserConfig(**raw)
+    if (type(policy.enabled) is not bool or not isinstance(policy.approval_ref, str)
+            or not isinstance(policy.runner_sha256, str)
+            or policy.enabled and (not policy.approval_ref.strip()
+                                   or not re.fullmatch("[0-9a-f]{64}", policy.runner_sha256))):
+        raise ValueError("runtime.reader_browser needs explicit approval and a pinned runner SHA-256")
+    return policy

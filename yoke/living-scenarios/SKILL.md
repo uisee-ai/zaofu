@@ -3,7 +3,7 @@ name: living-scenarios
 description: Build interactive what-if simulations from photos, maps or language, including cinematic 3D driving, perception, traffic, robotics, logistics and ecosystems. Skip static art.
 ---
 
-# Living scenarios · 4.0
+# Living scenarios · 4.1
 
 Start with a question the viewer can answer by changing one thing. Pick a scene, one intervention and one visible consequence. Preserve the user's engine and delivery target. For an open brief, deliver one complete, playable experiment.
 
@@ -15,6 +15,7 @@ Start with a question the viewer can answer by changing one thing. Pick a scene,
 - Deliver a short clean proof before expanding. Lock a reference event and lens. Check a full-resolution crop and adjacent frames. Give visual defects priority over added features. Respect clean-frame requests even when normal scenario defaults would add overlays, controls, alternative outcomes or a new seed. Provide review tools outside the frame.
 - For a cinematic 3D brief or visual reference, read [shot design and rendering](references/cinematic.md). Extract the image's spatial cues and lighting hierarchy. Preserve free inspection and real depth.
 - For road simulations, autonomous agents or sensing, read [driving and perception](references/driving.md). Keep camera pose, state, overlays and display mode independent.
+- For close vehicle shots, towed loads, junction reservations or independent sensors, use [vehicle fidelity checks](references/vehicle-fidelity.md). Keep project code, scene assets, exports and recordings in the delivery project.
 - For before/after comparisons or high-fidelity delivery, apply [visual verification](references/visual-review.md). Reuse one scenario seed and comparable ticks.
 - For a compact executable example and language-to-event recipe, use [the field guide](references/field-guide.md).
 

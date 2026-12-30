@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from zf.core.config.browser import BrowserConfig
-from zf.core.config.browser_recovery import BrowserRecoveryConfig
+from zf.core.config.browser_recovery import BrowserRecoveryConfig, ReaderBrowserConfig
 from zf.core.config.durable_mailbox import DurableMailboxConfig
 from zf.core.config.host_verification import HostVerificationConfig
 from zf.core.config.execution_preflight import ExecutionPreflightConfig
@@ -1727,10 +1727,17 @@ class RuntimeProviderHomeConfig:
 
 
 @dataclass
+class ProviderRecoveryConfig:
+    auto_resume_quota: bool = False
+    account_aliases: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class RuntimeConfig:
     durable_mailbox: DurableMailboxConfig = field(default_factory=DurableMailboxConfig)
     host_watchdog_seconds: float = 0.0  # opt-in external main-loop watchdog
     host_verification: HostVerificationConfig = field(default_factory=HostVerificationConfig)
+    reader_browser: ReaderBrowserConfig = field(default_factory=ReaderBrowserConfig)
     browser_recovery: BrowserRecoveryConfig = field(default_factory=BrowserRecoveryConfig)
     execution_preflight: ExecutionPreflightConfig = field(default_factory=ExecutionPreflightConfig)
     task_publication: TaskPublicationConfig = field(default_factory=TaskPublicationConfig)
@@ -1759,6 +1766,7 @@ class RuntimeConfig:
     web_terminal: RuntimeWebTerminalConfig = field(
         default_factory=RuntimeWebTerminalConfig,
     )
+    provider_recovery: ProviderRecoveryConfig = field(default_factory=ProviderRecoveryConfig)
 
 
 @dataclass

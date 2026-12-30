@@ -52,7 +52,8 @@ export function useThreadUnread(
         }
         if (current && current.sequence > (cursor.sequence ?? -1)) {
           const item = latest.get(id);
-          if (item) {
+          // A summary of the same terminal event must not turn a read delivery back into an unread one.
+          if (item && !(item.detail_deferred && cursor.receipt?.startsWith(item.id + "/"))) {
             const receipt = item.id + "/" + item.status;
             if (cursor.sequence !== undefined && cursor.receipt !== receipt && item.status !== "running") {
               cursor.unread = "delivery";

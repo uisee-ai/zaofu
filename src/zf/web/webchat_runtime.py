@@ -205,6 +205,11 @@ def prepare_durable_webchat_run(
     thread_context = thread_context_snapshot(
         state_dir, project_id=project_id, conversation_id=conversation_id,
         thread_id=thread_id, task_id=task_id, events=events, decisions_since=boundary.get("at", ""),
+        task_conversation=(
+            payload.get("scope", "project") == "project" and payload.get("actor", "web") == "web"
+            and not payload.get("channel_id") and not payload.get("worker_followup")
+            and not payload.get("source") and not text_only
+        ),
     )
 
     def context_digest(snapshot: dict[str, Any]) -> str:

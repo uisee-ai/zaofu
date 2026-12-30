@@ -897,6 +897,8 @@ export const WORKSPACE_MESSAGES: Record<string, string> = {
   "No channels": "暂无频道",
   "Server default project — restart `zf web` to remove it": "服务器默认项目，需重启 `zf web` 才能移除",
   "Remove Project from Workspace": "从工作区移除项目",
+  "Connection timed out. Your draft was not sent.": "连接超时，草稿尚未发送。",
+  "Could not load task chat capabilities.": "任务会话能力加载失败。",
   "Could not load sign-in status.": "登录状态加载失败。",
   "Could not load setup status.": "首次设置状态加载失败。",
   "Loading workspace settings…": "正在读取工作区设置…",

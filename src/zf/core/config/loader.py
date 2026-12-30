@@ -151,6 +151,7 @@ from zf.core.config.schema import (  # noqa: E402
     RuntimeRuleDConfig,
     EventSchemaValidationConfig,
     RuntimeConfig,
+    ProviderRecoveryConfig,
     RuntimeProviderHomeConfig,
     RuntimeAutoresearchResidentConfig,
     RuntimeEvolutionConfig,
@@ -3916,6 +3917,19 @@ def _build_runtime(
     except (ValueError, TypeError) as exc:
         raise ConfigError("runtime.host_watchdog_seconds must be 0 (disabled) or >= 15 seconds") from exc
     workdirs_raw = data.get("workdirs") or {}
+    recovery = data.get("provider_recovery", {})
+    if not isinstance(recovery, dict):
+        raise ConfigError("runtime.provider_recovery must be a mapping")
+    _reject_unknown_keys(recovery, {"auto_resume_quota", "account_aliases"}, "runtime.provider_recovery")
+    auto = recovery.get("auto_resume_quota", False)
+    aliases = recovery.get("account_aliases", {})
+    if not isinstance(auto, bool):
+        raise ConfigError("runtime.provider_recovery.auto_resume_quota must be boolean")
+    if not isinstance(aliases, dict) or any(
+        not isinstance(key, str) or not key.strip() or not isinstance(value, str) or not value.strip()
+        for key, value in aliases.items()
+    ):
+        raise ConfigError("runtime.provider_recovery.account_aliases must map worker IDs to aliases")
     provider_home_raw = data.get("provider_home") or {}
     git_raw = data.get("git") or {}
     skills_raw = data.get("skills") or {}
@@ -4181,12 +4195,13 @@ def _build_runtime(
         raise ConfigError("runtime.autoresearch_resident.on_parent_terminal must be cancel, preserve or continue")
     from zf.core.config.durable_mailbox import parse_durable_mailbox
     from zf.core.config.host_verification import parse_host_verification
-    from zf.core.config.browser_recovery import parse_browser_recovery
+    from zf.core.config.browser_recovery import parse_browser_recovery, parse_reader_browser
     from zf.core.config.execution_preflight import parse_execution_preflight
     from zf.core.config.task_publication import parse_task_publication
     try:
         durable_mailbox = parse_durable_mailbox(data.get("durable_mailbox"))
         host_verification = parse_host_verification(data.get("host_verification"))
+        reader_browser = parse_reader_browser(data.get("reader_browser"))
         browser_recovery = parse_browser_recovery(data.get("browser_recovery"))
         if (host_verification.enabled and host_watchdog_seconds
                 and host_watchdog_seconds <= host_verification.timeout_seconds):
@@ -4555,6 +4570,7 @@ def _build_runtime(
         )
     return RuntimeConfig(
         host_watchdog_seconds=host_watchdog_seconds,
+        provider_recovery=ProviderRecoveryConfig(auto_resume_quota=auto, account_aliases=dict(aliases)),
         workdirs=WorkdirConfig(
             enabled=bool(workdirs_raw.get("enabled", False)),
             root=str(workdirs_raw.get("root", ".zf/workdirs")),
@@ -4714,6 +4730,7 @@ def _build_runtime(
         durable_mailbox=durable_mailbox,
         host_verification=host_verification,
         browser_recovery=browser_recovery,
+        reader_browser=reader_browser,
         execution_preflight=execution_preflight,
         task_publication=task_publication,
         run_manager=RuntimeRunManagerConfig(

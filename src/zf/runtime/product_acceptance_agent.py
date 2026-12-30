@@ -46,7 +46,8 @@ def check_policy(spec: dict) -> dict:
     return policy
 
 
-def check_plan_policy(spec: dict, state_dir: Path | None, run: str, *, events=None) -> None:
+def check_plan_policy(spec: dict, state_dir: Path | None, run: str, *, events=None,
+                      boundary_task_map=None) -> None:
     """Bind both producer preflight and package admission to the same confirmed revision."""
     from zf.core.events.log import EventLog
     from zf.core.events.model import ZfEvent
@@ -57,6 +58,9 @@ def check_plan_policy(spec: dict, state_dir: Path | None, run: str, *, events=No
     from zf.runtime.workflow_requests import hydrate_workflow_requirement
 
     policy = check_policy(spec)
+    if boundary_task_map is not None:
+        from zf.runtime.product_boundary_cases import validate_boundary_plan
+        validate_boundary_plan(policy, boundary_task_map)
     if state_dir is None or not run:
         return
     if events is None:
@@ -87,6 +91,9 @@ def check_template(spec: dict, operation_id: str, attempt_id: str) -> dict:
         "performance": {"metric": policy["metric"], "samples_ms": []},
         "trace": [{"module": module, "trace_id": "", "observation": ""} for module in policy["modules"]],
     }
+    if "boundary_cases" in policy:
+        body["boundary_results"] = [{"case_id": case["case_id"], "actual": ""}
+                                    for case in policy["boundary_cases"]]
     if policy.get("browser_url"):
         body["browser"] = {"runner": "agent-browser", "url": "", "action": "", "visible_text": "",
                            "reloaded": None}
@@ -141,7 +148,9 @@ def validate_independent_checks(report: dict, spec: dict, operation: dict, expec
              and all(_text(row.get("trace_id")) and _text(row.get("observation")) for row in trace)
              and len({row["trace_id"] for row in trace}) == 1, "one complete cross-module trace")
     journey = next(j for j in report["journey_results"] if j["journey_id"] == policy["journey_id"])
-    _check_record(state_dir, events, operation, checks, journey)
+    from zf.runtime.product_boundary_cases import validate_boundary_results
+    actions = _check_record(state_dir, events, operation, checks, journey)
+    validate_boundary_results(policy, checks, actions)
     checks["p95_ms"] = p95
 
 
@@ -184,5 +193,5 @@ def _check_record(state_dir, events, operation, checks, journey):
             continue
         measured = {k: v for k, v in checks.items() if k != "p95_ms"}
         _require(json.loads(record["report_draft"]) == measured, "the exact published observations")
-        return
+        return record["completed_actions"]
     raise ValueError("Independent product acceptance requires current Reader work-record evidence")

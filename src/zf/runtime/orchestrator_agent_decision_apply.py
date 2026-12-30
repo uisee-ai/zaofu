@@ -254,6 +254,11 @@ def _apply_semantic_failure(
     outcome: dict[str, Any],
 ) -> dict[str, Any]:
     action = str(decision.get("decision") or "")
+    if action not in {"return_to_plan", "escalate"} and any(
+        e.id == outcome.get("source_event_id") and e.type == "orchestrator.semantic.failure.requested"
+        and e.payload.get("candidate_recovery_decision_id") for e in runtime.event_log.read_all()
+    ):
+        return _reject_semantic_directive(runtime, event, outcome, "owner review permits only a new Plan or escalation")
     if action == "continue":
         return outcome
     if action not in {"rework", "rebind", "invalidate", "return_to_plan"}:
@@ -379,7 +384,7 @@ def _apply_semantic_failure(
                     if len(action_directives) != 1:
                         raise ValueError("candidate replan requires one complete finding partition")
                     affected, obligations = partition_candidate_findings(
-                        candidate["findings"], directive.get("finding_dispositions"),
+                        candidate["findings"], directive.get("finding_dispositions"), for_replan=True,
                     )
                     if "scope_reviews" in directive:
                         from zf.runtime.candidate_scope_review import reviewed_task_ids, scope_review_options

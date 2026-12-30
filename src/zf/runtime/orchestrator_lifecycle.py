@@ -44,6 +44,7 @@ from zf.runtime.recovery_sufficiency import run_recovery_sufficiency_gate
 from zf.runtime.repair_action_fanout_runtime import RepairActionFanoutRuntimeMixin
 from zf.runtime.workflow_runtime_types import WorkflowRuntimeDecision
 from zf.runtime.orchestrator_agent_role import is_configured_orchestrator_role
+from zf.runtime.provider_gate_projection import waiting_workers
 from zf.runtime.task_attempt_continuation import claim_completion_nudge
 
 if TYPE_CHECKING:
@@ -156,6 +157,7 @@ class LifecycleManagerMixin(
         from zf.runtime.run_admission import task_workflow_run_id
 
         pause_events = self.event_log.read_all()
+        provider_dispatches = set(waiting_workers(pause_events).values())
         owner_waits = CandidateAnchorWaits(pause_events)
         try:
             latest_dispatched = self._latest_dispatched_per_task()
@@ -168,6 +170,8 @@ class LifecycleManagerMixin(
                 # fresh clock.
                 self._orphan_warned.discard(task.id)
                 self._orphan_owner_waits.discard(task.id)
+                continue
+            if getattr(task, "active_dispatch_id", "") in provider_dispatches:
                 continue
             if self._task_has_admitted_writer_completion(task.id):
                 self._dispatch_epoch.pop(task.id, None)
@@ -2229,6 +2233,9 @@ class LifecycleManagerMixin(
         if on_demand_work_obligation(self, role) is False:
             return WorkflowRuntimeDecision(action="noop", role=role.instance_id,
                                            reason="on-demand worker has no active work obligation")
+        if (hasattr(self, "event_log") and role.instance_id in waiting_workers(self.event_log.read_all())
+                and self.transport.is_alive(role.instance_id)):
+            return WorkflowRuntimeDecision(action="wait", role=role.instance_id, reason="provider failure pending")
         blocker = live_provider_interactive_prompt_marker(self.transport, role.instance_id)
         if blocker:
             return WorkflowRuntimeDecision(
@@ -2577,6 +2584,9 @@ class LifecycleManagerMixin(
             payload = dispatch.payload if dispatch is not None else {}
             if isinstance(payload, dict):
                 dispatch_id = str(payload.get("dispatch_id") or "")
+        if (hasattr(self, "event_log")
+                and waiting_workers(self.event_log.read_all()).get(role.instance_id) == dispatch_id):
+            return None
         expected_event = self._expected_terminal_event_for_role(role)
         if not expected_event:
             return None
@@ -2748,6 +2758,9 @@ class LifecycleManagerMixin(
         """
         if task is None:
             return None
+        if (reason != "provider_recheck" and hasattr(self, "event_log")
+                and waiting_workers(self.event_log.read_all()).get(role.instance_id) == dispatch_id):
+            return None
         expected_event = self._expected_terminal_event_for_role(role)
         if not expected_event:
             return None
@@ -2852,22 +2865,3 @@ class LifecycleManagerMixin(
         from zf.runtime.continuation_delivery import inject_completion_prompt
         return inject_completion_prompt(self, role=role, task=task, dispatch_id=dispatch_id,
             expected_event=expected_event, claim_id=claim_id)
-
-    def _rejected_artifact_manifest_event_ids(
-        self,
-        events: list[ZfEvent],
-        task_id: str,
-    ) -> set[str]:
-        rejected: set[str] = set()
-        for event in events:
-            if event.task_id != task_id or event.type != "artifact.manifest.rejected":
-                continue
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            origin_id = str(
-                payload.get("trigger_event_id")
-                or payload.get("origin_event_id")
-                or "",
-            )
-            if origin_id:
-                rejected.add(origin_id)
-        return rejected

@@ -159,6 +159,13 @@ def request_semantic_failure_checkpoint(
     goal_snapshot = run_goal_objective_snapshot(events, workflow_run_id)
     fingerprint = (f"{operation_id}/{failures[-1].id}" if candidate
                    else str(payload.get("failure_fingerprint") or ""))
+    review_id = payload.get("candidate_recovery_decision_id")
+    if review_id:
+        if (not aggregate_candidate or event.origin != "kernel" or event.actor != "run-manager"
+                or event.causation_id != review_id or any(candidate.get(k) != payload.get(k)
+                    for k in ("candidate_event_id", "source_commit", "plan_artifact_package_digest"))):
+            raise SemanticFailureCheckpointError("rejected Candidate review changed")
+        fingerprint += "/" + review_id
     failure_body = {
         "schema_version": SEMANTIC_FAILURE_INPUT_SCHEMA,
         "workflow_run_id": workflow_run_id,
@@ -185,9 +192,14 @@ def request_semantic_failure_checkpoint(
 
             candidate["scope_review_options"] = scope_review_options(
                 runtime.state_dir, candidate, workflow_run_id, package["package_ref"])
+        if review_id:
+            failure_body["review_only"] = {"prior_rejection_id": payload["prior_rejection_id"],
+                "unassigned_paths": payload["unassigned_paths"], "instruction": payload["summary"],
+                "authority": "Only return_to_plan or escalate. No direct repair."}
         failure_body["candidate_verify"] = {
             **candidate, "failure_event_id": failures[-1].id, "operation_id": operation_id,
-            "permitted_recovery_actions": ["return_to_plan", "rework", *(["rebind"] if can_rebind else [])],
+            "permitted_recovery_actions": (["return_to_plan"] if review_id else
+                ["return_to_plan", "rework", *(["rebind"] if can_rebind else [])]),
             "verification_recovery_contract": (
                 "rebind requires one exact-target directive with candidate_verification_recovery: "
                 "classification=verification_recovery, contract_changed=false, max_replays=1, "
@@ -200,6 +212,9 @@ def request_semantic_failure_checkpoint(
             **({"return_to_plan_contract": "For an aggregate return_to_plan, put finding_dispositions on the "
                 "directive. Account for each supplied finding_id exactly once with classification "
                 "product_defect/contract_question/execution_unknown, owner, next_action and rationale. "
+                "Only product_repair_eligible or replan_task_ids permit product_defect here. "
+                "replan_task_ids are integration participants for planning only, never Writer grants. "
+                "Retain unresolved ownership as a planning obligation. Use execution_unknown for missing evidence. "
                 "For unknown native concurrency, next_action=reassess_native_activity requests a bounded "
                 "historical measurement when authorized. For missing mandatory browser evidence use "
                 "execution_unknown with next_action=reassess_host_evidence to request an independently "

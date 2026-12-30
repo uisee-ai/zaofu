@@ -393,6 +393,8 @@ class CodexAppServerTransport(TransportAdapter):
                 if role_env
                 else None
             )
+            if thread_config and "AGENT_BROWSER_BIN" in role_env:
+                thread_config["allow_login_shell"] = False
             if role.role_kind == "reader":
                 sandbox = (
                     "read-only"

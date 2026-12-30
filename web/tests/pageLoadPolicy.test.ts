@@ -17,6 +17,7 @@ function assert(condition: unknown, message: string): void {
 }
 
 function testChannelsUseSlimPath(): void {
+  assert(!pageLoadsSnapshot("chat"), "chat should load task mentions on demand");
   assert(snapshotLoadKindForPage("channels") === "none", "channels must not wait for project snapshot");
   assert(!pageLoadsSnapshot("channels"), "channels should load channel/read-event slices only");
   assert(pageLoadsChannels("channels"), "channels should own its summary resource");
@@ -62,7 +63,7 @@ function testLoopRefreshPolicyStaysScoped(): void {
 function testSnapshotPagesStayExplicit(): void {
   assert(snapshotLoadKindForPage("board") === "board", "board should use its body-free snapshot");
   assert(snapshotLoadKindForPage("project") === "board", "overview needs the same task and cost fields, without report bodies");
-  assert(snapshotLoadKindForPage("task") === "light", "task detail shell should use light snapshot");
+  assert(snapshotLoadKindForPage("task") === "none", "task reader owns record and detail without workspace replay");
   assert(snapshotLoadKindForPage("traces") === "none", "traces must load only its scoped index and detail resources");
   assert(snapshotLoadKindForPage("events") === "observability", "events should use the scoped observability snapshot");
   assert(snapshotLoadKindForPage("runs") === "observability", "runs should use the scoped observability snapshot");

@@ -25,7 +25,7 @@ test("background replies and workflows stay unread through reload without replac
         latest_state: "completed", latest_updated_at: "2026-12-12T02:45:00Z" }],
     child_activities: [], git_hooks: {},
   } }));
-  await page.route("**/main-bot/deliveries", route => route.fulfill({ json: {
+  await page.route("**/main-bot/deliveries?detail_thread_id=*", route => route.fulfill({ json: {
     project_id, sequence, root: { branch: "main", head: "a".repeat(40) }, items: [result],
   } }));
   const cart = page.getByTestId("mb-thread-item-cart");
@@ -72,7 +72,7 @@ test("background replies and workflows stay unread through reload without replac
   conversation = { ...running, latest_turn_id: "old", bucket: "needs_you", latest_state: "failed" };
   result = { ...workflow, id: "obsolete", status: "failed" };
   sequence--;
-  const refreshed = page.waitForResponse(r => r.url().endsWith("/deliveries"));
+  const refreshed = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/deliveries"));
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await refreshed;
   await expect(cart).toContainText("Workflow completed");

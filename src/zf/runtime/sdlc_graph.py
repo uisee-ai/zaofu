@@ -6,6 +6,7 @@ from dataclasses import asdict
 import json
 from typing import Any
 
+from zf.runtime.workflow_anchor import is_workflow_fanout_anchor_task
 from zf.runtime.plan_modules import plan_modules
 from zf.runtime.candidate_result_binding import same_task_map_generation
 from zf.runtime.goal_coverage_graph import build_goal_coverage_graph
@@ -89,26 +90,23 @@ def _task_acceptance_receipts(event_rows, tasks, scope, latest_generation, integ
 
 def _workflow_parent_receipt(event_rows, tasks, scope, goal_seq, goal) -> tuple[str, str] | None:
     """Match the parent lifecycle emitted by settle_workflow_managed_task_from_run_terminal."""
-    from zf.runtime.workflow_anchor import is_workflow_managed_task, workflow_task_request_binding
     from zf.runtime.workflow_lineage import WorkflowLineageError, resolve_workflow_run_lineage
-    from zf.runtime.workflow_task_lifecycle import WORKFLOW_TASK_TERMINAL_SOURCE
+    from zf.runtime.workflow_task_lifecycle import WORKFLOW_TASK_TERMINAL_SOURCE, completed_parent_binding
 
     run = scope["run_id"]
     if not run or scope["historical"]:
         return None
+    before = [e for seq, e in event_rows if seq < goal_seq and e.origin == "kernel"]
     try:
-        lineage = resolve_workflow_run_lineage(
-            (e for seq, e in event_rows if seq < goal_seq and e.origin == "kernel"), run)
+        lineage = resolve_workflow_run_lineage(before, run)
     except WorkflowLineageError:
         return None
     parent = lineage.parent_task_id
     task = tasks.get(parent)
-    if (not parent or not task or task.status != "done" or not is_workflow_managed_task(task)
-            or task.execution_binding.workflow_run_id not in ("", run)
-            or (goal.task_id or goal.payload.get("parent_task_id") or parent) != parent):
+    if not parent or not task or task.status != "done":
         return None
-    binding = workflow_task_request_binding(task)
-    if (binding.get("request_id") != scope["request_id"]
+    binding = completed_parent_binding(task, goal, lineage, before)
+    if (not binding or binding.get("request_id") != scope["request_id"]
             or binding.get("request_revision") != scope["revision"]):
         return None
 
@@ -199,6 +197,8 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
             completed = [*event.payload.get("completed_task_ids", []),
                          event.payload.get("pdd_id"), event.payload.get("feature_id")]
             for task_id in dict.fromkeys(str(value) for value in completed if value):
+                if task_id in tasks and is_workflow_fanout_anchor_task(tasks[task_id]):
+                    continue
                 accepted.setdefault(task_id, []).append(event.id)
             parent = _workflow_parent_receipt(event_rows, tasks, scope, seq, event)
             if parent and parent[0] not in accepted:
