@@ -8,7 +8,7 @@ export type SwarmLink = {
   id:string; label:string; topic:string; channel:string; parent:string; roster:string[]; archived:string; phase?:string;
 };
 export type SwarmTarget = {project:string; parent:string; member:string; turn:string; approval?:string};
-export type TeamSection = "members" | "agenda" | "browser" | "feed";
+export type TeamSection = "members" | "agenda" | "browser" | "feed" | "links";
 export type Comparison = {group: string} | {message_id: string; checkout_id: string; excerpt: string};
 export type Schedule = {
   id:string; phase:string; armed:boolean; related?:string; related_turn?:string; message:string; branch:string; checkout_id:string;
@@ -45,7 +45,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const current = useRef(scope);
   current.current = scope;
   const [feed, setFeed] = useState<{scope: string; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
-  const [proposal, propose] = useState<{scope:string; text:string; nonce:string; intent:"review"|"launch"|"update"}>();
+  const [proposal, propose] = useState<{scope:string; text:string; nonce:string; intent:"review"|"launch"|"update"|"single"}>();
   const [opened, openSwarm] = useState<{scope:string; id:string}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [page, navigate] = useState<{scope:string; section:TeamSection}>({scope,section:"members"});
@@ -58,6 +58,15 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const [focus, pin] = useState({scope, member: "", turn: ""});
   const compare = (value?: Comparison) => {
     if (current.current === scope) show(value && {scope, value});
+  };
+  const [recipient, setRecipient] = useState<{scope:string; id:string}>();
+  const [drafts, setDrafts] = useState<Record<string,string>>({});
+  const draftKey=(id:string)=>JSON.stringify([scope,id]);
+  const address=(id:string, note?:string)=>{
+    if(current.current!==scope) return;
+    setRecipient(id ? {scope,id} : undefined);
+    const key=draftKey(id);
+    if(note) setDrafts(prev=>({...prev,[key]:[prev[key],note].filter(Boolean).join("\n\n")}));
   };
   const [problem, setProblem] = useState({ scope, message: "" });
   const [busy, setBusy] = useState("");
@@ -161,6 +170,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     }
     if ((body.action==="interview" || body.action==="dispatch") && reply.member && current.current===scope) {
       pin({scope,member:reply.member,turn:""});
+      if (body.action==="dispatch") propose(undefined);
       visit("members");
     }
   });
@@ -168,9 +178,12 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
   return { members, swarms, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+    address, recipient: recipient?.scope===scope ? recipient.id : "",
+    draftFor: (id:string) => drafts[draftKey(id)] || "",
+    writeDraft: (id:string, text:string) => setDrafts(prev=>({...prev,[draftKey(id)]:text})),
     swarmDraft: proposal?.scope === scope ? proposal : undefined,
     openedSwarm: opened?.scope===scope ? opened.id : undefined,
-    suggestSwarm: (text:string, intent:"review"|"launch"|"update"="review") => {
+    suggestSwarm: (text:string, intent:"review"|"launch"|"update"|"single"="review") => {
       if (current.current !== scope) return;
       openSwarm(undefined);
       propose({scope, intent, text:text.trim().replace(/^[@/]swarm\s+/i,""), nonce:teamRequestId()});
@@ -183,6 +196,8 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
       openSwarm(id ? {scope,id} : undefined);
       visit("members");
     },
+    editAssignment: (text:string, intent?:"single"|"launch") => propose(prev =>
+      prev?.scope===scope ? {...prev, text, intent:intent || prev.intent} : prev),
     clearSwarmDraft: () => propose(undefined),
     compare, comparison: modal?.scope === scope ? modal.value : undefined,
     groups: feed?.scope === scope ? feed.groups : [], selection: focus.scope === scope ? focus : undefined,
@@ -196,6 +211,12 @@ export type AgentTeam = ReturnType<typeof useAgentTeam>;
 
 // Parse a local draft only. Sharing and dispatch require a separate confirmation.
 export function swarmCommand(team:AgentTeam, text:string) {
+  const explicit=text.match(/^\/(assign|team)(?:\s+([\s\S]+))?$/i);
+  if (explicit) return {text:explicit[2] || "", intent:explicit[1].toLowerCase()==="assign" ? "single" as const : "launch" as const};
+  if (/^(?:请|帮我|请帮我)?(?:让|安排|派)?(?:一[位名个]成员|单人派工)(?:检查|评审|修改|优化|完成|设计|实现|分析|验证|处理|[\s，,:：])/.test(text))
+    return {text,intent:"single" as const};
+  if (/^(?:请|帮我|请帮我)?(?:让|安排)?(?:团队一起|团队协作|多人协作|团队并行)(?:检查|评审|修改|优化|完成|设计|实现|分析|验证|处理|[\s，,:：])/.test(text))
+    return {text,intent:"launch" as const};
   const command = text.match(/^\/swarm(?:\s+(update|change|调整|更新))?(?:\s+([\s\S]+))?$/i);
   if (command) return {text:command[2] || "", intent:command[1] ? "update" as const : "launch" as const};
   if (team.swarms.some(s=>s.phase==="pending") && /swarm/i.test(text)

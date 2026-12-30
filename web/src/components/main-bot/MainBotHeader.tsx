@@ -12,7 +12,7 @@ import {
   Minimize2,
   PanelRight,
   Sparkles,
-  Users, Orbit,
+  Users,
 } from "lucide-react";
 import type { MainBotDiffResponse, MainBotThreadSummary } from "../../api/mainBotClient";
 
@@ -22,8 +22,6 @@ interface MainBotHeaderProps {
   hasUnread: boolean;
   needsCount: number;
   teamCount: number;
-  onSwarm?: ()=>void;
-  swarmLabel?: string;
   newChatActions?: React.ReactNode;
   rightOpen: boolean;
   activeThread: MainBotThreadSummary | null;
@@ -48,7 +46,7 @@ export function MainBotHeader({
   workspaceTools,
   sidebarOpen,
   hasUnread,
-  needsCount, teamCount, onSwarm, swarmLabel,
+  needsCount, teamCount,
   newChatActions,
   rightOpen,
   activeThread,
@@ -175,8 +173,6 @@ export function MainBotHeader({
           title={text("chat.exitFocus")} aria-label={text("chat.exitFocus")} onClick={onToggleFocus}>
           <Minimize2 size={16} />
         </button>}
-        {onSwarm && <button type="button" className="mb-icon-btn zt-trigger zs-trigger" data-testid="swarm-open-draft"
-          title={swarmLabel} aria-label={swarmLabel} onClick={onSwarm}><Orbit size={16}/>{!compact && <span>Swarm</span>}</button>}
         <button type="button" className="mb-icon-btn zt-trigger" data-testid="team-open" title="Team" aria-label="Team"
           onClick={() => onSelectTool("team")}><Users size={16}/>{!compact && <span>Team</span>}{teamCount > 0 && <b>{teamCount}</b>}</button>
         {activity && (

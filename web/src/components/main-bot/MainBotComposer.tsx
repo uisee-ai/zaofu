@@ -55,6 +55,8 @@ import {
 } from "./types";
 
 interface MainBotComposerProps {
+  recipients?: {id:string;name:string}[];
+  onAddress?: (id:string)=>void;
   startProject?: string;
   projectId: string;
   threadId: string;
@@ -140,6 +142,7 @@ interface AutocompleteCandidate {
   insertText: string;
   label: string;
   description: string;
+  memberId?: string;
   attachFilePath?: string;
   attachTaskId?: string;
   skill?: MainBotSkill;
@@ -169,6 +172,7 @@ export function HandoffNotice({ projectId, taskId }: { projectId: string; taskId
 }
 
 export function MainBotComposer({
+  recipients, onAddress,
   startProject,
   projectId,
   threadId,
@@ -379,7 +383,14 @@ export function MainBotComposer({
           attachTaskId: t.id,
         }));
     }
-    // '@' mixes workspace files + tasks
+    // A recipient must be the entire draft. Inline mentions still complete files and tasks.
+    const matches=draft===activeTrigger.rawMatch && draft.startsWith("@") && !chips.length
+      ? recipients?.filter(m=>m.name.toLowerCase().startsWith(query)) || [] : [];
+    const memberItems=matches.sort((a,b)=>Number(b.name.toLowerCase()===query)-Number(a.name.toLowerCase()===query))
+      .slice(0,5).map<AutocompleteCandidate>(m=>({
+        id:"member:"+m.id,trigger:"@",insertText:"",label:"@"+m.name,memberId:m.id,
+        description:language==="zh-CN" ? "切换到成员私聊" : "Private message",
+      }));
     const fileItems: AutocompleteCandidate[] = (fileSuggestions ?? []).slice(0, 6).map((f) => ({
       id: `file:${f.path}`,
       trigger: "@",
@@ -399,8 +410,8 @@ export function MainBotComposer({
         description: `Task · ${t.title}`,
         attachTaskId: t.id,
       }));
-    return [...fileItems, ...taskItems];
-  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel]);
+    return [...memberItems, ...fileItems, ...taskItems];
+  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel, draft, recipients, chips.length, language]);
 
   const skillError = activeTrigger?.symbol === "$" && skillsCommands?.skill_error;
   const showSkillHint = activeTrigger?.symbol === "$" && skillsCommands && !skillError && !candidates.length;
@@ -413,6 +424,11 @@ export function MainBotComposer({
   }, [acIndex, candidates.length]);
 
   const applyCandidate = (cand: AutocompleteCandidate) => {
+    if(cand.memberId && onAddress) {
+      onDraftChange("");
+      onAddress(cand.memberId);
+      return;
+    }
     const replaced = draft.replace(/(?:^|\s)([@/$#])([^\s]*)$/, (full) => {
       const leading = full.startsWith(" ") || full.startsWith("\n") ? full[0] : "";
       return `${leading}${cand.insertText}`;
@@ -554,7 +570,7 @@ export function MainBotComposer({
     }
 
     // A pending completion must not fall through to normal chat submission.
-    if (catalogPending && !e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
+    if (catalogPending && !candidates[acIndex]?.memberId && !e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
       e.preventDefault();
       return;
     }

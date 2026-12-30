@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import {
   ArrowUpRight,
-  Brain, Orbit,
+  Brain,
   Users,
   ListChecks,
   Code2,
@@ -315,7 +315,7 @@ export function MainBotRightSurface({
         <div ref={tabs} className="mb-surface-tabs" role="tablist" aria-label={t("Context tabs")}>
           {SURFACE_TABS.map((tab) => {
             if (tab.id !== activeTab && !["diff", "operations", "files"].includes(tab.id)) return null;
-            const Icon = swarm && tab.id===activeTab ? Orbit : tab.icon;
+            const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
             const badge =
               tab.id === "diff" && reviewNotes.length > 0
@@ -328,15 +328,15 @@ export function MainBotRightSurface({
                 key={tab.id}
                 type="button"
                 role="tab"
-                title={swarm && isSelected ? "Swarm" : t(tab.title)}
-                aria-label={swarm && isSelected ? "Swarm" : t(tab.label)}
+                title={t(tab.title)}
+                aria-label={t(tab.label)}
                 aria-selected={isSelected}
                 data-testid={`mb-surface-tab-${tab.id}`}
                 className={`mb-surface-tab ${isSelected ? "is-active" : ""}`}
                 onClick={() => { if (!isSelected) onSelectTab(tab.id); }}
               >
                 <Icon size={13} strokeWidth={1.9} />
-                {(!swarm || isSelected) && <span>{swarm ? "Swarm" : t(tab.label)}</span>}
+                {(!swarm || isSelected) && <span>{t(tab.label)}</span>}
                 {badge !== null && <span className="mb-tab-badge">{badge}</span>}
               </button>
             );

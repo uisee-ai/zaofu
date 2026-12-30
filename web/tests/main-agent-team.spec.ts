@@ -134,6 +134,7 @@ test("schedule binds checkout and the message board only inserts an editable quo
   });
   await page.goto("/?project=ui-review&page=chat");
   await id("team-open").click();
+  await id("team-more").click();
   await id("agenda-open").click();
   await id("agenda-interview").click();
   await id("agenda-message").fill("Clarify filters");
@@ -149,10 +150,10 @@ test("schedule binds checkout and the message board only inserts an editable quo
   await id("agenda-cancel").click();
   await expect(id("agenda-job")).toHaveAttribute("data-phase","cancelled");
   expect(actions[1]).toMatchObject({id:"planned",checkout_id:"linked",action:"agenda_cancel"});
-  await id("team-panel").getByRole("button",{name:"Board",exact:true}).click();
+  await id("team-panel").getByRole("button",{name:"Activity",exact:true}).click();
   await id("feed-recipient").selectOption("B");
   await id("feed-forward").click();
-  await expect(id("team-panel").locator(".zt-message textarea")).toHaveValue(/turn-A.*\nReply from A/);
+  await expect(id("member-composer").locator("textarea")).toHaveValue(/turn-A.*\nReply from A/);
   expect(actions).toHaveLength(2);
   expect(errors).toEqual([]);
 });
@@ -185,21 +186,34 @@ test("a plan or board entry opens the exact turn and drafts stay with each recip
   await id("team-open").click();
   const panel=id("team-panel");
   const member=(name:string)=>id("team-member").filter({hasText:"qa/"+name});
-  const input=panel.locator(".zt-message textarea");
+  const input=id("member-composer").locator("textarea");
+  await expect(panel.locator("textarea:visible")).toHaveCount(0);
+  await id("mb-composer-textarea").fill("Draft for Main Agent");
   await id("team-search").fill("Interview");
   await expect(id("team-member")).toHaveCount(1);
   await expect(id("team-member")).toContainText("qa/Mo");
   await id("team-search").fill("qa/Yi");
   await expect(id("team-member")).toHaveCount(1);
   await member("Yi").click();
+  await id("member-address").click();
   await input.fill("Private draft for Yi");
   await member("Lin").click();
+  await id("member-address").click();
   await expect(input).toHaveValue("");
   await input.fill("Draft for Lin");
   await member("Yi").click();
+  await id("member-address").click();
   await expect(input).toHaveValue("Private draft for Yi");
+  await expect(id("mb-composer-textarea")).toHaveCount(0);
+  await id("member-quote").click();
+  await expect(id("mb-composer-textarea")).toHaveValue("Draft for Main Agent\n\nQuote @Yi · v2\n> Yi reply 1");
+  await id("mb-composer-textarea").fill("@Lin");
+  await id("mb-composer-textarea").press("Enter");
+  await expect(input).toHaveValue("Draft for Lin");
+  await id("member-back").click();
   await page.setViewportSize({width:390,height:700});
   if (!await panel.isVisible()) await id("team-open").click();
+  await id("team-more").click();
   await id("agenda-open").click();
   await id("agenda-run").click();
   const turn=panel.locator("article[aria-current=true]");
@@ -213,4 +227,24 @@ test("a plan or board entry opens the exact turn and drafts stay with each recip
   expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
   expect(writes).toBe(0);
   expect(errors).toEqual([]);
+});
+
+test("main chat proposes assignments without dispatching a draft",async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  await page.goto("/?project=ui-review&page=chat");
+  for (const [message,goal,field] of [
+    ["请一位成员评审邀请提示","请一位成员评审邀请提示","single-goal"],
+    ["请团队一起优化邀请弹窗","请团队一起优化邀请弹窗","launch-goal"],
+    ["/assign review the permissions","review the permissions","single-goal"],
+    ["/team review in parallel","review in parallel","launch-goal"],
+    ["/swarm review the dialog","review the dialog","launch-goal"],
+  ]){
+    await id("mb-composer-textarea").fill(message);
+    await id("mb-composer-textarea").press("Enter");
+    await expect(id(field)).toHaveValue(goal);
+    await id("swarm-back").click();
+  }
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
 });

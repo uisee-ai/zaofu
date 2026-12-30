@@ -12,9 +12,10 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
   const l = useTeamText();
   const draft = team.swarmDraft!;
   const options = optionsFor(providers,"team");
-  const [goal,edit] = useState(draft.text);
+  const goal=draft.text;
   const [manualCount,resize] = useState<number>();
-  const count=manualCount ?? authorCount(goal,authorCount(draft.text));
+  const [initialCount]=useState(()=>authorCount(draft.text));
+  const count=manualCount ?? authorCount(goal,initialCount);
   const [writers,write] = useState(false);
   const [base,choose] = useState(checkout);
   const tree = trees.find(t=>t.id===base) || trees.find(t=>!t.linked);
@@ -68,7 +69,7 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
       mode:writers?"execute":"ask",...(writers ? {integration_test:combined.trim()} : {design:value("design")})});
   }}>
     <label>{l("团队目标","Team goal")}<textarea data-testid="launch-goal" rows={3} autoFocus placeholder={l("描述目标、范围和验收标准","Describe the goal, boundaries and acceptance criteria")} required maxLength={600}
-      value={goal} onChange={e=>edit(e.target.value)}/></label>
+      value={goal} onChange={e=>team.editAssignment(e.target.value)}/></label>
     <div className="zs-modes">
       <button type="button" aria-pressed={!writers} onClick={()=>write(false)}><Eye size={15}/>{l("只读评审","Read-only review")}</button>
       <label className={writers?"is-selected":""}><input type="checkbox" data-testid="launch-writers" checked={writers}
@@ -106,7 +107,7 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
     <details className="zs-advanced" onInvalidCapture={e=>{e.currentTarget.open=true;}}>
       <summary><Settings2 size={15}/>{l("协作设置","Settings")} · {provider?.label} · {tree?.branch || tree?.name}</summary>
       <div className="zt-pair">
-        <label>{l("频道名称","Channel name")}<input name="label" required maxLength={64} defaultValue={"Swarm "+draft.nonce.slice(0,6)}/></label>
+        <label>{l("频道名称","Channel name")}<input name="label" required maxLength={64} defaultValue={"Team "+draft.nonce.slice(0,6)}/></label>
         <label>{l("执行工具","Provider")}<select name="backend" required value={provider?.id || ""} onChange={e=>select(e.target.value)}><ProviderOptions options={options}/></select></label>
       </div>
       <label>{l("只读工作树","Review checkout")}<select value={tree?.id||""} onChange={e=>{choose(e.target.value);change({});test(undefined);}}>

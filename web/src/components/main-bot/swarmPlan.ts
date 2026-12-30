@@ -58,6 +58,12 @@ export function writerPlan(rows:Assignment[], trees:ChatWorktree[], combined:str
 
 // Present only explicit alternatives supplied in the question. Never preselect an answer.
 export function decisionPrompt(question:string) {
+  const inline=question.trim().match(/^(.+?(?:选|选择|确认|[：:]|choose))\s*A(?:[.、:：)）]\s*|\s+)([^，,。？！?\n]{1,80})[，,]\s*(?:还是|或者|或|or)\s*B(?:[.、:：)）]\s*|\s+)([^，,。？！?\n]{1,80})[？?]?$/i);
+  if(inline){
+    const choices=inline.slice(2).map(s=>s.trim());
+    if(choices.every(Boolean) && choices[0]!==choices[1] && !/(?:或|还是|\bor\s+)\s*C[.、:：)）\s]/i.test(inline[3]))
+      return {prompt:inline[1].trim(),choices};
+  }
   const head:string[]=[];
   const choices:string[]=[];
   for(const line of question.split("\n")){

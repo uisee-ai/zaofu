@@ -28,3 +28,9 @@ assert(authorCount("with 3 authors")===3 && authorCount("一位成员")===1,"Res
 assert(decisionPrompt("行号？\nA. 文件行\nB. 数据行").choices.length===2,"Use explicit choices");
 assert(!decisionPrompt("Which row?").choices.length && !decisionPrompt("A. File\nB. File").choices.length,"Never invent choices");
 assert(decisionPrompt("Which row?\nA. File\nB. Data").prompt==="Which row?","Show each option only once");
+
+const mixed=decisionPrompt("粘贴有效和无效邮箱时，提交应选 A 整批阻止，还是 B 只发有效项？");
+assert(mixed.choices.join("/")==="整批阻止/只发有效项" && mixed.prompt.endsWith("应选"),"Inline alternatives must be explicit");
+assert(!decisionPrompt("请选择 A 开启，还是 B 开启？").choices.length,"Reject duplicates");
+assert(!decisionPrompt("选 A 保留，还是 B 删除或 C 隐藏？").choices.length,"Do not hide a third alternative");
+assert(!decisionPrompt("请选择是否发送有效邮箱？").choices.length,"Do not invent policy");

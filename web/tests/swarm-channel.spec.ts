@@ -517,6 +517,7 @@ test("Team opens a scoped board, its handoffs and a member without submitting a 
   await id("main-swarm-open").click();
   await expect(id("board-posts")).toBeVisible();
   await id("swarm-back").click();
+  await id("team-add").click();
   await id("team-new-swarm").click();
   await expect(id("launch-writers")).not.toBeChecked();
   await expect(id("launch-confirm")).toBeDisabled();
@@ -596,11 +597,14 @@ test("the chat decision is unique, scoped, and waits for explicit confirmation",
     requests.push(r.request().postDataJSON());
     return r.fulfill({json:{ok:true}});
   });
-  const reviewed={...board,phase:"reviewed",summary:"Import ready",clarification:undefined,posts:[...board.posts,
+  const reviewed={...board,phase:"reviewed",round:2,version:"delivery-2",summary:"Import ready",clarification:undefined,posts:[...board.posts,
     {number:2,sender:"Rows",target:"QA",stage:"verify",state:"answered",answer:"Individual check passed"},
     {number:3,sender:"PM",target:"QA",stage:"design_review",state:"answered",answer:"Final report verified"}]};
   await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{...link,
-    members:members.map(m=>({...m,history:m.turns})),boards:[requests.length ? reviewed : board]}]}}));
+    members:members.map(m=>({...m,history:m.turns})),boards:requests.length ? [
+      requests.length>1 ? {...reviewed, acceptance:{version:"delivery-2",at:"2026-12-30T09:05:00Z"}} : reviewed,
+      {...reviewed,id:"old",version:"delivery-1",round:1,summary:"Superseded report"},
+    ] : [board]}]}}));
   await page.goto("/?project=ui-review&page=chat");
   await id("summary-swarm-open").click();
   await expect(id("swarm-graph")).toBeVisible();
@@ -622,13 +626,25 @@ test("the chat decision is unique, scoped, and waits for explicit confirmation",
   await page.getByRole("button",{name:"Close context panel"}).click();
   await id("mb-composer-textarea").fill("Unsent question");
   await id("summary-swarm-open").click();
-  await id("board-tab-graph").click();
+  await page.getByRole("button",{name:"Graph",exact:true}).click();
   await testInfo.attach("compactGraph",{body:await page.screenshot(),contentType:"image/png"});
   await id("swarm-graph").getByRole("button",{name:"Rows Answered"}).click();
   await expect(page.locator(".zt-inspector")).toContainText("Rows");
   await page.getByRole("button",{name:"Close context panel"}).click();
   await expect(id("mb-composer-textarea")).toHaveValue("Unsent question");
   expect(requests).toHaveLength(1);
+  await id("team-review").click();
+  await id("swarm-digest").getByText("History · Read only · v1").click();
+  await expect(id("swarm-digest")).toContainText("Superseded report");
+  await expect(id("team-accept")).toHaveCount(1);
+  await expect(id("team-accept")).toHaveText("Accept v2");
+  expect(requests).toHaveLength(1);
+  await id("team-accept").click();
+  await expect(id("team-receipt")).toContainText("Not merged");
+  await expect(id("team-accept")).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({action:"swarm_board_accept",id:board.id,swarm:"rule",
+    topic:"main",channel:"ch-csv",version:"delivery-2",confirmed:true});
   expect(errors).toEqual([]);
 });
 
@@ -651,7 +667,14 @@ test("a compact chat opens a new read-only draft and rejects overlapping worker 
     "test_combined.py"].map(path=>({path,kind:"text",size:20}))}}));
   await page.goto("/?project=ui-review&page=chat");
   await id("mb-composer-textarea").fill("Keep this private draft");
-  await id("swarm-open-draft").click();
+  await expect(id("swarm-open-draft")).toHaveCount(0);
+  await id("team-open").click();
+  await id("team-add").click();
+  await expect(id("single-goal")).toHaveValue("");
+  await id("single-goal").fill("Check invitations");
+  await id("team-new-swarm").click();
+  await expect(id("launch-goal")).toHaveValue("Check invitations");
+  await id("launch-goal").fill("");
   await expect(id("launch-goal")).toHaveValue("");
   await expect(id("launch-writers")).not.toBeChecked();
   await id("launch-goal").fill("Edit rows.py and messages.py with 2 workers");

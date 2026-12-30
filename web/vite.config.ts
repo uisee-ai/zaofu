@@ -16,6 +16,8 @@ function localMermaid(code: string): string | undefined {
 function optionalFeatureChunk(id: string): string | undefined {
   const path = id.replaceAll("\\", "/");
   if (/\/src\/lib\/(ui|workspace|studio)Messages\.ts$/.test(path)) return "ui-messages";
+  // Keep the Team forms in the initial chat graph to avoid a second asset fetch on first dispatch.
+  if (path.endsWith("/components/main-bot/turnProjection.ts")) return "chat-turns";
   // Keep optional diagram vendor families out of the main reading bundle.
   if (path.includes("/lodash-es/")) return "diagram-collections";
   if (path.includes("/cytoscape/")) return "diagram-cytoscape";

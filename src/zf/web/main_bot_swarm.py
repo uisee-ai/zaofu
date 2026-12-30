@@ -37,7 +37,8 @@ def links(state: Path, project: str, subject: str, *, parent: str = "", channel:
         if include_phase and result and db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='main_bot_swarm_board'").fetchone():
             phases = dict(db.execute("""
-                SELECT b.swarm, json_extract(b.detail, '$.phase') FROM main_bot_swarm_board b
+                SELECT b.swarm, CASE WHEN json_extract(b.detail, '$.acceptance.at') IS NOT NULL
+                       THEN 'accepted' ELSE json_extract(b.detail, '$.phase') END FROM main_bot_swarm_board b
                 JOIN (SELECT MAX(b.rowid) AS latest FROM main_bot_swarm_board b
                       JOIN main_bot_swarm s ON s.id=b.swarm WHERE s.project=? AND s.subject=?
                       AND s.parent=? AND s.archived='' GROUP BY b.swarm) r ON b.rowid=r.latest

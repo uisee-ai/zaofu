@@ -38,6 +38,7 @@ import type { RecentEvent, Snapshot, WebChatInteraction } from "../../api/types"
 import { allBoardTasks } from "../../app/shared";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
 import { rememberForkSettings, useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker";
+import { canMessage, MemberComposer } from "./MemberComposer";
 import { HandoffNotice, MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
@@ -480,6 +481,15 @@ export function MainBotPage({
     const blocked = runInput.textRestriction(textOnly, picker.supportsText, mode, activeTurn, rawText, chips.length);
     if (blocked) return flashStatus(blocked);
 
+    const addressed = team.members.filter(m=>rawText==="@"+m.name || rawText.startsWith("@"+m.name+" "));
+    if (addressed.length && !followup && !chips.length) {
+      if (addressed.length!==1 || !canMessage(team,addressed[0]) || mode!=="send" || textOnly)
+        return flashStatus(teamText("请在团队中选择可私聊的成员。","Choose an available member in Team."));
+      const target=addressed[0];
+      team.address(target.id, rawText.slice(target.name.length+1).trim());
+      setDraft("");
+      return;
+    }
     const swarm = swarmCommand(team, rawText);
     if (swarm) {
       if (chips.length || mode!=="send" || textOnly) return flashStatus(teamText(
@@ -692,6 +702,12 @@ export function MainBotPage({
   };
 
   const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeMobileList(); void handleCreateThread(scope); }} />;
+  const quoteToMain=(text:string)=>{
+    team.address("");
+    setDraft(prev=>[prev,text].filter(Boolean).join("\n\n"));
+    if(compact) setRightOpen(false);
+    requestAnimationFrame(()=>shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
+  };
   const hasTeamSummary = team.members.length > 0 || team.swarms.some(s => !s.archived)
     || team.groups.length > 0 || team.agenda.some(j => j.phase === "pending");
   const hasTimeline = renderedTurns.length > 0 || delivery.items.length > 0 || !!reviews.cards || hasTeamSummary;
@@ -735,9 +751,7 @@ export function MainBotPage({
         <MainBotHeader
           workspaceTools={workspaceTools}
           hasUnread={unread.size > 0}
-          teamCount={team.approvals.length}
-          swarmLabel={teamText("发起 Swarm","Start Swarm")}
-          onSwarm={()=>{if(!team.swarmDraft)team.suggestSwarm("","launch");openRightTabByUser("team");}}
+          teamCount={team.approvals.length + team.swarms.filter(s=>!s.archived && s.phase==="reviewed").length}
           needsCount={overview?.counts?.needs_you ?? 0}
           newChatActions={!(compact && sidebarOpen) && newChat}
           {...headerPanels}
@@ -766,7 +780,7 @@ export function MainBotPage({
           onReviewPermissions={provider === "codex-headless" && permissionTier === "ask" && !sending && !activeTurn
             ? () => picker.setEntry("permissions") : undefined}
           reviewCards={reviews.cards}
-          teamSummary={hasTeamSummary ? <TeamSummary key={workflowScope} team={team}
+          teamSummary={hasTeamSummary ? <TeamSummary key={workflowScope} team={team} quote={quoteToMain}
             open={() => openRightTabByUser("team")} /> : undefined}
           onDeliveryDraft={(text, marker) => {
             setDraft(prev => prev.includes(marker) ? prev : [prev, text].filter(Boolean).join("\n\n"));
@@ -800,7 +814,10 @@ export function MainBotPage({
           }}
         />}
 
-        {handoffTask ? <HandoffNotice projectId={projectId} taskId={handoffTask} /> : <MainBotComposer
+        {handoffTask ? <HandoffNotice projectId={projectId} taskId={handoffTask} /> : team.recipient ?
+          <MemberComposer key={workflowScope+team.recipient} team={team}/> : <MainBotComposer
+          recipients={!textOnly && !activeTurn ? team.members.filter(member=>canMessage(team,member)) : undefined}
+          onAddress={team.address}
           onBrowserCheck={overview?.browser_enabled ? () => { team.visit("browser"); openRightTabByUser("team"); } : undefined}
           key={workflowScope}
           startProject={showStart ? projectName || t("Workspace") : undefined}
@@ -886,7 +903,7 @@ export function MainBotPage({
         <MainBotRightSurface
           swarmView={team.section==="members" && !!(team.openedSwarm || team.swarmDraft)}
           teamPanel={<TeamPanel onWorkflow={openWorkflow} browserEnabled={overview?.browser_enabled} key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
-            toDraft={text => setDraft(prev => [prev, text].filter(Boolean).join("\n\n"))}
+            toDraft={quoteToMain} closePanel={()=>setRightOpen(false)}
             shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}
           key={checkoutId || projectId}
           operations={{

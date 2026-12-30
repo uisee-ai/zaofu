@@ -6,7 +6,8 @@ import { type AgentTeam, type SwarmLink, useTeamText } from "./useAgentTeam";
 import { useSwarmSession } from "./SwarmSession";
 import { SwarmBoard } from "../channel/SwarmBoard";
 import type { MainBotWorkflowPreviewTarget } from "./types";
-import { SwarmLaunch, type LaunchOptions } from "./SwarmLaunch";
+import TeamDispatch from "./TeamDispatch";
+import type { LaunchOptions } from "./SwarmLaunch";
 import "./Swarm.css";
 
 export type OpenWorkflow = (target:MainBotWorkflowPreviewTarget)=>void;
@@ -28,12 +29,12 @@ function LinkedBoard({team, link, onWorkflow, keepOpen}: {
 
 export function SwarmShortcut({link,open,summary=false}:{link:SwarmLink;open:()=>void;summary?:boolean}) {
   const l=useTeamText();
-  const status=link.phase==="reviewed" ? l("待验收","Awaiting acceptance") : link.phase==="pending" ? l("进行中","In progress")
+  const status=link.phase==="accepted" ? l("已验收","Accepted") : link.phase==="reviewed" ? l("待验收","Awaiting acceptance") : link.phase==="pending" ? l("进行中","In progress")
     : link.phase==="blocked" ? l("已阻塞","Blocked") : link.phase==="stopped" ? l("已停止","Stopped") : l("已关联","Linked");
   return <button className="zs-shortcut" data-testid={summary?"summary-swarm-open":"main-swarm-open"} onClick={open}>
     <span className="zs-emblem"><Orbit size={20}/></span>
     <span className="zt-grow"><b>{link.label}</b>
-      <small>Swarm · {link.roster.length} {l("名成员","members")} · {status}</small></span>
+      <small>{link.roster.length} {l("名成员","members")} · {status}</small></span>
     <span className="zs-enter">{l("打开看板","Open board")}<ChevronRight size={15}/></span>
   </button>;
 }
@@ -44,21 +45,21 @@ function ChannelLink({link,project}:{link:SwarmLink;project:string}) {
   return <a href={"?"+params} data-testid="swarm-open"><Hash size={13}/>{link.archived ? link.label : l("频道","Channel")}<ArrowUpRight size={13}/></a>;
 }
 
-export function SwarmWorkspace({team,onWorkflow,...options}:LaunchOptions & {team:AgentTeam;onWorkflow:OpenWorkflow}) {
+export function SwarmWorkspace({team,onWorkflow,closePanel,...options}:LaunchOptions & {closePanel:()=>void;team:AgentTeam;onWorkflow:OpenWorkflow}) {
   const l=useTeamText();
   const draft=team.swarmDraft;
   const update=draft?.intent==="update";
   const candidates=team.swarms.filter(s=>!s.archived && (!update || s.phase==="pending"));
-  const launch=draft?.intent==="launch" || (draft?.intent==="review" && !candidates.length);
+  const launch=draft?.intent==="single" || draft?.intent==="launch" || (draft?.intent==="review" && !candidates.length);
   const link=candidates.find(s=>s.id===team.openedSwarm) || (draft && candidates.length===1 ? candidates[0] : undefined);
   const back=()=>team.viewSwarm("");
   return <section className="zs-workspace" data-testid="swarm-workspace">
     <div className="zs-crumb">
       <button className="zt-quiet" onClick={back} data-testid="swarm-back"><ArrowLeft size={15}/>{l("团队","Team")}</button>
-      <span>/</span><strong>{launch?l("发起协作","Start collaboration"):link?.label}</strong>
+      <span>/</span><strong>{launch?l("派工","Assign"):link?.label}</strong>
       {!launch && link && <ChannelLink project={team.project} link={link}/>}
     </div>
-    {launch && draft ? <SwarmLaunch key={draft.nonce} team={team} {...options}/> :
+    {launch && draft ? <TeamDispatch onDone={closePanel} key={draft.nonce} team={team} {...options} /> :
       link ? <>
         <LinkedBoard key={link.id+":"+draft?.nonce} team={team} link={link} onWorkflow={onWorkflow}
           keepOpen={()=>team.viewSwarm(link.id)}/>

@@ -181,6 +181,36 @@ def test_board_handoff_rework_and_recovery(board):
     assert all(p["mode"] == "ask" for p in run["posts"])
 
 
+def test_board_acceptance_binds_the_latest_unchanged_result(board):
+    client, start, scope, calls, ticks, cwd = board
+    first = client.post(TEAM, json=start).json()["board"]
+    accept = dict(**scope, action="swarm_board_accept", id=first["id"], confirmed=True)
+    assert client.post(TEAM, json=accept).status_code == 409
+    for _ in range(180):
+        if not ticks[-1]():
+            break
+        time.sleep(0.05)
+    reviewed = _read(client, scope)
+    accept["version"] = reviewed["version"]
+    assert client.post(TEAM, json=dict(accept, confirmed=False)).status_code == 409
+    assert client.post(TEAM, json=dict(accept, version="old")).status_code == 409
+    drift = cwd / "outside"
+    drift.write_text("unexpected")
+    assert client.post(TEAM, json=accept).status_code == 409
+    assert "acceptance" not in _read(client, scope)
+    drift.unlink()
+    before = len(calls)
+    result = client.post(TEAM, json=accept).json()["board"]
+    assert result["round"] == 1 and result["acceptance"]["version"] == reviewed["version"]
+    assert client.post(TEAM, json=accept).json()["replayed"]
+    assert _read(client, scope)["acceptance"] == result["acceptance"]
+    assert len(calls) == before
+    previous = {p["target"]: p["turn_id"] for p in reviewed["posts"]}
+    next_board = client.post(TEAM, json=dict(start, previous=previous, request_id="second-round"))
+    assert next_board.json()["board"]["round"] == 2
+    assert client.post(TEAM, json=accept).status_code == 409
+
+
 @pytest.mark.parametrize("board", ["design"], indirect=True)
 def test_design_board_publishes_reviewed_text_without_extra_summary(board):
     client, start, scope, calls, ticks, _ = board

@@ -26,6 +26,7 @@ export type Post = {
   head?: string; tree?: string; delivery?: string; mode?: string;
 };
 export type Board = {
+  version?:string; round?:number; acceptance?:{at:string;version:string};
   final_review?: {draft:number; review:number; verdict:"pass"; reviewer:string; version:string; versions:Record<string,string>};
   review_history?: {found_at?:string; version?:string; stage:string; number:number; state:string; owner?:string; review?:number;
     artifact_ref?:string; digest?:string; reviewer?:string; verdict?:string; check_status?:string; tree?:string; retest_of?:number; superseded?:boolean}[];
@@ -68,7 +69,7 @@ function reviewReceipt(board:Board, l:ReturnType<typeof useTeamText>) {
   const final=board.final_review;
   if (!final) return "";
   return l("终审通过","Final review passed")+" #"+final.review+" · @"+(board.names[final.reviewer] || final.reviewer)
-    +" · "+l("稿件","Draft")+" #"+final.draft+" · "+l("待人工验收","Awaiting human acceptance");
+    +" · "+l("稿件","Draft")+" #"+final.draft+" · "+(board.acceptance ? l("已验收","Accepted") : l("待人工验收","Awaiting human acceptance"));
 }
 
 function WorkflowHandoff({swarm,board,open}:{swarm:Swarm;board:Board;open:OpenWorkflow}) {
@@ -207,7 +208,7 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
           <b data-testid="board-phase" data-phase={board.phase}><CircleDot size={14}/>{running && board.clarification ? l("待确认业务规则","Decision needed")
             : running && board.pause ? l("派工已暂停","Dispatch paused")
             : running ? (board.armed ? l("协作中","Active") : l("等待重新授权","Awaiting authorization"))
-            : board.phase==="reviewed" ? l("复核完成，等待人工验收","Reviewed · Awaiting acceptance")
+            : board.acceptance ? l("已验收","Accepted") : board.phase==="reviewed" ? l("复核完成，等待人工验收","Reviewed · Awaiting acceptance")
             : board.phase==="blocked" ? l("已阻塞","Blocked") : l("已停止","Stopped")}</b>
           {running && !swarm.archived && <>
             {!board.armed && <button disabled={busy||!enabled} onClick={()=>void submit("resume")}>
@@ -264,7 +265,8 @@ export function SwarmBoard({swarm, project, enabled, refresh, initialGoal, updat
         </div>
         {(!showDecision || !!updateGoal) && <History key={board.id} board={board} onMember={onMember}/>}
       </>}
-      {swarm.boards?.slice(1).map(b=><details key={b.id}><summary>{b.goal} · {new Date(b.created).toLocaleString()}</summary>
+      {swarm.boards?.slice(1).map(b=><details key={b.id}><summary>{b.round && "v"+b.round+" · "}{l("历史版本 · 只读","History · Read only")} · {b.goal} · {new Date(b.created).toLocaleString()}</summary>
+        {b.acceptance && <small>{l("已验收","Accepted")} · {new Date(b.acceptance.at).toLocaleString()}</small>}
         <p>{b.summary||b.reason}</p><History board={b}/></details>)}
     </div>
   );
