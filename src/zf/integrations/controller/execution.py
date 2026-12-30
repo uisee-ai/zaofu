@@ -106,6 +106,16 @@ class Execution:
                      'deployment_id': self.credentials['deployment_id'], 'generation': self.credentials['generation'],
                      'owner': process_identity(os.getpid())}
 
+        from zf.integrations.controller.access import turn_subject, usage_initiator
+
+        # A MainBot turn is scoped to one operation even inside a live Gateway request.
+        actor = turn_subject.get()
+        if actor is None:
+            initiator = usage_initiator(self.config.workspace_id, self.credentials)
+        else:
+            initiator = actor[1] if actor[0] == self.operation_id else None
+        if initiator:
+            self.body['initiator_id'] = initiator
         if self.config.cpa_model_policy and self.config.cpa_model_policy.direct and self.mode == 'managed_cpa':
             self.body['cpa_access_path'] = 'direct'
 
@@ -249,13 +259,15 @@ class Execution:
                    'usage': usage or {}, 'usage_sample_id': self.id, 'usage_scope': 'exclusive',
                    'usage_completeness': 'complete' if usage_complete else 'partial',
                    'accounting_mode': accounting_mode}
-        from zf.integrations.controller.access import turn_subject
-        actor = turn_subject.get()
-        if actor and actor[0] == self.operation_id:
-            payload["initiator_id"] = actor[1]
+        if self.body.get('initiator_id') and not self.body.get('agent_command_id'):
+            payload['initiator_id'] = self.body['initiator_id']
         if self.grant_id:
             payload['budget_reservation_id'] = self.grant_id
-        if self.body.get('budget', {}).get('guard_source'):
+        if (self.body.get('cpa_access_path') == 'direct' and self.config.cpa_request_namespace
+                and self.body.get('review_request_id') and self.body.get('agent_command_id')):
+            payload.update(source_request_id=self.body['review_request_id'],
+                           request_namespace=self.config.cpa_request_namespace)
+        elif self.body.get('budget', {}).get('guard_source'):
             from zf.integrations.controller.model_receipts import request_proofs
             self.body['guard_proofs'] = request_proofs(self.body['budget']['id'])
         elif self.grant_id and self.config.cpa_model_policy and self.mode == 'managed_cpa' and self.config.cpa_request_namespace:
