@@ -5781,6 +5781,10 @@ def _web_action(
             require_initialized=False).config
     canonical_action = _canonical_action(action_name)
     request_payload, idempotency_key = _action_request_identity(payload, idempotency_key=x_idempotency_key)
+    if (legacy_route and canonical_action == "chat-orchestrator" and request_payload.get("task_id")
+            and (request_payload.get("thread_key") or request_payload.get("thread_id")) == f"task:{request_payload['task_id']}"
+            and request_payload.get("project_id") not in (None, "", "default", project_id)):
+        return {"_status_code": 422, "ok": False, "status": "project_mismatch", "reason": "Task chat requires the routed project"}
     if canonical_action == "child-rebuild":
         from zf.web.operator_contract import require_reader_retry_identity
         if error := require_reader_retry_identity(request_payload, idempotency_key):
