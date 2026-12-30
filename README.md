@@ -6,32 +6,35 @@
 Tell Main Agent what to change and how to check it. Invite reviewers, split work across Git worktrees, and ask another agent to verify the result. Return to the same work item across sessions to see what changed, which checks passed, and what the team delivered.
 
 <p align="center">
-  <a href="assets/readme/overview-en.mp4">Watch the 42-second demo</a> ·
+  <a href="assets/readme/zaofu-threejs.mp4">▶ Watch the 84-second demo</a> ·
   <a href="#quick-start">Try it locally</a> ·
   <a href="docs/manual/architecture.en.md">How delivery works</a>
 </p>
 
-> A user archives a note, then clicks **Undo** twice. How many copies come back?
+## From one prompt to an interactive Three.js simulation
 
-[![Main Agent in ZaoFu. Play the walkthrough of the Undo feature.](assets/readme/main-agent.png)](assets/readme/overview-en.mp4)
+The road is wet. You’re traveling at 60 km/h when the car 18 meters ahead brakes hard. **Can your car still stop in time if it detects the danger 200 milliseconds later?**
 
-<p align="center"><sub>Replay of a single Codex run with waiting time condensed.</sub></p>
+[![Play the ZaoFu demo. A silver car brakes behind another vehicle on a rain-slick highway in AERIS.](assets/readme/aeris.png)](assets/readme/zaofu-threejs.mp4)
 
-## From a request to a verified change
+<p align="center"><sub>1:24 · Mandarin narration · Chinese subtitles · 1080p · 19.46 MB</sub></p>
 
-| Question | What to do in ZaoFu | What to check |
-| --- | --- | --- |
-| When does Undo expire? | Attach `@README.md` in **Main Agent** and ask for the rule. | Undo works before 10 seconds. At exactly 10 seconds, the note stays archived. |
-| What could go wrong? | In **Team**, ask one reviewer to check repeated clicks and another to check the timeout. | Ask for a test for each case. A second click must never create a duplicate. |
-| What can the team edit? | Review the stages, file scope and delivery policy in **Work items → Workflows** before approving the run. | Only `src/notes.py` and `tests/test_notes.py` are in scope. |
-| Did the fix work? | Have a separate agent verify the change. Compare attempts in **Loop**. | Undo should restore one copy in its original position and expire on time. |
-| What reached the branch? | Open the **Completion receipt** in the workflow’s **Artifacts**. | A report-only run leaves the branch unchanged. If a code candidate has merged, match **Shipped commit** to the target branch’s history. |
+Describe the scenario in **Main Agent** and ask for a web app with adjustable parameters, camera controls and a timeline. Main Agent builds the interactive page using the project’s existing 3D scene and vehicle dynamics library. Review the code, approve the write, then open the app and test the result yourself.
+
+| Time | What you’ll see |
+| --- | --- |
+| 00:00 | Start in Chat, check progress in Overview, handle requests in Inbox and track assignments in Tasks and Work Items. |
+| 00:20 | Group agents by topic in Channels. Explore roles in Team and configure parallel development and independent review in Swarm. |
+| 00:37 | Enter the prompt, see which skills the agent reads, review the code and approve the write. The video condenses a 10-minute, 37-second run. |
+| 00:54 | Open AERIS, follow the car, switch to an overhead view and rerun the simulation with only the perception delay changed. |
+
+With a **630 ms** delay, the cars stop **2.88 m** apart. At **830 ms**, they make contact **6.27 seconds** into the simulation. These results come from a fictional scenario and do not predict real vehicle performance.
 
 ### Keep longer projects moving
 
-- **Organize the work.** Track the goal as a **Feature** and related problems as **Issues**. Use **Team → New Swarm** to group agents by question. Give each developer a separate worktree, a list of files they can edit and a test to run.
-- **Pick up across sessions.** Check **Overview** for project status and **Tasks** for assignments. ZaoFu can retry eligible work within project limits. Open **Inbox** for pending decisions and **Traces** to investigate a stalled run.
-- **Reuse a method.** Start a Main Agent message with `$` to search for skills. Use **Automations** to schedule recurring work under the project’s permissions.
+- **Split the work.** Track the goal as a **Feature** and related problems as **Issues**. Give each developer a separate Git worktree, a list of files they can edit and a test to run.
+- **Pick up across sessions.** Schedule recurring checks in **Automations**, compare attempts in **Loops** and investigate stalled work in **Traces**.
+- **Verify delivery.** Open the work item’s workflow to inspect changes, test results and artifacts. Report-only delivery leaves the target branch unchanged. For a merged change, match the shipped commit to the target branch’s history.
 
 ## Choose an assistant and a workspace
 

@@ -66,19 +66,24 @@ def test_readme_links_cover_html_and_both_targets_of_a_video_preview() -> None:
     assert set(links.values()) == {ROOT / name for name in ("hero.png", "overview.mp4", "guide.md")}
 
 
-def test_readme_tours_have_one_main_agent_preview_and_localized_video() -> None:
-    image = "assets/readme/main-agent.png"
+def test_both_readmes_link_to_one_shared_simulation_demo() -> None:
+    image = "assets/readme/aeris.png"
+    video = "assets/readme/zaofu-threejs.mp4"
     with (ROOT / image).open("rb") as preview:
         header = preview.read(24)
         assert header[:8] == b"\x89PNG\r\n\x1a\n"
         assert struct.unpack(">II", header[16:24]) == (1920, 1080)
-    for name, language in (("README.md", "en"), ("README.zh-CN.md", "zh")):
-        readme = (ROOT / name).read_text(encoding="utf-8")
-        video = f"assets/readme/overview-{language}.mp4"
+    with (ROOT / video).open("rb") as stream:
+        assert stream.read(8)[4:] == b"ftyp"
+    docs = _load_manual_docs()
+    for name in ("README.md", "README.zh-CN.md"):
+        source = ROOT / name
+        readme = source.read_text(encoding="utf-8")
         assert readme.count("![") == 1
         assert f"]({image})]({video})" in readme
-        with (ROOT / video).open("rb") as stream:
-            assert stream.read(8)[4:] == b"ftyp"
+        assert f'href="{video}"' in readme
+        targets = docs._local_links(source, readme).values()
+        assert {path for path in targets if path.suffix == ".mp4"} == {ROOT / video}
 
 
 def test_manual_docs_currentness_gate_is_green() -> None:
