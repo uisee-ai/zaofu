@@ -20,6 +20,8 @@ from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
 from zf.web.chat_checkout import CheckoutError, checkout_catalog, resolve_checkout, select_branch
+from zf.integrations.controller.access import request_authority
+from zf.web.main_bot_permissions import install_permissions
 from zf.web.main_bot_skills import skill_catalog
 from zf.web.main_bot_workers import dispatch_worker_followup, main_bot_activities
 from zf.web.agent_turn_store import AgentTurnNotFound, AgentTurnStore
@@ -135,6 +137,8 @@ def build_main_bot_router(
             return None
         body = dict(error)
         return JSONResponse(body, status_code=int(body.pop("_status_code", 403)))
+
+    install_permissions(router, resolve_ctx, auth)
 
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/revoke-directories")
     def revoke_directories(project_id: str, thread_id: str, request: Request,
@@ -389,6 +393,7 @@ def build_main_bot_router(
 
         return JSONResponse({
             "schema_version": "main-bot-overview.v1",
+            "thread_permissions": request_authority.get() is True,
             "project_id": project_id,
             "conversation_id": conversation_id,
             "default_thread_id": default_tid,

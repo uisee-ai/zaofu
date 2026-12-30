@@ -26,10 +26,11 @@ interface AgentModelPickerProps {
   picker: AgentModelPickerState;
   onModelEntry: () => void;
   permissionTier: PermissionTier;
+  permissionBusy?: boolean;
   onPermissionTierChange: (tier: PermissionTier) => void;
 }
 
-export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermissionTierChange }: AgentModelPickerProps) {
+export function AgentModelPicker({ picker, onModelEntry, permissionTier, permissionBusy, onPermissionTierChange }: AgentModelPickerProps) {
   const { t, text, language } = useUiPreferences();
   const { agents, catalogs, provider, model, effort, open, entry, setEntry, select } = picker;
   const [rail, setRail] = useState<MainBotProviderId | "favorites" | null>(null);
@@ -204,7 +205,7 @@ export function AgentModelPicker({ picker, onModelEntry, permissionTier, onPermi
           </a>
         </div>
         <label><ShieldIcon size={14} /><select ref={permissions} data-testid="mb-permission-select"
-          aria-label={t("Permissions")} value={permissionTier} onChange={(event) => onPermissionTierChange(event.target.value as PermissionTier)}>
+          aria-label={t("Permissions")} disabled={permissionBusy} value={permissionTier} onChange={(event) => onPermissionTierChange(event.target.value as PermissionTier)}>
           {PERMISSION_TIERS.map((tier) => <option key={tier.id} value={tier.id}
             disabled={tier.id === "text" && !picker.supportsText}>{t(tier.label)}</option>)}
         </select></label>

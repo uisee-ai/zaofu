@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { Brain, ChevronRight } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { MainBotRenderedTurn } from "./types";
-import { responseStatus, runningActions, showResponseActivity } from "./responseStatus";
+import { recoveredCalls, responseStatus, runningActions, showResponseActivity } from "./responseStatus";
 import { ResponseSteps } from "./ResponseSteps";
 import "./ResponseActivity.css";
 
@@ -25,7 +25,11 @@ export function ResponseActivity({ turn }: { turn: MainBotRenderedTurn }) {
   const hasDetails = turn.parts.length > 0;
   const running = runningActions(turn);
   const commands = turn.parts.filter(part => part.command).length;
-  const failed = turn.parts.filter(part => part.status === "failed").length;
+  const recovered = recoveredCalls(turn.parts);
+  const failedParts = turn.parts.filter(part => part.status === "failed" && !recovered.has(part));
+  const failed = failedParts.length;
+  const pastAttempts = turn.state === "completed" && failedParts.every(part =>
+    part.tool_name === "read_skill" || part.tool_name === "project_shell");
   const last = Math.max(Date.parse(turn.startedAt || "") || 0,
     ...turn.parts.map(part => Date.parse(part.created_at || "") || 0));
   const quiet = !!last && now - last >= 20000;
@@ -49,10 +53,14 @@ export function ResponseActivity({ turn }: { turn: MainBotRenderedTurn }) {
         {timestamp && <time dateTime={turn.endedAt}>{timestamp}</time>}
       </div>
       <div id={details} hidden={!active && !expanded} className="mb-response-process">
-        {expanded && (commands > 1 || failed > 0) && <div className="mb-command-count">
+        {expanded && (commands > 1 || failed > 0 || recovered.size > 0) && <div className="mb-command-count">
           {commands > 1 && t("{count} commands").replace("{count}", String(commands))}
           {failed > 0 && <span className="mb-action-failed">{(commands > 1 ? " · " : "") +
-            (failed === 1 ? t("1 action failed") : t("{count} actions failed").replace("{count}", String(failed)))}</span>}
+            (pastAttempts ? t("Response completed with {count} failed attempts").replace("{count}", String(failed))
+              : failed === 1 ? t("1 action failed") : t("{count} actions failed").replace("{count}", String(failed)))}</span>}
+          {recovered.size > 0 && <span className="mb-retried">
+            {(failed || commands > 1 ? " · " : "") + t("{count} succeeded on retry").replace("{count}", String(recovered.size))}
+          </span>}
         </div>}
         {(active || expanded) && <ResponseSteps turn={turn} running={running} />}
         {active && !turn.content && (!running.length || quiet) && (

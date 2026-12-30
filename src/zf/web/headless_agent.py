@@ -2333,6 +2333,9 @@ class _CodexRpcClient:
         self.patch_review = None
         self.project_tools = None
         self.project_turn = ""
+        from zf.web.project_tool_results import ProjectToolResults
+
+        self._tool_results = ProjectToolResults()
 
     @property
     def process_handle(self) -> Any:
@@ -2643,12 +2646,14 @@ class _CodexRpcClient:
         if method.endswith("item/started"):
             message = _codex_item_message(item, message_type="tool_use")
             if message is not None:
+                self._tool_results.observe(params, message)
                 self._in_flight_tools += 1
                 return message
         if method.endswith("item/completed"):
             message = _codex_item_message(item, message_type="tool_result")
             if message is not None:
                 if message.type == "tool_result":
+                    self._tool_results.observe(params, message)
                     self._in_flight_tools = max(0, self._in_flight_tools - 1)
                 return message
         if method.endswith("item/toolCall/started") or method.endswith("item/toolCall/completed"):
@@ -2963,22 +2968,9 @@ def _codex_item_message(item: dict[str, Any], *, message_type: str) -> HeadlessM
 
         raw["native_children"] = native_children(payload)
     if message_type == "tool_result":
-        provider_status = str(payload.get("status") or "").lower()
-        exit_code = payload.get("exitCode")
-        result = payload.get("result")
-        is_error = payload.get("isError")
-        if isinstance(result, dict) and is_error is None:
-            is_error = result.get("isError")
-        if provider_status in {"failed", "error", "declined"} or is_error is True:
-            raw["tool_outcome"] = "failed"
-        elif provider_status in {"cancelled", "canceled"}:
-            raw["tool_outcome"] = "cancelled"
-        elif isinstance(exit_code, int) and not isinstance(exit_code, bool):
-            raw["tool_outcome"] = "completed" if exit_code == 0 else "failed"
-        elif is_error is False and provider_status == "completed":
-            raw["tool_outcome"] = "completed"
-        else:
-            raw["tool_outcome"] = "unknown"
+        from zf.web.project_tool_results import outcome
+
+        raw["tool_outcome"] = outcome(payload)
     return HeadlessMessage(
         type=message_type,
         tool=tool,

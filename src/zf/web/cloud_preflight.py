@@ -54,6 +54,10 @@ def cloud_preflight(managed) -> list[dict]:
             {"name": "pytest", "ok": tests, "detail": "Diff test passed." if tests else
              "Diff cannot run Python tests. Check the runtime image."},
         ]
+        if os.environ.get("ZF_PROJECT_SANDBOX"):
+            checks.append({"name": "Cloud project shell", "optional": True,
+                           "ok": os.environ["ZF_PROJECT_SANDBOX"] == "zfc.sandbox.v1",
+                           "detail": "Backend selection only. Full Access checks permission and readiness per command."})
         _cache = (time.monotonic() + 60, reviewed, checks)
         return checks
 

@@ -18,7 +18,7 @@ export function usePermissionChange(active: WebChatTurn | null | undefined, turn
   const current = turnTier(active);
   const label = (id: PermissionTier) => t(PERMISSION_TIERS.find(row => row.id === id)!.label);
   const changed = current && current !== tier;
-  const invalid = pending && (pending.checkout !== checkout || tier !== pending.next
+  const invalid = pending && (pending.checkout !== checkout || (!busy && tier !== pending.next)
     || (active && pending.id !== active.turn_id)
     || (turn && turns.some(item => item.created_at > turn.created_at)));
   useEffect(() => {
