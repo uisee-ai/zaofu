@@ -2570,7 +2570,7 @@ class WorkflowRuntimeCoordinator(
                 if settle is not None:
                     decisions.append(settle)
 
-            if not event.task_id and event.type == "run.goal.completed":
+            if event.type == "run.goal.completed":
                 settle = self._settle_candidate_tasks_done(event)
                 if settle is not None:
                     decisions.append(settle)
@@ -3083,7 +3083,17 @@ class WorkflowRuntimeCoordinator(
         if not admit_worker_heartbeat(self, event):
             return
         self._renew_task_attempt_lease(event)
-        if event.type in {"run.goal.completed", "run.goal.blocked", "run.failed"}:
+        # Only a live terminal archives sessions. Parent settlement shares the
+        # candidate path below with restart reconciliation.
+        if event.type == "run.goal.completed" and event.origin in ("", "kernel"):
+            from zf.runtime.session_archival import archive_terminal_run_sessions
+
+            run = event.payload.get("workflow_run_id") or event.payload.get("run_id") or event.correlation_id
+            if run:
+                self._safe_housekeeping("archive_goal_sessions", lambda: archive_terminal_run_sessions(
+                    self.state_dir, self.project_root, workflow_run_id=run, reason="run_goal_completed",
+                ))
+        if event.type in {"run.goal.blocked", "run.failed"}:
             try:
                 from zf.runtime.workflow_task_lifecycle import (
                     settle_workflow_managed_task_from_run_terminal,

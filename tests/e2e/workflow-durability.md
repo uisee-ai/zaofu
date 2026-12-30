@@ -360,9 +360,24 @@ mandatory journey, user-visible result, module order and performance budget.
   "modules": ["web", "gateway", "worker"],
   "metric": "first_visible_reply",
   "p95_budget_ms": 1000,
-  "min_samples": 3
+  "min_samples": 3,
+  "boundary_cases": [{
+    "case_id": "reply-isolated",
+    "acceptance_refs": [{"task_id": "TASK-CHAT", "acceptance_id": "AC-1"}],
+    "input": "Two users submit different messages concurrently. Read user A's reply.",
+    "expected": "Answer 42"
+  }]
 }
 ```
+
+New independent product plans require a nonempty list of boundary cases
+covering each mandatory Task Map criterion. Use short unique case IDs. Group
+criteria only if the same probe actually tests them. Freeze concrete inputs
+and compact single-line expected observations before implementation. Test
+distinct surfaces separately. For ordering, include reversed inputs, true ties
+and adjacent values at the supported precision. For timestamps with fractional
+seconds, include different microseconds in the same millisecond. Previously
+admitted Plans retain their original contract.
 
 Use `tenant` or `process` as the resource scope. For a non-browser product,
 omit the URL and provide `browser_not_applicable` with a concrete reason.
@@ -380,7 +395,13 @@ entrypoint before dispatch. Keep credentials out of evidence.
 3. Record all positive raw latency samples in milliseconds. ZaoFu computes
    nearest-rank p95 and checks it against the approved budget. Capture a
    trace with the same ID and a concrete result at every declared boundary.
-4. Fill `product_acceptance_report.independent_checks` in the supplied shape.
+4. Run every planned counterexample independently. Record one
+   `{"case_id":"reply-isolated","actual":"Answer 42"}` per case in
+   `product_acceptance_report.independent_checks.boundary_results`. Report
+   observed values, including failures. For each case include exactly one
+   redacted completed action line ending with `[reply-isolated] Answer 42`
+   (substitute the actual case ID and result). Keep inputs and expected values
+   in the Plan. A mismatch is a product gap. Missing observations block a pass.
    Use the Reader's `zf artifact recover` instructions to publish a work
    record with `zf artifact work-record publish`. Set `report_draft` to the
    JSON string of these exact measurements before the derived `p95_ms`.

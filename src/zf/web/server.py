@@ -1828,6 +1828,15 @@ def create_app(
             project_id=project_id,
         ))
 
+    @app.get("/api/projects/{project_id}/kanban-agent/capabilities")
+    def project_chat_capabilities(project_id: str) -> JSONResponse:
+        context = resolve_chat_project(project_id)
+        return JSONResponse({
+            "project_id": project_id,
+            "allowed": sorted(_ALLOWED_WEB_ACTIONS),
+            "agent_surface": _project_chat_surface(context.config),
+        }, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/projects/{project_id}/kanban-agent/pending-proposals")
     def project_kanban_pending_proposals(project_id: str) -> JSONResponse:
         # chat-e2e F2: proposals must survive the originating browser session.
@@ -4543,6 +4552,13 @@ def _project_runtime_state(state_dir: Path, *, config: ZfConfig | None = None) -
         return "unknown"
 
 
+def _project_chat_surface(config: ZfConfig | None) -> dict:
+    return _light_operator_agent_surface(configured_backend=_canonical_operator_backend(
+        os.environ.get("ZF_KANBAN_AGENT_BACKEND", "")
+        or getattr(getattr(config, "orchestrator", None), "backend", "")
+    ))
+
+
 def _light_runtime_projection(
     state_dir: Path,
     *,
@@ -4568,12 +4584,7 @@ def _light_runtime_projection(
             "requires_token": web_session["mode"] == "token_required",
         },
         "web_session": web_session,
-        "agent_surface": _light_operator_agent_surface(
-            configured_backend=_canonical_operator_backend(
-                os.environ.get("ZF_KANBAN_AGENT_BACKEND", "")
-                or getattr(getattr(config, "orchestrator", None), "backend", "")
-            ),
-        ),
+        "agent_surface": _project_chat_surface(config),
         "sessions": {
             "count": len(_role_session_ids(state_dir)),
             "tmux_session": getattr(config.session, "tmux_session", "")

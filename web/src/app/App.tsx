@@ -1969,7 +1969,7 @@ export function App() {
         activeProjectId={activeProjectId} context={orchestratorContext} events={events} focusSignal={orchestratorFocusSignal}
         onAction={submitAction} onLockSession={() => void lockSession()} onOpenChannelThread={openChannelThread}
         onOpenTask={openTask} onSaveToken={saveWebActionToken} onUnlockSession={unlockSession}
-        snapshot={snapshot} access={actionGate} actionResult={actionResult}
+        snapshot={snapshot} access={actionGate} accessKey={access} actionResult={actionResult}
       />}
       task={selectedTask}
     />

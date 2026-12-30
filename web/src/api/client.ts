@@ -812,6 +812,24 @@ export interface PendingKanbanProposal {
   thread_key: string;
 }
 
+export interface KanbanCapabilities {
+  project_id: string;
+  allowed: string[];
+  agent_surface: Pick<NonNullable<RuntimeSummary["agent_surface"]>,
+    "configured_backend" | "model_clients" | "backends" | "permission_profile" | "allowed_actions">;
+}
+
+export async function getKanbanCapabilities(projectId: string, signal: AbortSignal): Promise<KanbanCapabilities> {
+  const data = await requestJson<KanbanCapabilities>(
+    `${projectPrefix(projectId)}/kanban-agent/capabilities`, { signal },
+  );
+  if (data?.project_id !== projectId || !Array.isArray(data.allowed)
+    || !data.allowed.every(action => typeof action === "string") || !Array.isArray(data.agent_surface?.backends)) {
+    throw new Error("Invalid project chat capabilities");
+  }
+  return data;
+}
+
 export function getKanbanPendingProposals(
   projectId?: string,
 ): Promise<{ items: PendingKanbanProposal[] }> {
