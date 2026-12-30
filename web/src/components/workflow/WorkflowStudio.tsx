@@ -109,7 +109,7 @@ function Board(p: Props & {
   const [tab, switchTab] = useState<Tab>("detail");
   const [planDetail, changeDetail] = useState<Tab>("detail");
   const [size, resize] = useState(0);
-  const [camera, setCamera] = useState<CanvasState>({ focus: false, mini: true, filter: "", early: false });
+  const [camera, setCamera] = useState<CanvasState>({ focus: false, mini: false, filter: "", early: false });
   const [range, changeRange] = useState<Range>();
   const [pair, compare] = useState<Pair>();
   const [popup, open] = useState("");
@@ -132,9 +132,9 @@ function Board(p: Props & {
     open(id);
   };
   const showInspector = panel && (!plan || planTab === "diff");
-  const choose = (s: Selection, log = false) => {
+  const choose = (s: Selection, log = false, reveal = true) => {
     select(s);
-    setPanel(true);
+    if (reveal) setPanel(true);
     switchTab(log ? "log" : "detail");
     changeDetail("detail");
   };
@@ -253,8 +253,8 @@ function Board(p: Props & {
       <div className="ws-seg">{controls}</div>
       <div className="ws-control-end">
         {(trace.loading || pending) && (
-          <span className="ws-progress" title={t("补充尝试与计划记录", "Loading attempts and plans")}>
-            {t("加载中", "Loading")}
+          <span className="ws-progress" role="status" title={t("补充尝试与计划记录", "Loading attempts and plans")}>
+            {t("补充记录中", "Loading evidence")}
           </span>
         )}
         {p.error || trace.limited || history?.incomplete ? (
@@ -298,7 +298,7 @@ function Board(p: Props & {
             model={model}
             links={links}
             current={current}
-            pick={(id) => choose({ task: id })}
+            pick={(id, reveal) => choose({ task: id }, false, reveal)}
             t={t}
             state={{ ...camera, early }}
             change={change}

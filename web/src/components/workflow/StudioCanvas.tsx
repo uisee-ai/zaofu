@@ -10,7 +10,7 @@ import {
   ReactFlowProvider,
   useNodesInitialized,
   useReactFlow,
-  useViewport,
+  getViewportForBounds,
   type Edge,
   type Node,
   type NodeProps,
@@ -21,6 +21,9 @@ import {
   Check,
   Circle,
   CircleAlert,
+  ChevronLeft,
+  ChevronRight,
+  LoaderCircle,
   Focus,
   History,
   ListFilter,
@@ -36,36 +39,42 @@ import {
   done,
   placeTasks,
   short,
+  statusText,
   type Dependencies,
   type Studio,
   type StudioTask,
   type Translator,
 } from "./studioModel";
+import { CARD_WIDTH, CARD_HEIGHT, routeEdges } from "./studioLayout";
 import { duration } from "./workflowIndexModel";
 
 export function Mark({ status }: { status: string }) {
-  const Icon = done(status) ? Check : bad(status) ? CircleAlert : status === "cancelled" ? X : Circle;
+  const running = status === "running" || status === "in_progress";
+  const Icon = running ? LoaderCircle : done(status) ? Check : bad(status) ? CircleAlert : status === "cancelled" ? X : Circle;
   return (
-    <i className="ws-mark" data-state={done(status) ? "ok" : bad(status) || status === "cancelled" ? "bad" : "other"}>
+    <i className="ws-mark" data-state={running ? "running" : done(status) ? "ok" : bad(status) || status === "cancelled" ? "bad" : "other"}>
       <Icon size={11} strokeWidth={2.7} />
     </i>
   );
 }
-type Card = Node<{ task: StudioTask; picked: boolean; faded: boolean; compact: boolean; select: () => void }, "task">;
+type Card = Node<{ task: StudioTask; picked: boolean; faded: boolean; compact: boolean; label: string; select: () => void }, "task">;
 function TaskCard({ data }: NodeProps<Card>) {
-  const { task, picked, faded, select, compact } = data;
+  const { task, picked, faded, select, compact, label } = data;
   const fails = task.tries.filter((a) => bad(a.status)).length;
   const durationLabel = task.end > task.start && task.start ? duration(Math.floor((task.end - task.start) / 1000)) : "";
   const time = durationLabel.replace(/m \d+s$/, "m");
+  const description = [task.id, label, task.name].join(" · ");
+  // Keep the full title in the inspector, tooltip and accessible name.
+  const caption = task.name.replace(/^Plan rev \d+ (Repair|Assembly):\s+(?=\S)/i, "");
   return (
-    <div className="ws-node" data-active={picked} data-dim={faded} data-bad={bad(task.status) || task.status === "cancelled"}>
+    <div className="ws-node" data-active={picked} data-dim={faded} data-compact={compact} data-bad={bad(task.status) || task.status === "cancelled"}>
       <Handle type="target" position={Position.Left} />
       <Handle type="target" id="rev-in" position={Position.Top} />
-      <button type="button" aria-pressed={picked} onClick={select} title={task.id + " · " + task.name} data-task={task.id}>
+      <button type="button" aria-pressed={picked} onClick={select} title={description} aria-label={description} data-task={task.id}>
         <span>
           <Mark status={task.status} />
           <code>{short(task.id)}</code>
-          <small>
+          {!compact && <small>
             {fails ? (
               <>
                 <CircleAlert size={12} /> {fails}
@@ -73,9 +82,9 @@ function TaskCard({ data }: NodeProps<Card>) {
             ) : (
               time
             )}
-          </small>
+          </small>}
         </span>
-        {!compact && <strong>{task.name}</strong>}
+        <strong>{caption}</strong>
       </button>
       <Handle type="source" position={Position.Right} />
       <Handle type="source" id="rev-out" position={Position.Bottom} />
@@ -92,21 +101,64 @@ function cardPorts(w: number, h: number): Card["handles"] {
     { type: "target", id: "rev-in", position: Position.Top, x: w / 2, y: 0, width: 0, height: 0 },
   ];
 }
-// Fold columns into a vertical list on narrow screens. Route the bus
-// through the gutter between groups, never through an intervening card.
-function FoldedEdge({ sourceX, sourceY, targetX, targetY, style, data }: EdgeProps) {
-  const mid = Number(data?.divider);
-  const path = ["M", sourceX, sourceY, "h", 16, "V", mid, "H", targetX - 16, "V", targetY, "h", 16].join(" ");
-  return <BaseEdge path={path} style={{ ...style, strokeLinejoin: "round" }} />;
+function Connection({ data, style }: EdgeProps) {
+  return <BaseEdge path={String(data?.path)} style={style} interactionWidth={0} />;
 }
-const edgeTypes = { folded: FoldedEdge };
+
+const edgeTypes = { connection: Connection };
 const types = { task: TaskCard };
+
+function canvasLayout(columns: ReturnType<typeof placeTasks>, links: Dependencies, narrow: boolean) {
+  const width = narrow ? 292 : CARD_WIDTH;
+  const height = narrow ? 68 : CARD_HEIGHT;
+  let depth = -1, group = -1;
+  const placed = narrow ? columns.map(({ task, position }, i) => {
+    if (depth !== position.x) group++;
+    depth = position.x;
+    return { task, position: { x: 0, y: i * (height + 12) + group * 12 } };
+  }) : columns;
+  const positions = new Map(placed.map(({ task, position }) => [task.id, position]));
+  const route = routeEdges(columns);
+  const wires: Edge[] = [];
+  function connect(source: string, target: string, revision = false) {
+    const a = positions.get(source), b = positions.get(target);
+    if (!a || !b) return;
+    // At phone widths, keep every wire outside the folded column of cards.
+    const from = a.y + height / 2, to = b.y + height / 2, lane = revision ? 14 : 8;
+    const path = narrow
+      ? `M ${width} ${from} h ${lane} V ${b.y - 6} H ${-lane} V ${to} H 0`
+      : route(source, target, revision);
+    wires.push({
+      id: [encodeURIComponent(source), encodeURIComponent(target), revision].join(":"),
+      source, target, type: "connection", data: { path, revision },
+      ...(revision && !narrow ? { sourceHandle: "rev-out", targetHandle: "rev-in" } : {}),
+    });
+  }
+  for (const { task } of placed) {
+    for (const from of links.up.get(task.id) || []) connect(from, task.id);
+    for (const prior of task.supersedes) connect(prior, task.id, true);
+  }
+  const xs = placed.map(p => p.position.x), ys = placed.map(p => p.position.y);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  const bounds = { x, y, width: Math.max(...xs) + width - x, height: Math.max(...ys) + height - y };
+  const key = JSON.stringify([narrow, [...positions]]);
+  return { placed, positions, wires, width, height, bounds, key, ports: cardPorts(width, height) };
+}
+
+// React Flow updates its transform on every pointer move. Only the numeric
+// readout needs those intermediate zoom values.
+function ZoomLabel() {
+  return <>{useStore(store => Math.round(store.transform[2] * 100))}%</>;
+}
+function hasFailures(task: StudioTask) {
+  return bad(task.status) || task.tries.some(attempt => bad(attempt.status));
+}
 export type CanvasState = { focus: boolean; early: boolean; filter: string; mini: boolean; viewport?: Viewport };
 interface Props {
   model: Studio;
   links: Dependencies;
   current: StudioTask;
-  pick: (id: string) => void;
+  pick: (id: string, reveal?: boolean) => void;
   t: Translator;
   state: CanvasState;
   change: (patch: Partial<CanvasState>) => void;
@@ -122,118 +174,85 @@ export function StudioCanvas(props: Props) {
 function Diagram({ model, links, current, pick, state, change, canCompare, t }: Props) {
   const [menu, setMenu] = useState("");
   const [query, setQuery] = useState("");
-  const canvas = useRef<HTMLDivElement>(null);
-  const viewport = useViewport();
-  const { fitView, zoomIn, zoomOut, zoomTo, setCenter, getViewport } = useReactFlow();
+  const list = useRef<HTMLDivElement>(null);
+  const [cursor, setCursor] = useState(0);
+  const [locate, setLocate] = useState(0);
+  const { zoomIn, zoomOut, setCenter, getViewport, setViewport } = useReactFlow();
   const initialized = useNodesInitialized();
-  const width = useStore((store) => store.width),
-    height = useStore((store) => store.height);
+  const width = useStore(store => store.width), height = useStore(store => store.height);
   const narrow = width > 0 && width < 650;
-  const w = narrow ? 292 : 180,
-    h = narrow ? 38 : 70;
-  const ports = cardPorts(w, h);
-  const fit = { padding: narrow ? 0.21 : 0.08, maxZoom: 1.16, minZoom: 0.12 };
-  const columns = useMemo(
-    () => placeTasks(model.list, links, current.id, state.focus),
-    [model, links, state.focus, current.id],
-  );
-  const dividers = new Map<string, number>();
-  let depth = -1,
-    divider = 0;
-  let group = -1;
-  const placed = narrow
-    ? columns
-        .slice()
-        .sort((a, b) => a.position.x - b.position.x)
-        .map(({ task, position }, i) => {
-          if (depth !== position.x) group++;
-          const y = i * 46 + group * 19;
-          if (depth !== position.x) {
-            divider = y - 14;
-            depth = position.x;
-          }
-          dividers.set(task.id, divider);
-          return { task, position: { x: 0, y } };
-        })
-    : columns;
-  const ids = new Set(placed.map((p) => p.task.id));
+  const compact = useStore(store => store.transform[2] < 0.68);
+  const medium = useStore(store => store.transform[2] >= 0.68 && store.transform[2] < 0.9);
+  const focusId = state.focus ? current.id : "";
+  const layout = useMemo(() => canvasLayout(
+    placeTasks(model.list, links, focusId, !!focusId), links, narrow,
+  ), [model, links, focusId, narrow]);
+  const { width: w, height: h, wires, placed, positions, bounds } = layout;
+  const filtered = useMemo(() => model.list.filter(task => state.filter === "failed"
+    ? hasFailures(task) : state.filter === "revised" && links.revisions.has(task.id)), [model, state.filter, links]);
+  const matching = new Set(filtered.map(task => task.id));
+  const failedCount = menu === "filter" ? model.list.filter(hasFailures).length : 0;
   const nodes: Card[] = placed.map(({ task, position }) => ({
-    id: task.id,
-    position,
-    type: "task",
-    width: w,
-    height: h,
-    handles: ports,
+    id: task.id, position, type: "task", width: w, height: h, handles: layout.ports,
     measured: { width: w, height: h },
     data: {
-      task,
-      picked: current.id === task.id,
-      compact: viewport.zoom < 0.47,
-      select: () => pick(task.id),
-      faded:
-        state.filter === "failed"
-          ? !task.tries.some((a) => bad(a.status)) && !bad(task.status)
-          : state.filter === "revised"
-            ? !links.revisions.has(task.id)
-            : false,
+      task, picked: current.id === task.id, compact,
+      label: statusText(task.status, t), select: () => pick(task.id),
+      faded: !!state.filter && !matching.has(task.id),
     },
   }));
-  const edges: Edge[] = [];
-  function connect(source: string, target: string, revision = false) {
-    if (!ids.has(source) || !ids.has(target)) return;
-    const active = source === current.id || target === current.id;
-    edges.push({
-      id: [encodeURIComponent(source), encodeURIComponent(target), revision].join(":"),
-      source,
-      target,
-      type: revision ? "straight" : narrow ? "folded" : "smoothstep",
-      data: { divider: dividers.get(target) },
-      zIndex: active ? 2 : 0,
-      ...(revision
-        ? {
-            sourceHandle: "rev-out",
-            targetHandle: "rev-in",
-            label: narrow ? undefined : t("修订", "Revision"),
-            labelStyle: { fill: "var(--ws-accent)", fontSize: "var(--text-12)" },
-            labelBgStyle: { fill: "var(--ws-paper)", stroke: "var(--ws-line)" },
-            labelBgBorderRadius: 5,
-            labelBgPadding: [6, 4] as [number, number],
-          }
-        : { pathOptions: { borderRadius: 14 } }),
+  const edges = useMemo(() => wires.map(edge => {
+    const active = edge.source === current.id || edge.target === current.id;
+    const revision = edge.data?.revision;
+    return {
+      ...edge, zIndex: active ? 1 : 0,
       style: {
         stroke: active ? "var(--ws-accent)" : revision ? "var(--ws-link)" : "var(--ws-wire)",
-        strokeWidth: active ? 2.3 : 1.4,
-        strokeDasharray: revision ? "5 5" : undefined,
+        strokeWidth: active ? 2.4 : 1.4,
+        strokeDasharray: revision ? "4 4" : undefined,
+        opacity: active ? 1 : narrow ? 0.18 : 0.52,
       },
-    });
-  }
-  for (const id of ids) {
-    for (const from of links.up.get(id) || []) connect(from, id);
-    const task = model.tasks.get(id)!;
-    for (const prior of task.supersedes) connect(prior, id, true);
-  }
-  const layoutKey = JSON.stringify([state.focus, state.early, narrow, placed.map((p) => [p.task.id, p.position])]);
-  const lastLayout = useRef(state.viewport ? layoutKey : "");
+    };
+  }), [wires, current.id, narrow]);
+  const revisions = wires.filter(e => e.data?.revision).length;
+  const selected = positions.get(current.id);
+  const lastLayout = useRef(state.viewport ? layout.key : "");
   const previousSize = useRef("");
-  const selected = placed.find((p) => p.task.id === current.id)?.position;
+  const anchor = useRef("");
+  function center(zoom: number) {
+    if (selected) void setCenter(selected.x + w / 2, selected.y + h / 2, { zoom });
+  }
+  function overview(readable = false) {
+    anchor.current = "";
+    const inset = 8;
+    const view = getViewportForBounds(bounds, width, Math.max(1, height - inset * 2), 0.12, 1.14, 0.075);
+    // Keep the selected card legible on long or folded graphs. Explicit fit
+    // still gives an overview, and 1 returns to the current task at actual size.
+    if (readable && (narrow || view.zoom < 0.46)) {
+      center(narrow ? Math.min(1.06, width / (w + 44)) : 0.9);
+    } else {
+      void setViewport({ ...view, y: view.y + inset });
+    }
+  }
   useEffect(() => {
-    if (!initialized || !width || !height) return;
+    if (!initialized || !width || !height || !selected) return;
     const size = [width, height].join(":");
     const resized = previousSize.current && previousSize.current !== size;
     previousSize.current = size;
-    if (resized || lastLayout.current !== layoutKey) {
-      lastLayout.current = layoutKey;
-      void fitView(fit);
-      return;
+    const changed = lastLayout.current !== layout.key;
+    lastLayout.current = layout.key;
+    // Opening the inspector or the match counter resizes the canvas after
+    // selection. Keep that target centered through the resize observer pass.
+    if (anchor.current === current.id && !state.focus) {
+      center(narrow ? Math.min(1, width / (w + 44)) : 1);
+    } else if (resized || changed) {
+      overview(true);
+    } else {
+      const { x, y, zoom } = getViewport(), px = x + selected.x * zoom, py = y + selected.y * zoom;
+      const clearance = 8;
+      if (px < 0 || py < clearance || px + w * zoom > width || py + h * zoom > height - clearance) center(zoom);
     }
-    const el = canvas.current;
-    if (!el || !selected) return;
-    const { x, y, zoom } = getViewport(),
-      px = x + selected.x * zoom,
-      py = y + selected.y * zoom;
-    if (px < 0 || py < 20 || px + w * zoom > el.clientWidth || py + h * zoom > el.clientHeight)
-      void setCenter(selected.x + w / 2, selected.y + h / 2, { zoom, duration: 160 });
-  }, [layoutKey, current.id, initialized, width, height]);
+  }, [layout.key, current.id, initialized, width, height, locate]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
@@ -253,24 +272,42 @@ function Diagram({ model, links, current, pick, state, change, canCompare, t }: 
         e.preventDefault();
         setMenu("find");
       }
-      if (e.key === "0") void fitView(fit);
-      if (e.key === "1") void zoomTo(1);
+      if (["0", "1", "+", "=", "-", "z", "Z"].includes(e.key)) anchor.current = "";
+      if (e.key === "0") overview();
+      if (e.key === "1") center(1);
       if (e.key === "+" || e.key === "=") void zoomIn();
       if (e.key === "-") void zoomOut();
       if (e.key.toLowerCase() === "z") change({ focus: !state.focus, viewport: undefined });
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [menu, state.focus, change]);
-  const matches = model.list.filter((x) => (x.id + " " + x.name).toLowerCase().includes(query.toLowerCase()));
-  function choose(id: string) {
-    pick(id);
-    change({ focus: false, filter: "" });
+  }, [menu, state.focus, change, layout, current.id, width, height]);
+  const matches = menu !== "find" ? [] : model.list.filter(x => (x.id + " " + x.name).toLowerCase().includes(query.trim().toLowerCase()));
+  const result = Math.min(cursor, matches.length - 1);
+  const matchIndex = filtered.findIndex(task => task.id === current.id);
+  function adjacent(offset: number) {
+    const from = matchIndex < 0 && offset < 0 ? 0 : matchIndex;
+    const next = filtered[(from + offset + filtered.length) % filtered.length];
+    if (next) jump(next.id);
+  }
+  useEffect(() => {
+    if (menu === "find") list.current?.querySelector('[data-hit="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [menu, result]);
+  function jump(id: string) {
+    anchor.current = id;
+    pick(id, !narrow);
+    setLocate(n => n + 1);
+    change({ focus: false });
     setMenu("");
+  }
+  function choose(id: string) {
+    jump(id);
+    change({ filter: "" });
+    setCursor(0);
     setQuery("");
   }
   return (
-    <div className="ws-canvas" ref={canvas} data-folded={narrow} data-testid="studio-canvas">
+    <div className="ws-canvas" data-folded={narrow} data-medium={medium} data-testid="studio-canvas">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -285,12 +322,11 @@ function Diagram({ model, links, current, pick, state, change, canCompare, t }: 
         maxZoom={2.5}
         onPaneClick={() => setMenu("")}
         defaultViewport={state.viewport}
+        onMoveStart={event => { if (event) anchor.current = ""; }}
         onMoveEnd={(_, v) => change({ viewport: v })}
-        fitView={!state.viewport}
-        fitViewOptions={fit}
         proOptions={{ hideAttribution: true }}
       >
-        {state.mini && (
+        {state.mini && !narrow && (
           <MiniMap
             pannable
             zoomable
@@ -306,12 +342,12 @@ function Diagram({ model, links, current, pick, state, change, canCompare, t }: 
         )}
       </ReactFlow>
       <div className="ws-seg ws-tools">
-        <button title={t("查找任务 /", "Find task /")} onClick={() => setMenu(menu === "find" ? "" : "find")}>
+        <button title={t("查找任务 /", "Find task /")} aria-expanded={menu === "find"} onClick={() => setMenu(menu === "find" ? "" : "find")}>
           <Search />
         </button>
         <button
           title={t("筛选", "Filter")}
-          aria-pressed={!!state.filter}
+          aria-pressed={!!state.filter} aria-expanded={menu === "filter"}
           onClick={() => setMenu(menu === "filter" ? "" : "filter")}
         >
           <ListFilter />
@@ -325,20 +361,27 @@ function Diagram({ model, links, current, pick, state, change, canCompare, t }: 
         </button>
       </div>
       {menu && (
-        <div className="ws-pop">
+        <div className="ws-pop" ref={list} data-menu={menu}>
           {menu === "find" ? (
             <>
               <input
                 autoFocus
+                aria-label={t("查找名称或编号", "Find by name or ID")}
                 placeholder={t("查找名称或编号", "Find by name or ID")}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={e => { setQuery(e.target.value); setCursor(0); }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && matches[0]) choose(matches[0].id);
+                  if (e.nativeEvent.isComposing || !matches.length) return;
+                  if (e.key === "Enter") choose(matches[result].id);
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setCursor((result + (e.key === "ArrowUp" ? -1 : 1) + matches.length) % matches.length);
+                  }
                 }}
               />
-              {matches.map((task) => (
-                <button key={task.id} onClick={() => choose(task.id)}>
+              {!matches.length && <p role="status">{t("没有匹配的任务", "No matching tasks")}</p>}
+              {matches.map((task, i) => (
+                <button key={task.id} data-hit={result === i} title={task.name} onClick={() => choose(task.id)}>
                   <Mark status={task.status} />
                   <code>{short(task.id)}</code>
                   <span>{task.name}</span>
@@ -351,30 +394,45 @@ function Diagram({ model, links, current, pick, state, change, canCompare, t }: 
                 key={filter}
                 aria-pressed={filter === state.filter}
                 onClick={() => {
+                  const first = filter === "failed" ? model.list.find(hasFailures)
+                    : filter ? model.list.find(item => links.revisions.has(item.id)) : null;
+                  if (first) jump(first.id);
                   change({ filter });
                   setMenu("");
                 }}
               >
                 {[t("全部任务", "All tasks"), t("出现失败", "With failures"), t("包含修订", "Revised tasks")][i]}
+                <small>{[model.list.length, failedCount, links.revisions.size][i]}</small>
               </button>
             ))
           )}
         </div>
       )}
-      <div className="ws-seg ws-zoom">
+      {state.filter && (
+        <div className="ws-seg ws-results" role="group" aria-label={t("筛选结果", "Filter results")}>
+          <span aria-live="polite">
+            {state.filter === "failed" ? t("出现失败", "With failures") : t("包含修订", "Revised tasks")}
+            {" · "}{matchIndex >= 0 ? (matchIndex + 1) + " / " : ""}{filtered.length}
+          </span>
+          <button title={t("上一项", "Previous match")} disabled={!filtered.length} onClick={() => adjacent(-1)}><ChevronLeft /></button>
+          <button title={t("下一项", "Next match")} disabled={!filtered.length} onClick={() => adjacent(1)}><ChevronRight /></button>
+          <button title={t("清空筛选", "Clear filter")} onClick={() => change({ filter: "" })}><X /></button>
+        </div>
+      )}
+      <div className="ws-seg ws-zoom" onClickCapture={() => { anchor.current = ""; }}>
         <button title={t("缩小", "Zoom out")} onClick={() => void zoomOut()}>
           <Minus />
         </button>
-        <button onClick={() => void zoomTo(1)}>{Math.round(viewport.zoom * 100)}%</button>
+        <button title={t("定位当前任务 · 100%", "Center task at 100%")} onClick={() => center(1)}><ZoomLabel /></button>
         <button title={t("放大", "Zoom in")} onClick={() => void zoomIn()}>
           <Plus />
         </button>
-        <button title={t("适应画布", "Fit canvas")} onClick={() => void fitView(fit)}>
+        <button title={t("适应画布", "Fit canvas")} onClick={() => overview()}>
           <Scan />
         </button>
-        <button title={t("导航图", "Minimap")} aria-pressed={state.mini} onClick={() => change({ mini: !state.mini })}>
+        {!narrow && <button title={t("导航图", "Minimap")} aria-pressed={state.mini} onClick={() => change({ mini: !state.mini })}>
           <MapIcon />
-        </button>
+        </button>}
       </div>
       <div className="ws-legend">
         <button
@@ -387,10 +445,10 @@ function Diagram({ model, links, current, pick, state, change, canCompare, t }: 
           {state.early ? t("创建时", "At creation") : t("当前快照", "Current")}
         </button>
         <span>
-          ─　{t("依赖", "Links")} {edges.filter((e) => !e.sourceHandle).length}
+          ─　{t("依赖", "Links")} {wires.length - revisions}
         </span>
         <span>
-          ┄　{t("修订", "Revisions")} {edges.filter((e) => e.sourceHandle).length}
+          ┄　{t("修订", "Revisions")} {revisions}
         </span>
       </div>
     </div>

@@ -38,7 +38,7 @@
 .ws-head>button {white-space:nowrap;padding:3px}
 .ws-heading {flex:1;min-width:0}
 .ws-heading label {min-width:0;position:relative}
-.ws-heading b,.ws-task span,.ws-node strong,.ws-heading button,.ws-node code,.ws-rel span,.ws-chrono span,.ws-pop button span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ws-heading b,.ws-task span,.ws-heading button,.ws-node code,.ws-rel span,.ws-chrono span,.ws-pop button span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ws-heading b {font-size:var(--text-16);font-weight:600;letter-spacing:-.035em;color:var(--ws-ink)}
 .ws-head .ws-heading small {padding:2px 6px;border-radius:5px;background:var(--ws-on);white-space:nowrap;font-size:inherit;color:var(--ws-accent)}
 .ws-heading small[data-phase=completed] {color:var(--ws-good);background:color-mix(in srgb,var(--ws-good) 12%,transparent)}
@@ -76,37 +76,74 @@
 .ws-studio .ws-seg button {height:28px;padding:0 9px}
 .ws-studio .ws-seg button[aria-pressed=true],.ws-studio .ws-seg button:hover,.ws-pop button[aria-pressed=true] {background:var(--ws-bg);color:var(--ws-ink);box-shadow:0 1px 4px #1818200c}
 [data-theme=dark] .ws-seg button[aria-pressed=true],[data-theme=dark] .ws-seg button:hover {background:#32333a}
-.ws-canvas {flex:1;position:relative;min-height:0;background:radial-gradient(circle,var(--ws-dots) 1px,transparent 1.2px) center/20px 20px}
+.ws-canvas {flex:1;position:relative;min-height:0;background:radial-gradient(circle,var(--ws-dots) .85px,transparent 1px) center/24px 24px}
 .ws-canvas .react-flow {background:transparent;--xy-background-color:transparent}
-.ws-tools,.ws-zoom,.ws-legend {position:absolute;z-index:4}
+.ws-tools,.ws-zoom,.ws-legend,.ws-results {position:absolute;z-index:4}
 .ws-tools {top:17px;right:19px}
-.ws-studio .ws-tools button,.ws-studio .ws-zoom button {padding:0 7px}
+.ws-studio :is(.ws-tools,.ws-zoom,.ws-results) button {padding:0 7px}
+.ws-studio .ws-tools :is([aria-pressed=true],[aria-expanded=true]) {background:var(--ws-on);color:var(--ws-accent)}
+.ws-results {top:62px;right:19px;font-variant-numeric:tabular-nums}
+.ws-results span {padding-inline:8px;color:var(--ws-ink)}
+.ws-canvas .react-flow__edge-path {vector-effect:non-scaling-stroke}
+.ws-canvas .react-flow__nodes {z-index:2}
+.ws-canvas .react-flow__edge {pointer-events:none}
+.ws-canvas .react-flow__node-task {border-radius:12px}
+.ws-canvas .ws-seg,.ws-studio .ws-canvas .ws-pop {background:var(--ws-bg)}
+.ws-canvas .ws-pop {width:min(360px,calc(100% - 20px));box-shadow:0 8px 26px #17224518}
+.ws-canvas .ws-pop[data-menu=filter] {width:205px}
+.ws-canvas .ws-pop button {padding:9px 8px;gap:8px}
+.ws-canvas .ws-pop button[data-hit=true] {background:var(--ws-on);color:var(--ws-accent)}
+.ws-canvas .ws-pop button[aria-pressed=true] {background:var(--ws-tint);color:var(--ws-accent);box-shadow:none}
+.ws-canvas .ws-pop :is(code,small) {font-size:inherit;font-variant-numeric:tabular-nums;color:var(--ws-muted)}
+.ws-canvas .ws-pop code {max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ws-canvas .ws-pop small {margin-left:auto}
+.ws-canvas .ws-pop p {padding:12px;text-align:center;color:var(--ws-muted)}
 .ws-zoom {bottom:18px;left:19px}
-.ws-legend {left:238px;bottom:22px;color:var(--ws-muted);font-size:var(--text-12);gap:14px}
+.ws-legend {left:213px;bottom:18px;background:var(--ws-paper);border-radius:8px;padding:3px 8px;color:var(--ws-muted);font-size:var(--text-12);gap:14px}
 .ws-legend span+span {color:var(--ws-accent)}
 .ws-studio .ws-pop {top:60px;right:19px;width:min(335px,94%);max-height:65%;overflow:auto;font-size:var(--text-12)}
 .ws-pop input {background:var(--ws-bg);padding:9px 10px;border:1px solid var(--ws-line);width:100%;border-radius:6px;color:inherit;margin-bottom:4px}
 .ws-pop code,.ws-node svg,.ws-legend button {flex:none}
 .ws-canvas .react-flow__minimap {border:1px solid var(--ws-line);border-radius:9px;overflow:hidden;background:var(--ws-layer);box-shadow:var(--ws-shadow)}
 .ws-canvas .react-flow__minimap svg {width:146px;height:88px}
-.ws-canvas .react-flow__handle {background:var(--ws-paper);height:7px;width:7px;border:1px solid var(--ws-wire)}
+.ws-canvas .react-flow__handle {height:6px;width:6px;background:var(--ws-wire);border:none}
+.ws-canvas .ws-node[data-active=true] .react-flow__handle {background:var(--ws-accent)}
 .ws-canvas :is(.react-flow__handle-top,.react-flow__handle-bottom) {opacity:0}
-.ws-node {position:relative;width:100%;height:100%;border:1px solid color-mix(in srgb,var(--ws-line),var(--ws-muted) 12%);border-radius:10px;box-shadow:var(--ws-shadow);color:var(--ws-ink);background:var(--ws-layer)}
-/* React Flow disables pointer events on fixed nodes. Keep the card button interactive. */
-.ws-studio .ws-node button {pointer-events:auto;display:flex;flex-direction:column;align-items:stretch;width:100%;height:100%;padding:10px 11px;text-align:left;border-radius:inherit;background:transparent}
-.ws-canvas[data-folded=true] .ws-node button {flex-direction:row;align-items:center;gap:10px;padding:4px 10px}
-.ws-canvas[data-folded=true] .ws-node span {flex:none;max-width:50%}
-.ws-canvas[data-folded=true] .ws-node:not([data-bad=true]) small {display:none}
+.ws-node {
+  position:relative;width:100%;height:100%;background:var(--ws-bg);color:var(--ws-ink);
+  border:1px solid color-mix(in srgb,var(--ws-line),var(--ws-muted) 15%);border-radius:12px;box-shadow:var(--ws-shadow)
+}
+/* Fixed React Flow nodes delegate hit testing to the task button. */
+.ws-studio .ws-node button {
+  pointer-events:auto;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:6px;
+  width:100%;height:100%;padding:10px 13px;border-radius:inherit;text-align:left;background:transparent
+}
 .ws-node:hover {border-color:var(--ws-muted)}
-.ws-node[data-dim=true] {opacity:.32}
-.ws-node[data-bad=true] {background:color-mix(in srgb,var(--ws-fail) 9%,var(--ws-layer));border-color:color-mix(in srgb,var(--ws-fail) 50%,transparent)}
-.ws-node[data-active=true] {outline:1px solid var(--ws-accent);border-color:var(--ws-accent);background:var(--ws-on);box-shadow:0 0 0 4px var(--ws-tint);opacity:1}
-.ws-node span,.ws-node small,.ws-node code {display:flex;align-items:center;gap:5px;font-size:var(--text-12);color:var(--ws-muted)}
-.ws-node[data-active=true] code {color:var(--ws-accent)}
-.ws-node code {min-width:0;display:block}
-.ws-node small {margin-left:auto;white-space:nowrap}
+.ws-node[data-dim=true] {opacity:.37}
+.ws-node[data-bad=true] {border-color:color-mix(in srgb,var(--ws-fail) 65%,var(--ws-bg))}
+.ws-node[data-active=true] {
+  border-color:var(--ws-accent);box-shadow:0 0 0 1px var(--ws-accent),0 0 0 6px var(--ws-tint);
+  background:var(--ws-on);opacity:1
+}
+.ws-node span,.ws-node small {display:flex;align-items:center;gap:6px;font-size:var(--text-12);color:var(--ws-muted)}
+.ws-node[data-active=true] code,.ws-node[data-active=true] strong {color:var(--ws-accent)}
+.ws-node code {min-width:0;color:var(--ws-soft);font-weight:500}
+.ws-node small {margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .ws-node[data-bad=true] small {color:var(--ws-fail)}
-.ws-node strong {font-size:var(--text-14);font-weight:500;letter-spacing:-.02em}
+.ws-node strong {
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  overflow-wrap:anywhere;font-size:var(--text-14);font-weight:550;letter-spacing:-.012em;line-height:1.38
+}
+.ws-canvas[data-folded=true] .ws-node strong,.ws-node[data-compact=true] strong {
+  display:block;white-space:nowrap;text-overflow:ellipsis
+}
+/* At overview scale favor a legible ID and title over secondary metadata. */
+.ws-node[data-compact=true] span {gap:9px;font-size:var(--text-20);line-height:1.25}
+.ws-node[data-compact=true] strong {font-size:var(--text-24);line-height:1.24}
+.ws-node[data-compact=true] .ws-mark {height:22px;flex-basis:22px}
+.ws-node[data-compact=true] .ws-mark svg {width:17px;height:17px}
+.ws-canvas[data-folded=true] .ws-node[data-compact=true] button {gap:2px;padding-block:3px}
+.ws-mark[data-state=running] {background:var(--ws-accent)}
 .ws-mark {display:inline-grid;place-items:center;flex:0 0 14px;height:14px;border-radius:50%;background:var(--ws-muted);color:var(--ws-bg)}
 .ws-mark[data-state=ok],.ws-dots i {background:var(--ws-good)}
 .ws-mark[data-state=bad],.ws-dots i[data-bad=true] {background:var(--ws-fail)}
@@ -260,7 +297,11 @@
   .ws-pane:not([data-canvas=true]) .ws-control-end {margin-inline-start:auto;flex-wrap:wrap}
   .ws-control-end button:has(code) {display:none}
   .ws-tools {top:14px;right:10px}
-  .ws-control-end code,.ws-canvas .react-flow__minimap,.ws-seg svg.lucide:not(.ws-tools *,.ws-zoom *) {display:none}
+  .ws-results,.ws-studio .ws-pop {top:56px;right:10px}
+  .ws-canvas .ws-legend {left:auto;right:10px}
+  .ws-pane[data-canvas=true] .ws-control-end {margin-right:102px}
+  .ws-canvas .ws-zoom,.ws-canvas .ws-legend {bottom:10px}
+  .ws-control-end code,.ws-seg svg.lucide:not(.ws-tools *,.ws-zoom *,.ws-results *) {display:none}
   .ws-studio .ws-seg button {padding:0 6px}
   .ws-scroll {padding:14px 10px}
   .ws-studio .ws-diff {display:flex;flex-wrap:wrap;padding:10px;gap:7px;justify-content:space-between}
@@ -277,7 +318,39 @@
   .ws-table-view .ws-line,.ws-table-view .ws-brush,.ws-brush+.ws-times {position:sticky;left:0;width:calc(100cqw - 22px)}
   .ws-table-view .ws-line {gap:6px}
   .ws-zoom {left:10px}
-  .ws-legend {left:206px}
+  .ws-pane .ws-canvas[data-folded=false] .ws-legend {left:205px;right:auto}
+}
+/* Reserve the controls' space so dragging the diagram keeps cards readable. */
+.ws-canvas[data-folded=false] {box-sizing:border-box;padding-block:62px}
+.ws-canvas[data-folded=false]:has(.ws-results) {padding-top:101px}
+.ws-canvas[data-folded=true] {
+  padding-block:59px 56px;box-sizing:border-box;
+  background:var(--ws-paper)
+}
+.ws-canvas[data-folded=true]:has(.ws-results) {padding-top:100px}
+.ws-canvas[data-folded=true] .react-flow {
+  border-block:1px solid var(--ws-line);
+  background:radial-gradient(circle,var(--ws-dots) .85px,transparent 1px) center/24px 24px
+}
+.ws-canvas[data-folded=true] .ws-tools {top:12px}
+.ws-canvas[data-folded=true] .ws-zoom {bottom:10px}
+.ws-canvas[data-medium=true] .ws-node strong {font-size:var(--text-16);line-height:1.28}
+.ws-canvas[data-medium=true] .ws-node span {font-size:var(--text-14)}
+.ws-canvas[data-medium=true] .ws-node small {font-size:inherit}
+@container (max-width:510px) {
+  .ws-pane[data-canvas=true] .ws-control {top:2px}
+  .ws-pane[data-canvas=true] .ws-control-end {margin-inline:3px 92px}
+  .ws-pane[data-canvas=true] .ws-control-end button {padding-inline:4px;font-size:0;gap:0}
+  .ws-pane[data-canvas=true] .ws-progress {font-size:0;gap:0}
+  .ws-canvas .ws-legend {padding-inline:0}
+  .ws-studio .ws-tools button {padding-inline:5px}
+}
+@container (max-width:365px) {
+  .ws-pane[data-canvas=true] .ws-control .ws-seg {gap:0}
+  .ws-pane[data-canvas=true] .ws-control .ws-seg button {padding-inline:4px}
+  .ws-pane[data-canvas=true] .ws-control-end {gap:0;justify-content:flex-end;margin-right:86px}
+  .ws-pane[data-canvas=true] .ws-control-end button {padding-inline:2px}
+  .ws-studio .ws-tools button {padding-inline:4px}
 }
 @media(max-width:1140px){
   .ws-head .ws-heading button,.ws-head>button span,.ws-head nav svg {display:none}
@@ -306,6 +379,9 @@
   .ws-page .ws-head .ws-actions :is(button,summary) {padding-inline:5px}
 }
 @media(max-width:560px){
+  .ws-page .cr-banner {padding:6px 12px;gap:6px;font-size:var(--text-12)}
+  .ws-page .cr-banner>code {display:none}
+  .ws-page .cr-banner>button {padding:5px 7px;white-space:nowrap}
   .ws-head nav {justify-content:space-between;gap:4px 8px}
   .ws-head nav button {gap:4px;font-size:var(--text-12)}
   .ws-head .ws-heading small {display:none}

@@ -23,7 +23,7 @@ async function readSpans(project: string, run: string, signal: AbortSignal) {
   const spans = new Map<string, TraceLifecycleSpan>();
   let cursor: string | undefined;
   for (let i = 0; i < 20 && !signal.aborted; i++) {
-    const page = await getTraceSpans(run, project, { limit: 50, cursor });
+    const page = await getTraceSpans(run, project, { cursor });
     if (page.trace_id !== run) throw Error("Trace identity mismatch");
     for (const item of page.items) spans.set(item.span_id, item);
     if (!page.has_more) return [...spans.values()];
@@ -51,12 +51,14 @@ export function useStudioEvidence(project: string, root: string, graph: SdlcGrap
   const timeline = graph.timeline;
   const run = graph.scope.run_id;
   const first = timeline[0]?.seq || 0;
-  const attemptKeys = timeline.filter((e) => /^task\.attempt\.(started|succeeded|failed|cancelled|completed)$/.test(e.type));
-  const latest = attemptKeys.at(-1)?.id;
-  const childStarts = attemptKeys.filter((e) => e.task_id !== root && e.type === "task.attempt.started");
-  const terminalTypes = unique(attemptKeys.filter((e) => e.type !== "task.attempt.started").map((e) => e.type))
-    .sort()
-    .join(",");
+  const { latest, childStarts, terminalTypes } = useMemo(() => {
+    const attempts = timeline.filter(e => /^task\.attempt\.(started|succeeded|failed|cancelled|completed)$/.test(e.type));
+    return {
+      latest: attempts.at(-1)?.id,
+      childStarts: attempts.filter(e => e.task_id !== root && e.type === "task.attempt.started"),
+      terminalTypes: unique(attempts.filter(e => e.type !== "task.attempt.started").map(e => e.type)).sort().join(","),
+    };
+  }, [timeline, root]);
   useEffect(() => {
     const controller = new AbortController(),
       signal = controller.signal;

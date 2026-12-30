@@ -189,3 +189,129 @@ test("a long blocker leaves the plan visible and keeps its full explanation acce
   await toggle.click();
   await expect(notice.locator("article")).toBeHidden();
 });
+
+test("the inspector distinguishes current status from history and keeps dependency links scoped on mobile", async ({ page }) => {
+  const { errors, writes } = await openStudio(page);
+  const inspector = page.getByTestId("studio-inspector");
+  await expect(inspector.locator(".ws-state")).toHaveText("done");
+  await expect(inspector.locator(".ws-failure-history")).toContainText("Past failures · 1");
+  await inspector.locator(".ws-failure-history .ws-ref").click();
+  await expect(page.getByRole("dialog")).toContainText("task.attempt.failed");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expect(inspector).toHaveCount(0);
+  await page.keyboard.press("i");
+  await expect(inspector.getByRole("heading")).toHaveText("Work C-R1");
+  await inspector.getByRole("group", { name: "Upstream" }).getByRole("button", { name: /Work A$/ }).click();
+  await expect(inspector.getByRole("heading")).toHaveText("Work A");
+  await expect(inspector.locator(".ws-failure-history")).toHaveCount(0);
+  await expect(page).toHaveURL(url => url.searchParams.get("node") === "task:A");
+  await inspector.getByRole("group", { name: "Downstream" }).getByRole("button", { name: /Work C-R1$/ }).click();
+  await expect(inspector.getByRole("heading")).toHaveText("Work C-R1");
+  await expect(inspector.locator("footer a").first()).toHaveAttribute("href", /[?&]task=C-R1(&|$)/);
+  expect(await inspector.locator(":scope > .ws-inside").evaluate(el =>
+    el.scrollWidth <= el.clientWidth && el.clientHeight > 0)).toBe(true);
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test("graph search centers the selected result, then navigation follows failures and revisions", async ({ page }) => {
+  const { errors, writes } = await openStudio(page);
+  const canvas = page.getByTestId("studio-canvas");
+  await expect(canvas.locator(".ws-node")).toHaveCount(4);
+  const mini = canvas.getByTitle("Minimap");
+  await expect(canvas.locator(".react-flow__minimap")).toHaveCount(0);
+  await mini.click();
+  await expect(canvas.locator(".react-flow__minimap")).toBeVisible();
+  await mini.click();
+  await page.keyboard.press("/");
+  const input = canvas.getByRole("textbox");
+  await input.fill("missing");
+  await expect(canvas.getByRole("status")).toHaveText("No matching tasks");
+  await input.fill("Work");
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await expect(page).toHaveURL(/node=task%3AB/);
+  await expect(canvas.locator(".ws-zoom")).toContainText("100%");
+  await expect.poll(() => canvas.evaluate(el => {
+    const card = el.querySelector(".ws-node[data-active=true]")!.getBoundingClientRect();
+    const view = el.getBoundingClientRect();
+    return Math.abs(card.x + card.width / 2 - view.x - view.width / 2);
+  })).toBeLessThan(2);
+  await canvas.getByTitle("Filter", { exact: true }).click();
+  await canvas.getByRole("button", { name: /With failures/ }).click();
+  await expect(canvas.locator(".ws-results")).toContainText("1 / 1");
+  await expect.poll(() => canvas.evaluate(el => {
+    const view = el.querySelector(".react-flow")!.getBoundingClientRect();
+    const card = el.querySelector(".ws-node[data-active=true]")!.getBoundingClientRect();
+    return Math.round(card.y + card.height / 2 - view.y - view.height / 2);
+  })).toBe(0);
+  await expect(canvas.locator(".ws-zoom")).toContainText("100%");
+  await expect(canvas.locator(".ws-node[data-active=true]")).toContainText("C-R1");
+  await canvas.getByTitle("Filter", { exact: true }).click();
+  await canvas.getByRole("button", { name: /Revised tasks/ }).click();
+  await expect(canvas.locator(".ws-results")).toContainText("1 / 2");
+  await canvas.getByTitle("Next match").click();
+  await expect(canvas.locator(".ws-results")).toContainText("2 / 2");
+  await canvas.getByTitle("Clear filter").click();
+  await expect(canvas.locator(".ws-node[data-dim=true]")).toHaveCount(0);
+  await page.keyboard.press("0");
+  await expect(canvas.locator(".react-flow__edge-path")).toHaveCount(4);
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test("a folded diagram leaves its viewport clear of the controls and keeps task titles visible", async ({ page }) => {
+  const { errors, writes } = await openStudio(page);
+  const canvas = page.getByTestId("studio-canvas");
+  await expect(canvas.locator(".ws-node")).toHaveCount(4);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(canvas).toHaveAttribute("data-folded", "true");
+    await expect(canvas.locator(".ws-node[data-active=true] strong")).toBeVisible();
+    await expect.poll(() => canvas.evaluate(el => {
+      const rect = (selector: string) => el.closest(".ws-pane")!.querySelector(selector)!.getBoundingClientRect();
+      const view = rect(".react-flow"), card = rect(".ws-node[data-active=true]");
+      return card.top >= view.top && card.bottom <= view.bottom &&
+        card.left >= 0 && card.right <= innerWidth && rect(".ws-control .ws-seg").right <= rect(".ws-tools").left &&
+        rect(".ws-tools").bottom <= view.top && rect(".ws-zoom").top >= view.bottom;
+    })).toBe(true);
+  }
+  await canvas.getByTitle("Filter", { exact: true }).click();
+  await canvas.getByRole("button", { name: /Revised tasks/ }).click();
+  for (const title of ["Previous match", "Next match", "Clear filter"]) {
+    await expect(canvas.getByTitle(title).locator("svg")).toBeVisible();
+  }
+  await canvas.getByTitle("Next match").click();
+  await expect(canvas.locator(".ws-results")).toContainText("2 / 2");
+  await page.keyboard.press("/");
+  await canvas.getByRole("textbox").fill("Work B");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("studio-inspector")).toHaveCount(0);
+  await expect(canvas.locator(".ws-node[data-active=true] strong")).toHaveText("Work B");
+  await canvas.locator("button[data-task=B]").click();
+  await expect(page.getByTestId("studio-inspector").getByRole("heading")).toHaveText("Work B");
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test("without Loop evidence the graph reads all span pages for the expected run", async ({ page }) => {
+  await openStudio(page);
+  await expect(page.locator(".ws-failure-history")).toBeVisible();
+  const cursors: string[] = [];
+  await page.route("**/loop-view", route => route.fulfill({ json: null }));
+  await page.route("**/traces/run-42/spans?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    const cursor = params.get("cursor") ?? "";
+    cursors.push(cursor);
+    expect(params.get("limit")).toBe("100");
+    return route.fulfill({ json: {
+      trace_id: "run-42", has_more: !cursor, next_cursor: cursor ? null : "next",
+      items: cursor ? [{ trace_id: "run-42", kind: "task.attempt", task_id: "C-R1",
+        span_id: "try1", source_event_ids: ["evt-11", "evt-15"], status: "failed" }] : [],
+    } });
+  });
+  await page.reload();
+  await expect(page.locator(".ws-failure-history")).toContainText("Past failures · 1");
+  expect(cursors).toEqual(["", "next"]);
+});
