@@ -24,6 +24,7 @@ from zf.web.main_bot_agenda import AgendaRunner, agenda, assist, schedule
 from zf.web.main_bot_providers import require_provider
 from zf.web.main_bot_delivery_binding import verified_delivery
 from zf.web.main_bot_delivery import gate, goals, learn, operate_goal
+from zf.web.local_login import current_grant
 from zf.web.main_bot_handoff import browser_scope
 from zf.web.main_bot_helpers import attach_helpers, relation
 from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
@@ -468,7 +469,13 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
 
         scope = [str(ctx.state_dir), project_id, thread_id, subject]
 
+        local = current_grant.get()
+
         def authorized():
+            if local is not None:
+                if not (local.writable and local.revalidate and local.revalidate()):
+                    return False
+                current_grant.set(local)  # Scoped to a fresh Context for this check or tick.
             return mutation_auth_error("chat-orchestrator", **credentials) is None
 
         def dispatch(*args, **kwargs):
@@ -495,7 +502,7 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
                         row = result.get("job") or result["goal"]
                         tick_body = dict(action=kind + "_tick", id=row["id"], checkout_id=row["checkout_id"])
 
-                    def tick():
+                    def advance():
                         if not authorized():
                             return False
                         current = resolve_ctx(project_id)
@@ -505,7 +512,7 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
                                            subject=subject, internal=True)
                         return (data.get("board") or data.get("job") or data["goal"])["phase"] in ("pending", "repair", "regression")
 
-                    runner.bind(scope, result, tick)
+                    runner.bind(scope, result, lambda: Context().run(advance))
                 elif action in ("agenda_cancel", "delivery_stop", "swarm_board_stop") and result.get("ok"):
                     runner.release(scope, result)
             elif group_id:

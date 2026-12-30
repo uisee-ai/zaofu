@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -38,7 +39,9 @@ from zf.web.main_bot_threads import (
 
 _CATALOG_TTL_SECONDS = 180.0
 _CATALOG_CACHE_LOCK = threading.Lock()
-_CATALOG_CACHE: dict[tuple[str, str, str, str], tuple[float, dict[str, Any]]] = {}
+_CatalogKey = tuple[str, str, str, str, str]
+_CATALOG_CACHE: dict[_CatalogKey, tuple[float, dict[str, Any]]] = {}
+_CATALOG_READS: dict[_CatalogKey, Future] = {}
 _CODEX_DEFAULT_MODEL = "gpt-6.3-astra"
 
 _CURATED_CATALOGS: dict[str, list[dict[str, Any]]] = {
@@ -74,12 +77,14 @@ _CURATED_CATALOGS: dict[str, list[dict[str, Any]]] = {
 def invalidate_model_catalog_cache(project_root: Path | None = None, backend: str = "") -> None:
     with _CATALOG_CACHE_LOCK:
         if project_root is None and not backend:
+            _CATALOG_READS.clear()
             _CATALOG_CACHE.clear()
             return
         root_key = str(project_root.resolve()) if project_root is not None else ""
         canonical = canonical_headless_backend_id(backend) if backend else ""
-        for key in list(_CATALOG_CACHE):
+        for key in _CATALOG_CACHE.keys() | _CATALOG_READS.keys():
             if (not root_key or key[0] == root_key) and (not canonical or key[1] == canonical):
+                _CATALOG_READS.pop(key, None)
                 _CATALOG_CACHE.pop(key, None)
 
 
@@ -143,14 +148,35 @@ def provider_model_catalog(
                     "source": "runtime_profile", "cached": False}
     # Codex returns session-specific defaults alongside the model list.
     scope = (thread_key, task_id) if canonical == "codex-headless" else ("", "")
-    cache_key = (str(project_root.resolve()), canonical, *scope)
-    now = time.monotonic()
-    if not refresh:
-        with _CATALOG_CACHE_LOCK:
-            hit = _CATALOG_CACHE.get(cache_key)
-            if hit is not None and (now - hit[0]) < _CATALOG_TTL_SECONDS:
-                return {**hit[1], "cached": True}
+    cache_key = (str(project_root.resolve()), canonical, *scope, str(state_dir.resolve()) if state_dir else "")
+    with _CATALOG_CACHE_LOCK:
+        hit = _CATALOG_CACHE.get(cache_key)
+        if not refresh and hit and time.monotonic() - hit[0] < _CATALOG_TTL_SECONDS:
+            return {**hit[1], "cached": True}
+        pending = _CATALOG_READS.get(cache_key)
+        if pending is None:
+            flight = _CATALOG_READS[cache_key] = Future()
+    if pending is not None:
+        return {**pending.result(), "cached": True}
 
+    try:
+        result = _local_catalog(project_root, canonical, state_dir, thread_key, task_id)
+        with _CATALOG_CACHE_LOCK:
+            if _CATALOG_READS.get(cache_key) is flight:
+                _CATALOG_CACHE[cache_key] = (time.monotonic(), result)
+        flight.set_result(result)
+        return {**result, "cached": False}
+    except BaseException as exc:
+        flight.set_exception(exc)
+        raise
+    finally:
+        with _CATALOG_CACHE_LOCK:
+            if _CATALOG_READS.get(cache_key) is flight:
+                del _CATALOG_READS[cache_key]
+
+
+def _local_catalog(project_root: Path, canonical: str, state_dir: Path | None,
+                   thread_key: str, task_id: str) -> dict[str, Any]:
     result: dict[str, Any] | None = None
     source = "curated"
     if canonical == "codex-headless":
@@ -205,9 +231,7 @@ def provider_model_catalog(
             },
         }
 
-    with _CATALOG_CACHE_LOCK:
-        _CATALOG_CACHE[cache_key] = (now, dict(result))
-    return {**result, "cached": False}
+    return result
 
 
 # ── 2. Multimodal Image Inputs Resolution (MB3 P0 Fix) ───────────────────────

@@ -276,3 +276,36 @@ def test_redirected_launch_never_exports_the_action_link(launch, monkeypatch, ca
     assert "http://127.0.0.1:8002/" in out
     assert "local-test-link-only" not in out + err
     assert "zf-action-token=" not in out + err
+
+
+@pytest.mark.parametrize("revoke", ["logout", "managed", "expired"])
+def test_swarm_rechecks_standalone_session_on_every_tick(launch, monkeypatch, revoke):
+    from contextvars import Context
+    from zf.web import main_bot_team, local_login
+
+    ticks, actions = [], []
+    def action(ctx, project, thread, body, dispatch, **kwargs):
+        actions.append(body["action"])
+        assert _web_mutation_auth_error("chat-orchestrator", authorization=None, x_zf_web_token=None) is None
+        return {"ok": True, "board": {"id": "board", "phase": "pending"}}
+
+    monkeypatch.setattr(main_bot_team, "team_action", action)
+    monkeypatch.setattr(main_bot_team.AgendaRunner, "bind", lambda self, scope, result, tick: ticks.append(tick))
+    with TestClient(launch()) as client:
+        assert login(client).is_success
+        seed = {"title": "QA board", "contract": {"behavior": "render", "verification": "typecheck"}}
+        assert client.post("/api/actions/create-task", json=seed, headers=ORIGIN).status_code == 201
+        path = "/api/projects/default/main-bot/threads/orders/team"
+        payload = dict(action="swarm_launch", swarm="s", channel="c", topic="t")
+        response = client.post(path, json=payload, headers=ORIGIN)
+        assert response.is_success, response.text
+        assert Context().run(ticks[0])
+        if revoke == "logout":
+            assert client.post("/auth/local/logout", headers=ORIGIN, json={}).is_success
+        elif revoke == "managed":
+            monkeypatch.setattr(local_login.LocalLoginMiddleware, "managed_binding_present", lambda _: True)
+        else:
+            monkeypatch.setattr(LocalAccount, "read", lambda _: {"sessions": {}})
+        assert not Context().run(ticks[0])
+        assert actions == ["swarm_launch", "swarm_board_tick"]
+        assert local_login.current_grant.get() is None

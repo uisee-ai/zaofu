@@ -22,7 +22,7 @@ from zf.core.events.writer import EventWriter
 from zf.core.safety import PathGuardError
 from zf.core.security.redaction import redact_obj
 from zf.runtime.workflow_task_binding import project_request_task_id
-from zf.runtime.workflow_clarification import InputConfirmation, input_offer, review_questions
+from zf.runtime.workflow_clarification import InputConfirmation, input_offer, review_form_questions, review_questions
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_delivery import (
     apply_flow_submit,
@@ -495,7 +495,7 @@ def build_workflow_request_router(
         offer = None
         if effective_result["status"] == "clarifying" and not lifecycle.get("submitted"):
             if result.get("open_questions"):
-                effective_result["open_questions"] = review_questions(result)
+                effective_result["open_questions"] = review_form_questions(context.state_dir, context.project_root, result)
             offer = input_offer(context.state_dir, context.project_root, result)
         from zf.runtime.prd_review import prd_review_state
         from zf.web.workflow_review_history import proposal_history

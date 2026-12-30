@@ -87,7 +87,8 @@ test("quoted Preview preserves reading typography and formats a long table with 
   await page.goto(`/?project=${project}&page=inbox&plan=evt-preview-rich`);
   const panel = page.getByRole("dialog", { name: "Plan preview", exact: true });
   const heading = panel.getByRole("heading", { name: "格式化长计划", exact: true });
-  await expect(heading).toBeVisible();
+  // This fixture renders 2,400 rows before the heading becomes interactive.
+  await expect(heading).toBeVisible({ timeout: 15_000 });
   const readingFont = await heading.evaluate(element => getComputedStyle(element).fontSize);
   const readingWeight = await panel.locator('[data-streamdown="strong"]').filter({ hasText: /^原子提交$/ }).evaluate(element => getComputedStyle(element).fontWeight);
   await panel.getByRole("button", { name: "Quote to edit", exact: true }).click();

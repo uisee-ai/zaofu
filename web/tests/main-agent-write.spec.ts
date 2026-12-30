@@ -203,3 +203,12 @@ test("directory permission identifies the read-only path and requires session co
   release();
   expect(JSON.stringify(answers[0])).toContain("allow_session");
 });
+
+test("a new PRD discloses folder creation before requesting one-time approval", async ({ page }) => {
+  const input = proposal("docs/design/requirement.md", "# Product requirement");
+  const { card, answers, allow } = await setup(page, input);
+  await expect(card).toContainText(input.path);
+  await expect(card).toContainText("批准后也会为此文档创建缺失的目录");
+  await expect(allow).toBeEnabled();
+  expect(answers).toEqual([]);
+});

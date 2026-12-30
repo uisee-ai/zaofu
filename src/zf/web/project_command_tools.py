@@ -84,6 +84,7 @@ class ProjectCommandTools(ProjectTools):
         self.project_root = project_root
         self.writable = approve.profile in {"workspace_writer", "dangerous_full", "isolated_writer"}
         self.review = approve.profile == "project_writer"
+        self.create_doc_parents = self.review
 
     def guidance(self) -> str:
         context = (" Use workflow_status for current holds, rejection feedback and workflow ownership "
@@ -104,7 +105,7 @@ class ProjectCommandTools(ProjectTools):
                 "and run the relevant tests. If a write fails, report the actual tool error."
             )
         return GUIDANCE + context + " Shell commands are read-only." + (
-            " Use project_write for allowed edits, each subject to approval." if self.review else "")
+            " Use project_write for allowed edits, each subject to approval. Missing Markdown doc folders are created after approval." if self.review else "")
 
     def specs(self) -> list[dict]:
         shell = ("Run Bash to read and write files and run tests in the isolated current project."

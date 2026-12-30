@@ -315,6 +315,7 @@ def test_workflow_options_use_only_configured_preparable_routes():
     assert choice["configDigest"].startswith("sha256:")
 
 
+@pytest.mark.parametrize("lab", ["local", "token"], indirect=True)
 @pytest.mark.parametrize("board", ["combined"], indirect=True)
 def test_combined_check_fails_reworks_one_writer_then_verifies_new_tree(board):
     client, start, scope, calls, ticks, dev = board

@@ -446,6 +446,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "See objective": "见目标", "See graph": "见执行图", "No explicit criteria": "未指定具体条件",
   "Starting applies and commits the reviewed zf.yaml to the local Git baseline.": "启动时将应用审阅过的 zf.yaml，并在本地 Git 仓库提交此配置。",
   "View Workflows": "查看工作流", "Prepare Full Graph (Dry Preview)": "生成完整执行图（仅预览）",
+  "Rejection reason": "驳回原因",
   "Apply Fast-Path Config & Start": "应用快速路径配置并启动", "Approve & Start Workflow": "确认并启动工作流",
   "Thread goal saved for the next turn.": "已保存线程目标，从下一轮开始使用。",
   "Thread goal cleared.": "已清除线程目标。",

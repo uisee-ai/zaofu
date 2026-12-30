@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -206,16 +207,18 @@ class HerdrTerminalBackend:
                     version=".".join(map(str, actual)),
                     reason=f"Herdr >= {self.minimum_version} is required",
                 )
-            schema = self._run(self._global("api", "schema", "--json"), timeout=5.0)
-            observe = self._run(
-                self._global("terminal", "session", "observe", "--help"), timeout=5.0
-            )
-            control = self._run(
-                self._global("terminal", "session", "control", "--help"), timeout=5.0
-            )
-            tab_rename = self._run(
-                self._global("tab", "rename", "--help"), timeout=5.0
-            )
+            # These independent read-only checks are needed before the first
+            # terminal can open. Preserve each capability’s existing validation.
+            probes = [
+                self._global("api", "schema", "--json"),
+                self._global("terminal", "session", "observe", "--help"),
+                self._global("terminal", "session", "control", "--help"),
+                self._global("tab", "rename", "--help"),
+            ]
+            with ThreadPoolExecutor(max_workers=len(probes)) as pool:
+                schema, observe, control, tab_rename = pool.map(
+                    lambda argv: self._run(argv, timeout=5.0), probes
+                )
         except TerminalRuntimeError as exc:
             return TerminalCapability(
                 available=False,

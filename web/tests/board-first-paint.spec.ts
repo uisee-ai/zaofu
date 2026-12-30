@@ -105,7 +105,7 @@ test("Board displays derived card state before the other resources without enabl
     await expect(page.locator(".board-grid")).toContainText("Stored a");
     releaseCards();
     await expect(page.locator(".board-grid")).toContainText("Derived a");
-    await expect(page.getByTestId("board-tasks-loading-details")).toContainText("任务状态");
+    await expect(page.getByTestId("board-tasks-loading-details")).toContainText("Task status loaded");
     const card = await page.locator('.task-card[data-task-id="TASK-a"]').boundingBox();
     const target = await page.locator('.board-column[data-column-id="ready"]').boundingBox();
     expect(card).not.toBeNull(); expect(target).not.toBeNull();
@@ -146,7 +146,7 @@ test("Board keeps the last derived card generation through errors and refreshes 
     await page.clock.fastForward(5100);
     await expect.poll(() => reads).toBeGreaterThan(1);
     await expect(page.locator(".board-grid")).toContainText("Derived revision 1");
-    await expect(page.getByTestId("board-tasks-loading-details")).toContainText("上次结果");
+    await expect(page.getByTestId("board-tasks-loading-details")).toContainText("Showing the previous result");
     fail = false; revision = 2;
     await page.clock.fastForward(5100);
     await expect(page.locator(".board-grid")).toContainText("Derived revision 2");

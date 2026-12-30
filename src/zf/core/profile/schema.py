@@ -7,6 +7,8 @@ to keep the detector itself free of wall-clock reads (I3).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
+import shlex
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,10 @@ class ProjectProfile:
         seen: list[str] = []
         for u in self.units:
             for cmd in u.gate_cmds:
+                if u.language == "node" and u.root != "." and cmd.startswith("npm "):
+                    if Path(u.root).is_absolute() or ".." in Path(u.root).parts:
+                        raise ValueError("npm gate package must be inside the project")
+                    cmd = f"{cmd} --prefix {shlex.quote(u.root)}"
                 if cmd and cmd not in seen:
                     seen.append(cmd)
         return tuple(seen)

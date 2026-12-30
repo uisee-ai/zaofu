@@ -442,6 +442,8 @@ export function ChannelPage({
     }
   });
   const [postingCount, setPostingCount] = useState(0);
+  // Only the latest submission in a thread may restore or clear its retry draft.
+  const latestPost = useRef(new Map<string, symbol>());
   const [workflowDraft, setWorkflowDraft] = useState({ taskId: "", reason: "" });
   const [controlsBusy, setControlsBusy] = useState(false);
   const [controlError, setControlError] = useState("");
@@ -1474,6 +1476,9 @@ export function ChannelPage({
       selectedChannelId,
       activeChannelThreadId,
     );
+    const submission = Symbol();
+    latestPost.current.set(draftKey, submission);
+    setRetryClientMessageId("");
     setComposerError("");
     setChannelPinnedToBottom(true);
     setChannelHasNewBelow(false);
@@ -1501,7 +1506,7 @@ export function ChannelPage({
       .then(() => {
         const saved = window.localStorage.getItem(draftKey);
         if (saved && JSON.parse(saved).clientMessageId === clientMessageId) window.localStorage.removeItem(draftKey);
-        if (currentDraftKey.current === draftKey) {
+        if (latestPost.current.get(draftKey) === submission && currentDraftKey.current === draftKey) {
           setRetryClientMessageId("");
           setReplyTarget(null);
         }
@@ -1517,6 +1522,8 @@ export function ChannelPage({
         }, 20000);
       })
       .catch((error) => {
+        setPendingChannelMessages((current) => current.filter((item) => item.id !== pendingId));
+        if (latestPost.current.get(draftKey) !== submission) return;
         const reason = error instanceof Error ? error.message : "message was not posted";
         const draft: ChannelComposerDraft = {
           schemaVersion: "channel-composer-draft.v1",
@@ -1536,9 +1543,9 @@ export function ChannelPage({
           setComposerAttachments((current) => current.length ? current : pendingAttachments);
           setComposerRefs(refs || {});
         }
-        setPendingChannelMessages((current) => current.filter((item) => item.id !== pendingId));
       })
       .finally(() => {
+        if (latestPost.current.get(draftKey) === submission) latestPost.current.delete(draftKey);
         setPostingCount((count) => Math.max(0, count - 1));
       });
   }

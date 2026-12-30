@@ -534,6 +534,7 @@ export function MainBotInteractionCards({
       {proposalItems.map((prop) => {
         const isWf = prop.action === "workflow-start" || prop.action === "task-workflow-start";
         const canPreview = isWf && onPreviewWorkflow && (text(prop.payload.route_id) || text(prop.payload.request_id));
+        const preparing = prop.action === "idea-to-product";
         const impact = prop.action === "create-task" ? taskCreationImpact(prop.payload) : null;
         const rows = proposalDetailRows(prop);
         if (impact && prop.payload.prepare_workflow && !rows.some(([label]) => label === "Scope")) {
@@ -602,11 +603,12 @@ export function MainBotInteractionCards({
               >
                 {isWf ? <Play size={12} /> : <Check size={12} />}
                 {busy
-                  ? isWf
+                  ? preparing ? l("正在准备…", "Preparing…") : isWf
                     ? "Launching…"
                     : "Applying…"
                   : isWf
                     ? t("Approve & Start Workflow")
+                    : preparing ? l("准备工作流", "Prepare workflow")
                     : impact ? t(impact.confirm) : "Approve & Execute"}
               </button>}
               {canPreview && onPreviewWorkflow && (

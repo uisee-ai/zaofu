@@ -237,3 +237,30 @@ test("Channel product contract stays durable across Web actions and reload", asy
     )),
   ).toEqual([]);
 });
+
+test("a late failed post cannot replace a newer retry draft", async ({ page, request }) => {
+  const id = await projectId(request);
+  await openChannel(page, id);
+  let releaseFirst!: () => void;
+  const delayed = new Promise<void>(resolve => { releaseFirst = resolve; });
+  let count = 0;
+  await page.route("**/api/projects/*/actions/channel-post-message", async route => {
+    const index = ++count;
+    if (index === 1) await delayed;
+    await route.fulfill({ status: 503, json: { ok: false, reason: `Failed post ${index}` } });
+  });
+  const editor = page.getByRole("textbox", { name: "Message Product contract E2E" });
+  const send = page.getByRole("button", { name: "Send message" });
+  await editor.fill("Original text");
+  await send.click();
+  await expect.poll(() => count).toBe(1);
+  await editor.fill("Latest text");
+  await send.click();
+  await expect(page.locator(".channel-composer-error")).toContainText("Failed post 2");
+  releaseFirst();
+  await expect(editor).toHaveAttribute("aria-busy", "false");
+  await expect(page.locator(".channel-composer-error")).toContainText("Failed post 2");
+  await page.reload();
+  await expect(editor).toContainText("Latest text");
+  await expect(page.locator(".channel-composer-error")).toContainText("Failed post 2");
+});

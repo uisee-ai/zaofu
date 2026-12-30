@@ -183,6 +183,8 @@ export function ProjectWriteApproval({ input, projectId, workspace, backend, bus
         </button>
       </div>
       <div>
+        {create && path.startsWith("docs/") && path.endsWith(".md") &&
+          <span>{t("Approval also creates any missing folders for this document.")} </span>}
         {!create && <strong className="mb-write-warning">{content
           ? t("This will replace the entire file.") : t("This will erase all content in the file.")} </strong>}
         {html && verified && /<script[\s>]/i.test(content)

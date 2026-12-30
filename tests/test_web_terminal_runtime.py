@@ -824,6 +824,25 @@ def test_herdr_adapter_keeps_startup_blocked_tui_for_browser_onboarding(
     assert not any("close" in command for command in runner.argv)
 
 
+def test_herdr_overlaps_only_independent_read_only_probes() -> None:
+    from threading import Barrier
+
+    ready = Barrier(4, timeout=3)
+
+    class ConcurrentRunner(FakeRunner):
+        def run(self, argv: Sequence[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
+            if argv[-1] != "--version":
+                assert self.argv[0][-1] == "--version"
+                assert argv[-1] == "--help" or "schema" in argv
+                ready.wait()
+            return super().run(argv, timeout=timeout)
+
+    runner = ConcurrentRunner()
+    capability = HerdrTerminalBackend(str(Path(sys.executable).resolve()), runner=runner).probe()
+    assert capability.available
+    assert len(runner.argv) == 5
+
+
 def test_herdr_tab_rename_is_an_optional_capability() -> None:
     class NoRenameRunner(FakeRunner):
         def run(
