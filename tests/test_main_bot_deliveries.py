@@ -638,3 +638,29 @@ def test_actual_impl_rework_replaces_its_verification_block_only(tmp_path, fault
     else:
         assert row["status"] == "blocked"
         assert row["operation_id"] == ("unrelated" if fault == "independent" else "verify")
+
+
+def test_background_delivery_keeps_its_identity_without_verifying_another_thread(tmp_path, monkeypatch):
+    from zf.web import main_bot_deliveries
+
+    web, _, _, _ = project(tmp_path)
+    full = feed(web)
+    original = main_bot_deliveries._complete
+    checked = []
+
+    def record(ctx, events, project_id, row, terminal):
+        checked.append(row["thread_id"])
+        return original(ctx, events, project_id, row, terminal)
+
+    monkeypatch.setattr(main_bot_deliveries, "_complete", record)
+    background = feed(web, detail_thread_id="other")
+    assert checked == []
+    item = background["items"][0]
+    assert item["id"] == full["items"][0]["id"]
+    assert background["sequence"] == full["sequence"]
+    assert item["detail_deferred"] and item["status"] == "unconfirmed"
+    assert not item["verified"] and not item["can_continue"]
+    assert not item["files"] and not item["commit"] and item["preview"]["status"] == "unavailable"
+    assert feed(web, detail_thread_id="orders") == full
+    assert checked == ["orders"]
+    assert feed(web, thread_id="other", detail_thread_id="orders")["items"] == []

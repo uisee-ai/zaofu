@@ -20,6 +20,10 @@ def progress(events, approval: ZfEvent) -> dict:
                 "selected_task_ids": p["task_ids"], "status": p["decision"]}
     if p["decision"] != "approve":
         return response
+    if p["review"].get("mode") == "review_only":
+        from zf.runtime.candidate_rejected_review import review_progress
+
+        return review_progress(events, approval, response)
     response["status"] = "approved"
     fanout = ""
     ready = ""
@@ -66,7 +70,9 @@ def recovery_view(state: Path, root: Path, config, events, run: str) -> dict:
     current = progress(events, last) if last else {}
     if last and last.payload["decision"] == "approve" and current["status"] not in {"failed", "superseded", "recovered"}:
         return {**last.payload["review"], **current, "can_decide": False}
-    if not any(e.type == "prd.plan.failed" and in_run(e, run) and e.payload.get("rework_of") for e in events):
+    if not any(in_run(e, run) and (e.type == "prd.plan.failed" and e.payload.get("rework_of")
+                                   or e.type == "orchestrator.semantic.rework.rejected"
+                                   and e.payload.get("decision") == "return_to_plan") for e in events):
         return {}
     try:
         plan = build_plan(state, root, config, events, run)
@@ -76,7 +82,8 @@ def recovery_view(state: Path, root: Path, config, events, run: str) -> dict:
         from zf.runtime.run_manager import _pending_human_decisions
 
         failed = {e.id for e in events if e.type == "human.escalate" and e.origin == "kernel"
-                  and e.payload.get("failure_class") == "prd_plan_failed" and in_run(e, run)}
+                  and e.payload.get("failure_class") in {"prd_plan_failed", "orchestrator_semantic_rework_rejected"}
+                  and in_run(e, run)}
         if failed and any(gate["event_id"] in failed for gate in _pending_human_decisions(events)):
             return {"status": "unavailable", "blocker": str(exc)[:250], "can_decide": False}
         return {}

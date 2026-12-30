@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from zf.core.events.model import ZfEvent
 from zf.core.task.schema import Task
 from zf.core.task.store import TaskStore
+from zf.runtime.workflow_anchor import is_workflow_dispatch_managed_task
 
 
 _ACTIVE_SETTLEMENT_STATUSES = frozenset({
@@ -106,15 +107,13 @@ def select_candidate_terminal_tasks(
             getattr(getattr(task, "contract", None), "feature_id", "") or ""
         ).strip()
         is_container = task.id in {pdd_id, feature_id}
-        # An adopted feature, the run and its bootstrap task have distinct IDs.
-        # The anchor is never a writer and cannot appear in completed_task_ids.
-        bootstrap_container = is_bootstrap_task(task) and (
-            is_container or (
-                exact_goal_settlement and event.origin == "kernel"
-                and task_feature in ("", feature_id) and bool(payload.get("workflow_run_id"))
-                and task.contract.evidence_contract.get("workflow_run_id") == payload["workflow_run_id"]
-            )
-        )
+        # A parent must never fall back to a generic move after a failed binding
+        # or receipt write. Preserve pre-Run judge closure for legacy containers.
+        if is_workflow_dispatch_managed_task(task) and (
+            event.type == "run.goal.completed" or task.contract.evidence_contract.get("workflow_run_id")
+        ):
+            continue
+        bootstrap_container = is_bootstrap_task(task) and is_container
         managed_workflow_parent = _is_current_workflow_managed_task(
             task,
             payload,

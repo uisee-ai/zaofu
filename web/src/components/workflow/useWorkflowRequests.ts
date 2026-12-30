@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import { getWorkflowRequestDetail, getWorkflowRequests } from "../../api/client";
 import type { WorkflowRequestDetail } from "../../api/types";
+import { onPageChange } from "../../app/pageChanges";
 import { LatestRequestGate } from "../../app/latestRequestGate";
 import { textValue } from "../../app/shared";
 import type { WorkflowRequest } from "./workflowProposalModel";
@@ -118,13 +119,17 @@ export function useWorkflowRequests(projectId: string, reviewBusy: MutableRefObj
       void loadRequests(false);
       void loadDetail(false);
     };
-    const timer = window.setInterval(refresh, preparing ? 1500 : 8000);
+    const unsubscribe = onPageChange(projectId, "workflow",
+      () => Promise.all([loadRequests(false), loadDetail(false)]),
+      () => !!(listFlight.current || detailFlight.current || reviewBusy.current));
+    const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, preparing ? 1500 : selectedId ? 8000 : 30000);
     window.addEventListener("online", refresh);
     return () => {
+      unsubscribe();
       window.clearInterval(timer);
       window.removeEventListener("online", refresh);
     };
-  }, [preparing, loadRequests, loadDetail]);
+  }, [projectId, preparing, selectedId, loadRequests, loadDetail, reviewBusy]);
 
   return { requests, selectedId, setSelectedId, detail: currentDetail, loading,
     error: detailError || listError, loadRequests, loadDetail };

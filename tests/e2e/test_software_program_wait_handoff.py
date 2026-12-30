@@ -30,7 +30,9 @@ from zf.runtime.workflow_requests import revise_workflow_request
 from zf.runtime.workflow_synthesis import run_workflow_synthesis
 
 
-def submitted_software_program(assembly, monkeypatch, *, allow_revision=False):
+def submitted_software_program(
+    assembly, monkeypatch, *, allow_revision=False, runtime_factory=None
+):
     base, state, _, body, writer = assembly
     root = base.parent
     monkeypatch.chdir(root)
@@ -133,8 +135,11 @@ def submitted_software_program(assembly, monkeypatch, *, allow_revision=False):
     )
     assert submitted["ok"], submitted
     (inv,) = writer.event_log.query(type="workflow.invoke.requested")
-    runtime = Orchestrator(
-        state, load_config(base), _RecordingTransport(), project_root=root
+    config = load_config(base)
+    runtime = (
+        runtime_factory(state, config, root)
+        if runtime_factory
+        else Orchestrator(state, config, _RecordingTransport(), project_root=root)
     )
     runtime._on_workflow_invoke_requested(inv)
     assert inv.origin != "kernel"

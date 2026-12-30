@@ -243,9 +243,8 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         if role.backend == "codex" and is_respawn and session_id:
             resume_index = argv.index("resume")
             argv[resume_index:resume_index] = ["-C", str(spawn_cwd)]
-        from zf.runtime.browser_runner import browser_environment
         env_prefix = [
-            "env", "PYTHONDONTWRITEBYTECODE=1", *browser_environment(role.instance_id),
+            "env", "PYTHONDONTWRITEBYTECODE=1",
             f"ZF_PROJECT_ROOT={Path(self.project_root).resolve()}",
             f"ZF_STATE_DIR={self.state_dir.resolve()}",
             f"ZF_ROLE_NAME={role.name}",
@@ -256,8 +255,9 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         ]
         from zf.runtime.reader_snapshot_runtime import reader_snapshot_env_assignments
         env_prefix.extend(self.provider_session_environment(role) + reader_snapshot_env_assignments(self.state_dir, role.instance_id))
+        from zf.runtime.reader_evidence_environment import bind_reader_environment
+        bind_reader_environment(role, self.config, Path(self.project_root), spawn_cwd, env_prefix, argv)
         from zf.runtime.result_submit import provision_role_submit_credential
-
         submit_token_file = provision_role_submit_credential(
             self.state_dir,
             role.instance_id,

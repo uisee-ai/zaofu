@@ -87,6 +87,7 @@ def normalize_verification_result(
         result.get("reused_command_receipt_ids")
     )
     result["probe_receipts"] = _list(result.get("probe_receipts"))
+    _validate_candidate_scopes(result)
     result["rework_items"] = _normalize_rework_items(result.get("rework_items"))
     result["requirement_results"] = _normalize_requirement_results(
         result.get("requirement_results"),
@@ -144,6 +145,20 @@ def candidate_plan_ports(result: Mapping[str, Any], *, require_named_port: bool 
     return ports
 
 
+def _validate_candidate_scopes(result: Mapping[str, Any]) -> None:
+    if result.get("verification_owner") != "candidate_verify" and result.get("output_profile_id") != "candidate-verify":
+        return
+    for index, item in enumerate(_list(result.get("rework_items"))):
+        if not isinstance(item, Mapping) or "allowed_scope" not in item:
+            continue
+        paths = item["allowed_scope"]
+        if not isinstance(paths, list) or any(not isinstance(path, str) or not path or path != path.strip()
+                                              for path in paths):
+            raise VerificationResultError(
+                f"rework_items[{index}].allowed_scope must be a JSON array of individual nonempty paths "
+                "or named plan_ports entries. Resubmit the same findings without changing scope.")
+
+
 def validate_verification_result(
     result: Mapping[str, Any],
     *,
@@ -152,6 +167,8 @@ def validate_verification_result(
 ) -> None:
     if str(result.get("schema_version") or "") != SCHEMA_VERSION:
         raise VerificationResultError("unsupported verification result schema")
+    if strict:
+        _validate_candidate_scopes(result)
     identity = (
         "workflow_run_id",
         "task_id",

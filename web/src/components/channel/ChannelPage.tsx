@@ -457,8 +457,11 @@ export function ChannelPage({
     else sessionStorage.setItem(topicScope,"open");
   }
   const privateChat = drawer === "swarm";
-  const swarmFeed = useSwarmTopic(projectId, selectedChannelId, activeChannelThreadId,
-    actionReady && detail?.channel_id === selectedChannelId);
+  // A private deep link already identifies the topic. The authorized channel
+  // list can confirm the channel without waiting for the public timeline.
+  const channelKnown = detail?.channel_id === selectedChannelId
+    || (privateChat && channels.some(item => channelIdOf(item) === selectedChannelId));
+  const swarmFeed = useSwarmTopic(projectId, selectedChannelId, activeChannelThreadId, actionReady && channelKnown);
   const [channelSwitcherOpen, setChannelSwitcherOpen] = useState(false);
   const [channelSearch, setChannelSearch] = useState("");
   const [historyQuery, setHistoryQuery] = useState("");

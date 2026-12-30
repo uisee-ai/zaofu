@@ -8,6 +8,7 @@ import time
 
 from zf.core.config.schema import RoleConfig
 from zf.core.events.model import ZfEvent
+from zf.runtime.reader_evidence_environment import is_evidence_reader
 
 
 class FanoutDispatchLivenessMixin:
@@ -83,7 +84,7 @@ class FanoutDispatchLivenessMixin:
         ):
             return True, {}
         registry = self._role_lifecycle_registry()
-        per_dispatch = role.lifecycle.reader_context_scope == "dispatch"
+        per_dispatch = role.lifecycle.reader_context_scope == "dispatch" or is_evidence_reader(role)
         if per_dispatch and not dispatch_id:
             return False, {"defer_reason": "reader_context_dispatch_id_missing"}
         if not (task_id or trace_id):
@@ -95,6 +96,7 @@ class FanoutDispatchLivenessMixin:
         previous = self._reader_fanout_context_scope(role.instance_id)
         if provider_session_replaced or (
             not any(previous) and registry.get(role.instance_id) is None
+            and not (is_evidence_reader(role) and self.transport.is_alive(role.instance_id))
         ):
             registry.update_instance_meta(
                 role.instance_id,

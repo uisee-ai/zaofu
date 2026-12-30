@@ -292,6 +292,23 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
             "run.manager.action.verify.passed",
             "run.manager.action.effect.passed",
         }:
+            if event_type == "run.manager.action.effect.passed" and payload.get("recovery_scope") == "candidate":
+                from zf.runtime.candidate_review_effect import candidate_effect, review_effect, review_plan_progress
+
+                # Re-evaluate legacy receipts without rewriting the append-only ledger.
+                pending = next((e for e in events if e.id == payload.get("effect_pending_event_id")), None)
+                if pending and candidate_effect(pending.payload):
+                    outcome, applied = review_effect(events, pending.payload)
+                    if not applied:
+                        case["status"] = "open" if outcome else "verifying"
+                        case["effect_recheck"] = outcome.id if outcome else "awaiting_application"
+                        continue
+                    if outcome.payload.get("decision") == "return_to_plan":
+                        progress_state = review_plan_progress(events, outcome)
+                        case["recovery_status"] = progress_state["status"]
+                        if progress_state["status"] != "recovered":
+                            case["status"] = {"failed": "blocked"}.get(progress_state["status"], progress_state["status"])
+                            continue
             if payload.get("action") in {"repair-closeout-validate", "repair-closeout-apply", "repair-closeout-dispose"}:
                 # Validation/apply completes a repair step, not the original
                 # workflow. Its scoped continuation effect must still arrive.

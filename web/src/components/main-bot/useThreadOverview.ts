@@ -13,6 +13,7 @@ export const EMPTY_COUNTS: MainBotOverview["counts"] = {
 
 // A late response from another project must not activate a conversation here.
 export function useThreadOverview(projectId: string) {
+  const [failed, setFailed] = useState(false);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [loaded, setOverview] = useState<MainBotOverview | null>(null);
   const [activeThreadId, setActiveThreadId] = useState("");
@@ -27,18 +28,24 @@ export function useThreadOverview(projectId: string) {
 
   const loadOverview = useCallback(async () => {
     if (!projectId) return;
+    const revision = { projectId };
+    request.current = revision;
+    setFailed(false);
     try {
-      const revision = { projectId };
-      request.current = revision;
-      const data = await getMainBotOverview(projectId, includeArchived);
-      if (request.current !== revision || data.project_id !== projectId) return;
+      const data = await getMainBotOverview(projectId, includeArchived, AbortSignal.timeout(15000));
+      if (request.current !== revision) return;
+      if (data.project_id !== projectId || !data.default_thread_id || !Array.isArray(data.threads)) {
+        setFailed(true);
+        return;
+      }
       setOverview(data);
       let savedThread = "";
       try { savedThread = sessionStorage.getItem(threadStorageKey) || ""; } catch { /* Use default. */ }
       const restored = data.threads.find(item => item.thread_id === savedThread && !item.archived);
       setActiveThreadId((cur) => cur || restored?.thread_id || data.default_thread_id);
     } catch {
-      /* handled gracefully on next refresh */
+      // A network failure is not evidence that the saved conversation disappeared.
+      if (request.current === revision) setFailed(true);
     }
   }, [projectId, includeArchived, threadStorageKey]);
 
@@ -71,5 +78,5 @@ export function useThreadOverview(projectId: string) {
     } : current);
   }
 
-  return { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview, recordHandoff };
+  return { failed, overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview, recordHandoff };
 }

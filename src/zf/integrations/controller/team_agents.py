@@ -190,6 +190,12 @@ def review(config, credentials, context, command, authorize):
                     "max_output_tokens": min(2048, config.request_tokens),
                 },
             )
+            if config.cpa_model_policy.direct:
+                from zf.integrations.controller.model_receipts import response_id
+
+                upstream = response_id(response.headers, codex=True)
+                if upstream:
+                    execution.body["review_request_id"] = upstream
             response.raise_for_status()
             data = response.json()
         reported = data.get("usage")

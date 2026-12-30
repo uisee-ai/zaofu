@@ -258,8 +258,9 @@ export function getMainBotOverview(
   includeArchived = false,
   signal?: AbortSignal,
 ): Promise<MainBotOverview> {
-  const qs = includeArchived ? "?include_archived=true" : "";
-  return mbFetch<MainBotOverview>(projectId, `/overview${qs}`, { signal });
+  const qs = new URLSearchParams({ include_needs_you: "false" });
+  if (includeArchived) qs.set("include_archived", "true");
+  return mbFetch<MainBotOverview>(projectId, `/overview?${qs}`, { signal });
 }
 
 export function followUpWorkerReport(
@@ -485,7 +486,9 @@ export interface ChatCheckoutCatalog {
 }
 
 export function getChatCheckouts(projectId: string, checkoutId = "") {
-  return mbFetch<ChatCheckoutCatalog>(projectId, `/checkouts?checkout_id=${encodeURIComponent(checkoutId)}`);
+  return mbFetch<ChatCheckoutCatalog>(projectId, `/checkouts?checkout_id=${encodeURIComponent(checkoutId)}`, {
+    signal: AbortSignal.timeout(15000),
+  });
 }
 
 export function selectChatBranch(projectId: string, source: string, branch: string, create: boolean) {

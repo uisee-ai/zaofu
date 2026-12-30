@@ -24,6 +24,7 @@ def test_connector_review_report_and_replay(managed, monkeypatch, tmp_path, dire
     config = replace(
         config,
         cpa_model_policy=replace(POLICY, direct=direct),
+        cpa_request_namespace="fixture-cpa",
         provider_modes=dict.fromkeys(CLIENTS, "managed_cpa"),
     )
     monkeypatch.setenv("ZF_CPA_MODEL_GUARD", "0" if direct else "1")
@@ -143,6 +144,7 @@ def test_connector_review_report_and_replay(managed, monkeypatch, tmp_path, dire
             requests.append(data["model"])
             return httpx2.Response(
                 200,
+                headers={"x-oai-request-id": "req_0123456789abcdef"},
                 json={
                     "output": [
                         {
@@ -167,7 +169,24 @@ def test_connector_review_report_and_replay(managed, monkeypatch, tmp_path, dire
         "completed",
     ]
     assert requests == ["gpt-6-astra"]
+    from zf.integrations.controller.collector import Collector
+
+    collector = Collector(context.state_dir, context.config)
+    from zf.core.events.factory import event_log_from_project
+
+    log = event_log_from_project(context.state_dir, config=context.config)
+    try:
+        for event in log.read_all():
+            if event.type == "controller.usage.receipt":
+                collector(event)
+    finally:
+        log.close()
+    with collector.outbox.connect() as db:
+        messages = [json.loads(row["body"])["payload"] for row in db.execute("SELECT body FROM messages")]
     if direct:
+        matched = [r for r in messages if r.get("source_request_id") == "req_0123456789abcdef"]
+        assert len(matched) == 1 and matched[0]["request_namespace"] == "fixture-cpa"
+        assert matched[0]["run_id"] == matched[0]["session_id"] == command_id
         assert not peer.budgets
         assert fixture_key.read_text() not in json.dumps(receipts)
     else:

@@ -404,7 +404,7 @@ def _enforce_cache_budget() -> None:
                 cache.pop(key)
 
 
-def _derived_cached(state_dir, kind: str, config, build, fold=None):
+def _derived_cached(state_dir, kind: str, config, build, fold=None, *, pinned=None):
     """Entries are (fingerprint, epoch, n_events, value).
 
     ``fold(old_value, tail_rows)`` — optional incremental path (R6-1): when the
@@ -417,8 +417,11 @@ def _derived_cached(state_dir, kind: str, config, build, fold=None):
     fingerprint = _event_log_fingerprint(state_dir, config)
     cached = _DERIVED_CACHE.get(key)
     if cached is not None and cached["fp"] == fingerprint:
-        return cached["value"]
+        if pinned is None or _EVENTS_WITH_SEQ_CACHE.get(str(state_dir), {}).get("events") is pinned:
+            return cached["value"]
     events, epoch, fp = _events_state(state_dir, config=config)
+    if pinned is not None and pinned is not events:
+        return build()
     if (
         fold is not None
         and cached is not None

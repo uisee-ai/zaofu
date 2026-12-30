@@ -110,6 +110,7 @@ from zf.runtime.channel_profiles import public_channel_profile_catalog
 from zf.web.projections.workspace import empty_runtime_projection as _empty_runtime_projection
 from zf.web.kanban_channel_context import kanban_channel_group_context
 from zf.web.projections.board_summary import board_snapshot_summary
+from zf.web.projections.page_sync import page_response
 from zf.runtime.channel_workflow_authority import (
     bind_task_channel_authority,
     channel_workflow_authority_error,
@@ -1712,12 +1713,12 @@ def create_app(
         ), request)
 
     @app.get("/api/projects/{project_id}/board-tasks")
-    def project_board_tasks(project_id: str) -> JSONResponse:
+    def project_board_tasks(project_id: str, work_items: bool = False) -> JSONResponse:
         from zf.web.board_bootstrap import board_tasks, BoardTasksChanged
         context = _resolve_api_project(project_id, default_project_id=default_project_id,
             default_state_dir=state_dir, default_config=config, default_project_root=project_root)
         try:
-            return JSONResponse(board_tasks(context.state_dir, project_id=project_id),
+            return JSONResponse(board_tasks(context.state_dir, project_id=project_id, work_items=work_items),
                                 headers={"Cache-Control": "no-store"})
         except (BoardTasksChanged, OSError, ValueError):
             return JSONResponse({"status": "unavailable"}, status_code=503,
@@ -1732,13 +1733,13 @@ def create_app(
             default_config=config,
             default_project_root=project_root,
         )
-        return _etag_json(board_snapshot_summary(_cached_project_snapshot(
-            context.state_dir,
-            slice_name="board",
-            cfg=context.config,
-            root=context.project_root,
+        board = board_snapshot_summary(_cached_project_snapshot(
+            context.state_dir, slice_name="board", cfg=context.config, root=context.project_root,
             token=_web_session_cookie(request),
-        )), request)
+        ))
+        if request.headers.get("x-zf-view") == "v1":
+            return page_response(request, context.state_dir, "board", board)
+        return _etag_json(board, request)
 
     @app.get("/api/projects/{project_id}/board-cards")
     def project_board_cards(project_id: str) -> JSONResponse:
@@ -1827,6 +1828,15 @@ def create_app(
             project_id=project_id,
         ))
 
+    @app.get("/api/projects/{project_id}/kanban-agent/capabilities")
+    def project_chat_capabilities(project_id: str) -> JSONResponse:
+        context = resolve_chat_project(project_id)
+        return JSONResponse({
+            "project_id": project_id,
+            "allowed": sorted(_ALLOWED_WEB_ACTIONS),
+            "agent_surface": _project_chat_surface(context.config),
+        }, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/projects/{project_id}/kanban-agent/pending-proposals")
     def project_kanban_pending_proposals(project_id: str) -> JSONResponse:
         # chat-e2e F2: proposals must survive the originating browser session.
@@ -1840,7 +1850,7 @@ def create_app(
             default_project_root=project_root,
         )
         try:
-            events = EventLog(context.state_dir / "events.jsonl").read_all()
+            events = event_log_from_project(context.state_dir, config=context.config).read_all_readonly()
         except Exception as exc:
             raise HTTPException(503, "pending proposals unavailable") from exc
         return JSONResponse({
@@ -1862,7 +1872,7 @@ def create_app(
         return JSONResponse(record)
 
     @app.get("/api/projects/{project_id}/tasks/{task_id}")
-    def project_task_detail(project_id: str, task_id: str) -> JSONResponse:
+    def project_task_detail(project_id: str, task_id: str, request: Request) -> JSONResponse:
         context = _resolve_api_project(
             project_id,
             default_project_id=default_project_id,
@@ -1878,7 +1888,7 @@ def create_app(
         )
         if detail is None:
             raise HTTPException(404, f"task {task_id!r} not found")
-        return JSONResponse(detail)
+        return page_response(request, context.state_dir, "task", detail)
 
     @app.get("/api/projects/{project_id}/tasks/{task_id}/timeline")
     def project_task_timeline(
@@ -4542,6 +4552,13 @@ def _project_runtime_state(state_dir: Path, *, config: ZfConfig | None = None) -
         return "unknown"
 
 
+def _project_chat_surface(config: ZfConfig | None) -> dict:
+    return _light_operator_agent_surface(configured_backend=_canonical_operator_backend(
+        os.environ.get("ZF_KANBAN_AGENT_BACKEND", "")
+        or getattr(getattr(config, "orchestrator", None), "backend", "")
+    ))
+
+
 def _light_runtime_projection(
     state_dir: Path,
     *,
@@ -4567,12 +4584,7 @@ def _light_runtime_projection(
             "requires_token": web_session["mode"] == "token_required",
         },
         "web_session": web_session,
-        "agent_surface": _light_operator_agent_surface(
-            configured_backend=_canonical_operator_backend(
-                os.environ.get("ZF_KANBAN_AGENT_BACKEND", "")
-                or getattr(getattr(config, "orchestrator", None), "backend", "")
-            ),
-        ),
+        "agent_surface": _project_chat_surface(config),
         "sessions": {
             "count": len(_role_session_ids(state_dir)),
             "tmux_session": getattr(config.session, "tmux_session", "")
@@ -5769,6 +5781,10 @@ def _web_action(
             require_initialized=False).config
     canonical_action = _canonical_action(action_name)
     request_payload, idempotency_key = _action_request_identity(payload, idempotency_key=x_idempotency_key)
+    if (legacy_route and canonical_action == "chat-orchestrator" and request_payload.get("task_id")
+            and (request_payload.get("thread_key") or request_payload.get("thread_id")) == f"task:{request_payload['task_id']}"
+            and request_payload.get("project_id") not in (None, "", "default", project_id)):
+        return {"_status_code": 422, "ok": False, "status": "project_mismatch", "reason": "Task chat requires the routed project"}
     if canonical_action == "child-rebuild":
         from zf.web.operator_contract import require_reader_retry_identity
         if error := require_reader_retry_identity(request_payload, idempotency_key):
