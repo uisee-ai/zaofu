@@ -194,7 +194,8 @@ for (const format of ["inline", "markdown", "bare", "missing", "invalid"]) test(
     return r.fulfill({json:{ok:false,reason:"Stale route"}});
   });
   await page.goto("/?project=ui-review&page=chat");
-  await id("team-open").click();
+  await id("mb-header-more-btn").click();
+  await id("mb-menu-team").click();
   await id("main-swarm-open").click();
   await expect(id("board-progress")).toContainText("1/1");
   await id("board-play").click();
@@ -384,6 +385,7 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
   await send("/clear");
   await expect(id("mb-divider-clear")).toBeVisible();
   await send("/swarm Investigate with 3 authors");
+  await expect(id("launch-destination")).toHaveValue("chat");
   await expect(id("launch-count")).toHaveValue("3");
   await expect(id("launch-quality")).toBeChecked();
   await id("launch-writers").check();
@@ -393,7 +395,7 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
   expect(requests).toHaveLength(0);
   await id("launch-confirm").click();
   await expect.poll(()=>requests.length).toBe(1);
-  expect(requests[0]).toMatchObject({action:"swarm_launch",confirmed:true,quality:true,mode:"ask",goal:"Check retention",
+  expect(requests[0]).toMatchObject({action:"swarm_launch",confirmed:true,destination:"chat",quality:true,mode:"ask",goal:"Check retention",
     lead:"PM",qa:"QA",head:"1234567",workers:[{name:"Worker-1"},{name:"Worker-2"},{name:"Worker-3"}]});
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
@@ -668,7 +670,8 @@ test("a compact chat opens a new read-only draft and rejects overlapping worker 
   await page.goto("/?project=ui-review&page=chat");
   await id("mb-composer-textarea").fill("Keep this private draft");
   await expect(id("swarm-open-draft")).toHaveCount(0);
-  await id("team-open").click();
+  await id("mb-header-more-btn").click();
+  await id("mb-menu-team").click();
   await id("team-add").click();
   await expect(id("single-goal")).toHaveValue("");
   await id("single-goal").fill("Check invitations");
@@ -693,4 +696,33 @@ test("a compact chat opens a new read-only draft and rejects overlapping worker 
   await expect(id("mb-composer-textarea")).toHaveValue("Keep this private draft");
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("an individual Channel follow-up keeps the chat-only receipt and counts only independent work", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const solo={id:"copy",parent:"parent",channel:"ch-copy",topic:"main",archived:"",label:"Copy",roster:["Writer"]};
+  const link={...solo,id:"shared",channel:"",topic:"shared",label:"Archive",phase:"accepted",roster:["PM","Worker","QA"]};
+  const members=[...link.roster,"Writer"].map(name=>({
+    id:name,name,role:"review",checkout_id:"linked",backend:"codex-headless",branch:"orders",
+    turns:[{turn_id:"seed-"+name,active:false,area:name==="Writer"?"copy":"board:run",created:"2026-12-15T01:00:00Z",
+      state:"completed",answer:"Answer "+name,message:"Prompt",interactions:[]}],
+  }));
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/threads/parent/team**",r=>r.fulfill({json:{members,swarms:[solo,link]}}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{...link,members:[],boards:[{
+    id:"review",phase:"reviewed",round:1,mode:"ask",version:"result",summary:"Reviewed archive",goal:"Test",
+    names:{PM:"PM",Worker:"Worker",QA:"QA"},posts:[],acceptance:{at:"2026-12-30T21:30:00Z",version:"result"},
+  }]}]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await expect(id("team-receipt")).toContainText("Accepted");
+  await expect(id("team-summary").locator("article")).toHaveCount(1);
+  await expect(id("team-summary")).toContainText("Answer Writer");
+  await expect(id("team-summary").getByRole("link",{name:/Channel/})).toHaveAttribute("href",/channel=ch-copy/);
+  await expect(id("active-agents")).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
 });

@@ -57,7 +57,7 @@ def turn_topics(state: Path, project: str, subject: str) -> dict[str, dict[str, 
         rows = db.execute("""
             SELECT t.turn_id, t.member, s.channel, s.topic, s.id FROM main_bot_team t
             JOIN main_bot_swarm s ON s.id=t.area AND s.parent=t.parent AND s.project=t.project_id
-            WHERE s.project=? AND s.subject=? AND s.archived=''
+            WHERE s.project=? AND s.subject=? AND s.archived='' AND s.channel!=''
         """, (project, subject))
         return {row["turn_id"]: {"fromChannel": row["channel"], "fromTopic": row["topic"],
                                  "fromMember": row["member"], "fromSwarm": row["id"]} for row in rows}
@@ -73,13 +73,20 @@ def _topic(state: Path, channel: str, topic: str) -> None:
         raise HTTPException(409, "Select an existing Channel topic.")
 
 
+def validate_link(state: Path, link: dict) -> None:
+    # Only a stored, operator-scoped board can use its own ID as a private topic.
+    if not link["channel"] and link["topic"] == link["id"]:
+        return
+    _topic(state, link["channel"], link["topic"])
+
+
 def _eligible(member: dict) -> bool:
     first = member["turns"][0]
     return first["area"].startswith("board:") or (not first["area"].startswith(("helper:", "goal:")) and not first["purpose"])
 
 
 def bind(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch: Callable,
-         members: list[dict], *, allocated: tuple[str, ...] = ()) -> dict:
+         members: list[dict], *, allocated: tuple[str, ...] = (), chat_only: bool = False) -> dict:
     """Called under the Team dispatch lock, shared with follow-ups and archival."""
     from zf.web.main_bot_team import _field
 
@@ -115,7 +122,11 @@ def bind(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch
         raise HTTPException(409, "Member already linked. Archive the original link first.")
     label = _field(body, "label", 64)
     topic = _field(body, "topic")
-    if body.get("create") is True:
+    if chat_only:
+        if not allocated or topic != key or body.get("channel") or body.get("create"):
+            raise HTTPException(400, "Invalid chat board scope.")
+        channel = ""
+    elif body.get("create") is True:
         if topic != "main" or body.get("channel"):
             raise HTTPException(400, "A new Channel starts in main.")
         result = dispatch(state, "channel-create", config=ctx.config, project_id=project,
@@ -126,7 +137,8 @@ def bind(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch
         channel = result["channel_id"]
     else:
         channel = _field(body, "channel")
-    _topic(state, channel, topic)
+    if not chat_only:
+        _topic(state, channel, topic)
     with transaction(state) as db:
         db.execute("INSERT INTO main_bot_swarm VALUES (?,?,?,?,?,?,?,?,?,?,?)", (
             key, digest, project, subject, parent, channel, topic, label, dumps(roster), utc_now(), "",
@@ -143,7 +155,7 @@ def continuation(state: Path, project: str, parent: str, subject: str, body: dic
                  and member["id"] in row["roster"]), None)
     if not link or not _eligible(member) or member["checkout_id"] != body.get("checkout_id"):
         raise HTTPException(409, "Swarm link changed. Refresh the topic.")
-    _topic(state, link["channel"], link["topic"])
+    validate_link(state, link)
     last = member["turns"][-1]
     if (last["state"] != "completed" and not retry) or not head or last["head"] != head:
         raise HTTPException(409, "Review the previous turn and checkout in the parent chat before continuing.")
@@ -163,7 +175,7 @@ def channel_teams(state: Path, project: str, subject: str, channel: str, topic: 
 
     items = links(state, project, subject, channel=channel, topic=topic)
     if items:
-        _topic(state, channel, topic)
+        validate_link(state, items[0])
     parents: dict[str, list] = {}
     for link in items:
         parent = link["parent"]

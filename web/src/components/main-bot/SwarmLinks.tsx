@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Archive, ArrowLeft, ArrowUpRight, ChevronRight, Hash, Link2, Orbit, X } from "lucide-react";
-import { getChannels } from "../../api/client";
-import type { ChannelSummary } from "../../api/types";
+import { useChannelChoices } from "./useChannelChoices";
 import { type AgentTeam, type SwarmLink, useTeamText } from "./useAgentTeam";
 import { useSwarmSession } from "./SwarmSession";
 import { SwarmBoard } from "../channel/SwarmBoard";
@@ -21,7 +20,7 @@ function LinkedBoard({team, link, onWorkflow, keepOpen}: {
   if (error) return <p role="alert">{error}</p>;
   if (!swarm || swarm.id!==link.id) return <p>{loaded ? l("请刷新关联。","Refresh the link.") : l("读取看板…","Loading board…")}</p>;
   return <section className="zs-drawer zs-main-board" data-testid="main-swarm-board">
-    <SwarmBoard showDecision={showDecision} swarm={swarm} project={team.project} enabled refresh={refresh} onMember={team.swarmDraft ? undefined : id=>team.focus(id)}
+    <SwarmBoard showDecision={showDecision} swarm={swarm} project={team.project} enabled={!swarm.archived} refresh={refresh} onMember={team.swarmDraft ? undefined : id=>team.focus(id)}
       updateGoal={team.swarmDraft?.intent==="update" ? team.swarmDraft.text : undefined}
       initialGoal={team.swarmDraft?.intent==="review" ? team.swarmDraft.text : undefined} onStarted={()=>{keepOpen();team.clearSwarmDraft();}} onWorkflow={onWorkflow}/>
   </section>;
@@ -39,10 +38,11 @@ export function SwarmShortcut({link,open,summary=false}:{link:SwarmLink;open:()=
   </button>;
 }
 
-function ChannelLink({link,project}:{link:SwarmLink;project:string}) {
+export function ChannelLink({link,project}:{link:SwarmLink;project:string}) {
   const l=useTeamText();
+  if (!link.channel) return <small>{link.archived ? link.label : l("仅此对话","Chat only")}</small>;
   const params=new URLSearchParams({project,page:"channels",channel:link.channel,thread:link.topic,preview:"swarm",swarm:link.id});
-  return <a href={"?"+params} data-testid="swarm-open"><Hash size={13}/>{link.archived ? link.label : l("频道","Channel")}<ArrowUpRight size={13}/></a>;
+  return <a href={"?"+params} title={link.label} data-testid="swarm-open"><Hash size={13}/>{link.archived ? link.label : l("频道","Channel")}<ArrowUpRight size={13}/></a>;
 }
 
 export function SwarmWorkspace({team,onWorkflow,closePanel,...options}:LaunchOptions & {closePanel:()=>void;team:AgentTeam;onWorkflow:OpenWorkflow}) {
@@ -51,12 +51,12 @@ export function SwarmWorkspace({team,onWorkflow,closePanel,...options}:LaunchOpt
   const update=draft?.intent==="update";
   const candidates=team.swarms.filter(s=>!s.archived && (!update || s.phase==="pending"));
   const launch=draft?.intent==="single" || draft?.intent==="launch" || (draft?.intent==="review" && !candidates.length);
-  const link=candidates.find(s=>s.id===team.openedSwarm) || (draft && candidates.length===1 ? candidates[0] : undefined);
+  const link=(draft ? candidates : team.swarms).find(s=>s.id===team.openedSwarm) || (draft && candidates.length===1 ? candidates[0] : undefined);
   const back=()=>team.viewSwarm("");
   return <section className="zs-workspace" data-testid="swarm-workspace">
     <div className="zs-crumb">
-      <button className="zt-quiet" onClick={back} data-testid="swarm-back"><ArrowLeft size={15}/>{l("团队","Team")}</button>
-      <span>/</span><strong>{launch?l("派工","Assign"):link?.label}</strong>
+      <button className="zt-quiet" onClick={back} data-testid="swarm-back"><ArrowLeft size={15}/>{l("助手","Agents")}</button>
+      <span>/</span><strong>{launch ? draft?.intent==="single" ? l("委托助手","Delegate") : l("新建协作","New swarm"):link?.label}</strong>
       {!launch && link && <ChannelLink project={team.project} link={link}/>}
     </div>
     {launch && draft ? <TeamDispatch onDone={closePanel} key={draft.nonce} team={team} {...options} /> :
@@ -65,26 +65,16 @@ export function SwarmWorkspace({team,onWorkflow,closePanel,...options}:LaunchOpt
           keepOpen={()=>team.viewSwarm(link.id)}/>
       </> : <>
         <p>{!draft ? l("该关联当前不可用。","This link is unavailable.")
-          : candidates.length ? l("选择要操作的团队","Choose a team")
+          : candidates.length ? l("选择看板","Select a board")
           : l("没有运行中的看板。请使用 /swarm 创建看板。","No active board. Use /swarm to start one.")}</p>
         {candidates.map(s=><SwarmShortcut key={s.id} link={s} open={()=>team.viewSwarm(s.id,true)}/>)}
       </>}
   </section>;
 }
 
-function topics(row?: ChannelSummary): string[] {
-  const names = new Set<string>(Object.keys(row?.discussions || {}));
-  if (Array.isArray(row?.threads)) {
-    for (const entry of row.threads) if (entry?.thread_id) names.add(entry.thread_id);
-  }
-  return names.size ? Array.from(names) : ["main"];
-}
-
 export function SwarmLinks({team}: {team: AgentTeam}) {
   const l = useTeamText();
   const [open, show] = useState(false);
-  const [channels, setChannels] = useState<ChannelSummary[]>([]);
-  const [error, fail] = useState("");
   const [channel, choose] = useState("");
   const [topic, select] = useState("");
   const [label, rename] = useState("");
@@ -93,17 +83,8 @@ export function SwarmLinks({team}: {team: AgentTeam}) {
   const active = team.swarms.filter(s => !s.archived);
   const available = team.members.filter(m => !/^(helper|goal):/.test(m.turns[0].area || "")
     && !m.turns[0].purpose && !active.some(s => s.roster.includes(m.id)));
-  const choices = topics(channels.find(row => row.channel_id === channel));
+  const {channels,choices,error} = useChannelChoices(team.project,open,channel);
   const selected = available.filter(m => roster.includes(m.id));
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    fail("");
-    getChannels(team.project, true).then(data => {
-      if (live) setChannels(data.channels.filter(row => row.status === "open"));
-    }).catch(e => { if (live) fail(String(e)); });
-    return () => { live = false; };
-  }, [open, team.project]);
   if (!team.swarms.length && !available.length) return null;
   return <section className="zs-bind" data-testid="swarm-links">
     {active.map(link=><div className="zs-link" key={link.id}>
@@ -129,7 +110,7 @@ export function SwarmLinks({team}: {team: AgentTeam}) {
       if (await team.act({action:"swarm_bind",label,channel,create:!channel,topic:topic || choices[0],
         roster:selected.map(m=>m.id)})) show(false);
     }}>
-      <label>{l("团队名称","Team name")}<input required maxLength={64} value={label} data-testid="swarm-label"
+      <label>{l("关联名称","Link name")}<input required maxLength={64} value={label} data-testid="swarm-label"
         placeholder={l("例如 工单搜索","e.g. Ticket search")} onChange={e=>rename(e.target.value)}/></label>
       <label>{l("关联到","Destination")}<select value={channel} onChange={e=>{choose(e.target.value);select("");}}>
         <option value="">{l("新建同名频道","New Channel with this name")}</option>
@@ -145,6 +126,7 @@ export function SwarmLinks({team}: {team: AgentTeam}) {
         <Link2 size={14}/>{channel ? l("确认关联","Link team") : l("新建并关联","Create and link")}</button>
     </form>}
     {active.length<team.swarms.length && <details><summary>{l("已归档的关联","Archived links")}</summary>
-      {team.swarms.filter(s=>s.archived).map(s=><ChannelLink key={s.id} link={s} project={team.project}/>)}</details>}
+      {team.swarms.filter(s=>s.archived).map(s=>s.channel ? <ChannelLink key={s.id} link={s} project={team.project}/> :
+        <button key={s.id} className="zt-quiet" onClick={()=>team.viewSwarm(s.id)}>{s.label} · {l("只读","Read only")}</button>)}</details>}
   </section>;
 }

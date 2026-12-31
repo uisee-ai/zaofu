@@ -345,6 +345,14 @@ export function MainBotComposer({
     if (symbol === "/") {
       const local: AutocompleteCandidate[] = onBrowserCheck && "browser".startsWith(query)
         ? [{id: "browser:preview", trigger: "/", insertText: "", label: "/browser", description: browserLabel}] : [];
+      if (!chips.length && !activeTurn && permissionTier !== "text" && draft.trimStart() === activeTrigger.rawMatch.trimStart()) {
+        for (const [label, description] of [
+          ["/swarm", language==="zh-CN" ? "并行协作与独立复核" : "Coordinate parallel work and verification"],
+          ["/assign", language==="zh-CN" ? "委托一位独立助手" : "Delegate to a single subagent"],
+        ]) {
+          if (label.startsWith("/"+query)) local.push({id:"agent:"+label, trigger:"/", label, insertText:label+" ", description});
+        }
+      }
       return [...local, ...(skillsCommands?.commands ?? [])
         .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
         .slice(0, 8)
@@ -411,7 +419,7 @@ export function MainBotComposer({
         attachTaskId: t.id,
       }));
     return [...memberItems, ...fileItems, ...taskItems];
-  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel, draft, recipients, chips.length, language]);
+  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel, draft, recipients, chips.length, language, activeTurn, permissionTier]);
 
   const skillError = activeTrigger?.symbol === "$" && skillsCommands?.skill_error;
   const showSkillHint = activeTrigger?.symbol === "$" && skillsCommands && !skillError && !candidates.length;
@@ -569,8 +577,13 @@ export function MainBotComposer({
       return;
     }
 
+    // An exact agent command opens a local draft even while the remote catalog loads.
+    if (!e.shiftKey && e.key==="Enter" && /^\/(assign|swarm)$/i.test(draft.trim())) {
+      handleActionKey(e);
+      return;
+    }
     // A pending completion must not fall through to normal chat submission.
-    if (catalogPending && !candidates[acIndex]?.memberId && !e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
+    if (catalogPending && !candidates[acIndex]?.id.startsWith("agent:") && !candidates[acIndex]?.memberId && !e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
       e.preventDefault();
       return;
     }

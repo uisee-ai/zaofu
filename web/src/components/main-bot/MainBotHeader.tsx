@@ -21,7 +21,7 @@ interface MainBotHeaderProps {
   sidebarOpen: boolean;
   hasUnread: boolean;
   needsCount: number;
-  teamCount: number;
+  agents?: { count: number; pending: number; open: () => void };
   newChatActions?: React.ReactNode;
   rightOpen: boolean;
   activeThread: MainBotThreadSummary | null;
@@ -46,7 +46,7 @@ export function MainBotHeader({
   workspaceTools,
   sidebarOpen,
   hasUnread,
-  needsCount, teamCount,
+  needsCount, agents,
   newChatActions,
   rightOpen,
   activeThread,
@@ -63,7 +63,11 @@ export function MainBotHeader({
   canResume,
   onOpenTerminal,
 }: MainBotHeaderProps) {
-  const { t, text } = useUiPreferences();
+  const { t, text, language } = useUiPreferences();
+  const status = agents && (agents.pending
+    ? language === "zh-CN" ? `${agents.pending} 项待审批` : `${agents.pending} pending`
+    : !agents.count ? language === "zh-CN" ? "查看协作" : "View swarm"
+    : language === "zh-CN" ? `${agents.count} 位助手运行中` : `${agents.count} active agent${agents.count === 1 ? "" : "s"}`);
   const title = chatTitle(activeThread?.title, effectiveThreadId, activeThread?.project_id || "", t);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
@@ -173,8 +177,10 @@ export function MainBotHeader({
           title={text("chat.exitFocus")} aria-label={text("chat.exitFocus")} onClick={onToggleFocus}>
           <Minimize2 size={16} />
         </button>}
-        <button type="button" className="mb-icon-btn zt-trigger" data-testid="team-open" title="Team" aria-label="Team"
-          onClick={() => onSelectTool("team")}><Users size={16}/>{!compact && <span>Team</span>}{teamCount > 0 && <b>{teamCount}</b>}</button>
+        {agents && <button type="button" className="mb-icon-btn zt-trigger" data-testid="active-agents"
+          title={status} aria-label={status} data-pending={!!agents.pending} onClick={agents.open}>
+          <Users size={15}/>{compact ? agents.pending || agents.count || null : status}
+        </button>}
         {activity && (
           <button type="button" data-testid="mb-thread-activity"
             className={`mb-header-status is-${activity.tone}`}

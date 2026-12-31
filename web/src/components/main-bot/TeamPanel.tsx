@@ -11,7 +11,7 @@ import { useProviders } from "./ProviderOptions";
 import { TeamAgenda, InterviewActions, TeamFeed } from "./TeamAgenda";
 import { MemberIcon, MemberLabel, quoteReply, turnPreview, memberTitle, messagePreview, memberOrder, Outcome, pending, readyForReview, Status } from "./TeamIdentity";
 import { SwarmDigest, useSwarmSession } from "./SwarmSession";
-import { SwarmLinks, SwarmShortcut, SwarmWorkspace, type OpenWorkflow } from "./SwarmLinks";
+import { ChannelLink, SwarmLinks, SwarmShortcut, SwarmWorkspace, type OpenWorkflow } from "./SwarmLinks";
 import "./TeamPanel.css";
 import "./TeamWorkspace.css";
 
@@ -42,7 +42,7 @@ function History({member, members, open, focus}: {focus:string; member: Member; 
   return <div className="zt-history">{[...member.turns].reverse().map(t =>
     <article key={t.turn_id} data-turn={t.turn_id} aria-current={t.turn_id===focus?"true":undefined}>
       <div className="zt-row"><strong>{t.action === "revise" ? l("要求修改", "Revision") + " · " + t.area
-        : t.action === "swarm_message" ? "Swarm · @" + member.name
+        : t.action === "swarm_message" ? (t.area?.startsWith("board:") ? "Swarm" : l("频道追问","Channel follow-up")) + " · @" + member.name
         : t.action === "message" ? "@" + member.name : l("派工", "Assignment")}</strong>
         <time>{new Date(t.created).toLocaleTimeString()}</time></div>
       {t.area?.startsWith("board:") ? <details><summary>{l("完整派工指令","Full assignment")}</summary><p>{t.message}</p></details>
@@ -65,22 +65,28 @@ export function TeamSummary({team, open,quote}: {quote:(text:string)=>void;team:
   const [expanded, expand] = useState(false);
   const selected = team.members.find(m => m.turns.some(t => t.turn_id === delivery));
   const session=useSwarmSession();
-  const current=session?.board ? session.swarm : undefined;
-  const rows=memberOrder(team).filter(m=>!session?.link?.roster.includes(m.id) || !current || pending(latest(m)) || readyForReview(team,latest(m)));
+  const current=session?.board && !session.swarm?.archived ? session.swarm : undefined;
+  const active=team.swarms.filter(s=>!s.archived);
+  const participants=new Set(active.filter(s=>s.phase || s.id===current?.id).flatMap(s=>s.roster));
+  const rows=memberOrder(team).filter(m=>{
+    const turn=latest(m);
+    return !participants.has(m.id) || !turn.area?.startsWith("board:") || pending(turn) || readyForReview(team,turn);
+  });
   const scheduled=team.agenda.filter(j=>j.phase==="pending");
   const running=rows.filter(m=>latest(m).active).length;
   const limit=Math.max(rows.length===4 ? 4 : 3, rows.filter(m=>pending(latest(m)) || readyForReview(team,latest(m))).length);
   return <section className="zt-team zt-summary" data-testid="team-summary">
     <SwarmDigest team={team} open={open} quote={quote}/>
     {(!current || rows.length>0) && <div className="zt-row">
-      <strong className="zt-title"><Users size={16}/>{current ? l("单人派工","Individual tasks") : l("团队","Team")} <span>{rows.length}</span></strong>
-      <button className="zt-quiet" onClick={()=>{team.focus("");open();}}>{l("打开团队","Open team")}<ChevronRight size={14}/></button>
+      <strong className="zt-title"><Users size={16}/>Subagents <span>{rows.length}</span></strong>
+      <button className="zt-quiet" onClick={()=>{team.focus("");open();}}>{l("管理助手","Manage agents")}<ChevronRight size={14}/></button>
     </div>}
-    {team.swarms.filter(s=>!s.archived && s.id!==current?.id).map(link=><SwarmShortcut key={link.id} link={link} summary
+    {active.filter(s=>s.phase && s.id!==current?.id).map(link=><SwarmShortcut key={link.id} link={link} summary
       open={()=>{team.viewSwarm(link.id);open();}}/>)}
     <GroupLinks team={team}/>
     <div className="zt-peek">
       {(expanded ? rows : rows.slice(0,limit)).map(m=>{
+        const topic=active.find(s=>s.channel && !s.phase && s.roster.includes(m.id));
         const t=latest(m), ready=readyForReview(team,t), version=m.turns.filter(turn=>turn.state==="completed").length;
         return <article key={m.id}>
           <button className="zt-jump" onClick={()=>{team.focus(m.id);open();}} title={m.name+" · "+m.branch}>
@@ -93,9 +99,12 @@ export function TeamSummary({team, open,quote}: {quote:(text:string)=>void;team:
             <span>{turnPreview(t,l)}</span>
             {(!t.area?.startsWith("board:") || t.interactions.length>0 || !!t.changed_files) && <Outcome turn={t}/>}
           </div>
-          {t.state==="completed" && <button className={ready ? "zt-primary" : "zt-quiet"}
-            title={"Walkthrough · "+m.name} onClick={()=>setDelivery(t.turn_id)}>
-            {t.acceptance ? l("回执","Receipt") : l("查看交付","Review")} · v{version} <ArrowUpRight size={13}/></button>}
+          <div className="zt-agent-actions">
+            {topic && <ChannelLink link={topic} project={team.project}/>}
+            {t.state==="completed" && <button className={ready ? "zt-primary" : "zt-quiet"}
+              title={"Walkthrough · "+m.name} onClick={()=>setDelivery(t.turn_id)}>
+              {t.acceptance ? l("回执","Receipt") : l("查看交付","Review")} · v{version} <ArrowUpRight size={13}/></button>}
+          </div>
         </article>;
       })}
     </div>
@@ -194,7 +203,7 @@ export function TeamPanel({team, onWorkflow, trees, checkout, shell, toDraft, re
       <CircleAlert size={15}/>{approvals.length+l(" 项待处理"," pending")}
       <span>{l("定位审批","Show approval")}</span><ChevronRight size={14}/></button>}
     {workspace ? <SwarmWorkspace {...{team,trees,checkout,providers,onWorkflow,closePanel}}/> :
-    <div className="zt-nav" role="group" aria-label={l("团队视图","Team views")}>
+    <div className="zt-nav" role="group" aria-label={l("助手视图","Agent views")}>
       <button aria-pressed={section==="feed"} data-testid="team-feed-tab" onClick={()=>visit("feed")}>
         <MessagesSquare size={15}/>{l("动态","Activity")}</button>
       <button aria-pressed={section==="members" && !treeView} data-testid="team-members-tab" onClick={()=>{tree(false);pick("");}}>
@@ -217,9 +226,9 @@ export function TeamPanel({team, onWorkflow, trees, checkout, shell, toDraft, re
         onInterview={()=>{search("");visit("members");}}/>
     </div>
     {(showMembers || section==="feed") && <div className="zt-row zt-toolbar">
-      <strong>{section==="feed" ? l("最新动态","Recent activity") : treeView ? l("派工关系","Assignments") : l("团队成员","Team members")}</strong>
+      <strong>{section==="feed" ? l("最新动态","Recent activity") : treeView ? l("派工关系","Assignments") : l("对话中的助手","Agents in this chat")}</strong>
       <button className="zt-primary" onClick={()=>team.suggestSwarm("","single")} data-testid="team-add">
-        <Plus size={15}/>{l("派工","Assign")}</button>
+        <Plus size={15}/>{l("新委托","Assign")}</button>
     </div>}
     {section==="feed" && <TeamFeed team={team} pick={pick} forward={direct} quote={toDraft}/>}
     {showMembers && <>
@@ -232,8 +241,8 @@ export function TeamPanel({team, onWorkflow, trees, checkout, shell, toDraft, re
         </div>}
         {treeView && !!members.length && <strong className="zt-root"><GitFork size={15}/>Agent · {l("协调者","Coordinator")}</strong>}
         {!members.length && !team.swarmDraft && !team.swarms.length && <div className="zt-empty"><Users size={26}/>
-          <strong>{l("从一项任务开始","Start with a task")}</strong>
-          <p>{l("派给开发、测试或只读评审。成员回复和审批会回到当前聊天。","Assign a developer, tester or reviewer. Replies and approvals return to this chat.")}</p>
+          <strong>{l("委托一位助手","Delegate to a subagent")}</strong>
+          <p>{l("用 /assign 单独委托，用 /swarm 启动并行协作。回复和审批回到当前对话。","Use /assign for one agent or /swarm for parallel work. Replies and approvals return here.")}</p>
           <button className="zt-quiet" onClick={()=>visit("agenda")}><CalendarClock size={15}/>{l("安排定时检查或需求访谈","Schedule a review or interview")}<ChevronRight size={14}/></button>
         </div>}
         {!!members.length && !rows.length && <div className="zt-empty">

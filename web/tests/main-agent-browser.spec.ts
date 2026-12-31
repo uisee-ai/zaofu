@@ -64,7 +64,10 @@ test("browser check needs a reviewed checkout and restores the receipt after rel
   await id("browser-start").click();
   await expect(id("browser-read")).toBeVisible();
   await page.reload();
-  if (!(await id("team-panel").isVisible())) await id("team-open").click();
+  if (!(await id("team-panel").isVisible())) {
+    await id("mb-header-more-btn").click();
+    await id("mb-menu-team").click();
+  }
   await id("browser-read").click();
   await expect(page.locator(".zb-proof")).toContainText("Historical evidence only");
   const current=id("browser-current-step");

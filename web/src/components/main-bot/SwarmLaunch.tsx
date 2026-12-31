@@ -4,6 +4,7 @@ import { listMainBotFiles, type ChatWorktree } from "../../api/mainBotClient";
 import { optionsFor, ProviderOptions, type Backend } from "./ProviderOptions";
 import { type AgentTeam, useTeamText } from "./useAgentTeam";
 import { authorCount, suggestPlan, writerPlan, testFile, type Assignment } from "./swarmPlan";
+import { useChannelChoices } from "./useChannelChoices";
 import { SwarmAvatar } from "./TeamIdentity";
 
 export type LaunchOptions = {trees: ChatWorktree[]; checkout?: string; providers?: Backend[]};
@@ -17,6 +18,13 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
   const [initialCount]=useState(()=>authorCount(draft.text));
   const count=manualCount ?? authorCount(goal,initialCount);
   const [writers,write] = useState(false);
+  const [destination, setDestination] = useState("chat");
+  const [channel, setChannel] = useState("");
+  const [topic, setTopic] = useState("");
+  const existing = destination==="existing";
+  const {channels,choices,error,loaded} = useChannelChoices(team.project,existing,channel);
+  const selectedTopic = topic || choices[0];
+  const targetReady = !existing || (!error && channels.some(c=>c.channel_id===channel) && choices.includes(selectedTopic));
   const [base,choose] = useState(checkout);
   const tree = trees.find(t=>t.id===base) || trees.find(t=>!t.linked);
   const linked = trees.filter(t=>t.linked && t.id!==tree?.id);
@@ -54,7 +62,7 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
     : problem==="overlap" ? l("可写文件不能重叠或包含验证用例。","Allowed files must be distinct and exclude validation tests.")
     : problem ? l("使用项目内相对路径，每人最多 12 个文件，测试须为 Python 或 Node 用例。",
       "Use relative paths, up to 12 files each and a Python or Node test.") : "";
-  const ready=tree && goal.trim() && !issue && !team.busy && (!writers || catalog?.id===id);
+  const ready=targetReady && tree && goal.trim() && !issue && !team.busy && (!writers || catalog?.id===id);
   const update=(i:number,patch:Partial<Assignment>)=>change(prev=>({...prev,[i]:{...prev[i],...patch}}));
   const workerName=(i:number)=><label>{l("成员","Worker")} {i+1}<input name={"worker"+i} required maxLength={40}
     value={rows[i].name} onChange={e=>update(i,{name:e.target.value})}/></label>;
@@ -63,7 +71,8 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
     if(!ready || !tree || !provider) return;
     const form = new FormData(event.currentTarget);
     const value = (key:string) => String(form.get(key)||"").trim();
-    await team.act({action:"swarm_launch",confirmed:true,quality:!!value("quality"),backend:provider.id,
+    await team.act({action:"swarm_launch",confirmed:true,destination,
+      ...(existing ? {channel,topic:selectedTopic} : {}),quality:!!value("quality"),backend:provider.id,
       workers:writers ? workers : workers.map(({name})=>({name})),label:value("label"),goal:goal.trim(),
       lead:value("lead"),qa:value("qa"),checkout_id:tree.id,head:tree.head,
       mode:writers?"execute":"ask",...(writers ? {integration_test:combined.trim()} : {design:value("design")})});
@@ -104,10 +113,29 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
         value={combined} onChange={e=>test(e.target.value)}/></label>
       <datalist id="zs-test-options">{paths.filter(testFile).map(p=><option key={p} value={p}/>)}</datalist>
     </div>}
+    <label>{l("看板位置","Board location")}
+      <select data-testid="launch-destination" value={destination} onChange={e=>setDestination(e.target.value)}>
+        <option value="chat">{l("仅当前对话","This chat only")}</option>
+        <option value="existing">{l("关联已有频道","Link an existing Channel")}</option>
+        <option value="new">{l("新建频道","Create a Channel")}</option>
+      </select>
+    </label>
+    {existing && <div className="zt-pair">
+      <label>{l("频道","Channel")}<select data-testid="launch-channel" value={channel} required onChange={e=>{
+        setChannel(e.target.value);setTopic("");
+      }}>
+        <option value="">{l("选择频道","Select a Channel")}</option>
+        {channels.map(c=><option key={c.channel_id} value={c.channel_id}>{c.name}</option>)}
+      </select></label>
+      <label>{l("话题","Topic")}<select required value={selectedTopic} disabled={!channel} onChange={e=>setTopic(e.target.value)}>
+        {choices.map(id=><option key={id}>{id}</option>)}
+      </select></label>
+    </div>}
+    {existing && (error || loaded && !channels.length) && <small>{error || l("暂无可选频道，可选择新建。","No available channels. You can create one.")}</small>}
     <details className="zs-advanced" onInvalidCapture={e=>{e.currentTarget.open=true;}}>
       <summary><Settings2 size={15}/>{l("协作设置","Settings")} · {provider?.label} · {tree?.branch || tree?.name}</summary>
       <div className="zt-pair">
-        <label>{l("频道名称","Channel name")}<input name="label" required maxLength={64} defaultValue={"Team "+draft.nonce.slice(0,6)}/></label>
+        <label>{destination==="new" ? l("频道名称","Channel name") : l("看板名称","Board name")}<input name="label" required maxLength={64} defaultValue={"Swarm "+draft.nonce.slice(0,6)}/></label>
         <label>{l("执行工具","Provider")}<select name="backend" required value={provider?.id || ""} onChange={e=>select(e.target.value)}><ProviderOptions options={options}/></select></label>
       </div>
       <label>{l("只读工作树","Review checkout")}<select value={tree?.id||""} onChange={e=>{choose(e.target.value);change({});test(undefined);}}>
@@ -131,7 +159,9 @@ export function SwarmLaunch({team,trees,checkout,providers}: LaunchOptions & {te
     <small className="zs-sharing"><ShieldCheck size={16}/><span>
       {writers ? l("仅允许写入列出的文件，每次主机测试另行授权。","Only listed files are writable. Approve host tests separately.")
         : l("只读，不写入项目。","Read only. No project writes.")}{" "}
-      {l("创建频道，仅共享目标和动态。最多 1 小时或 48 轮。","Create a Channel sharing only the goal and board posts. Up to one hour or 48 turns.")}</span></small>
+      {destination==="chat" ? l("不创建频道。","No Channel will be created.") :
+          l("频道可查看目标和看板动态，主对话不共享。","Share the goal and board activity, not your chat.")}
+        {" "}{l("最多 1 小时或 48 轮。","Up to one hour or 48 turns.")}</span></small>
     {!!issue && <small role="alert">{issue}</small>}
     <button type="submit" data-testid="launch-confirm" className="zt-primary" disabled={!ready}>
       {writers?l("确认范围并启动","Approve scope and start"):l("开始只读评审","Start read-only review")} <ArrowRight size={15}/></button>

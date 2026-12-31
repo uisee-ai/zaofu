@@ -72,7 +72,7 @@ def swarm(lab, monkeypatch):
         while time.monotonic() < end:
             ticks[-1]()
             d = client.get(API + "/channel-teams", params=dict(channel=link["channel"],
-                                                              topic="main")).json()["swarms"][0]["boards"][0]
+                                                              topic=link["topic"])).json()["swarms"][0]["boards"][0]
             if until(d):
                 return d
             assert d["phase"] == "pending", d["reason"]
@@ -80,6 +80,37 @@ def swarm(lab, monkeypatch):
         pytest.fail("Board failed to make progress")
 
     return client, launch, post, advance, calls, cwd
+
+
+def test_chat_board_is_private_and_has_an_independent_receipt(swarm):
+    client, launch, post, advance, calls, _ = swarm
+    launch["destination"] = "chat"
+    link = post(launch)["link"]
+    assert not link["channel"] and link["topic"] == link["swarm"]
+    assert post(launch)["replayed"] and not calls
+    for channel, topic in [("", "main"), ("ch-" + link["swarm"], "main"), ("", "other")]:
+        assert not client.get(API + "/channel-teams", params=dict(channel=channel, topic=topic)).json()["swarms"]
+    board = advance(link)
+    assert board["phase"] == "reviewed"
+    accept = dict(link, action="swarm_board_accept", request_id="sign", id=board["id"],
+                  version=board["version"], confirmed=True)
+    assert client.post(TEAM, json=dict(accept, topic="main")).status_code == 409
+    assert post(accept)["ok"]
+    assert client.get(TEAM).json()["swarms"][0]["phase"] == "accepted"
+
+
+def test_launch_into_existing_topic_requires_a_live_channel(swarm):
+    client, launch, post, advance, calls, _ = swarm
+    link = post(launch)["link"]
+    advance(link)
+    linked = dict(launch, destination="existing", request_id="second", channel=link["channel"], topic="main",
+                  workers=[dict(name="Accessibility")], lead="Design", qa="Check")
+    assert client.post(TEAM, json=dict(linked, topic="wrong")).status_code == 409
+    assert client.post(TEAM, json=dict(linked, destination="chat")).status_code == 409
+    second = post(linked)["link"]
+    assert second["swarm"] != link["swarm"] and second["channel"] == link["channel"]
+    assert post(linked)["replayed"]
+    assert advance(second)["phase"] == "reviewed"
 
 
 def test_launch_and_redirect_while_summary_is_in_flight(swarm):

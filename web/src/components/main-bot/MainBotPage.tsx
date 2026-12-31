@@ -44,7 +44,7 @@ import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
 import { DecisionFocus } from "./DecisionFocus";
 import { SwarmSession } from "./SwarmSession";
-import { swarmCommand, useAgentTeam, useSwarmReturn, useTeamText, type SwarmTarget } from "./useAgentTeam";
+import { latest, swarmCommand, useAgentTeam, useSwarmReturn, useTeamText, type SwarmTarget } from "./useAgentTeam";
 import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
 import { MainBotRightSurface } from "./MainBotRightSurface";
@@ -484,17 +484,19 @@ export function MainBotPage({
     const addressed = team.members.filter(m=>rawText==="@"+m.name || rawText.startsWith("@"+m.name+" "));
     if (addressed.length && !followup && !chips.length) {
       if (addressed.length!==1 || !canMessage(team,addressed[0]) || mode!=="send" || textOnly)
-        return flashStatus(teamText("请在团队中选择可私聊的成员。","Choose an available member in Team."));
+        return flashStatus(teamText("请选择可私聊的助手。","Choose an available agent."));
       const target=addressed[0];
       team.address(target.id, rawText.slice(target.name.length+1).trim());
       setDraft("");
       return;
     }
-    const swarm = swarmCommand(team, rawText);
+    const swarm = !followup && swarmCommand(team, rawText);
     if (swarm) {
       if (chips.length || mode!=="send" || textOnly) return flashStatus(teamText(
-        "请使用不含附件的普通消息，或在团队面板核对共享目标。",
-        "Use a plain message without attachments or open Team to review the shared goal."));
+        "请使用不含附件的普通消息，并在派工前核对目标。",
+        "Use a plain message without attachments and review the goal before dispatch."));
+      if (activeThread?.scope_kind === "scratch") return flashStatus(teamText(
+        "请先将临时聊天转为项目聊天。", "Promote this scratch chat before delegating."));
       team.suggestSwarm(swarm.text, swarm.intent);
       setDraft("");
       return openRightTabByUser("team");
@@ -708,6 +710,22 @@ export function MainBotPage({
     if(compact) setRightOpen(false);
     requestAnimationFrame(()=>shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
   };
+  const activeAgents = team.members.filter(m=>latest(m).active);
+  const boards = team.swarms.filter(s=>!s.archived && s.phase==="pending");
+  const openAgents = () => {
+    team.focus("");
+    openRightTabByUser("team");
+  };
+  const agents = activeAgents.length || boards.length || team.approvals.length ? {
+    count: activeAgents.length, pending: team.approvals.length,
+    open: () => {
+      const board = boards[0];
+      if (boards.length===1 && !team.approvals.length && activeAgents.every(m=>board.roster.includes(m.id))) {
+        team.viewSwarm(board.id);
+        openRightTabByUser("team");
+      } else openAgents();
+    },
+  } : undefined;
   const hasTeamSummary = team.members.length > 0 || team.swarms.some(s => !s.archived)
     || team.groups.length > 0 || team.agenda.some(j => j.phase === "pending");
   const hasTimeline = renderedTurns.length > 0 || delivery.items.length > 0 || !!reviews.cards || hasTeamSummary;
@@ -751,7 +769,7 @@ export function MainBotPage({
         <MainBotHeader
           workspaceTools={workspaceTools}
           hasUnread={unread.size > 0}
-          teamCount={team.approvals.length + team.swarms.filter(s=>!s.archived && s.phase==="reviewed").length}
+          agents={agents}
           needsCount={overview?.counts?.needs_you ?? 0}
           newChatActions={!(compact && sidebarOpen) && newChat}
           {...headerPanels}
@@ -763,7 +781,7 @@ export function MainBotPage({
           onPromoteScratch={handlePromoteScratch}
           onOpenDiff={openWorkspaceDiff}
           activity={reviews.activity}
-          onSelectTool={selectTool}
+          onSelectTool={tab=>tab==="team" ? openAgents() : selectTool(tab)}
           canResume={checkout.ready && !!terminalSessionId(terminalContext)}
           onOpenTerminal={() => {
             if (!checkout.ready) { flashStatus(t("Select a Git workspace first.")); return; }
@@ -901,7 +919,7 @@ export function MainBotPage({
       {/* RIGHT SURFACE: Diff, Files, Checkpoints, Memory, Side /btw, HTML Preview */}
       {rightOpen && (
         <MainBotRightSurface
-          swarmView={team.section==="members" && !!(team.openedSwarm || team.swarmDraft)}
+          swarmView={team.section==="members" && !!(team.openedSwarm || team.swarmDraft && team.swarmDraft.intent!=="single")}
           teamPanel={<TeamPanel onWorkflow={openWorkflow} browserEnabled={overview?.browser_enabled} key={workflowScope} team={team} trees={checkout.catalog?.worktrees || []} checkout={checkoutId}
             toDraft={quoteToMain} closePanel={()=>setRightOpen(false)}
             shell={shell} returnToChat={() => { if (compact) setRightOpen(false); }} />}

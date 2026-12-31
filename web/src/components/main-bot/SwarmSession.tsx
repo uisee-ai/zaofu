@@ -10,14 +10,17 @@ function useLinkedBoard(team:AgentTeam) {
   const active=team.swarms.filter(s=>!s.archived);
   const draft=team.swarmDraft;
   const candidates=draft?.intent==="update" ? active.filter(s=>s.phase==="pending") : active;
-  const link=candidates.find(s=>s.id===team.openedSwarm)
-    ?? (draft ? (candidates.length===1 ? candidates[0] : undefined) : active.find(s=>s.phase==="pending") ?? active[0]);
+  // Linking a subagent to a topic must not displace the most recent actual board.
+  const defaultBoard=active.find(s=>s.phase==="pending") ?? active.find(s=>s.phase) ?? active[0];
+  const link=(draft ? candidates : team.swarms).find(s=>s.id===team.openedSwarm)
+    ?? (draft && (draft.intent==="update" || draft.intent==="review")
+      ? (candidates.length===1 ? candidates[0] : undefined) : defaultBoard);
   const {rows,error,refresh}=useSwarmTopic(team.project,link?.channel||"",link?.topic||"",!!link);
-  const swarm=rows?.find(s=>s.id===link?.id && s.parent===team.parent && !s.archived);
+  const swarm=rows?.find(s=>s.id===link?.id && s.parent===team.parent);
   const board=swarm?.boards?.[0];
   useEffect(()=>{
-    if(board && (board.acceptance ? "accepted" : board.phase)!==link?.phase) void team.refresh();
-  },[board?.phase,board?.acceptance?.at,link?.phase,team.refresh]);
+    if(board && !swarm?.archived && (board.acceptance ? "accepted" : board.phase)!==link?.phase) void team.refresh();
+  },[board?.phase,board?.acceptance?.at,link?.phase,swarm?.archived,team.refresh]);
   return {link,swarm,board,error,refresh,loaded:!!rows};
 }
 type Session=ReturnType<typeof useLinkedBoard> & {showDecision:()=>void};
@@ -58,8 +61,8 @@ export function SwarmDigest({team,open,quote}:{quote:(text:string)=>void;team:Ag
     : board.pause ? l("派工暂停","Paused") : needsDecision(board) ? l("待你确认","Decision needed") : l("协作中","In progress");
   return <div className="zs-digest" data-testid="swarm-digest">
     {board.goal.length>90 ? <details className="zt-brief" key={board.id}>
-      <summary>{l("多人协作","Collaboration")} · {board.goal.slice(0,42)}…</summary>
-      <p>{board.goal}</p></details> : <div className="zs-request"><b>{l("多人协作","Collaboration")}</b> {board.goal}</div>}
+      <summary>Swarm · {board.goal.slice(0,42)}…</summary>
+      <p>{board.goal}</p></details> : <div className="zs-request"><b>Swarm</b> {board.goal}</div>}
     <button className="zs-team-link" type="button" data-testid="summary-swarm-open" onClick={()=>{team.viewSwarm(swarm.id);open();}}>
       <span>{members.map(([id,name])=><SwarmAvatar key={id} name={name}/>)}</span>
       {members.length} {l("位成员","members")} · {board.round && "v"+board.round+" · "}{status}<ArrowUpRight size={15}/>

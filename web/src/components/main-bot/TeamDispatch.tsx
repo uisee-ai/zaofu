@@ -99,9 +99,9 @@ export default function TeamDispatch({team,onDone,...options}:LaunchOptions & {t
   return <>
     <div className="zt-switch" role="group" aria-label={l("派工方式","Assignment type")}>
       <button disabled={team.busy} aria-pressed={single} onClick={()=>team.editAssignment(draft.text,"single")}>
-        <User size={15}/>{l("单人派工","Single member")}</button>
+        <User size={15}/>{l("单人委托","Subagent")}</button>
       <button disabled={team.busy} data-testid="team-new-swarm" aria-pressed={!single} onClick={()=>team.editAssignment(draft.text,"launch")}>
-        <Users size={15}/>{l("多人协作","Collaborate")}</button>
+        <Users size={15}/>Swarm</button>
     </div>
     {single ? <SingleDispatch team={team} {...options} onDone={onDone}/> : <SwarmLaunch team={team} {...options}/>}
   </>;

@@ -102,7 +102,7 @@ interface MainBotRightSurfaceProps {
 
 const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string; icon: typeof GitBranch }> = [
   { id: "diff", label: "Diff", title: "Workspace Git Diff & Review Notes", icon: GitBranch },
-  { id: "team", label: "Team", title: "Team", icon: Users },
+  { id: "team", label: "Subagents", title: "Subagents", icon: Users },
   { id: "operations", label: "Operations", title: "Operations", icon: ListChecks },
   { id: "prd", label: "PRD", title: "PRD Preview, Diff & Approval", icon: FileText },
   { id: "workflow", label: "Workflow", title: "Workflow Preview & Graph", icon: Layers },
@@ -317,6 +317,7 @@ export function MainBotRightSurface({
             if (tab.id !== activeTab && !["diff", "operations", "files"].includes(tab.id)) return null;
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
+            const label = swarm && isSelected ? "Swarm" : t(tab.label);
             const badge =
               tab.id === "diff" && reviewNotes.length > 0
                 ? reviewNotes.length
@@ -328,15 +329,15 @@ export function MainBotRightSurface({
                 key={tab.id}
                 type="button"
                 role="tab"
-                title={t(tab.title)}
-                aria-label={t(tab.label)}
+                title={swarm && isSelected ? label : t(tab.title)}
+                aria-label={label}
                 aria-selected={isSelected}
                 data-testid={`mb-surface-tab-${tab.id}`}
                 className={`mb-surface-tab ${isSelected ? "is-active" : ""}`}
                 onClick={() => { if (!isSelected) onSelectTab(tab.id); }}
               >
                 <Icon size={13} strokeWidth={1.9} />
-                {(!swarm || isSelected) && <span>{t(tab.label)}</span>}
+                {(!swarm || isSelected) && <span>{label}</span>}
                 {badge !== null && <span className="mb-tab-badge">{badge}</span>}
               </button>
             );

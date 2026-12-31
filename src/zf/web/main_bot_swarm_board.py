@@ -23,7 +23,7 @@ from zf.web.main_bot_checkpoint_git import capture_workspace_tree
 from zf.web.main_bot_review import _turns, review_diff
 from zf.web.main_bot_swarm_candidate import combined_evidence, compose, integration_test, run_combined_check
 from zf.web.main_bot_swarm_evidence import check_scope, checked_result, python_findings, request_check, writer_scope
-from zf.web.main_bot_swarm import _topic, links
+from zf.web.main_bot_swarm import links, validate_link
 
 
 def boards(state: Path, swarm: str, ident: str = "") -> list[dict]:
@@ -411,7 +411,7 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
         if not link:
             raise HTTPException(409, "Swarm link changed. Refresh the topic.")
         if action != "swarm_board_stop":
-            _topic(state, link["channel"], link["topic"])
+            validate_link(state, link)
         ident = _field(body, "request_id" if start else "id")
         if start:
             if not re.fullmatch(r"[\w-]{1,128}", ident):

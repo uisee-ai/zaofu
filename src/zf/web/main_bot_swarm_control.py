@@ -36,7 +36,7 @@ def _name(value: object, taken: set[str]) -> str:
 
 
 def launch(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch: Callable) -> dict:
-    """Reserve named slots and validate the complete checkout plan before creating a channel."""
+    """Reserve named slots and validate the complete checkout plan before publishing the board."""
     from zf.web.main_bot_team import _field, team_view
 
     rid = _request(body)
@@ -44,7 +44,15 @@ def launch(ctx: Any, project: str, parent: str, subject: str, body: dict, dispat
     token = digest_json([project, subject, parent, "launch", rid])[7:39]
     sid = "swarm-" + digest_json([project, subject, parent, token])[7:39]
     ident = "board-" + digest_json([sid, rid])[7:39]
-    link = dict(swarm=sid, channel="ch-" + sid, topic="main")
+    # Clients predating chat-only boards always requested a new Channel.
+    destination = body.get("destination", "new")
+    if destination == "existing":
+        link = dict(swarm=sid, channel=_field(body, "channel"), topic=_field(body, "topic"))
+    elif destination in ("chat", "new") and not body.get("channel") and not body.get("topic"):
+        link = dict(swarm=sid, channel="", topic=sid) if destination == "chat" else dict(
+            swarm=sid, channel="ch-" + sid, topic="main")
+    else:
+        raise ValueError("Choose a single Swarm destination.")
     with (FileLock(state / "locks" / "swarm-board.lock", timeout_seconds=12),
           FileLock(state / "locks" / "team-dispatch.lock", timeout_seconds=8)):
         previous = boards(state, sid, ident)
@@ -81,9 +89,10 @@ def launch(ctx: Any, project: str, parent: str, subject: str, body: dict, dispat
         run["digest"] = digest_json(body)
         label = _field(body, "label", 64)
         receipt = bind(ctx, project, parent, subject, dict(
-            action="swarm_bind", request_id=token, label=label, create=True, channel="", topic="main",
+            action="swarm_bind", request_id=token, label=label, create=destination == "new",
+            channel=link["channel"] if destination == "existing" else "", topic=link["topic"],
             roster=roster, launch_digest=run["digest"],
-        ), dispatch, existing, allocated=tuple(roster))
+        ), dispatch, existing, allocated=tuple(roster), chat_only=destination == "chat")
         if not receipt.get("ok"):
             return receipt
         if receipt["swarm"] != sid or receipt["channel"] != link["channel"]:
