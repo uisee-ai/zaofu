@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { onPageChange } from "./pageChanges";
 import type { ViewRead } from "./navigationReads";
 import type { ActionResponse, OperatorInboxProjection } from "../api/types";
 
 // The rail and the decision panel count the same unresolved actions, including read items.
 function pendingCount(inbox: OperatorInboxProjection | null) {
-  return inbox?.summary.action_required_pending ?? inbox?.summary.pending ?? null;
+  if (!inbox) return null;
+  return (inbox.summary.action_required_pending ?? inbox.summary.pending ?? 0)
+    + (inbox.summary.workflow_waits ?? inbox.workflow_waits?.length ?? 0);
 }
 
 export function useInboxPendingCount(
-  inbox: ViewRead<OperatorInboxProjection>, enabled: boolean, panelOpen: boolean, actionResult: ActionResponse | null,
+  project: string, inbox: ViewRead<OperatorInboxProjection>, count: ViewRead<number>, enabled: boolean, panelOpen: boolean, actionResult: ActionResponse | null,
+  deferInitial = false,
 ) {
   const [inboxPendingCount, setCount] = useState<number | null>(null);
   const epoch = useRef(0);
@@ -31,8 +35,8 @@ export function useInboxPendingCount(
     const pull = async () => {
       const ticket = ++epoch.current;
       try {
-        const result = await inbox.read();
-        if (ticket === epoch.current) setCount(pendingCount(result));
+        const result = await count.read();
+        if (ticket === epoch.current) setCount(result);
       } catch {
         if (ticket === epoch.current) setCount(null);
       }
@@ -40,13 +44,20 @@ export function useInboxPendingCount(
     if (receipt && handled.current !== receipt) {
       handled.current = receipt;
       inbox.invalidate();
+      count.invalidate();
     }
-    if (!inbox.peek()) void pull();
+    // A slow or unavailable conversation must not suppress the rail badge indefinitely.
+    const delayed = deferInitial && !receipt && !inbox.peek();
+    const initial = delayed ? window.setTimeout(pull, 3000) : undefined;
+    if (!delayed && !inbox.peek()) void pull();
+    const unsubscribe = onPageChange(project, "inbox", pull, () => count.loading());
     const timer = window.setInterval(() => { if (!document.hidden) void pull(); }, 15000);
     return () => {
       epoch.current += 1;
+      unsubscribe();
+      window.clearTimeout(initial);
       window.clearInterval(timer);
     };
-  }, [inbox, receipt, enabled, panelOpen]);
+  }, [project, inbox, count, receipt, enabled, panelOpen, deferInitial]);
   return { inboxPendingCount, onInboxUpdate };
 }

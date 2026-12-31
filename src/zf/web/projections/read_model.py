@@ -131,14 +131,13 @@ def db_path(state_dir: Path) -> Path:
     return Path(state_dir) / "projections" / "read_model.sqlite"
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def _connect(path: Path, *, timeout: float = 30) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30)
+    conn = sqlite3.connect(path, timeout=timeout)
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=30000")
         return conn
     except BaseException:
         conn.close()
@@ -1103,8 +1102,12 @@ def set_cached_projection(
     kind: str,
     source_seq: int,
     payload: dict[str, Any],
+    timeout: float = 30,
 ) -> None:
-    with closing(_connect(db_path(state_dir))) as conn, conn:
+    # Serialize before taking SQLite's writer slot. Callers that can return a
+    # canonical result without this cache may choose a shorter contention wait.
+    encoded = json.dumps(payload, ensure_ascii=False, default=str)
+    with closing(_connect(db_path(state_dir), timeout=timeout)) as conn, conn:
         _ensure_schema(conn)
         conn.execute(
             """
@@ -1116,7 +1119,7 @@ def set_cached_projection(
                 key,
                 kind,
                 int(source_seq),
-                json.dumps(payload, ensure_ascii=False, default=str),
+                encoded,
                 _now(),
             ),
         )
@@ -1220,6 +1223,7 @@ def operator_inbox(
     project_root: Path | None = None,
 ) -> dict[str, Any] | None:
     from zf.runtime.channel_prd_inbox import PRD_EVENT_PREFIXES, PRD_EVENT_TYPES
+    from zf.runtime.provider_gate_projection import PROVIDER_GATE_EVENTS
     from zf.runtime.delivery_review import DELIVERY_CHECKPOINTS
     from zf.runtime.run_admission import RUN_TERMINAL_EVENT_TYPES
     from zf.runtime.operator_inbox import (
@@ -1269,7 +1273,7 @@ def operator_inbox(
         OWNER_VISIBLE_MESSAGE_REQUESTED,
         "owner.visible_message.superseded",
         "schedule.definition.changed",
-        "workflow.operation.settled",
+        *sorted(PROVIDER_GATE_EVENTS),
         *PRD_EVENT_TYPES,
         *DELIVERY_CHECKPOINTS, *RUN_TERMINAL_EVENT_TYPES, "workflow.invoke.accepted",
         "channel.question.opened",
@@ -1753,6 +1757,8 @@ def _row_event_dict(row: sqlite3.Row) -> dict[str, Any]:
 def _event_refs(payload: dict[str, Any]) -> Iterable[tuple[str, str]]:
     seen: set[tuple[str, str]] = set()
     for key, kind in _PAYLOAD_EVENT_REF_KEYS:
+        if key not in payload:
+            continue
         for ref_id in _payload_ref_values(payload, key):
             item = (kind, ref_id)
             if item in seen:

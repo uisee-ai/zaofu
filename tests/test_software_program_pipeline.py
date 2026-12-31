@@ -254,3 +254,27 @@ def test_no_generation_before_formal_plan_and_owner_binding(tmp_path):
         plan_generation(tmp_path, events[1:], "run-1", contract_digest=digest)
     with pytest.raises(PipelineBindingError):
         plan_generation(tmp_path, events, "run-1", contract_digest="wrong")
+
+
+@pytest.mark.parametrize("change", ["format", "content", "digest"])
+def test_pipeline_validates_original_map_and_archived_port(tmp_path, change):
+    import hashlib
+    import json
+
+    digest, events, _, _ = events_for(tmp_path)
+    spec = json.loads((tmp_path / events[2].payload["task_map_ref"]).read_bytes())
+    if change == "content":
+        spec["extra"] = 1
+    target = tmp_path / "artifacts" / "fanouts" / "plan" / "task_map.json"
+    target.parent.mkdir(parents=True)
+    target.write_text(json.dumps(spec, indent=4))
+    sha = hashlib.sha256(target.read_bytes()).hexdigest()
+    for e in events[1:3]:
+        e.payload.update(task_map_ref=str(target.relative_to(tmp_path)),
+                         task_map_digest="a" * 64 if change == "digest" else sha)
+    if change == "format":
+        current = plan_generation(tmp_path, events, "run-1", contract_digest=digest)
+        assert current["task_map_digest"] == sha
+    else:
+        with pytest.raises(PipelineBindingError):
+            plan_generation(tmp_path, events, "run-1", contract_digest=digest)

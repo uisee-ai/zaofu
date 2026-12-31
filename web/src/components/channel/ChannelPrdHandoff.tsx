@@ -49,13 +49,15 @@ export function ChannelPrdHandoff({ flow, expanded, stale, onDetails, children }
 export function ChannelDocumentIndex({ flow, onDetails, pins }: {
   flow: ChannelFlow; onDetails: () => void; pins: string[];
 }) {
-  return <section className="prd-index" aria-label="话题概览">
-    <div><span>当前阶段</span><strong>{FLOW_LABELS[flow.current]} · {flow.statuses[flow.current]}</strong></div>
+  const l = useTeamText();
+  const label = (value: string) => l(channelLabel(value, true), value);
+  return <section className="prd-index" aria-label={l("话题概览", "Topic overview")}>
+    <div><span>{l("当前阶段", "Current stage")}</span><strong>{label(FLOW_LABELS[flow.current])} · {label(flow.statuses[flow.current])}</strong></div>
     {flow.hasArtifact && <button type="button" data-testid="channel-prd-index" onClick={onDetails}>
       <FileText size={16}/><strong>PRD · v{flow.revision}</strong>
-      <span>{flow.statuses.prd}</span><ArrowUpRight size={14}/>
+      <span>{label(flow.statuses.prd)}</span><ArrowUpRight size={14}/>
     </button>}
-    {pins.length > 0 && <details><summary><Pin size={14}/> 已置顶 · {pins.length}</summary>
+    {pins.length > 0 && <details><summary><Pin size={14}/> {l("已置顶", "Pinned")} · {pins.length}</summary>
       {pins.map((text, i) => <p key={i}>{text}</p>)}</details>}
   </section>;
 }

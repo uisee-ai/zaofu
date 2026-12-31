@@ -33,19 +33,21 @@ export function duration(seconds?: number) {
 
 export function statusInfo(status: string, t: Text) {
   const labels: Record<string, string> = {
+    checking: t("核实中", "Checking"), linked_task: t("关联任务", "Linked task"),
     proposed: t("待审批", "Awaiting approval"), clarifying: t("待澄清", "Clarification"),
     ready: t("待准备", "Ready"), draft: t("草稿", "Draft"),
     preparation_failed: t("准备失败", "Preparation failed"), preparation_blocked: t("准备受阻", "Preparation blocked"),
     synthesis_queued: t("等待生成", "Waiting for plan"), synthesis_running: t("生成方案中", "Preparing plan"),
     requested: t("已请求", "Requested"), submitted: t("已提交", "Submitted"), approved: t("已批准", "Approved"),
-    queued: t("排队中", "Queued"), running: t("运行中", "Running"), paused: t("已暂停", "Paused"),
+    waiting_human: t("等待人工处理", "Waiting for input"), recovering: t("恢复中", "Recovering"),
+    waiting: t("等待调度", "Waiting"), queued: t("排队中", "Queued"), running: t("运行中", "Running"), paused: t("已暂停", "Paused"),
     blocked: t("已阻塞", "Blocked"), failed: t("失败", "Failed"), completed: t("已完成", "Completed"),
     done: t("已完成", "Completed"), rejected: t("已拒绝", "Rejected"), cancelled: t("已取消", "Cancelled"),
     abandoned: t("已终止", "Abandoned"), archived: t("已归档", "Archived"),
   };
-  const group = ["proposed", "clarifying", "blocked", "failed", "ready", "draft", "preparation_failed", "preparation_blocked"].includes(status)
+  const group = ["waiting_human", "proposed", "clarifying", "blocked", "failed", "ready", "draft", "preparation_failed", "preparation_blocked"].includes(status)
     ? "attention" : ["completed", "done"].includes(status) ? "completed"
-    : ["paused", "running"].includes(status) ? status : "other";
+    : status === "recovering" ? "running" : ["paused", "running"].includes(status) ? status : "other";
   return { label: labels[status] ?? (status || "—"), group,
     tone: ["preparation_failed", "failed", "blocked", "preparation_blocked"].includes(status) ? "failed" : group };
 }
@@ -60,7 +62,7 @@ function origin(item: WorkflowRequest, t: Text) {
   return [source, types[kind] || kind].filter(Boolean).join(" · ");
 }
 
-export function workflowRows(requests: WorkflowRequest[], snapshot: Snapshot | null, project: string, t: Text) {
+export function workflowRows(requests: WorkflowRequest[], snapshot: Pick<Snapshot, "project" | "tasks" | "archive_tasks"> | null, project: string, t: Text) {
   const tasks = !snapshot || snapshot.project?.project_id !== project
     ? [] : [...(snapshot.tasks ?? []), ...(snapshot.archive_tasks ?? [])];
   const byTask = new Map(tasks.map(task => [task.id, task]));
@@ -72,13 +74,13 @@ export function workflowRows(requests: WorkflowRequest[], snapshot: Snapshot | n
     seen.add("request:" + request);
     if (run) seen.add("run:" + run);
     const task = textValue(item.task_id);
-    return [{ request, run, task, fallback: false, status: textValue(item.status),
+    return [{ request, run, task, fallback: false, status: textValue(item.activity_phase) || textValue(item.status),
       title: textValue(item.objective) || byTask.get(task)?.title || request,
       source: origin(item, t), ...metrics(item) }];
   });
   // Keep historical root tasks reachable even after their Request was archived.
   for (const task of tasks) {
-    if (task.contract?.parent_task_id || task.fanout?.child_id) continue;
+    if (task.parent_task_id || task.contract?.parent_task_id || task.fanout?.child_id) continue;
     const binding = task.task_card?.execution;
     const request = binding?.request_id || "";
     const run = binding?.workflow_run_id || "";
@@ -86,7 +88,7 @@ export function workflowRows(requests: WorkflowRequest[], snapshot: Snapshot | n
     if (run) seen.add("run:" + run);
     if (request) seen.add("request:" + request);
     rows.push({ request, run, task: task.id, title: task.title, fallback: true,
-      status: task.status, source: "ZaoFu", ...metrics() });
+      status: "linked_task", source: "ZaoFu", ...metrics() });
   }
   return rows;
 }

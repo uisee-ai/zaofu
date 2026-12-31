@@ -371,19 +371,21 @@ def _probe_role(
     )
     excerpt = ""
     digest = ""
+    text = ""
     if capture.returncode == 0:
         text = TmuxSession.strip_ansi(capture.stdout or "")
-        excerpt = _excerpt(text)
+        excerpt = ("[private verification link]" if "accounts.google.com/" in text.lower()
+                   else _excerpt(text))
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
     alive = pane_dead != "1"
     prompt_marker = (
-        provider_interactive_prompt_marker(excerpt) if alive else ""
+        provider_interactive_prompt_marker(text, backend=backend) if alive else ""
     )
     if prompt_marker:
         # Keep the historical excerpt for diagnostics, but confirm any prompt on the live screen.
         live = _tmux(runner, [*tmux_prefix, "capture-pane", "-t", target, "-p", "-S", "0"])
         if live.returncode == 0:
-            prompt_marker = provider_interactive_prompt_marker(TmuxSession.strip_ansi(live.stdout))
+            prompt_marker = provider_interactive_prompt_marker(TmuxSession.strip_ansi(live.stdout), backend=backend)
     status = _activity_status(
         alive=alive,
         capture_ok=capture.returncode == 0,
@@ -492,7 +494,7 @@ def _role_session_meta(state_dir: Path) -> dict[str, dict[str, Any]]:
     if not path.exists():
         return {}
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     except Exception:
         return {}
     meta = data.get("instance_meta") if isinstance(data, dict) else {}

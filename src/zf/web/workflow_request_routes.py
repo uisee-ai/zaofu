@@ -17,6 +17,11 @@ from fastapi.responses import JSONResponse
 
 from zf.cli.flow import build_flow_intent
 from zf.core.events import ZfEvent
+from zf.web.projections.page_sync import page_events, page_response
+from zf.web.projections.workflow_request_state import workflow_request_state
+from zf.web.projections.workflow_list import (
+    _bounded_json_body, _request_status, _workflow_synthesis_operation, workflow_archive, workflow_list, workflow_titles,
+)
 from zf.core.events.factory import event_log_from_project
 from zf.core.events.writer import EventWriter
 from zf.core.safety import PathGuardError
@@ -397,11 +402,15 @@ def build_workflow_request_router(
         return JSONResponse({"review": full_prd_review(context.state_dir, context.config, task_id)})
 
     @router.get("/api/projects/{project_id}/workflow-requests/{request_id}")
-    def project_workflow_request_detail(project_id: str, request_id: str) -> JSONResponse:
-        return read_workflow_request_detail(project_id, request_id)
+    def project_workflow_request_detail(project_id: str, request_id: str, request: Request) -> JSONResponse:
+        context = resolve(project_id)
+        result = read_workflow_request_detail(project_id, request_id, context=context, as_mapping=True)
+        if isinstance(result, JSONResponse):
+            return result
+        return page_response(request, context.state_dir, "workflow-detail", result)
 
     def read_workflow_request_detail(project_id: str, request_id: str, *, events=None, context=None,
-                                     as_mapping: bool = False) -> JSONResponse | dict:
+                                     as_mapping: bool = False, studio: bool = False) -> JSONResponse | dict:
         from zf.runtime.light_flow import light_flow_metadata
         from zf.runtime.workflow_review_candidate import review_candidate
         from zf.runtime.workflow_requests import hydrate_workflow_requirement, load_workflow_request
@@ -426,11 +435,30 @@ def build_workflow_request_router(
         except (OSError, ValueError) as exc:
             return JSONResponse({"ok": False, "reason": str(exc)}, status_code=409)
         if events is None:
-            events = event_log_from_project(context.state_dir, config=context.config).read_all()
+            events = page_events(context)
         try:
             proposal, _ = review_candidate(context.state_dir, result, events)
         except (ValueError, OSError, KeyError, TypeError):
             proposal = {}
+        from zf.runtime.run_admission import request_admission_view
+
+        state = workflow_request_state(context.state_dir, events)
+        run_id = str(result.get("run_id") or "")
+        admission = request_admission_view(events, request_id=request_id, run_id=run_id, projection=state.admission)
+        effective_run_id = str(admission.get("run_id") or run_id)
+        if (studio and as_mapping and run_id and effective_run_id == run_id
+                and admission.get("request_id", request_id) == request_id):
+            # Internal graph input only. Keep the final redaction at the graph boundary.
+            config = {}
+            descriptor = proposal.get("effective_config_ref")
+            if isinstance(descriptor, dict):
+                try:
+                    snapshot = hydrate_sidecar_ref(context.state_dir, descriptor).payload
+                    config = {"compiled_graph": snapshot.get("compiled_graph", {})}
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                    config = {"status": "unreadable"}
+            return {"result": result, "artifacts": {"effective_config": config}}
+
         for key in (
             "short_flow_spec_ref",
             "config_diff_ref",
@@ -462,16 +490,12 @@ def build_workflow_request_router(
             context.state_dir,
             str(result.get("workflow_input_manifest_ref") or ""),
         )
+        phase, waits = state.activity(events, effective_run_id) if admission.get("active") else ("", [])
         lifecycle = _workflow_request_lifecycle(
             events, state_dir=context.state_dir,
             request_id=request_id,
             proposal_digest=str(result.get("proposal_digest") or ""),
-            run_id=str(result.get("run_id") or ""),
-        )
-        admission = (
-            lifecycle.get("admission")
-            if isinstance(lifecycle.get("admission"), dict)
-            else {}
+            effective_run_id=effective_run_id, admission=admission, phase=phase,
         )
         operation = _workflow_synthesis_operation(
             context.state_dir,
@@ -489,7 +513,8 @@ def build_workflow_request_router(
         }
         preparation = preparation_view(
             effective_result, operation, failure=proposal_failure(events, effective_result, operation),
-            git_blockers=preparation_git_diagnostics(context.project_root),
+            git_blockers=(preparation_git_diagnostics(context.project_root)
+                          if not effective_run_id and effective_result["status"] == "ready" else None),
         )
         effective_result["status"] = preparation["status"]
         offer = None
@@ -511,9 +536,13 @@ def build_workflow_request_router(
             except (ValueError, TypeError, OSError):
                 pass
         from zf.runtime.candidate_recovery_decision import recovery_view
-        from zf.runtime.workflow_owner_wait import owner_waits
+        from zf.web.projections.candidate_reader_retry import candidate_reader_retry
+
         body = redact_obj({
-            "workflow_waits": owner_waits(events, run_id=str(lifecycle["run_id"])) if lifecycle.get("run_id") else [],
+            "workflow_waits": waits,
+            "candidate_reader_retry": candidate_reader_retry(
+                context.state_dir, context.config, events, str(lifecycle.get("run_id") or ""),
+            ) if not read_only and admission.get("request_id") == request_id else None,
             "candidate_recovery": recovery_view(context.state_dir, context.project_root, context.config, events,
                                                 str(lifecycle.get("run_id") or "")),
             "previous_proposal": previous,
@@ -553,87 +582,18 @@ def build_workflow_request_router(
         return body if as_mapping else JSONResponse(body)
 
     @router.get("/api/projects/{project_id}/workflow-requests")
-    def project_workflow_requests(project_id: str, observations: bool = False) -> JSONResponse:
+    def project_workflow_requests(project_id: str, request: Request, observations: bool = False) -> JSONResponse:
         context = resolve(project_id)
-        root = context.state_dir / "workflow-requests"
-        events = event_log_from_project(
-            context.state_dir,
-            config=context.config,
-        ).read_all()
-        from zf.runtime.run_admission import build_run_admission_projection, request_admission_view
+        return page_response(request, context.state_dir, "workflows", workflow_list(context, observations))
 
-        admission_projection = build_run_admission_projection(events)
-        git_blockers = preparation_git_diagnostics(context.project_root)
-        items: list[dict[str, Any]] = []
-        for path in root.glob("*.json") if root.exists() else ():
-            try:
-                value = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            if isinstance(value, dict) and value.get("request_id"):
-                admission = request_admission_view(
-                    events,
-                    request_id=str(value.get("request_id") or ""),
-                    run_id=str(value.get("run_id") or ""),
-                    projection=admission_projection,
-                )
-                requirement = _bounded_json_body(
-                    context.state_dir,
-                    str(value.get("requirement_spec_ref") or ""),
-                )
-                operation = _workflow_synthesis_operation(
-                    context.state_dir,
-                    str(value.get("synthesis_operation_id") or ""),
-                    config=context.config,
-                    events=events,
-                )
-                projected = {**value, "status": _request_status(value, admission, operation),
-                             "run_id": str(admission.get("run_id") or value.get("run_id") or "")}
-                preparation = preparation_view(
-                    projected, operation, failure=proposal_failure(events, projected, operation), git_blockers=git_blockers,
-                )
-                if preparation["status"] == "clarifying" and value.get("open_questions"):
-                    value = {**value, "open_questions": review_questions(value)}
-                items.append({
-                    **value,
-                    "task_id": project_request_task_id(context.state_dir, value),
-                    "status": preparation["status"],
-                    "preparation": preparation,
-                    "run_id": str(
-                        admission.get("run_id")
-                        or value.get("run_id")
-                        or ""
-                    ),
-                    "queue_position": int(
-                        admission.get("queue_position") or 0
-                    ),
-                    "run_admission": admission,
-                    "operation": operation,
-                    "objective": str(requirement.get("objective") or ""),
-                    "acceptance_count": len(
-                        requirement.get("acceptance")
-                        if isinstance(requirement.get("acceptance"), list)
-                        else []
-                    ),
-                })
-        if observations:
-            from zf.web.projections.workflow_index import workflow_observations
+    @router.get("/api/projects/{project_id}/workflow-titles")
+    def project_workflow_titles(project_id: str) -> JSONResponse:
+        return JSONResponse(workflow_titles(resolve(project_id)), headers={"Cache-Control": "no-store"})
 
-            runs = {item["run_id"] for item in items if item["run_id"]}
-            observed = workflow_observations(context.state_dir, events, runs)
-            for item in items:
-                item["observations"] = observed.get(item["run_id"], {})
-        items.sort(
-            key=lambda item: str(
-                item.get("updated_at") or item.get("created_at") or ""
-            ),
-            reverse=True,
-        )
-        return JSONResponse(redact_obj({
-            "ok": True,
-            "items": items,
-            "count": len(items),
-        }))
+    @router.get("/api/projects/{project_id}/workflow-archive")
+    def project_workflow_archive(project_id: str, request: Request) -> JSONResponse:
+        context = resolve(project_id)
+        return page_response(request, context.state_dir, "workflow-archive", workflow_archive(context, project_id))
 
     @router.get(
         "/api/projects/{project_id}/workflow-operations/{operation_id}"
@@ -824,39 +784,20 @@ def build_workflow_request_router(
     return router
 
 
-def _bounded_json_body(state_dir: Path, raw_ref: str) -> dict[str, Any]:
-    if not raw_ref:
-        return {}
-    try:
-        root = Path(state_dir).resolve()
-        path = Path(raw_ref).expanduser().resolve(strict=True)
-        path.relative_to(root)
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, json.JSONDecodeError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
 def _workflow_request_lifecycle(
     events: list[Any],
     *,
     state_dir: Path,
     request_id: str,
     proposal_digest: str,
-    run_id: str,
+    effective_run_id: str,
+    admission: dict[str, Any],
+    phase: str,
 ) -> dict[str, Any]:
-    from zf.runtime.run_admission import build_run_admission_projection, request_admission_view
-    from zf.runtime.workflow_activity import project_workflow_activity
     from zf.web.projections.workflow_index import workflow_activity
 
     refs: dict[str, Any] = {}
     matched: list[Any] = []
-    projection = build_run_admission_projection(events)
-    admission = request_admission_view(
-        events, request_id=request_id, run_id=run_id, projection=projection,
-    )
-    # Synthesis operations have a workflow-request:* identity, not a Run.
-    effective_run_id = str(admission.get("run_id") or run_id or "")
     ref_keys = (
         "workflow_proposal_ref",
         "effective_config_ref",
@@ -940,56 +881,9 @@ def _workflow_request_lifecycle(
         "run_id": effective_run_id,
         "event_count": len(matched),
         "activity": workflow_activity(matched, request_id, effective_run_id),
-        "execution_phase": (project_workflow_activity(events, effective_run_id, admission=projection)[0]["phase"]
-                            if admission.get("active") else ""),
+        "execution_phase": phase,
         "refs": refs,
         "admission": admission,
-    }
-
-
-def _request_status(request: dict, admission: dict, operation: dict) -> str:
-    status = str(admission.get("status") or request.get("status") or "")
-    if (
-        not (admission.get("run_id") or request.get("run_id"))
-        and status in {"draft", "ready", "clarifying"}
-        and operation.get("queue_status") == "cancelled"
-        and request.get("synthesis_operation_revision") == request.get("revision")
-    ):
-        return "cancelled"
-    return status
-
-
-def _workflow_synthesis_operation(
-    state_dir: Path,
-    operation_id: str,
-    *,
-    config: Any,
-    events=None,
-) -> dict[str, Any]:
-    if not operation_id:
-        return {}
-    from zf.web.projections.operations import workflow_operation
-
-    projection = workflow_operation(
-        state_dir,
-        operation_id,
-        config=config,
-        events=events,
-    )
-    status = str(projection.get("status") or "unknown")
-    return {
-        **projection,
-        "queue_status": {
-            "requested": "queued",
-            "reserved": "queued",
-            "running": "running",
-            "settled": "settled",
-            "failed": "failed",
-            "blocked": "failed",
-            "superseded": "obsolete",
-            "cancelled": "cancelled",
-        }.get(status, status),
-        "query_ref": f"workflow-operations/{operation_id}",
     }
 
 

@@ -6,13 +6,14 @@ from dataclasses import asdict
 import json
 from typing import Any
 
+from zf.runtime.workflow_anchor import is_workflow_fanout_anchor_task
 from zf.runtime.plan_modules import plan_modules
 from zf.runtime.candidate_result_binding import same_task_map_generation
 from zf.runtime.goal_coverage_graph import build_goal_coverage_graph
 from zf.runtime.run_admission import request_admission_view
 from zf.runtime.operator_plan_preview import pending_plan_ids
 from zf.runtime.workflow_operation import reduce_workflow_operations
-from zf.runtime.sdlc_graph_timeline import build_timeline
+from zf.runtime.sdlc_graph_timeline import bind_studio_attempts, build_timeline, studio_header
 from zf.runtime.workflow_trace_fanout import build_fanout_runs
 
 VIEWS = ["lifecycle", "modules", "workflow", "trace", "delivery", "timeline"]
@@ -89,26 +90,23 @@ def _task_acceptance_receipts(event_rows, tasks, scope, latest_generation, integ
 
 def _workflow_parent_receipt(event_rows, tasks, scope, goal_seq, goal) -> tuple[str, str] | None:
     """Match the parent lifecycle emitted by settle_workflow_managed_task_from_run_terminal."""
-    from zf.runtime.workflow_anchor import is_workflow_managed_task, workflow_task_request_binding
     from zf.runtime.workflow_lineage import WorkflowLineageError, resolve_workflow_run_lineage
-    from zf.runtime.workflow_task_lifecycle import WORKFLOW_TASK_TERMINAL_SOURCE
+    from zf.runtime.workflow_task_lifecycle import WORKFLOW_TASK_TERMINAL_SOURCE, completed_parent_binding
 
     run = scope["run_id"]
     if not run or scope["historical"]:
         return None
+    before = [e for seq, e in event_rows if seq < goal_seq and e.origin == "kernel"]
     try:
-        lineage = resolve_workflow_run_lineage(
-            (e for seq, e in event_rows if seq < goal_seq and e.origin == "kernel"), run)
+        lineage = resolve_workflow_run_lineage(before, run)
     except WorkflowLineageError:
         return None
     parent = lineage.parent_task_id
     task = tasks.get(parent)
-    if (not parent or not task or task.status != "done" or not is_workflow_managed_task(task)
-            or task.execution_binding.workflow_run_id not in ("", run)
-            or (goal.task_id or goal.payload.get("parent_task_id") or parent) != parent):
+    if not parent or not task or task.status != "done":
         return None
-    binding = workflow_task_request_binding(task)
-    if (binding.get("request_id") != scope["request_id"]
+    binding = completed_parent_binding(task, goal, lineage, before)
+    if (not binding or binding.get("request_id") != scope["request_id"]
             or binding.get("request_revision") != scope["revision"]):
         return None
 
@@ -132,7 +130,8 @@ def _workflow_parent_receipt(event_rows, tasks, scope, goal_seq, goal) -> tuple[
     return (parent, proof_id) if proof_id else None
 
 
-def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, team_detail_node: str = "*") -> dict[str, Any]:
+def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, team_detail_node: str = "*",
+                     studio: bool = False) -> dict[str, Any]:
     nodes: dict[str, dict] = {}
     edges: dict[tuple, dict] = {}
     diagnostics = list(source["diagnostics"])
@@ -199,6 +198,8 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
             completed = [*event.payload.get("completed_task_ids", []),
                          event.payload.get("pdd_id"), event.payload.get("feature_id")]
             for task_id in dict.fromkeys(str(value) for value in completed if value):
+                if task_id in tasks and is_workflow_fanout_anchor_task(tasks[task_id]):
+                    continue
                 accepted.setdefault(task_id, []).append(event.id)
             parent = _workflow_parent_receipt(event_rows, tasks, scope, seq, event)
             if parent and parent[0] not in accepted:
@@ -326,7 +327,8 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
             "settled", "failed", "cancelled", "superseded", "blocked",
         } else ""
         activity = operation_activity.get(operation["operation_id"], [])
-        operation["recent_activity"] = [activity_event(e) for e in activity[-10:]]
+        if not studio:
+            operation["recent_activity"] = [activity_event(e) for e in activity[-10:]]
         configured = next((r for r in compiled.get("roles", []) if operation.get("role_instance")
                            in {r.get("name"), r.get("instance_id")}), {})
         usage = next((e for e in reversed(activity) if e.type == "agent.usage"), None)
@@ -380,7 +382,8 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
     project_pipeline_container_states(nodes, event_rows, scope["run_id"])
     from zf.runtime.stage_team_projection import project_stage_teams, team_summary
 
-    project_stage_teams(nodes, source, operations, detail_node="" if execution_only else team_detail_node)
+    if not studio:
+        project_stage_teams(nodes, source, operations, detail_node="" if execution_only else team_detail_node)
     if not execution_only and team_detail_node != "*":
         return {"scope": scope, "nodes": list(nodes.values())}
     if execution_only:
@@ -425,6 +428,9 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
         p = event.payload
         timeline.append({"seq": seq, "id": event.id, "ts": event.ts, "type": event.type,
                          "task_id": event.task_id, "actor": event.actor, "origin": event.origin})
+        if studio:
+            timeline[-1].update(studio_header(event, scope["run_id"]))
+            continue
         tid = "task:" + str(event.task_id or p.get("task_id") or "")
         oid = "operation:" + str(p.get("operation_id") or "")
         parent = oid if oid in nodes else tid if tid in nodes else run
@@ -516,6 +522,10 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
                 edge(item["from"], item["to"], item["kind"], views=["trace", "delivery"])
         diagnostics.extend(f"Goal Coverage: {d['code']}: {d.get('stale_reasons') or d.get('message', '')}"
                            for d in goal_coverage.get("diagnostics", []))
+    if studio:
+        from zf.runtime.sdlc_studio import studio_graph
+        bind_studio_attempts(timeline, event_rows)
+        return studio_graph(scope, nodes, edges, timeline, source["versions"])
     # Missing external integration is a capability, not a manufactured lifecycle node.
     capabilities = {"production": {"status": "unconnected", "reason": "未绑定部署环境与生产健康数据源"},
                     "modules": {"status": module_projection["source"]},

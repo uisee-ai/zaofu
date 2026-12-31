@@ -62,6 +62,16 @@ def _settled(tmp_path):
     return ctx, log, gate
 
 
+def test_delivery_snapshot_reuses_the_read_only_ledger(tmp_path, monkeypatch):
+    ctx, log, _ = _settled(tmp_path)
+    expected = log.read_all()
+    monkeypatch.setattr(log, "read_all", lambda: pytest.fail("A read-only review must not clone the ledger"))
+    service = DeliveryReview(ctx, log)
+    assert service.snapshot("other") == {}
+    assert service.snapshot(RUN)["action"] == "confirm_delivery"
+    assert list(log.read_all_readonly()) == expected
+
+
 def test_web_confirmation_is_bound_to_the_current_receipt(tmp_path):
     ctx, log, gate = _settled(tmp_path)
     client = _client(ctx)

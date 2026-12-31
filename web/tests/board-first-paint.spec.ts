@@ -105,7 +105,7 @@ test("Board displays derived card state before the other resources without enabl
     await expect(page.locator(".board-grid")).toContainText("Stored a");
     releaseCards();
     await expect(page.locator(".board-grid")).toContainText("Derived a");
-    await expect(page.getByTestId("board-tasks-loading-details")).toContainText("Task status loaded");
+    await expect(page.getByTestId("board-tasks-loading-details")).toContainText(/任务状态|Task status loaded/);
     const card = await page.locator('.task-card[data-task-id="TASK-a"]').boundingBox();
     const target = await page.locator('.board-column[data-column-id="ready"]').boundingBox();
     expect(card).not.toBeNull(); expect(target).not.toBeNull();
@@ -146,7 +146,7 @@ test("Board keeps the last derived card generation through errors and refreshes 
     await page.clock.fastForward(5100);
     await expect.poll(() => reads).toBeGreaterThan(1);
     await expect(page.locator(".board-grid")).toContainText("Derived revision 1");
-    await expect(page.getByTestId("board-tasks-loading-details")).toContainText("Showing the previous result");
+    await expect(page.getByTestId("board-tasks-loading-details")).toContainText(/上次结果|Showing the previous result/);
     fail = false; revision = 2;
     await page.clock.fastForward(5100);
     await expect(page.locator(".board-grid")).toContainText("Derived revision 2");
@@ -521,4 +521,57 @@ test("Traces refresh the index and selected details on SSE without losing values
   await page.evaluate(() => (window as any).__pushMetricEvent(14));
   await expect(page.getByLabel("Trace summary")).toContainText("14 events");
   await expect.poll(() => spanReads).toBeGreaterThan(previousSpanReads);
+});
+
+test("Features can read local links before the full board without paging through deliveries", async ({ page }) => {
+  await mockApi(page);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const task = { ...snapshot("a").tasks[0], contract: {
+    work_item_kind: "feat", feature_id: "", source_key: "", parent_task_id: "",
+  } };
+  let deliveries = 0;
+  page.on("request", request => { if (new URL(request.url()).pathname.endsWith("/deliveries")) deliveries++; });
+  await page.route("**/projects/a/board-tasks?work_items=true", route => route.fulfill({
+    json: { ...taskBootstrap("a"), features: [], tasks: [{ ...task, title: "Stored feature" }] },
+  }));
+  await page.route("**/projects/a/snapshot/board", async route => {
+    await pending;
+    await route.fulfill({
+      json: { ...snapshot("a"), tasks: [{ ...task, title: "Updated feature" }] },
+    }).catch(() => {});
+  });
+  try {
+    await page.goto("/?project=a&page=features");
+    await expect(page.locator(".wi-results")).toContainText("Stored feature");
+    release();
+    await expect(page.locator(".wi-results")).toContainText("Updated feature");
+    expect(deliveries).toBe(0);
+  } finally { release(); }
+});
+
+test("Workflow titles precede the live list and search reaches rows beyond the first page", async ({ page }) => {
+  await mockApi(page);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const rows = Array.from({ length: 105 }, (_, index) => ({
+    request_id: "request-" + index, objective: "Live workflow " + index, status: "running",
+  }));
+  await page.route("**/projects/a/workflow-titles", route => route.fulfill({
+    json: { derived_state: "pending", items: [{ request_id: rows[0].request_id, objective: "Stored title" }] },
+  }));
+  await page.route("**/projects/a/workflow-requests?observations=true", async route => {
+    await pending;
+    await route.fulfill({ json: { items: rows } }).catch(() => {});
+  });
+  await page.route("**/projects/a/workflow-archive", route => route.fulfill({ json: snapshot("a") }));
+  try {
+    await page.goto("/?project=a&page=workflows");
+    await expect(page.locator(".wfi-row")).toContainText("Stored title");
+    release();
+    await expect(page.locator(".wfi-row")).toHaveCount(80);
+    await page.locator(".wfi input[type=search]").fill("Live workflow 104");
+    await expect(page.locator(".wfi-row")).toHaveCount(1);
+    await expect(page.locator(".wfi-row")).toContainText("Live workflow 104");
+  } finally { release(); }
 });

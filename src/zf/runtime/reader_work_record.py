@@ -43,6 +43,32 @@ def _reader_transport_dispatch(child_events: list, operation: dict, actor: str) 
     raise ValueError("Reader checkpoint child delivery is stale")
 
 
+def _check_reader_fanout_open(state_dir: Path, events: list, fanout_id: str, child_id: str, operation: dict) -> None:
+    """Only a kernel rebuild can supersede a timeout, never a cancellation."""
+    from zf.runtime.fanout import FanoutManifestProjector
+
+    timeout = None
+    for index, event in enumerate(events):
+        if event.type not in {"fanout.cancelled", "fanout.timed_out"} or event.payload.get("fanout_id") != fanout_id:
+            continue
+        if event.type == "fanout.cancelled":
+            raise ValueError("Reader checkpoint fanout is closed")
+        timeout = index
+    if timeout is None:
+        return
+
+    # Reuse the barrier's retry lineage checks. A sibling's recovery or a new
+    # transport for a pre-timeout operation cannot revive this Reader's lease.
+    aggregate = FanoutManifestProjector(state_dir).rebuild(fanout_id, events)["aggregate"]
+    if (aggregate.get("status") != "pending" or not aggregate.get("recovered_from_event_id")
+            or not any(e.type == "fanout.child.dispatched" and e.origin == "kernel"
+                       and e.payload.get("fanout_id") == fanout_id and e.payload.get("child_id") == child_id
+                       and e.payload.get("operation_id") == operation["operation_id"]
+                       and e.payload.get("run_id") == operation["dispatch_id"]
+                       and e.payload.get("retry_of_run_id") for e in events[timeout + 1:])):
+        raise ValueError("Reader checkpoint fanout is closed")
+
+
 def reader_work_record_binding(
     state_dir: Path, events: list, operation: dict[str, Any], actor: str,
 ) -> tuple[dict[str, Any], dict[str, Any], Path]:
@@ -87,9 +113,7 @@ def reader_work_record_binding(
     status = fanout_current_status(events, fanout_id)
     if not fanout_id or not child_id or not status.known or not status.current:
         raise ValueError("Reader checkpoint fanout is stale or unknown")
-    if any(e.type in {"fanout.cancelled", "fanout.timed_out"}
-           and e.payload.get("fanout_id") == fanout_id for e in events):
-        raise ValueError("Reader checkpoint fanout is closed")
+    _check_reader_fanout_open(state_dir, events, fanout_id, child_id, operation)
     child_events = [e for e in events if e.type in {
         "fanout.child.dispatched", "fanout.child.completed", "fanout.child.failed",
     } and e.payload.get("fanout_id") == fanout_id and e.payload.get("child_id") == child_id]

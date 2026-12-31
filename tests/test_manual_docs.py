@@ -66,19 +66,42 @@ def test_readme_links_cover_html_and_both_targets_of_a_video_preview() -> None:
     assert set(links.values()) == {ROOT / name for name in ("hero.png", "overview.mp4", "guide.md")}
 
 
-def test_readme_tours_have_one_main_agent_preview_and_localized_video() -> None:
-    image = "assets/readme/main-agent.png"
-    with (ROOT / image).open("rb") as preview:
+def test_both_readmes_open_the_same_player_and_offer_the_original_mp4() -> None:
+    player = (
+        "https://htmlpreview.github.io/?https://github.com/uisee-ai/zaofu/"
+        "blob/dev_nightly_1225/assets/readme/watch.html"
+    )
+    preview = "assets/readme/aeris-preview.gif"
+    video = "assets/readme/zaofu-threejs.mp4"
+    with (ROOT / preview).open("rb") as stream:
+        header = stream.read(1024)
+        assert header.startswith(b"GIF89a")
+        assert b"NETSCAPE2.0" in header
+    with (ROOT / video).open("rb") as stream:
+        assert stream.read(8)[4:] == b"ftyp"
+    docs = _load_manual_docs()
+    for name in ("README.md", "README.zh-CN.md"):
+        source = ROOT / name
+        readme = source.read_text(encoding="utf-8")
+        assert f"]({preview})]({player})" in readme
+        assert f'href="{player}"' in readme
+        assert f'href="{video}?raw=1"' in readme
+        targets = docs._local_links(source, readme)
+        assert {link for link, path in targets.items() if path.suffix == ".mp4"} == {f"{video}?raw=1"}
+        assert targets[f"{video}?raw=1"] == ROOT / video
+
+
+def test_demo_player_uses_the_local_poster_and_one_video_source() -> None:
+    assets = ROOT / "assets" / "readme"
+    html = (assets / "watch.html").read_text(encoding="utf-8")
+    assert "<video controls" in html
+    assert 'poster="aeris.png"' in html
+    assert html.count("<source ") == 1
+    assert '<source src="zaofu-threejs.mp4" type="video/mp4">' in html
+    with (assets / "aeris.png").open("rb") as preview:
         header = preview.read(24)
         assert header[:8] == b"\x89PNG\r\n\x1a\n"
         assert struct.unpack(">II", header[16:24]) == (1920, 1080)
-    for name, language in (("README.md", "en"), ("README.zh-CN.md", "zh")):
-        readme = (ROOT / name).read_text(encoding="utf-8")
-        video = f"assets/readme/overview-{language}.mp4"
-        assert readme.count("![") == 1
-        assert f"]({image})]({video})" in readme
-        with (ROOT / video).open("rb") as stream:
-            assert stream.read(8)[4:] == b"ftyp"
 
 
 def test_manual_docs_currentness_gate_is_green() -> None:

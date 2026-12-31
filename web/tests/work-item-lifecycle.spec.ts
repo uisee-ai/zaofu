@@ -355,6 +355,31 @@ test("reviewing a GitLab delivery updates Closed without dispatching or writing 
   expect(errors).toEqual([]);
 });
 
+test("a feature shows workflow recovery separately from its source and backlog", async ({ page }, info) => {
+  const anchor = { ...task("TASK-CLOUD-SANDBOX-1228", "backlog", "plan"), work_item_kind: "feat",
+    source: "main-bot-proposal", assigned_to: "", fanout: { child_id: "orchestrator" },
+    task_card: { owner: {}, lifecycle: { effective_terminal: false }, execution: { request_id: "Q", workflow_run_id: "R" } } };
+  const errors = await install(page, { tasks: [anchor], features: [], items: [] });
+  await page.route("**/workflow-requests", route => route.fulfill({ json: {
+    items: [{ task_id: anchor.id, request_id: "Q", run_id: "R", status: "running", activity_phase: "recovering", revision: 4 }],
+  } }));
+  await page.goto(path + "features");
+  const row = page.locator(".ix-work-row");
+  await expect(row.locator(".task-run-state")).toContainText("Workflow recovering");
+  await expect(row.locator(".task-run-revision")).toHaveText("R4");
+  await expect(row.locator(".wi-source")).not.toContainText("backlog");
+  await expect(row.locator(".wi-status")).toContainText("Task in backlog");
+  await row.screenshot({ path: info.outputPath("feature-run.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await row.screenshot({ path: info.outputPath("feature-narrow.png") });
+  await row.click();
+  await expect(page.locator(".wi-progress")).toContainText("Workflow recovering");
+  await expect(page.getByRole("link", { name: "View run" })).toHaveAttribute("href", /request=Q&expected_run=R/);
+  expect(errors).toEqual([]);
+});
+
 // Optional operator evidence from paused workflows. The default suite is self-contained.
 const replay = process.env.ZF_WORK_REPLAY;
 if (replay) {

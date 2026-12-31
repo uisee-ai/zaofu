@@ -20,6 +20,8 @@ from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
 from zf.web.chat_checkout import CheckoutError, checkout_catalog, resolve_checkout, select_branch
+from zf.integrations.controller.access import request_authority
+from zf.web.main_bot_permissions import install_permissions
 from zf.web.main_bot_skills import skill_catalog
 from zf.web.main_bot_workers import dispatch_worker_followup, main_bot_activities
 from zf.web.agent_turn_store import AgentTurnNotFound, AgentTurnStore
@@ -50,6 +52,7 @@ from zf.web.main_bot_threads import (
     derive_thread_bucket,
     execute_thread_clear,
     execute_thread_compact,
+    overview_task_attention,
 )
 from zf.web.projections.request_util import _request_json
 
@@ -135,6 +138,8 @@ def build_main_bot_router(
         body = dict(error)
         return JSONResponse(body, status_code=int(body.pop("_status_code", 403)))
 
+    install_permissions(router, resolve_ctx, auth)
+
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/revoke-directories")
     def revoke_directories(project_id: str, thread_id: str, request: Request,
                            authorization: str | None = Header(None), x_zf_web_token: str | None = Header(None)):
@@ -214,7 +219,7 @@ def build_main_bot_router(
         return JSONResponse(result, status_code=result.pop("_status_code", 200))
 
     @router.get("/api/projects/{project_id}/main-bot/overview")
-    def overview(project_id: str, include_archived: bool = False) -> JSONResponse:
+    def overview(project_id: str, include_archived: bool = False, include_needs_you: bool = True) -> JSONResponse:
         ctx = resolve_ctx(project_id)
         meta_store = MainBotThreadMetaStore(ctx.state_dir)
         default_tid = f"kanban:{project_id}"
@@ -292,7 +297,7 @@ def build_main_bot_router(
             from zf.runtime.kanban_plan_requests import pending_kanban_plan_requests
             from zf.runtime.kanban_proposals import pending_kanban_proposals
 
-            events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+            events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
             pending_proposals = pending_kanban_proposals(events)
             pending_plans = pending_kanban_plan_requests(events)
         except Exception:
@@ -386,22 +391,16 @@ def build_main_bot_router(
             "qoder-headless": {"effective_driver": "acp"},
         }
 
-        try:
-            from zf.web.projections.workbench_cache import WorkbenchProjectionCache
-
-            l3_needs_you = WorkbenchProjectionCache(ctx.state_dir).query_needs_you(limit=30)
-        except Exception:
-            l3_needs_you = {"view": "needs_you", "total_count": 0, "needs_you_task_ids": [], "items": []}
-
         return JSONResponse({
             "schema_version": "main-bot-overview.v1",
+            "thread_permissions": request_authority.get() is True,
             "project_id": project_id,
             "conversation_id": conversation_id,
             "default_thread_id": default_tid,
             "browser_enabled": bool(getattr(getattr(ctx.config, "browser", None), "enabled", False)),
             "counts": counts,
             "threads": enriched,
-            "l3_needs_you": l3_needs_you,
+            **({"l3_needs_you": overview_task_attention(ctx.state_dir)} if include_needs_you else {}),
             "child_activities": child_items,
             "pending_plan_requests": pending_plans[:20],
             "provider_drivers": provider_drivers,
@@ -915,7 +914,7 @@ def build_main_bot_router(
         from zf.web.main_bot_prd import MainBotPrdError, preview_main_bot_prd
 
         ctx = resolve_ctx(project_id)
-        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
         try:
             return JSONResponse(
                 preview_main_bot_prd(
@@ -936,7 +935,7 @@ def build_main_bot_router(
         from zf.web.main_bot_prd import list_thread_prds
 
         ctx = resolve_ctx(project_id)
-        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
         return JSONResponse(
             list_thread_prds(
                 ctx.state_dir,

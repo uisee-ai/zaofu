@@ -18,16 +18,19 @@ export default function CandidateRecoveryReview({plan, disabled, onAction, onRef
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const t = usePlanText();
+  const reviewOnly = plan.mode === "review_only";
   const labels: Record<string, string> = {
     waiting_human: t("等待审批", "Awaiting review"), pause: t("暂缓恢复", "On hold"),
     decline: t("已拒绝，保留阻塞", "Declined, still blocked"), rediagnose: t("已重新核对证据", "Evidence refreshed"),
     approved: t("审批已保存，等待内核执行", "Approved, awaiting execution"),
-    executing: t("正在请求重新规划", "Requesting a new plan"),
+    executing: reviewOnly ? t("正在重新审阅验收证据", "Reviewing the original evidence")
+      : t("正在请求重新规划", "Requesting a new plan"),
     verifying: t("正在核对后继任务图", "Verifying the successor plan"),
     recovered: t("新任务图已准入", "Successor admitted"), failed: t("恢复失败", "Recovery failed"),
     superseded: t("原恢复方案已失效", "Superseded"), unavailable: t("恢复条件不满足", "Recovery unavailable"),
   };
   const notices: Record<string, string> = {
+    rejected_review: t("原决策未生效，重新审阅原验收证据", "Reassess the rejected decision on its original evidence"),
     plan_failure: t("用新范围重新规划", "Replan with the reviewed scope"),
     reverify: t("保留待补证据，要求重新验收", "Retain missing evidence for fresh verification"),
     anchor_timeout: t("解除同一父任务的超时告警", "Retire the matching parent timeout"),
@@ -76,16 +79,19 @@ export default function CandidateRecoveryReview({plan, disabled, onAction, onRef
           <li key={text} data-active={i <= index}>{text}</li>)}</ol>
         {plan.blocker && <p role="alert">{plan.blocker} {plan.blocking_event_ids?.join(" · ")}</p>}
         {plan.plan_id && <>
-          <p>{plan.reason}</p>
+          {reviewOnly ? <details><summary>{t("原决策被拒原因", "Original rejection")}</summary>
+            <p>{plan.reason}</p></details> : <p>{plan.reason}</p>}
           <div className="cr-facts">
             <span>{t("冻结版本", "Frozen commit")} <code title={plan.source_commit}>{plan.source_commit.slice(0,12)}</code></span>
             <span>{t("原任务图", "Task map")} <code title={plan.task_map_generation}>{plan.task_map_generation.slice(0,12)}</code></span>
-            <span>{t("第", "Attempt")} {plan.attempt} {t("轮规划", "")}</span>
+            <span>{t("第", "Attempt")} {plan.attempt} {reviewOnly ? t("次重新审阅", "") : t("轮规划", "")}</span>
           </div>
           <h3>{t("本次一并处理", "Included decisions")}</h3>
           {plan.gates.map(g => <div key={g.event_id} className="cr-gate">
             {notices[g.kind]} <code>{g.event_id}</code>
           </div>)}
+          {reviewOnly ? <p>{t("由编排 Agent 重新审阅冻结版本的验收记录，并提出新的计划。原决策不会重放。",
+            "The orchestrator will review the frozen evidence and propose a new plan. The old decision stays rejected.")}</p> : <>
           <h3>{t("返工范围", "Rework scope")} · {plan.previous_task_ids.length} → {selected.length}</h3>
           <p>{t("保留已完成工作。产品缺陷对应的任务必选，新增范围仅限有证据的负责人。",
             "Preserve completed work. Product owners are required. Add only owners supported by evidence.")}</p>
@@ -93,7 +99,7 @@ export default function CandidateRecoveryReview({plan, disabled, onAction, onRef
             <label key={id}><input type="checkbox" checked={selected.includes(id)}
               disabled={!plan.can_decide || busy || plan.required_task_ids.includes(id)}
               onChange={e => select(e.target.checked ? [...selected, id] : selected.filter(x => x !== id))}/>
-              {id}</label>)}</div>
+              {id}</label>)}</div></>}
           {plan.unassigned_paths.map(path => <p key={path}>{t("归属待规划确认，未授权写入", "Unassigned, no write grant")} · <code>{path}</code></p>)}
           <details><summary>{plan.findings.length} {t("条验收义务", "verification obligations")} · {unknown} {t("条执行结果未确认", "inconclusive")}</summary>
             {Object.entries(plan.path_owners).map(([path, id]) => <p key={path}><code>{id} · {path}</code></p>)}
@@ -108,7 +114,9 @@ export default function CandidateRecoveryReview({plan, disabled, onAction, onRef
             <textarea value={note} maxLength={2000} rows={3} onChange={e=>edit(e.target.value)}
               placeholder={t("填写原因或给 Planner 的补充要求", "Explain your decision or add planning instructions")}/>
           </label>}
-          <p><strong>{t("仅批准重新规划。仍需独立验收和源码合并审批。",
+          <p><strong>{reviewOnly ? t("仅授权一次重新审阅。代码修改、合并和交付仍需单独授权。",
+            "One review only. Code changes, merge and delivery require separate authorization.")
+            : t("仅批准重新规划。仍需独立验收和源码合并审批。",
             "Planning approval only. Verification and source merge approval remain separate.")}</strong></p>
         </>}
         {error && <p role="alert">{error}</p>}
@@ -118,8 +126,8 @@ export default function CandidateRecoveryReview({plan, disabled, onAction, onRef
         <button disabled={busy || disabled || requiresNote} onClick={() => void decide("pause")}>{t("暂缓", "Hold")}</button>
         <button disabled={busy || disabled || requiresNote} onClick={() => void decide("decline")}>{t("拒绝", "Decline")}</button>
         <button className="cr-approve" disabled={busy || disabled || requiresNote || !!plan.blocker ||
-          !selected.some(id => !plan.previous_task_ids.includes(id))}
-          onClick={() => void decide("approve")}>{t("批准并恢复", "Approve and resume")}</button>
+          (!reviewOnly && !selected.some(id => !plan.previous_task_ids.includes(id)))}
+          onClick={() => void decide("approve")}>{reviewOnly ? t("批准重新审阅", "Approve re-review") : t("批准并恢复", "Approve and resume")}</button>
       </footer>}
     </dialog>
   </section>;

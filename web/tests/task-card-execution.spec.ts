@@ -88,6 +88,12 @@ test("board cards identify active attempts, meaningful progress, waiting conditi
 
 test("the normal dashboard keeps the run pin while opening an attempt link", async ({ page }) => {
   await installWorkspacePages(page, { runId: "current-run" });
+  // The detail still matches the link when the graph has already advanced.
+  let detailRun = "previous-run";
+  await page.route("**/workflow-requests/REQ-UI", route => route.fulfill({ json: {
+    result: { request_id: "REQ-UI", revision: 1, status: "running", run_id: detailRun },
+    links: { run_id: detailRun }, lifecycle: { submitted: true }, operation: {}, proposal: {}, requirement: {}, artifacts: {},
+  } }));
   await page.route("**/workflow-requests/REQ-UI/graph*", route => {
     if (new URL(route.request().url()).pathname.endsWith("/structure")) return route.fulfill({ status: 404 });
     return route.fulfill({ json: {
@@ -100,6 +106,11 @@ test("the normal dashboard keeps the run pin while opening an attempt link", asy
   });
   const url = "/?project=ui-review&page=workflows&request=REQ-UI&graph=workflow&node=operation%3Aop-1&expected_run=";
   await page.goto(url + "previous-run");
+  await expect(page.getByRole("status").filter({ hasText: "此任务链接绑定运行 previous-run" })).toBeVisible();
+  await expect(page.getByTestId("workflow-graph-canvas")).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.get("expected_run")).toBe("previous-run");
+  detailRun = "current-run";
+  await page.reload();
   await expect(page.getByRole("alert").filter({ hasText: "The linked run no longer matches this request" })).toBeVisible();
   await expect(page.getByTestId("workflow-graph-canvas")).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get("expected_run")).toBe("previous-run");

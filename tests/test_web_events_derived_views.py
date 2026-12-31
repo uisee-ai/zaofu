@@ -215,11 +215,15 @@ def test_fanout_seq_maps_fold_and_parity(state_dir: Path) -> None:
     _clear_event_caches()
     _emit(state_dir, "fanout.started", {"fanout_id": "f-1"})
     _emit(state_dir, "verify.child.completed", {"fanout_id": "f-1"})
+    rows = list(ev._events_with_seq(state_dir))
     last, started = ev.fanout_seq_maps(state_dir)
+    assert ev.fanout_seq_maps(state_dir, rows=rows) == (last, started)
+    assert ev.fanout_seq_maps(state_dir, rows=[]) == ({}, {})
     assert started["f-1"] < last["f-1"], "started 记 fanout.started 的 seq,last 记最大 seq"
     # fold:append 后 last 前进、started 不变
     _emit(state_dir, "fanout.child.dispatched", {"fanout_id": "f-1"})
     last2, started2 = ev.fanout_seq_maps(state_dir)
+    assert ev.fanout_seq_maps(state_dir, rows=rows) == (last, started)
     assert last2["f-1"] == last["f-1"] + 1
     assert started2["f-1"] == started["f-1"]
     # 与全量 rebuild 等价

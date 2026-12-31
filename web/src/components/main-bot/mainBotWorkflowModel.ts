@@ -17,6 +17,30 @@ export function belongsToChat(origin: unknown, scope: ChatWorkflowScope) {
     && binding.thread_key === scope.threadId;
 }
 
+// Preparation may have a request but no PRD revision or admitted run.
+// A run_id from the original chat turn must never become an expected_run.
+export function preparationRequestId(action: string, response: { request_id?: string; run_id?: string }) {
+  return (action === "idea-to-product" || action === "workflow-request") && typeof response.request_id === "string"
+    ? response.request_id.trim() : "";
+}
+
+export function preparationLabel(status: string) {
+  switch (status) {
+    case "synthesis_queued":
+    case "synthesis_running": return "Preparing workflow plan";
+    case "clarifying": return "Clarify requirements";
+    case "preparation_failed":
+    case "preparation_blocked": return "Review preparation issue";
+    default: return "";
+  }
+}
+
+export function workflowWaitLabel(phase: string | undefined, workspaceHeld: boolean) {
+  if (phase === "waiting_human") return "Waiting for your input";
+  if (phase === "waiting" && workspaceHeld) return "Waiting for workspace";
+  return "";
+}
+
 export function prepareWorkflowPayload(
   scope: ChatWorkflowScope,
   target: MainBotWorkflowPreviewTarget,

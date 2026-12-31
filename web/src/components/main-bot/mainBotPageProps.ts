@@ -1,4 +1,4 @@
-import type { RecentEvent, Snapshot } from "../../api/types";
+import type { RecentEvent } from "../../api/types";
 import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
 import type { SwarmTarget } from "./useAgentTeam";
 
@@ -7,7 +7,7 @@ export interface MainBotPageProps {
   projectId: string;
   projectName: string;
   defaultBackend?: string;
-  snapshot: Snapshot | null;
+  onHistoryLoaded: (projectId: string) => void;
   events: RecentEvent[];
   onOpenTerminal: (handoff?: TerminalHandoffRequest) => void;
   consumeWorkItem?: () => string;

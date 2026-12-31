@@ -32,6 +32,7 @@ from zf.runtime.run_scope import event_run_id
 from zf.runtime.run_scope import run_aliases
 from zf.runtime.workflow_anchor import is_workflow_managed_task
 from zf.web.projections.board_execution import board_executions
+from zf.web.board_bootstrap import work_links
 from zf.web.operator_contract import kanban_agent_evidence_model
 from zf.web.operator_contract import kanban_agent_status_model
 import json
@@ -867,11 +868,8 @@ def _task_detail(
     if task is None:
         return None
 
-    # NOTE: kept on the full replay deliberately. _global_failure_applies_to_task
-    # matches via _payload_mentions() scanning the WHOLE payload for refs, so a
-    # slim/truncated payload silently drops failure-context matches (caught by
-    # test_candidate_integration_failure_projects_to_task_detail_and_snapshot).
-    # Making task detail fast needs ref-scoped hydration, tracked as P1.
+    # The global failure predicate needs the original (untruncated) payload.
+    # Pin one ledger cut for the task, run and progress projections.
     all_events = _events_with_seq(state_dir, config=config)
     execution = board_executions(
         state_dir, _resolve_project_root_for_state(state_dir, project_root), config, [task], all_events,
@@ -883,7 +881,7 @@ def _task_detail(
     )
     if closeout is not None and task.status not in _TERMINAL_TASK_STATUSES:
         execution.update(state="done", active_instances=[], waiting_for="")
-    task_events = _events_mentioning_task(all_events, task_id)
+    task_events = _task_mentions(state_dir, config, all_events, task_id)
     latest_fanout = _latest_task_fanout_runtime(state_dir, task.id, all_events)
     trace_id = _trace_id_from_events(task_events)
     refs = _refs_from_events(task_events, task=task, state_dir=state_dir, config=config)
@@ -940,6 +938,7 @@ def _task_detail(
             state_dir,
             project_root=_resolve_project_root_for_state(state_dir, project_root),
             task_id=task_id,
+            events=(event for _, event in all_events),
         ).get("runs", [])
     except Exception:
         runs = []
@@ -965,12 +964,12 @@ def _task_detail(
         },
         "interaction": interaction_evidence,
     }
-    progress_projection = _safe_task_progress_projection(state_dir, task_id)
+    progress_projection = _safe_task_progress_projection(
+        state_dir, task_id, events=[event for _, event in task_events if event.task_id == task_id],
+    )
     task_capsule = _safe_task_capsule_projection(state_dir, task)
     operations_projection = _safe_task_operations_projection(
-        state_dir,
-        task_id,
-        config=config,
+        state_dir, task_id, config=config, task_events=task_events,
     )
     execution_route = project_execution_route(
         task_events,
@@ -1599,6 +1598,7 @@ def _kanban(state_dir: Path, config: ZfConfig | None = None, *, include_detail_b
             "workflow_projection": workflow,
             "source": source,
             **_local_work_item(t, task_events),
+            "contract": work_links(t),
             "priority": getattr(t, "priority", 3),
             "assigned_to": t.assigned_to or "",
             "retry_count": t.retry_count,
@@ -1888,11 +1888,11 @@ def _task_fanout_projection(
     return projection
 
 
-def _task_runs(state_dir: Path, *, project_root: Path, task_id: str) -> dict:
+def _task_runs(state_dir: Path, *, project_root: Path, task_id: str, events=None) -> dict:
     runs = redact_obj(read_task_runs(
         project_root=project_root,
         state_dir=state_dir,
-        task_id=task_id,
+        task_id=task_id, events=events,
     ))
     fallback = _event_log_run_summary(state_dir)
     if (
@@ -2022,6 +2022,18 @@ def _ship_blockers(
     if not candidate.get("ship_ready"):
         blockers.append("candidate is not ship_ready")
     return sorted(set(blockers))
+
+
+def _task_mentions(state_dir, config, rows, task_id):
+    """Fold full-text references only across verified appends of this ledger."""
+    from zf.web.projections.events import _derived_cached
+
+    return _derived_cached(
+        state_dir, f"mentions:{task_id}", config,
+        lambda: _events_mentioning_task(rows, task_id),
+        fold=lambda previous, tail: previous + _events_mentioning_task(tail, task_id),
+        pinned=rows,
+    )
 
 
 def _events_mentioning_task(events: list[tuple[int, ZfEvent]], task_id: str) -> list[tuple[int, ZfEvent]]:

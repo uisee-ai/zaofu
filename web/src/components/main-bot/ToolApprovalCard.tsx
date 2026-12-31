@@ -5,6 +5,8 @@ import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { MainBotInteractionController } from "./useMainBotInteractions";
 import { useTeamText } from "./useAgentTeam";
+import { ProjectWriteApproval, projectWriteInput } from "./ProjectWriteApproval";
+import ProjectEditApproval from "./ProjectEditApproval";
 import "./ToolApprovalCard.css";
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -27,9 +29,35 @@ function patchFiles(input: unknown) {
     ? [{ path: text(raw.Path), diff: text(raw.Content), type: "edit", to: "" }] : [];
 }
 
-export function ToolApprovalCard({ interaction, busy, error, answer }: {
-  interaction: WebChatInteraction; busy: boolean; error?: string; answer: MainBotInteractionController["onAnswerToolApproval"];
-}) {
+interface ToolApprovalProps {
+  interaction: WebChatInteraction;
+  busy: boolean;
+  error?: string;
+  answer: MainBotInteractionController["onAnswerToolApproval"];
+}
+
+export default function ToolApprovalCard({ projectId, ...props }: ToolApprovalProps & { projectId?: string }) {
+  const { t } = useUiPreferences();
+  const { interaction, busy, error, answer } = props;
+  const req = asRecord(interaction.request);
+  const file = projectWriteInput(req);
+  // Unknown project_edit payloads stay in the review card, where only decline is available.
+  if (text(req.tool).trim() !== "project_edit" && !(file && projectId)) return <GenericToolApproval {...props} />;
+  const review = {
+    workspace: text(req.workspace).trim() || projectId || "", backend: text(req.backend).trim(), busy, error: error || "",
+    onDecision: (decision: "allow_once" | "decline", words?: string) => answer(interaction, decision, words),
+  };
+  return (
+    <div className="mb-approval-card" role="region" aria-label={t("Approval required")}
+      data-recovery-id={interaction.interaction_id} data-recovery-revision={interaction.revision}
+      data-recovery-digest={interaction.request_digest || ""} data-testid={`mb-approval-card-${interaction.interaction_id}`}>
+      {file && projectId ? <ProjectWriteApproval input={file} projectId={projectId} {...review} /> :
+        <ProjectEditApproval request={projectId && text(interaction.request_digest).trim() ? req : {}} {...review} />}
+    </div>
+  );
+}
+
+function GenericToolApproval({ interaction, busy, error, answer }: ToolApprovalProps) {
   const { t } = useUiPreferences();
   const l = useTeamText();
   const [mode, setMode] = useState<"review" | "decline" | "session">("review");

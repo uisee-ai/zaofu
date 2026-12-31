@@ -30,13 +30,15 @@ function PanelFixture() {
   }, [id]);
   if (!snapshot) return null;
   const project = snapshot.project.project_id || id;
-  const access = dashboardActionAccess(snapshot.runtime?.web_session ?? null, !!localStorage.getItem("zf.webActionToken"));
+  const session = snapshot.runtime?.web_session ?? null;
+  const access = dashboardActionAccess(session, !!localStorage.getItem("zf.webActionToken"));
+  const accessKey = session?.mode ? JSON.stringify([session.mode, session.username, access.actionReady, 0]) : "";
   return <>
     <select aria-label="Project" value={project} onChange={event => setId(event.target.value)}>
       {projects.map(key => <option key={key}>{key}</option>)}
     </select>
     {mode !== "collapsed" && <div className={`agent-page-shell ${mode}`}>
-      <OrchestratorPanel activeProjectId={project} context={context} access={access} snapshot={snapshot}
+      <OrchestratorPanel activeProjectId={project} context={context} access={access} accessKey={accessKey} snapshot={snapshot}
         actionResult={null} events={[]} focusSignal={0} panelMode={mode} visible onPanelModeChange={setMode}
         onAction={(name, payload) => postAction(name, payload, project)} onLockSession={() => {}}
         onUnlockSession={async () => ({ ok: false, status: "locked" })} onSaveToken={() => {}} />

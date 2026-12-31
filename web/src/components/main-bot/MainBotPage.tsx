@@ -1,4 +1,5 @@
 import { useHtmlArtifacts } from "./htmlArtifacts";
+import { useChatAccess } from "../../app/navigationReads";
 import { useChatSnapshots } from "./useChatSnapshots";
 import { TurnDiffContext } from "./TurnDiffSummary";
 import { useThreadUnread } from "./useThreadUnread";
@@ -20,12 +21,7 @@ import { PageReview } from "./PageReview";
 import { currentContextUsage } from "./contextUsage";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  cancelWebChatQueue,
-  controlWebChatTurn,
-  forkWebChatMessage,
-  postAction,
-} from "../../api/client";
+import { cancelWebChatQueue, controlWebChatTurn, forkWebChatMessage, postAction } from "../../api/client";
 import {
   clearMainBotThread,
   compactMainBotThread,
@@ -36,9 +32,9 @@ import {
   type MainBotThreadSummary,
 } from "../../api/mainBotClient";
 import type { WebChatInteraction } from "../../api/types";
-import { allBoardTasks } from "../../app/shared";
 import type { MainBotPageProps } from "./mainBotPageProps";
-import { rememberForkSettings, useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker";
+import { useChatPermission } from "./useChatPermission";
+import { rememberForkSettings, useAgentModelPicker } from "./useAgentModelPicker";
 import { canMessage, MemberComposer } from "./MemberComposer";
 import { HandoffNotice, MainBotComposer } from "./MainBotComposer";
 import { CompareCandidates } from "./CompareCandidates";
@@ -67,12 +63,28 @@ import {
 
 export type { MainBotPageProps } from "./mainBotPageProps";
 
-export function MainBotPage({
+export function MainBotPage(props: MainBotPageProps) {
+  const { t } = useUiPreferences();
+  const threads = useThreadOverview(props.projectId);
+  const { externalThreadId, externalThreadNonce } = props;
+  const { setActiveThreadId } = threads;
+  useEffect(() => {
+    if (externalThreadNonce && externalThreadId) setActiveThreadId(externalThreadId);
+  }, [externalThreadId, externalThreadNonce, setActiveThreadId]);
+  if (!threads.overview) return <section aria-busy={!threads.failed} className="subsection route-loading">
+    {threads.failed ? <button type="button" onClick={() => void threads.loadOverview()}>{t("Retry connection")}</button>
+      : <p className="muted">{t("Loading…")}</p>}
+  </section>;
+  return <MainBotConversation {...props} threads={threads} />;
+}
+
+function MainBotConversation({
+  threads,
   workspaceTools,
   projectId,
   projectName,
   defaultBackend,
-  snapshot,
+  onHistoryLoaded,
   events,
   onOpenTerminal,
   consumeWorkItem,
@@ -80,16 +92,13 @@ export function MainBotPage({
   onOpenPage,
   onOpenTask,
   swarmTarget,
-  externalThreadId,
-  externalThreadNonce,
   externalNewChatNonce,
   openStash,
   onStashOpened,
-}: MainBotPageProps) {
+}: MainBotPageProps & { threads: ReturnType<typeof useThreadOverview> }) {
   const { t } = useUiPreferences();
   const { shell, compact, sidebarOpen, rightOpen, setRightOpen, closeMobileList, focused, headerPanels } = useChatPanels();
-  const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview, recordHandoff } =
-    useThreadOverview(projectId);
+  const { overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview, recordHandoff } = threads;
   const [memory, setMemory] = useState<MainBotMemoryResponse | null>(null);
 
   const [pendingChips, setChips] = useState<ComposerChip[]>([]);
@@ -109,7 +118,6 @@ export function MainBotPage({
   const handoffTask = activeThread?.l1_read_only_lock?.read_only ? activeThread.l1_read_only_lock.task_id : null;
   const conversationId = (activeThread?.project_id === projectId && activeThread.conversation_id)
     || overview?.conversation_id || `kanban-agent:${projectId}`;
-  const [permissionTier, setPermissionTier] = useThreadPermission(projectId, effectiveThreadId);
   const [draft, setDraft] = useThreadDraft(projectId, effectiveThreadId);
   const workflowScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
   const currentScope = useRef(workflowScope);
@@ -119,23 +127,30 @@ export function MainBotPage({
   const [matched, setMatched] = useState<MainBotWorkflowPreviewTarget | null>(null);
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
+  const permission = useChatPermission(activeThread?.project_id || projectId, effectiveThreadId,
+    checkout.ready ? checkoutId || "" : undefined, overview?.thread_permissions === true);
+  const {tier: permissionTier, choose: setPermissionTier} = permission;
   const fileScope = JSON.stringify([workflowScope, checkoutId]);
   const artifacts = useHtmlArtifacts(fileScope, () => openRightTabByUser("preview"));
-  const delivery = useThreadDelivery(projectId, effectiveThreadId, events, checkout.selected);
+  const boundary = events.find(event => event.payload?.thread_id === effectiveThreadId
+    && (event.type === "agent.session.compacted" || event.type === "agent.session.cleared"));
+  const { historySettled, runtime, loadRuntime, reloadHistory, isCurrent } = useChatRuntime(
+    projectId, conversationId, checkout.catalog || checkout.error ? effectiveThreadId : "",
+    checkoutId, setOptimisticTurns, boundary?.id ?? boundary?.ts,
+  );
+  // Start project-wide projections once the selected history has had the first read.
+  const backgroundProject = historySettled ? projectId : "";
+  useEffect(() => {
+    if (historySettled) onHistoryLoaded(projectId);
+  }, [onHistoryLoaded, projectId, historySettled]);
+  const delivery = useThreadDelivery(backgroundProject, effectiveThreadId, events, checkout.selected);
   const unread = useThreadUnread(projectId, activeThreadId, overview, delivery.feed, delivery.error);
   const { checkpoints, loadCheckpoints, editFromHere, rewindTarget, setRewindTarget } =
     useChatSnapshots(projectId, effectiveThreadId, checkoutId);
   const [submitted, setSubmitted] = useState("");
   const workflowEvent = events.find(event => event.type?.startsWith("workflow."));
-  const history = useThreadWorkflows({ projectId, conversationId, threadId: effectiveThreadId },
-    JSON.stringify([workflowEvent?.id, submitted, workflowPreviewTarget?.requestId, rightOpen && rightTab === "workflow"]));
-  const boundary = events.find(event => event.payload?.thread_id === effectiveThreadId
-    && (event.type === "agent.session.compacted" || event.type === "agent.session.cleared"));
-  const { runtime, loadRuntime, reloadHistory, isCurrent } = useChatRuntime(
-    projectId, conversationId, effectiveThreadId, checkoutId, setOptimisticTurns, boundary?.id ?? boundary?.ts,
-  );
   const finished = runtime?.turns?.find(turn => turn.state === "completed")?.turn_id;
-  const prd = useThreadPrd(projectId, effectiveThreadId, events, finished, loadOverview);
+  const prd = useThreadPrd(backgroundProject, effectiveThreadId, events, finished, loadOverview);
   const chips = pendingChips.filter((chip) => (!chip.attachmentScope || chip.attachmentScope === workflowScope)
     && (!chip.fileScope || chip.fileScope === fileScope)
     && (!chip.reviewNotes || chip.reviewNotes.every((note) =>
@@ -169,7 +184,7 @@ export function MainBotPage({
     }
   }, [consumeTerminalQuote, flashStatus]);
 
-  const review = useReviewDiff(projectId, effectiveThreadId, checkoutId,
+  const review = useReviewDiff(backgroundProject, effectiveThreadId, checkoutId,
     runtime?.turns.some(turn => ["running", "streaming"].includes(turn.state)));
   const { diff, loadDiff } = review;
   const { openWorkspaceDiff, turnDiff } = reviewNavigation(review, () => openRightTabByUser("diff"));
@@ -188,12 +203,7 @@ export function MainBotPage({
     }
   }, [projectId]);
 
-  // Initial load & project change reset
-  useEffect(() => {
-    setLocalDividers([]);
-    setOptimisticTurns([]);
-    void loadMemory();
-  }, [projectId, loadMemory]);
+  useEffect(() => { void loadMemory(); }, [loadMemory]);
 
   // Reset transient tools when switching threads.
   useEffect(() => {
@@ -204,10 +214,6 @@ export function MainBotPage({
     setSubmitted("");
     setStatusBanner("");
   }, [workflowScope]);
-
-  useEffect(() => {
-    if (externalThreadNonce && externalThreadId) setActiveThreadId(externalThreadId);
-  }, [externalThreadId, externalThreadNonce]);
 
   const activeTurn = useMemo(
     () =>
@@ -221,6 +227,7 @@ export function MainBotPage({
 
   const canSteer = !!activeTurn?.current_attempt_id && activeTurn.state === "running"
     && runtime?.capabilities?.native_steer === true;
+  const access = useChatAccess();
   const teamText = useTeamText();
   const team = useAgentTeam(projectId, effectiveThreadId,
     !!activeThread?.has_team || !!swarmTarget || (rightOpen && rightTab === "team"), loadOverview);
@@ -259,6 +266,9 @@ export function MainBotPage({
     onPreviewWorkflow: openWorkflow,
   });
 
+  const history = useThreadWorkflows({ projectId: backgroundProject, conversationId, threadId: effectiveThreadId },
+    JSON.stringify([workflowEvent?.id, submitted, workflowPreviewTarget?.requestId,
+      interactionController.lastReceipt?.requestId, rightOpen && rightTab === "workflow"]));
   const { attachReview, requestRevision } = reviewComposer({
     scope: workflowScope, currentScope, list: prd.list, setChips, label: t("Revise PRD"),
     close: () => {
@@ -280,10 +290,8 @@ export function MainBotPage({
     void loadPendingProposals();
   }, [projectId, effectiveThreadId, loadPendingProposals]);
 
-  const refreshCore = useCallback(() => {
-    void loadOverview();
-    void loadRuntime();
-    void loadPendingProposals();
+  const refreshCore = useCallback(async () => {
+    await Promise.all([loadOverview(), loadRuntime(), loadPendingProposals()]);
   }, [loadOverview, loadRuntime, loadPendingProposals]);
 
   const refreshArtifacts = useCallback(() => {
@@ -292,7 +300,7 @@ export function MainBotPage({
   }, [loadDiff, loadCheckpoints]);
 
   const { liveStream, clearLiveStream } = useMainBotEventStream({
-    events,
+    projectId, events,
     effectiveThreadId,
     hasActiveRun: Boolean(activeTurn || runtime?.queue?.some(q => q.state === "queued" || q.steer_status === "pending")),
     onRefreshCore: refreshCore,
@@ -314,16 +322,6 @@ export function MainBotPage({
     const scoped = runtime?.project_id === projectId && runtime.thread_id === effectiveThreadId;
     return currentContextUsage(scoped ? renderedTurns : [], provider, selectedModel, events, projectId, effectiveThreadId);
   }, [renderedTurns, provider, selectedModel, runtime, events, projectId, effectiveThreadId]);
-
-  const tasks = useMemo(
-    () =>
-      (snapshot ? allBoardTasks(snapshot) : []).map((t) => ({
-        id: t.id,
-        title: t.title || t.id,
-        status: t.status || "todo",
-      })),
-    [snapshot],
-  );
 
   // Thread lifecycle actions
   const handleCreateThread = useCallback(async (scopeKind: "project" | "scratch") => {
@@ -462,7 +460,7 @@ export function MainBotPage({
 
   // Main Composer submit (handles slash commands + normal send/steer/queue + image/chip serialization)
   const handleSubmit = async (mode: "send" | "steer" | "queue", followup?: string) => {
-    if (handoffTask || sending || !runtime) return;
+    if (handoffTask || sending || permission.busy || !runtime) return;
     if (followup && (activeTurn || draft || chips.length || runtime.thread_id !== effectiveThreadId)) return;
     const rawText = followup || draft.trim();
     if (!rawText && chips.length === 0) return;
@@ -558,6 +556,7 @@ export function MainBotPage({
       flashStatus(t("Review version changed. Refresh the diff and reselect the lines."));
       return;
     }
+    if (mode !== "steer" && permissionTier === "full" && (!await permission.confirm() || !isCurrent())) return;
     if (mode !== "send") {
       setSending(true);
       try {
@@ -713,7 +712,7 @@ export function MainBotPage({
 
       {/* CENTER: Thread Header + Semantic Timeline + Dock/Composer */}
       <section className="mb-center-column" aria-label={t("Chat")}>
-        <DecisionFocus project={projectId} thread={effectiveThreadId}/>
+        {access.ready && <DecisionFocus key={access.revision} project={projectId} thread={effectiveThreadId}/>}
         <MainBotHeader
           workspaceTools={workspaceTools}
           hasUnread={unread.size > 0}
@@ -723,7 +722,7 @@ export function MainBotPage({
           {...headerPanels}
           activeThread={activeThread}
           effectiveThreadId={effectiveThreadId}
-          statusBanner={statusBanner}
+          statusBanner={statusBanner || permission.warning}
           diff={diff}
           onRenameThread={handleRenameThread}
           onPromoteScratch={handlePromoteScratch}
@@ -805,7 +804,8 @@ export function MainBotPage({
           blockedFollowup={!!pendingInteractions.length || runtime?.queue?.some(item => item.state === "queued")}
           activeRunId={activeTurn?.current_attempt_id || activeTurn?.turn_id || null}
           canSteer={canSteer}
-          sending={sending || !runtime}
+          sending={sending || !runtime || permission.busy}
+          permissionBusy={permission.busy}
           contextUsage={contextUsage}
           openStash={openStash && !!overview}
           onStashOpened={onStashOpened}
@@ -854,7 +854,6 @@ export function MainBotPage({
             await loadRuntime();
           }}
           onRefreshRuntime={refreshCoreAsync}
-          tasks={tasks}
           promptHistory={promptHistory}
           onSubmit={handleSubmit}
           onStopRun={handleStopRun}

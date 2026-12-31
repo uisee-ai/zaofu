@@ -248,3 +248,117 @@ def test_workflow_activity_rejects_unbound_siblings():
         ZfEvent(type="workflow.operation.started", actor="kernel", payload=dict(shared, run_id="other")),
     ]
     assert [row["id"] for row in workflow_activity(events, "A", "")] == [events[0].id]
+
+
+def test_request_pages_reuse_only_identical_decoded_rows(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from zf.runtime import workflow_activity
+    from zf.web import workflow_request_routes
+    from zf.web.projections import workflow_list
+
+    client, state = _client(tmp_path, monkeypatch)
+    requests = state / "workflow-requests"
+    requests.mkdir()
+    binding = {"request_id": "REQ", "run_id": "run"}
+    (requests / "REQ.json").write_text(json.dumps({**binding, "status": "submitted"}))
+    first = ZfEvent(type="run.admission.admitted", payload=binding, origin="kernel")
+    middle = ZfEvent(type="run.paused", payload=binding, origin="kernel")
+    end = ZfEvent(type="user.message")
+    rows = (first, middle, end)
+    diagnostics = Mock(side_effect=AssertionError("Git is not a gate for an existing run"))
+    for module in (workflow_list, workflow_request_routes):
+        monkeypatch.setattr(module, "page_events", lambda context: rows)
+        monkeypatch.setattr(module, "preparation_git_diagnostics", diagnostics)
+    admission = Mock(wraps=run_admission.build_run_admission_projection)
+    activity = Mock(wraps=workflow_activity.project_workflow_activity)
+    monkeypatch.setattr(run_admission, "build_run_admission_projection", admission)
+    monkeypatch.setattr(workflow_activity, "project_workflow_activity", activity)
+    base = "/api/projects/default/workflow-requests"
+    assert client.get(base).json()["items"][0]["status"] == "paused"
+    assert client.get(base + "/REQ").json()["lifecycle"]["execution_phase"] == "paused"
+    assert admission.call_count == activity.call_count == 1
+    # Same head, same event count and IDs. The changed middle row must invalidate.
+    rows = (first, ZfEvent(type="run.resumed", id=middle.id, payload=binding, origin="kernel"), end)
+    assert client.get(base).json()["items"][0]["activity_phase"] == "waiting"
+    assert client.get(base + "/REQ").json()["lifecycle"]["execution_phase"] == "waiting"
+    assert admission.call_count == activity.call_count == 2
+    diagnostics.assert_not_called()
+
+
+def test_request_detail_folds_owner_wait_once_and_clears_after_cancel(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from tests.test_workflow_owner_wait import event, history
+    from zf.runtime import workflow_owner_wait
+
+    client, state = _client(tmp_path, monkeypatch)
+    requests = state / "workflow-requests"
+    requests.mkdir()
+    (requests / "req.json").write_text(json.dumps({"request_id": "req", "run_id": "R", "status": "running"}))
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    for e in history():
+        writer.append(e)
+    waits = Mock(wraps=workflow_owner_wait.owner_waits)
+    monkeypatch.setattr(workflow_owner_wait, "owner_waits", waits)
+    url = "/api/projects/default/workflow-requests/req"
+    for index in (1, 2):
+        detail = client.get(url).json()
+        assert detail["lifecycle"]["execution_phase"] == "waiting_human"
+        assert [row["event_id"] for row in detail["workflow_waits"]] == ["hold"]
+        assert waits.call_count == index
+    writer.append(event("run.cancelled", "end"))
+    assert client.get(url).json()["workflow_waits"] == []
+
+
+def test_studio_request_uses_admitted_run_when_store_is_behind(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from zf.web import workflow_request_routes
+
+    client, state = _client(tmp_path, monkeypatch)
+    requests = state / "workflow-requests"
+    requests.mkdir()
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    for req, stored in (("ok", "new-ok"), ("late", "old")):
+        (requests / f"{req}.json").write_text(json.dumps({
+            "request_id": req, "run_id": stored, "status": "submitted",
+        }))
+        writer.append(ZfEvent(type="run.admission.admitted", origin="kernel",
+                              payload={"run_id": f"new-{req}", "request_id": req}))
+    lifecycle = Mock(wraps=workflow_request_routes._workflow_request_lifecycle)
+    monkeypatch.setattr(workflow_request_routes, "_workflow_request_lifecycle", lifecycle)
+    base = "/api/projects/default/workflow-requests/"
+    assert client.get(base + "ok/graph?view=studio").json()["scope"]["run_id"] == "new-ok"
+    lifecycle.assert_not_called()
+    assert client.get(base + "late/graph?view=studio").json()["scope"]["run_id"] == "new-late"
+    assert lifecycle.called
+
+
+def test_ready_request_rechecks_git_and_requirement_on_same_ledger(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from zf.web import workflow_request_routes
+    from zf.web.projections import workflow_list
+
+    client, state = _client(tmp_path, monkeypatch)
+    requests = state / "workflow-requests"
+    requests.mkdir()
+    body = state / "requirement.json"
+    body.write_text(json.dumps({"objective": "before"}))
+    (requests / "ready.json").write_text(json.dumps({
+        "request_id": "ready", "status": "ready", "requirement_spec_ref": str(body),
+    }))
+    EventWriter(EventLog(state / "events.jsonl")).append(ZfEvent(type="user.message"))
+    diagnostics = Mock(return_value=[{"kind": "git_repository_missing"}])
+    for module in (workflow_list, workflow_request_routes):
+        monkeypatch.setattr(module, "preparation_git_diagnostics", diagnostics)
+    url = "/api/projects/default/workflow-requests"
+    assert client.get(url).json()["items"][0]["status"] == "preparation_blocked"
+    assert client.get(url + "/ready").json()["status"] == "preparation_blocked"
+    diagnostics.return_value = []
+    body.write_text(json.dumps({"objective": "after"}))
+    assert client.get(url).json()["items"][0]["objective"] == "after"
+    detail = client.get(url + "/ready").json()
+    assert detail["status"] == "ready" and detail["requirement"]["objective"] == "after"
+    assert diagnostics.call_count == 4

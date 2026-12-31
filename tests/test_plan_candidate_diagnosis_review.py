@@ -60,10 +60,14 @@ def _diagnosis_trigger(runtime):
 
 @pytest.fixture
 def active(tmp_path):
+    return _active(tmp_path, _diagnosis_trigger)
+
+
+def _active(tmp_path, setup):
     runtime, prepared, service, token = _running_plan_candidate_operation(
         tmp_path,
         result_semantics="artifact_production",
-        validation_setup=_diagnosis_trigger,
+        validation_setup=setup,
         extra_payload={
             "target_commit": "b" * 40,
             "plan_artifact_package_digest": "a" * 64,
@@ -84,7 +88,7 @@ def active(tmp_path):
         recommendation="abstain",
         owner_decision_items=[],
         summary="The two frozen reader findings can be evaluated under the recorded Owner answer.",
-        operator_feedback=pinned["operator_feedback"],
+        operator_feedback=pinned.get("operator_feedback", []),
         finding_results=[
             {
                 "finding_id": item["finding_id"],
@@ -96,6 +100,45 @@ def active(tmp_path):
         ],
     )
     return runtime, prepared, service, token, req, sem
+
+
+@pytest.mark.parametrize("omit", [False, True])
+def test_diagnosis_without_owner_feedback_preserves_empty_input_through_submit(tmp_path, monkeypatch, omit):
+    from zf.runtime.result_submit import ResultSubmitError
+    from zf.runtime.stage_execution_card import prepare_profiled_stage_result
+
+    def without_feedback(runtime):
+        trigger = _diagnosis_trigger(runtime)
+        trigger.pop("operator_feedback")
+        return trigger
+
+    runtime, prepared, service, token, req, sem = _active(tmp_path, without_feedback)
+    monkeypatch.chdir(runtime.project_root)
+    _, lines = prepare_profiled_stage_result(
+        state_dir=runtime.state_dir, cli_command="zf", run_id=req["active_attempt_id"],
+        child_payload={**req, "operation_id": prepared.operation_id, "attempt_id": req["active_attempt_id"]},
+        success_payload={},
+    )
+    contract = "\n".join(lines)
+    assert "operator_feedback=[]" in contract and "plan-rework-context" in contract
+    kwargs = dict(operation_id=prepared.operation_id, role_instance="planner", credential=token)
+    for bad in (None, ["invented guidance"]):
+        invalid = {**sem, "operator_feedback": bad}
+        check = service.validate_plan_candidate(**kwargs, semantic_result=invalid, project_root=runtime.project_root)
+        assert check["status"] == "failed" and check["execution_ready"] is False
+        assert any(e["field"] == "operator_feedback" and "[]" in e["message"] for e in check["errors"])
+        with pytest.raises(ResultSubmitError, match="pre-submit"):
+            service.submit(**kwargs, semantic_result=invalid)
+    if omit:
+        sem.pop("operator_feedback")
+    check = service.validate_plan_candidate(**kwargs, semantic_result=sem, project_root=runtime.project_root)
+    assert check["status"] == "passed" and check["execution_ready"] is False
+    service.submit(**kwargs, semantic_result=sem)
+    events = runtime.event_log.read_all()
+    admitted, = [e for e in events if e.type == "workflow.call.result.admitted"]
+    report = hydrate_sidecar_ref(runtime.state_dir, admitted.payload["control_result_ref"]).payload
+    assert report["operator_feedback"] == []
+    assert not any(e.type in {"task_map.ready", "plan.approved", "candidate.ready", "task.dispatched"} for e in events)
 
 
 def test_real_submit_yields_only_planner_child_and_preserves_bound_evidence(

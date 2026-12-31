@@ -41,4 +41,51 @@ assert(paused.turns.some(turn => turn.cards.some(card => card.planRequest && car
 const cancelled = project({ ...durable, state: "cancelled" }, withQuestion);
 assert(cancelled.turns.some(turn => turn.cards.some(card => card.planRequest && card.status === "cancelled")),
   "cancelled question must become a noninteractive receipt");
+// The history reader and webchat runtime can describe the same reply using different ids.
+const answer = "P0-143 检查会话与模型。";
+const complete = { ...durable, state: "completed", current_attempt_id: "a" };
+const history = [...events.slice(0, 2), event(4, "kanban.agent.reply", { answer })];
+const rows = [
+  { part_id: "0", kind: "status", preview: "running", seq: 0 },
+  { part_id: "1", kind: "text", preview: "P", seq: 1 },
+  { part_id: "2", kind: "text", preview: "0-143 检查", seq: 2 },
+  { part_id: "3", kind: "text", preview: "会话与模型。", seq: 3 },
+  { part_id: "4", kind: "usage", seq: 4 },
+  { part_id: "5", kind: "final_text", preview: answer, seq: 5, refs: { message_id: "reply" } },
+];
+function replay(historyRows = history, parts: Record<string, unknown>[] = rows, turn: WebChatTurn = complete) {
+  return buildKanbanConversation({ events: historyRows, activeThreadId: "thread",
+    durableTurns: [turn], durableTurnParts: { turn: parts } })
+    .threads[0].turns.flatMap(t => t.runs).flatMap(r => r.parts);
+}
+const restored = replay();
+const replies = restored.filter(part => part.kind === "text");
+assert(replies.length === 1 && replies[0].content === answer && replies[0].sourceEvent?.id === "evt-4",
+  "a completed reply must not repeat as runtime preview fragments");
+assert(!restored.some(p => p.kind === "tool"), "usage and final text are not tool activity");
+assert(restored.filter(p => p.kind === "status").length === 1, "skip duplicate running metadata");
+assert(replay(history, [{ part_id: "short", kind: "final_text", preview: "P0" }])
+  .find(p => p.kind === "text")?.content === answer, "a shortened preview cannot replace a complete reply");
+const partial = [...events.slice(0, 2), event(3, "kanban.agent.turn.delta", { message_type: "text", content: "P" })];
+const repaired = replay(partial).filter(p => p.kind === "text");
+assert(repaired.length === 1 && repaired[0].content === answer,
+  "a committed final part restores a missing reply over an incomplete live stream");
+const fragments = replay(events.slice(0, 2), rows.slice(0, 4)).filter(p => p.kind === "text");
+assert(fragments.length === 1 && fragments[0].content === answer && fragments[0].title === "Response",
+  "without a final record, combine the persisted deltas in the same attempt");
+const inProgress = replay(partial, rows.slice(0, 2), { ...complete, state: "running" }).filter(p => p.kind === "text");
+assert(inProgress.length === 1 && inProgress[0].content === "P", "do not repeat live text during polling");
+const activities = replay(history, [...rows,
+  { part_id: "6", kind: "tool_call", refs: { tool_name: "read" }, seq: 6 },
+  { part_id: "7", kind: "thinking", preview: "Checking", seq: 7 },
+  { part_id: "8", kind: "text", preview: "Independent review", refs: { member_id: "reviewer" }, seq: 8 },
+]);
+assert(activities.some(p => p.toolName === "read") && activities.some(p => p.kind === "thinking"),
+  "preserve real tools and thinking traces");
+assert(activities.some(p => p.content === "Independent review"), "preserve another member's contribution");
+assert(!replay(events.slice(0, 2), rows, { ...complete, thread_id: "another" }).some(p => p.kind === "text"),
+  "do not attach parts from another thread");
+assert(!replay(events.slice(0, 2), rows.map(r => ({ ...r, attempt_id: "previous" }))).some(p => p.kind === "text"),
+  "do not surface a previous attempt as the current answer");
+
 console.log("durable run projection tests passed");

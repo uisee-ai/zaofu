@@ -1,9 +1,11 @@
+import { useChatAccess } from "../../app/navigationReads";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { mbFetch } from "../../api/mainBotClient";
 import type { ReviewView } from "./reviewModel";
 
 export function useReviewDiff(projectId: string, threadId: string, checkoutId?: string, running = false) {
-  const scope = JSON.stringify([projectId, threadId, checkoutId]);
+  const access = useChatAccess();
+  const scope = JSON.stringify([projectId, threadId, checkoutId, access.revision]);
   const [selection, setSelection] = useState({ scope, value: "" });
   const selected = selection.scope === scope ? selection.value : "";
   const path = `/threads/${encodeURIComponent(threadId)}/review`;
@@ -13,7 +15,7 @@ export function useReviewDiff(projectId: string, threadId: string, checkoutId?: 
   const currentRequest = useRef<AbortController>();
   const activeKey = useRef(key);
   const loadDiff = useCallback(async (background = false) => {
-    if (!projectId || !threadId || !checkoutId || key !== activeKey.current) return;
+    if (!access.allows("review") || !projectId || !threadId || !checkoutId || key !== activeKey.current) return;
     if (background && currentRequest.current) return;
     currentRequest.current?.abort();
     const controller = new AbortController();
@@ -30,12 +32,14 @@ export function useReviewDiff(projectId: string, threadId: string, checkoutId?: 
       }
       if (!controller.signal.aborted) setResult({ key, view });
     } catch (error) {
-      if (!controller.signal.aborted && !background) setResult({ key, error: String(error instanceof Error ? error.message : error) });
+      if (controller.signal.aborted) return;
+      access.reject("review", error);
+      if (!background || !access.allows("review")) setResult({ key, error: String(error instanceof Error ? error.message : error) });
     } finally {
       if (currentRequest.current === controller) currentRequest.current = undefined;
       if (!controller.signal.aborted && !background) setLoading(false);
     }
-  }, [projectId, threadId, checkoutId, key, path, selected]);
+  }, [projectId, threadId, checkoutId, key, path, selected, access]);
 
   useEffect(() => {
     activeKey.current = key;
@@ -56,7 +60,7 @@ export function useReviewDiff(projectId: string, threadId: string, checkoutId?: 
     return () => window.clearInterval(timer);
   }, [running, selected, loadDiff]);
 
-  const latest = result?.key === key ? result : undefined;
+  const latest = access.allows("review") && result?.key === key ? result : undefined;
   return {
     projectId, threadId, checkoutId, path, scope, selected, loading, loadDiff,
     select: (value: string) => setSelection({ scope, value }),

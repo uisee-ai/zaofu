@@ -9,7 +9,7 @@ import type { MainBotInteractionController } from "./useMainBotInteractions";
 import type { MainBotWorkflowPreviewTarget } from "./types";
 import type { WorkflowHistory } from "./ThreadWorkflows";
 import { deliveryLabel, type Delivery } from "./useThreadDelivery";
-import { openChatWorkflow, type ChatWorkflowScope } from "./mainBotWorkflowModel";
+import { openChatWorkflow, preparationLabel, type ChatWorkflowScope } from "./mainBotWorkflowModel";
 import { PrdReviewCard, PrdReceipt, type MainBotPrdRevisionSummary, type useThreadPrd } from "./PrdReviewCard";
 
 function stageLabel(run: Delivery) {
@@ -48,8 +48,13 @@ export function useChatReviews({
   const [action, setAction] = useState({ id: "", busy: false, error: "" });
   const routes = controller.askUserItems.filter(item => item.interaction.request?.subject_type === "task_workflow");
   const proposals = controller.proposalItems.filter(item => ["workflow-start", "task-workflow-start"].includes(item.action));
+  // Replace the immediate acknowledgement once a scoped card owns the same link.
+  const receipt = controller.lastReceipt;
+  const replaced = receipt?.requestId && ["idea-to-product", "workflow-request"].includes(receipt.action)
+    && (history.items.some(row => row.request_id === receipt.requestId) || runs.some(run => run.request_id === receipt.requestId));
   const dock = {
     ...controller,
+    lastReceipt: replaced ? null : receipt,
     askUserItems: controller.askUserItems.filter(item => !routes.includes(item)),
     proposalItems: controller.proposalItems.filter(item => !proposals.includes(item)),
   };
@@ -154,6 +159,7 @@ export function useChatReviews({
     const requestId = String(row.request_id);
     const run = runs.find(r => r.request_id === requestId);
     const status = String(row.status);
+    const preparing = preparationLabel(status);
     const accepted = run || row.run_id || submitted === requestId || ["submitted", "requested", "accepted", "approved"].includes(status);
     if (!accepted && status === "proposed" && !paused(row.task_id)) {
       add(doc?.turn_id, requestId, <article className="mb-chat-plan" data-testid="mb-prepared-review">
@@ -166,17 +172,14 @@ export function useChatReviews({
         <button type="button" className="mb-btn-ghost mb-btn-sm"
           onClick={() => openWorkflow({ requestId })}>{t("Resume review")}</button>
       </article>, "Resume review");
-    } else if (doc && !accepted && !paused(row.task_id)
-      && ["synthesis_queued", "synthesis_running", "preparation_failed", "preparation_blocked", "clarifying"].includes(status)) {
-      const message = status.startsWith("synthesis_") ? "Preparing workflow plan"
-        : status === "clarifying" ? "Clarify requirements" : "Review preparation issue";
-      add(doc.turn_id, requestId, <div className="mb-review-receipt" data-testid="mb-workflow-preparation">
+    } else if (preparing && !accepted && !paused(row.task_id)) {
+      add(doc?.turn_id, requestId, <div className="mb-review-receipt" data-testid="mb-workflow-preparation">
         <button type="button" className="mb-btn-ghost mb-btn-sm"
           onClick={() => controller.onOpenPage && openChatWorkflow(controller.onOpenPage, requestId)}>
-          <GitBranch size={14}/>{t(message)} · {requestId}
+          <GitBranch size={14}/>{t(preparing)} · {requestId}
         </button>
       </div>);
-    } else if (accepted && (doc || (!run && submitted === requestId))) {
+    } else if (accepted && (doc || !run)) {
       add(doc?.turn_id, requestId, <div className="mb-review-receipt" data-testid="mb-workflow-receipt">
         <button type="button" className="mb-btn-ghost mb-btn-sm"
           onClick={() => controller.onOpenPage && openChatWorkflow(controller.onOpenPage, requestId, String(row.run_id || run?.run_id || ""))}>
@@ -211,6 +214,11 @@ export function useChatReviews({
       || runs[0];
     if (!run || run.continuation_run_id || ["completed", "cancelled"].includes(run.status)) return;
     if (stale) return pending("Delivery status unavailable", onOperations);
+    if (run.request_id && controller.onOpenPage && (run.activity?.phase === "waiting_human"
+      || run.activity?.phase === "waiting" && run.workspace_waits?.length)) {
+      const open = controller.onOpenPage;
+      return pending(stageLabel(run), () => openChatWorkflow(open, run.request_id, run.run_id));
+    }
     if (run.status !== "running") return pending(stageLabel(run), onOperations);
     return { label: stageLabel(run), tone: "active" as const,
       open: () => run.request_id ? openWorkflow({ requestId: run.request_id }) : onOperations() };

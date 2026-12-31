@@ -271,6 +271,7 @@ export interface WorkflowRequestsPage {
 }
 
 export interface CandidateRecovery {
+  mode?: "review_only";
   status: string;
   plan_id: string;
   revision: string;
@@ -301,18 +302,45 @@ export interface CandidateRecovery {
 }
 
 export interface WorkflowWait {
+  created_at?: string;
   run_id: string;
   request_id: string;
   event_id: string;
   task_id: string;
-  owner: "run_manager" | "workflow_owner";
+  owner: "run_manager" | "workflow_owner" | "provider";
+  provider?: {
+    backend: string;
+    code: string;
+    kind: "verification" | "authentication" | "network" | "quota" | "permission" | "session" | "unknown";
+    reset_at: string;
+    auto_retry: boolean;
+    members: Array<{
+      instance_id: string;
+      task_id: string;
+      operation_id: string;
+      event_id: string;
+      state: "waiting" | "requested" | "checking" | "manual";
+      can_verify: boolean;
+      can_recheck: boolean;
+    }>;
+  };
   reason: string;
   resume_condition?: string;
   reject_reason?: string;
-  next_step: "inspect_evidence" | "review_blocker" | "review_request";
+  next_step: "inspect_evidence" | "review_blocker" | "review_request" | "provider_recheck";
+}
+
+export interface CandidateReaderRetry {
+  run_id: string;
+  stage_id: string;
+  failure_event_id: string;
+  candidate_event_id: string;
+  target_commit: string;
+  reason: string;
 }
 
 export interface WorkflowRequestDetail {
+  candidate_reader_retry?: CandidateReaderRetry | null;
   workflow_waits?: WorkflowWait[];
   candidate_recovery?: CandidateRecovery;
   input_confirmation?: { source: string; digest: string; target: string; project: string } | null;
@@ -3400,6 +3428,7 @@ export interface LongRunTruthProjection {
 }
 
 export interface Snapshot {
+  snapshot_slice?: string;
   read_projection?: { state: "ready" | "building" | "refreshing" | "error"; generated_at_epoch?: number; source_cursor?: { source_seq?: number }; error?: string };
   seq: number;
   generated_at: string;
@@ -3578,6 +3607,7 @@ export interface OperatorInboxProjection {
     unread?: number;
     pending: number;
     action_required_pending?: number;
+    workflow_waits?: number;
     noise_pending?: number;
     notification_pending?: number;
     plan_approvals: number;
@@ -3698,6 +3728,7 @@ export interface OperatorInputResponse {
 }
 
 export interface ActionResponse {
+  verification_url?: string;
   request_id?: string;
   ok: boolean;
   status: string;

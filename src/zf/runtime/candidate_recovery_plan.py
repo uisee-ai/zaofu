@@ -14,7 +14,7 @@ from zf.core.events import ZfEvent
 from zf.runtime.candidate_anchor_owner_wait import CandidateAnchorWaits
 from zf.runtime.candidate_continuation import _git_commit
 from zf.runtime.candidate_failure_checkpoint import aggregate_candidate_binding
-from zf.runtime.candidate_finding_partition import partition_product_tasks
+from zf.runtime.candidate_finding_partition import partition_candidate_findings, partition_product_tasks
 from zf.runtime.candidate_scope_review import reviewed_task_ids, scope_review_options
 from zf.runtime.replan_resynth import _resynth_trigger
 from zf.runtime.run_admission import build_run_admission_projection
@@ -54,6 +54,15 @@ def _associated_gates(state, events, scoped, owner, marker, pending, obligations
     by_id = {e.id: e for e in scoped}
     root = marker.task_id
     rows = [{"event_id": owner.id, "kind": "plan_failure"}]
+    # Older orphan notices omit correlation. Only bind the kernel warning chain
+    # when this root belongs to exactly one run and has had no later attempt.
+    runs = {e.payload.get("workflow_run_id") for e in events if e.task_id == root
+            and e.origin == "kernel" and e.payload.get("workflow_run_id")}
+    if runs == {owner.payload.get("workflow_run_id")}:
+        by_id.update({e.id: e for e in events if e.origin == "kernel" and e.actor == "zf-cli"
+                      and e.type in {"task.orphan_warning", "task.orphaned"} and e.task_id == root
+                      and not e.correlation_id and not e.payload.get("workflow_run_id")})
+    start = marker if marker.type == "orchestrator.semantic.failure.requested" else owner
     unknown = {o["finding_id"] for o in obligations if o["disposition"]["classification"] == "execution_unknown"}
     for i, e in enumerate(events):
         if e.type != "human.escalate" or e.id == owner.id or e.id not in pending:
@@ -68,8 +77,8 @@ def _associated_gates(state, events, scoped, owner, marker, pending, obligations
             warning = by_id.get(orphan.causation_id)
             if (orphan.id in by_id and orphan.type == "task.orphaned" and orphan.task_id == root
                     and orphan.actor == "zf-cli" and warning and warning.type == "task.orphan_warning"
-                    and warning.task_id == root and events.index(owner) < events.index(warning) < i-1
-                    and not any(x.task_id == root and x.type in {"task.attempt.started", "task.done"}
+                    and warning.task_id == root and events.index(start) < events.index(warning) < i-1
+                    and not any(x.task_id == root and x.type in {"task.attempt.started", "task.done", "task.cancelled", "task.requeued"}
                                 for x in events[events.index(warning):])):
                 rows.append({"event_id": e.id, "kind": "anchor_timeout", "source_event_id": orphan.id})
             continue
@@ -106,6 +115,10 @@ class RecoveryPlan:
     def select(self, ids: list, reason: str) -> list[dict]:
         if not isinstance(ids, list) or not all(isinstance(t, str) for t in ids) or sorted(set(ids)) != ids:
             raise ValueError("expected unique, sorted task ids")
+        if self.review.get("mode") == "review_only":
+            if ids:
+                raise ValueError("Candidate re-review cannot authorize task changes")
+            return []
         reviews = [{"finding_id": key, "task_ids": sorted(set(ids).intersection(opt["task_ids"])),
                     "rationale": reason} for key, opt in self.options.items() if set(ids).intersection(opt["task_ids"])]
         obligations = self.marker.payload["rework_summary"]["candidate_obligations"]
@@ -146,6 +159,11 @@ def build_plan(state: Path, root: Path, config, events: list[ZfEvent], run: str)
     from zf.runtime.run_manager import _pending_human_decisions
 
     scoped = [e for e in events if e.origin == "kernel" and in_run(e, run)]
+    from zf.runtime.candidate_rejected_review import rejected_review_plan
+
+    review = rejected_review_plan(state, root, config, events, run, scoped)
+    if review:
+        return review
     marker = next((e for e in reversed(scoped) if e.type == "orchestrator.replan_requested"
                    and e.payload.get("classification") != "owner_candidate_replan"), None)
     if (not marker or marker.actor != "zf-cli" or marker.payload.get("classification") != "oa_semantic_return_to_plan"
@@ -176,14 +194,23 @@ def build_plan(state: Path, root: Path, config, events: list[ZfEvent], run: str)
         raise ValueError("frozen candidate or Plan has moved")
     decision = hydrate_sidecar_ref(state, p["orchestrator_decision_ref"]).payload
     rows = p["rework_summary"]["candidate_obligations"]
-    required, obligations = partition_product_tasks(bound["findings"], [row["disposition"] for row in rows])
+    dispositions = [row["disposition"] for row in rows]
+    if any("replan_task_ids" in row for row in rows):
+        required, obligations = partition_candidate_findings(bound["findings"], dispositions, for_replan=True)
+    else:
+        # Validate historical markers against the contract used to admit them.
+        required, obligations = partition_product_tasks(bound["findings"], dispositions)
+        for item in obligations:
+            item.pop("replan_task_ids", None)
     if decision["decision"] != "return_to_plan" or rows != obligations:
         raise ValueError("candidate obligation evidence changed")
     options = scope_review_options(state, bound, run, p["plan_artifact_package_ref"])
     eligible = {row["finding_id"] for row in rows if row["disposition"]["classification"] != "execution_unknown"}
     options = {key: value for key, value in options.items() if key in eligible}
     owners = {path: task_id for v in options.values() for path, task_id in v["path_owners"].items()}
-    paths = {path for row in rows if row["finding_id"] in eligible for path in row["evidence"].get("allowed_scope", [])}
+    paths = {path for row in rows if row["finding_id"] in eligible
+             if isinstance(row["evidence"].get("allowed_scope"), list)
+             for path in row["evidence"]["allowed_scope"] if isinstance(path, str)}
     choices = sorted(required.union(*(v["task_ids"] for v in options.values())))
     associated = _associated_gates(state, events, scoped, owner, marker, pending, obligations)
     gates = {row["event_id"]: pending[row["event_id"]]["decision_token"] for row in associated}

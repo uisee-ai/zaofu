@@ -1,3 +1,5 @@
+import { useChatAccess } from "../../app/navigationReads";
+import { useTeamPolling } from "./useTeamPolling";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { controlWebChatTurn } from "../../api/client";
 import { mbFetch } from "../../api/mainBotClient";
@@ -42,8 +44,9 @@ export const useTeamText = () => {
 };
 
 export function useAgentTeam(project: string, parent: string, enabled: boolean, refreshOverview: () => Promise<unknown>) {
+  const access = useChatAccess();
   const path = "/threads/" + encodeURIComponent(parent) + "/team";
-  const scope = JSON.stringify([project, parent]);
+  const scope = JSON.stringify([project, parent, access.revision]);
   const current = useRef(scope);
   current.current = scope;
   const [feed, setFeed] = useState<{scope: string; accepted?:Receipt; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
@@ -75,7 +78,6 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const pending = useRef("");
   const request = useRef<{key:string; id:string}>();
   const [fetchError, setFetchError] = useState({ scope, message: "" });
-  const seq = useRef(0);
   const members = useMemo(() => feed?.scope === scope ? feed.members : [], [feed, scope]);
   const approvals = useMemo(() => members.flatMap(m => latest(m).interactions.filter(i => i.status === "pending")
     .map(i => ({ ...i, request: { ...i.request, team_member: m.name, team_branch: m.branch, team_brief: latest(m).message } }))), [members]);
@@ -88,37 +90,25 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const ticks = JSON.stringify(active.filter(g => !g.background && (
     !members.some(m => m.id === g.member && latest(m).active) || Date.now() >= g.expires * 1000
   )).map(({id, checkout_id}) => ({id, checkout_id})));
-  const refresh = useCallback(async () => {
-    if (current.current !== scope) return;
-    const id = ++seq.current;
+  const read = useCallback(async (signal: AbortSignal) => {
+    if (!access.allows("team") || current.current !== scope) return;
     try {
-      const data = await mbFetch<{accepted?:Receipt;members: Member[]; swarms?:SwarmLink[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path);
-      if (id === seq.current && Array.isArray(data.members)) {
+      const data = await mbFetch<{accepted?:Receipt; members: Member[]; swarms?:SwarmLink[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path, { signal });
+      if (!signal.aborted && Array.isArray(data.members)) {
         setFeed({ scope, accepted:data.accepted, members: data.members, swarms:data.swarms || [], groups: data.groups || [], goals:data.goals || [], agenda:data.agenda || [] });
         setFetchError({ scope, message: "" });
       }
     } catch (e) {
-      if (id === seq.current) {
+      if (!signal.aborted) {
+        access.reject("team", e);
         setFeed(undefined);
         setFetchError({ scope, message: String(e) });
       }
     }
-  }, [project, path, scope]);
+  }, [project, path, scope, access]);
+  const refresh = useTeamPolling(project, access.allows("team") && (enabled || running), running ? 1500 : 10000, read);
   useEffect(() => {
-    if (!enabled && !running) return;
-    void refresh();
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, running ? 1500 : 10000);
-    window.addEventListener("focus", refresh);
-    window.addEventListener("zf:dashboard-session-ready", refresh);
-    return () => {
-      ++seq.current;
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("zf:dashboard-session-ready", refresh);
-    };
-  }, [enabled, refresh, running]);
-  useEffect(() => {
-    if (!enabled || ticks === "[]") return;
+    if (!access.allows("team") || !enabled || ticks === "[]") return;
     let live = true, sending = false;
     const advance = async () => {
       if (document.hidden || sending || !live || pending.current) return;
@@ -136,9 +126,9 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     void advance();
     const timer = window.setInterval(advance, 3000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [enabled, ticks, project, path, refresh, scope]);
+  }, [enabled, ticks, project, path, refresh, scope, access]);
   const perform = async (fn: () => Promise<unknown>) => {
-    if (pending.current || current.current !== scope) return false;
+    if (!access.allows("team") || pending.current || current.current !== scope) return false;
     setBusy(scope);
     pending.current = scope;
     setProblem({ scope, message: "" });
@@ -179,7 +169,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
-  return { members, swarms, accepted:feed?.scope===scope ? feed.accepted : undefined, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+  return { loaded: feed?.scope === scope, members, swarms, accepted:feed?.scope===scope ? feed.accepted : undefined, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
     address, recipient: recipient?.scope===scope ? recipient.id : "",
     draftFor: (id:string) => drafts[draftKey(id)] || "",
     writeDraft: (id:string, text:string) => setDrafts(prev=>({...prev,[draftKey(id)]:text})),

@@ -220,6 +220,12 @@ def evaluate_plan_candidate_preflight(
                 _error(errors, "frozen_candidate_consumer_missing", f"task_map.tasks[{task.get('task_id')}].evidence_contract",
                        "The pinned workflow must have a downstream Candidate Verify stage for deferred audit criteria.")
         errors.extend(_rolling_smoke_command_errors(task_map, metadata=metadata))
+        from zf.runtime.candidate_scope_review import validate_replan_paths
+
+        try:
+            validate_replan_paths(trigger, task_map)
+        except ValueError as exc:
+            _error(errors, "candidate_regression_scope_unassigned", "task_map.tasks", str(exc))
         if validation.passed:
             task_items: list[dict[str, Any]] = []
             try:
@@ -468,9 +474,11 @@ def _product_acceptance_spec_errors(
             },
         )
         from zf.runtime.candidate_reader_assignments import bind_reader_obligations, validate_candidate_reader_inputs
-        if ((flow_metadata or {}).get("product_acceptance") or {}).get("independent_role"):
+        policy = (flow_metadata or {}).get("product_acceptance") or {}
+        if policy.get("independent_role"):
             from zf.runtime.product_acceptance_agent import check_plan_policy
-            check_plan_policy(normalized, state_dir, workflow_run_id)
+            check_plan_policy(normalized, state_dir, workflow_run_id,
+                              boundary_task_map=task_map if policy.get("boundary_cases_required") else None)
         teams = (flow_metadata or {}).get("stage_teams") or {}
         bind_reader_obligations(normalized, teams.get("candidate_verify") or candidate_team or {})
         if port_bodies is not None:

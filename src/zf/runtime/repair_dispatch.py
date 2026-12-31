@@ -156,8 +156,11 @@ def write_repair_contract(
     base_commit: str,
     created_by: str,
     source_root: Path | None = None,
+    operator_approval_required: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     contract = build_repair_contract(req, base_commit=base_commit)
+    if operator_approval_required:
+        contract["operator_approval_required"] = True
     if source_root is not None:
         from zf.runtime.repair_checkout_contract import bind_checkout_contract
 
@@ -255,6 +258,8 @@ def validate_repair_contract_action(
     """Prove a validation/apply action still implements the frozen contract."""
 
     contract = assert_repair_contract_binding(state_dir, action_payload)
+    if contract.get("operator_approval_required") and action_payload.get("action") == "repair-closeout-apply":
+        raise RepairContractError("operator_approval_required", "Supervised candidates require operator review")
     plan = action_payload.get("verification_plan")
     plan = plan if isinstance(plan, list) else []
     plan_commands = {

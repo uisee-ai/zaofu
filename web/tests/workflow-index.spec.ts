@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { installUiFixture } from "./ui-alignment.fixture";
 import { installWorkspacePages } from "./workspace-pages.fixture";
 
 test.use({ viewport: { width: 1480, height: 940 }, locale: "en-US" });
@@ -103,4 +104,48 @@ test("empty or unavailable lists are retryable and never open an unrelated reque
   await expect(page.getByTestId("workflow-proposal-page")).toHaveCount(0);
   await list.getByRole("button", { name: "Features" }).click();
   await expect(page).toHaveURL(/page=features/);
+});
+
+test("a pending request list never counts a completed child as a workflow", async ({ page }) => {
+  const execution = { request_id: request, workflow_run_id: run };
+  await installUiFixture(page, { snapshot: {
+    archive_tasks: [{ id: "child", title: "Archived child", status: "done", task_card: { execution } }],
+  } });
+  const row = { request_id: request, task_id: "root", run_id: run,
+    objective: "Cloud sandbox deployment, approval and recovery for multiple independent environments. ".repeat(4) };
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  let reveal!: () => void;
+  const titles = new Promise<void>(resolve => { reveal = resolve; });
+  await page.route("**/workflow-titles", async route => {
+    await titles;
+    await route.fulfill({ json: { derived_state: "pending", items: [{ ...row, status: "completed" }] } });
+  });
+  await page.route("**/workflow-requests?observations=true", async route => {
+    await ready;
+    await route.fulfill({ json: { items: [{ ...row, status: "running" }] } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(project + "workflows");
+  const index = page.getByTestId("workflow-index");
+  await expect(index.locator(".wfi-loading")).toBeVisible();
+  await expect(index.locator(".wfi-empty")).toHaveCount(0);
+  await expect(index.getByText(/Checking current run status/)).toHaveCount(0);
+  reveal();
+  await expect(index.locator(".wfi-state")).toHaveText(/Checking|核实中/);
+  await expect(index.locator(".wfi-loading")).toHaveCount(0);
+  await expect(index).not.toContainText("Archived child");
+  await expect(index.locator(".wi-quick")).not.toContainText("0");
+  release();
+  await expect(index.locator(".wfi-state")).toHaveText(/Running|运行中/);
+  await expect(index.locator(".wfi-row")).toHaveCount(1);
+  await expect(index.getByRole("link", { name: /Cloud sandbox/ })).toBeVisible();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await index.locator(".wi-quick, .wfi-list, .wfi-row").evaluateAll(nodes =>
+      nodes.every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+    await expect(index.getByRole("button", { name: /Completed/ })).toBeInViewport();
+    const title = index.locator(".wfi-title strong");
+    expect(await title.evaluate(el => el.clientHeight <= 2 * parseFloat(getComputedStyle(el).lineHeight) + 1)).toBe(true);
+  }
 });

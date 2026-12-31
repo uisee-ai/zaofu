@@ -48,6 +48,7 @@ test("team approvals survive refresh and only the current delivery can be accept
     default_thread_id:"parent", project_id:"ui-review", conversation_id:"kanban-agent:ui-review",
     threads:[{thread_id:"parent", title:"Orders", has_team:true, bucket:"active"}], counts:{}, child_activities:[],
   }}));
+  let initialReads = 0;
   await page.route("**/main-bot/threads/parent/team**", async route=>{
     const request = route.request();
     if(request.method()==="POST"){
@@ -55,6 +56,7 @@ test("team approvals survive refresh and only the current delivery can be accept
       second.acceptance = {id:"decision-2",at:"2026-12-14T01:03:00Z"};
       return route.fulfill({json:{ok:true}});
     }
+    initialReads++;
     const id = new URL(request.url()).searchParams.get("turn_id");
     if(!id)return route.fulfill({json:team()});
     return route.fulfill({json:{version:"tree-"+id, target_tree:"target", target_head:"head", files:[], tests:[], checks:[],
@@ -75,6 +77,7 @@ test("team approvals survive refresh and only the current delivery can be accept
   await page.goto(address);
   const card=page.getByTestId("mb-approval-card-edit-file");
   await expect(card).toContainText("Lin");
+  expect(initialReads).toBe(1);
   await page.reload();
   await expect(card).toContainText("resetAll");
   await expect(card.getByTestId("tool-files").locator('[data-change="-"]')).toContainText("reset");

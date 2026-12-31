@@ -1,3 +1,5 @@
+import { workflowWaitLabel } from "./mainBotWorkflowModel";
+import { useChatAccess } from "../../app/navigationReads";
 import type { AgentTeam } from "./useAgentTeam";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { takeFirstDraft } from "./firstDraft";
@@ -11,6 +13,7 @@ import type { Retry } from "./mainBotRecovery";
 export interface Delivery {
   id: string; thread_id: string; run_id: string; request_id: string; task_id: string; event_id: string;
   ts: string; status: "running" | "paused" | "blocked" | "cancelled" | "failed" | "completed" | "unconfirmed";
+  detail_deferred?: boolean;
   verified: boolean; stage: string; summary: string; reason: string; next_action: string;
   commit: string; files: string[]; evidence_refs: string[]; verification_summary: string; unverified: string[];
   preview: { status: string; digest: string; entry: string; reason: string };
@@ -23,6 +26,7 @@ export interface Delivery {
   history?: Array<{operation_id: string; event_id: string; ts: string; state: string; reason: string; task_id: string; attempt_id: string}>;
   steps?: Array<{ attempt_id?: string; generation?: number; reason?: string; operation_id: string; event_id: string; stage: string; role: string; task_id: string; status: string }>;
   activity?: {phase: string; owner_waits?: WorkflowWait[]};
+  workspace_waits?: Array<{ event_id: string; task_id: string; stage: string; created_at: string; reason: "waiting_for_worker_exit" }>;
   blockers?: Array<{operation_id: string; task_id: string; reason: string}>;
   steps_total?: number; active_roles?: string[];
   retry?: Retry; can_continue: boolean;
@@ -39,7 +43,9 @@ const labels = {
 };
 
 export function deliveryLabel(item: Delivery) {
-  if (item.activity?.phase === "waiting_human") return "Waiting for your input";
+  if (item.detail_deferred) return "Workflow update";
+  const waiting = workflowWaitLabel(item.activity?.phase, !!item.workspace_waits?.length);
+  if (waiting) return waiting;
   if (item.status === "running" && item.operation_status === "repair_requested") return "Correction requested";
   if (item.activity?.phase === "running" && item.blockers?.length) return "Running with blockers";
   if (item.stage !== "retry_requested" && item.activity?.phase === "recovering") return "Recovering";
@@ -57,34 +63,38 @@ export function matchesDelivery(items: Delivery[], request?: unknown, task?: unk
 }
 
 export function useThreadDelivery(project: string, thread: string, events: RecentEvent[], checkout?: ChatWorktree) {
-  const [feed, update] = useState<DeliveryFeed>();
-  const [failed, setFailed] = useState("");
-  const last = useRef<DeliveryFeed>();
+  const access = useChatAccess();
+  type Read = { access: typeof access; feed: DeliveryFeed };
+  const [result, update] = useState<Read>();
+  const [failed, setFailed] = useState<typeof access>();
+  const last = useRef<Read>();
   const inflight = useRef<AbortController>();
-  const current = feed?.project_id === project ? feed : undefined;
-  const items = useMemo(() => current?.items.filter(x => x.thread_id === thread) ?? [], [current, thread]);
+  const current = access.allows("deliveries") && result?.access === access && result.feed.project_id === project ? result.feed : undefined;
+  const items = useMemo(() => current?.items.filter(x => x.thread_id === thread && !x.detail_deferred) ?? [], [current, thread]);
 
   const refresh = useCallback(async (trigger: "refresh" | "poll" = "refresh") => {
-    if (!project) return;
-    const c = beginDeliveryRead(inflight, trigger, () => setFailed(project));
+    if (!project || !access.allows("deliveries")) return;
+    const c = beginDeliveryRead(inflight, trigger, () => setFailed(access));
     if (!c) return;
     try {
-      const data = await mbFetch<DeliveryFeed>(project, "/deliveries", {signal: c.signal});
+      const query = new URLSearchParams({ detail_thread_id: thread });
+      const data = await mbFetch<DeliveryFeed>(project, `/deliveries?${query}`, {signal: c.signal});
       if (c.signal.aborted || data.project_id !== project || !Array.isArray(data.items)) return;
-      if (last.current?.project_id === project && last.current.sequence > data.sequence) return;
+      if (last.current?.access === access && last.current.feed.sequence > data.sequence) return;
       const ids = new Set<string>();
       data.items = data.items.filter(row => {
         if (!row.id || !row.thread_id || !row.run_id || ids.has(row.id)) return false;
         ids.add(row.id);
         return true;
       });
-      last.current = data;
-      update(data);
-      setFailed("");
+      last.current = { access, feed: data };
+      update(last.current);
+      setFailed(undefined);
       return data;
     } catch (err) {
       if (c.signal.aborted) return;
-      setFailed(project);
+      access.reject("deliveries", err);
+      setFailed(access);
       if (err instanceof Error && "status" in err && (err.status === 401 || err.status === 403 || err.status === 404)) {
         last.current = undefined;
         update(undefined);
@@ -92,17 +102,18 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
     } finally {
       c.finish();
     }
-  }, [project]);
+  }, [project, thread, access]);
 
   const signal = events.find(ev => /^(run\.goal\.|workflow\.|candidate\.|owner\.|task\.|repair\.)/.test(ev.type || ""));
   const change = signal?.id || signal?.seq || signal?.ts;
   useEffect(() => {
-    if (!change) return;
+    if (!change || !access.allows("deliveries")) return;
     const timer = window.setTimeout(() => void refresh("poll"), 250);
     return () => window.clearTimeout(timer);
-  }, [change, refresh]);
-  useEffect(() => { void refresh(); }, [refresh, thread]);
+  }, [change, refresh, access]);
+  useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
+    if (!project || !access.allows("deliveries")) return;
     const visible = () => { if (!document.hidden) void refresh(); };
     window.addEventListener("online", visible);
     window.addEventListener("zf:dashboard-session-ready", visible);
@@ -115,9 +126,9 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
       window.removeEventListener("zf:dashboard-session-ready", visible);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [refresh]);
+  }, [refresh, access, project]);
 
-  return { feed: current, items, refresh, error: !!project && failed === project, checkout };
+  return { feed: current, items, refresh, error: !!project && failed === access, checkout };
 }
 
 export const DeliveryContext = createContext<(ReturnType<typeof useThreadDelivery> & {team?: AgentTeam; browserEnabled?: boolean; openBrowser?: () => void}) | null>(null);

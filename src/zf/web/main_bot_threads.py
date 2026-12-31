@@ -17,6 +17,16 @@ from zf.web.agent_turn_contract import TURN_ACTIVE_STATES, TURN_CLAIMABLE_STATES
 from zf.web.main_agent_history import context_diagnostics, newer_than
 
 
+def overview_task_attention(state_dir: Path) -> dict[str, Any]:
+    """Load the independent workbench summary for consumers that request it."""
+    from zf.web.projections.workbench_cache import WorkbenchProjectionCache
+
+    try:
+        return WorkbenchProjectionCache(state_dir).query_needs_you(limit=30)
+    except Exception:
+        return {"view": "needs_you", "total_count": 0, "needs_you_task_ids": [], "items": []}
+
+
 def derive_thread_bucket(
     *,
     meta: dict[str, Any],
@@ -545,7 +555,7 @@ def context_dividers(
     legacy_conversation = None
     completed = {t["turn_id"]: t for t in turns if t["state"] == "completed" and t.get("input_message_id")}
     entries: dict[str, dict[str, Any]] = {}
-    for event in log.read_all():
+    for event in log.read_all_readonly():
         if event.actor != "web" or event.origin not in ("", "kernel"):
             continue
         data = event.payload

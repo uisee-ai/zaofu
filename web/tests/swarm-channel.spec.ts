@@ -11,7 +11,9 @@ test("the directed composer stays on its topic, defaults to read only and closes
   const actions:Record<string,unknown>[]=[];
   await page.route("**/channels*", r=>r.fulfill({json:{channels:[channel]}}));
   await page.route("**/channels/ch-search**", r=>r.fulfill({json:channel}));
+  let initialReads = 0;
   await page.route("**/main-bot/channel-teams?**", r=>{
+    initialReads++;
     const params = new URL(r.request().url()).searchParams;
     expect(params.get("topic")).toBe("main");
     expect(params.get("channel")).toBe("ch-search");
@@ -25,6 +27,7 @@ test("the directed composer stays on its topic, defaults to read only and closes
   await page.goto("/?project=ui-review&page=channels&channel=ch-search&thread=main&preview=swarm&swarm=bound");
   const byId=(id:string)=>page.getByTestId(id);
   await expect(byId("swarm-member")).toHaveCount(2);
+  expect(initialReads).toBe(1);
   await expect(byId("swarm-execute")).toHaveCount(0);
   await byId("swarm-member").last().click();
   await byId("swarm-message").fill("Private question");

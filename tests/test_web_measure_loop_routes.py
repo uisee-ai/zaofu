@@ -524,3 +524,43 @@ def test_loop_evidence_uses_explicit_revision_and_separates_cause(state_dir: Pat
     refs = {r["id"]: r for r in evidence["refs"].values()}
     assert refs["end"]["cause"]["id"] == "source"
     assert refs["alias"]["type"] == "ship.completed"
+
+
+def test_concurrent_loop_misses_share_one_generation(state_dir, monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, local
+
+    from zf.web import measure_loop_routes
+    from zf.web.projections import read_model
+
+    log = event_log_from_project(state_dir, config=None, warn=False)
+    log.append(ZfEvent(type="run.goal.started", id="start", payload={"run_id": "R"}))
+    client = _loop_only_client(state_dir)
+    get_cached = read_model.get_cached_projection
+    read_source = measure_loop_routes.read_stable_loop_view_source
+    missed = Barrier(2, timeout=10)
+    request = local()
+    builds = []
+
+    def simultaneous_miss(*args, **kwargs):
+        cached = get_cached(*args, **kwargs)
+        if not getattr(request, "seen", False):
+            request.seen = True
+            assert cached is None
+            missed.wait()
+        return cached
+
+    def count_builds(*args, **kwargs):
+        builds.append(True)
+        return read_source(*args, **kwargs)
+
+    monkeypatch.setattr(read_model, "get_cached_projection", simultaneous_miss)
+    monkeypatch.setattr(measure_loop_routes, "read_stable_loop_view_source", count_builds)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(client.get, ["/api/projects/default/loop-view"] * 2))
+    assert len(builds) == 1
+    assert all(response.status_code == 200 for response in responses)
+    first, second = [response.json() for response in responses]
+    assert first["timeline"]["evidence"]["goal"]["start"]["id"] == "start"
+    assert first["timeline"] == second["timeline"]
+    assert first["generated_at"] == second["generated_at"]

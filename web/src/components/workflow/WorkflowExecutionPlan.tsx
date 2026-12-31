@@ -104,12 +104,15 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
     : <code key={id}>{id}</code>);
   function stageRow(s: PlanStage) {
     const downstream = stages.filter(next => next.dependencies.includes(s.id)).map(next => next.id);
+    const roleSummary = s.roles.length > 3
+      ? t(`${s.roles.length} 个计划角色`, `${s.roles.length} planned roles`)
+      : s.roles.join(" · ") || textValue(s.node.operation) || unknown;
     return <details className="wf-plan-step" key={s.id} ref={el => {
       if (el) sections.current.set(s.id,el); else sections.current.delete(s.id);
     }}>
       <summary><span className="wf-step-num">{String(stages.indexOf(s) + 1).padStart(2, "0")}</span>
         <span><strong>{names.get(s.id)}</strong>
-          <small>{s.roles.join(" · ") || textValue(s.node.operation) || unknown}
+          <small>{roleSummary}
             {s.topology.startsWith("fanout") && s.roles.length > 1 && <em>{t("并行","Parallel")}</em>}
           </small></span><ChevronRight size={16} /></summary>
       <dl><dt>{t("阶段标识","Stage ID")}</dt><dd><code>{s.id}</code></dd>

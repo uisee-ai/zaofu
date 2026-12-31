@@ -48,7 +48,14 @@ class WriterFanoutDataMixin:
     _first_child_value = staticmethod(first_child_value)
     _payload_or_report_value = staticmethod(payload_or_report_value)
     _payload_ref_value = staticmethod(payload_ref_value)
-    _plan_port_contract_lines = staticmethod(plan_port_contract_lines)
+
+    def _plan_port_contract_lines(self, *, flow_kind: str = "", software_program: bool = False) -> list[str]:
+        from zf.runtime.reader_evidence_environment import browser_plan_guidance
+
+        return [
+            *plan_port_contract_lines(flow_kind=flow_kind, software_program=software_program),
+            *browser_plan_guidance(getattr(self, "config", None)),
+        ]
 
     @staticmethod
     def _writer_current_task_ref(

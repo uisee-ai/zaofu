@@ -525,6 +525,12 @@ export function getBoardTasks(projectId: string, signal?: AbortSignal): Promise<
   return requestJson<BoardTaskBootstrap>(`${projectPrefix(projectId)}/board-tasks`, { signal });
 }
 
+export function getWorkSummary(projectId: string, signal: AbortSignal) {
+  return requestJson<BoardTaskBootstrap & Pick<Snapshot, "features">>(
+    `${projectPrefix(projectId)}/board-tasks?work_items=true`, { signal },
+  );
+}
+
 export interface BoardCards extends Pick<Snapshot, "tasks" | "archive_tasks"> {
   project_id: string;
   source: "projection";
@@ -804,6 +810,24 @@ export interface PendingKanbanProposal {
   turn_id: string;
   conversation_id: string;
   thread_key: string;
+}
+
+export interface KanbanCapabilities {
+  project_id: string;
+  allowed: string[];
+  agent_surface: Pick<NonNullable<RuntimeSummary["agent_surface"]>,
+    "configured_backend" | "model_clients" | "backends" | "permission_profile" | "allowed_actions">;
+}
+
+export async function getKanbanCapabilities(projectId: string, signal: AbortSignal): Promise<KanbanCapabilities> {
+  const data = await requestJson<KanbanCapabilities>(
+    `${projectPrefix(projectId)}/kanban-agent/capabilities`, { signal },
+  );
+  if (data?.project_id !== projectId || !Array.isArray(data.allowed)
+    || !data.allowed.every(action => typeof action === "string") || !Array.isArray(data.agent_surface?.backends)) {
+    throw new Error("Invalid project chat capabilities");
+  }
+  return data;
 }
 
 export function getKanbanPendingProposals(
@@ -1314,6 +1338,18 @@ export function getPrdAdmission(projectId: string, taskId: string, signal: Abort
   );
 }
 
+export function getWorkflowTitles(projectId: string, signal: AbortSignal) {
+  return requestJson<{ items: WorkflowRequestsPage["items"]; derived_state: string }>(
+    `${projectPrefix(projectId)}/workflow-titles`, { signal },
+  );
+}
+
+export function getWorkflowArchive(projectId: string, signal: AbortSignal) {
+  return requestJson<Pick<Snapshot, "project" | "tasks" | "archive_tasks">>(
+    `${projectPrefix(projectId)}/workflow-archive`, { signal },
+  );
+}
+
 export function getWorkflowRequests(projectId?: string, signal?: AbortSignal, observations = false): Promise<WorkflowRequestsPage> {
   return requestJson<WorkflowRequestsPage>(
     `${projectPrefix(projectId)}/workflow-requests${observations ? "?observations=true" : ""}`,
@@ -1492,12 +1528,54 @@ export function getOperatorOutput(cursor = 0, limit = 200, projectId?: string): 
   );
 }
 
-export async function getOperatorInbox(projectId?: string, signal?: AbortSignal): Promise<OperatorInboxProjection> {
+// Scoped to one project and credential revision. A denied private read must
+// never suppress the public inbox or keep retrying on every focus and poll.
+export class ChatReadAccess {
+  // React keys may identify a read scope, but must never contain the credential.
+  private static nextRevision = 0;
+  readonly revision = ++ChatReadAccess.nextRevision;
+  private denied = new Set<string>();
+
+  constructor(readonly ready: boolean) {}
+
+  allows(resource: string) {
+    return this.ready && !this.denied.has(resource);
+  }
+
+  reject(resource: string, response: unknown) {
+    if (response && typeof response === "object" && "status" in response
+      && (response.status === 401 || response.status === 403)) this.denied.add(resource);
+  }
+}
+
+async function readDecisionLinks(prefix: string, access: ChatReadAccess, signal?: AbortSignal, headers?: Record<string, string>) {
+  if (!access.allows("decision-links")) return null;
+  return fetch(prefix + "/main-bot/decision-links", { signal, cache: "no-store", headers: { ...headers, ...webActionAuthHeaders() } })
+    .then(response => {
+      if (!signal?.aborted) access.reject("decision-links", response);
+      return response.ok ? response.json() : null;
+    }).catch(() => null);
+}
+
+export async function getInboxCount(projectId: string, signal: AbortSignal, access = new ChatReadAccess(true)): Promise<number> {
+  const prefix = projectPrefix(projectId);
+  const headers = { "X-ZF-View": "count", Accept: "application/json" };
+  const [response, personal] = await Promise.all([
+    fetch(prefix + "/operator/inbox", { signal, headers, cache: "no-store" }),
+    readDecisionLinks(prefix, access, signal, headers),
+  ]);
+  if (!response.ok) throw new Error("Inbox count unavailable");
+  const data = await response.json();
+  const existing = new Set(data.ids ?? data.items?.map((row: { id: string }) => row.id));
+  const extra = personal?.pending?.filter((row: { id: string }) => !existing.has(row.id)).length || 0;
+  return (data.summary.action_required_pending ?? data.summary.pending) + (data.summary.workflow_waits ?? 0) + extra;
+}
+
+export async function getOperatorInbox(projectId?: string, signal?: AbortSignal, access = new ChatReadAccess(true)): Promise<OperatorInboxProjection> {
   const prefix = projectPrefix(projectId);
   const base = requestJson<OperatorInboxProjection>(prefix + "/operator/inbox", { signal, bypassCache: true });
   if (!projectId) return base;
-  const links = fetch(prefix + "/main-bot/decision-links", { headers: webActionAuthHeaders(), signal, cache: "no-store" })
-    .then(res => res.ok ? res.json() : null).catch(() => null);
+  const links = readDecisionLinks(prefix, access, signal);
   const [inbox, personal] = await Promise.all([base, links]);
   if (!Array.isArray(personal?.pending)) return inbox;
   const existing = new Set(inbox.items.map(item=>item.id));

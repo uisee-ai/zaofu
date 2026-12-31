@@ -45,8 +45,17 @@ def normalize_workflow_read_result(
     report = dict(raw) if isinstance(raw, Mapping) else {}
     had_structured_report = bool(report)
     handoff_fields = _TOP_LEVEL_HANDOFF_FIELDS
+    issues: list[dict[str, str]] = []
     if (report.get("candidate_kind") or payload.get("candidate_kind")) == "diagnosis_review":
-        handoff_fields += ("finding_results", "operator_feedback")
+        from zf.runtime.reader_replan_feedback import diagnosis_feedback
+
+        handoff_fields += ("finding_results",)
+        # The generic empty-value fallback would silently discard a malformed null.
+        copies = [row for row in (report, payload) if "operator_feedback" in row]
+        try:
+            report["operator_feedback"] = diagnosis_feedback(*copies) if copies else []
+        except ValueError as exc:
+            issues.append({"field": "control_result.operator_feedback", "code": "schema_invalid", "message": str(exc)})
     for field in handoff_fields:
         payload_value = payload.get(field)
         report_value = report.get(field)
@@ -119,7 +128,6 @@ def normalize_workflow_read_result(
 
     from zf.runtime.fanout import REPORT_RECOMMENDATIONS
 
-    issues: list[dict[str, str]] = []
     if not isinstance(report["recommendation"], str) or report["recommendation"] not in REPORT_RECOMMENDATIONS:
         issues.append({
             "field": "control_result.recommendation",

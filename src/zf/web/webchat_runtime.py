@@ -205,6 +205,11 @@ def prepare_durable_webchat_run(
     thread_context = thread_context_snapshot(
         state_dir, project_id=project_id, conversation_id=conversation_id,
         thread_id=thread_id, task_id=task_id, events=events, decisions_since=boundary.get("at", ""),
+        task_conversation=(
+            payload.get("scope", "project") == "project" and payload.get("actor", "web") == "web"
+            and not payload.get("channel_id") and not payload.get("worker_followup")
+            and not payload.get("source") and not text_only
+        ),
     )
 
     def context_digest(snapshot: dict[str, Any]) -> str:
@@ -339,6 +344,9 @@ class DurablePartRecorder:
                 "completed", "failed", "cancelled", "unknown",
             ):
                 refs["tool_outcome"] = message.raw["tool_outcome"]
+                from zf.web.project_tool_results import feedback_fields
+
+                refs.update(feedback_fields(message))
             if message.type == "status" and message.raw.get("public_commentary_id"):
                 refs["commentary_id"] = str(message.raw["public_commentary_id"])[:256]
             if message.raw.get("item_type") == "collabAgentToolCall" and message.raw.get("native_children"):

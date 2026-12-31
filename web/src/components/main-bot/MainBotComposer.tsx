@@ -1,4 +1,7 @@
+import { loadStashes, saveStashesSync } from "./promptStashes";
 import { BriefForm } from "./BriefForm";
+import { getBoardTasks, type BoardTaskBootstrap } from "../../api/client";
+import { allBoardTasks } from "../../app/shared";
 import { usePermissionChange } from "./PermissionChange";
 import { CheckoutBar, type ChatCheckoutState } from "./CheckoutBar";
 import {
@@ -70,6 +73,7 @@ interface MainBotComposerProps {
   checkout: ChatCheckoutState;
   onOpenDiff: () => void;
   permissionTier: PermissionTier;
+  permissionBusy?: boolean;
   onBrowserCheck?: () => void;
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
@@ -94,7 +98,6 @@ interface MainBotComposerProps {
   onPromoteQueueItem?: (item: WebChatQueueItem) => Promise<void>;
   leasedQueueIds?: string[];
   onRefreshRuntime: () => Promise<void>;
-  tasks: Array<{ id: string; title: string; status: string }>;
   promptHistory: string[];
   onSubmit: (mode: "send" | "steer" | "queue", followup?: string) => Promise<void>;
   onStopRun: () => Promise<boolean>;
@@ -102,7 +105,6 @@ interface MainBotComposerProps {
   onQuickCompact: () => Promise<void>;
 }
 
-const STASH_STORAGE_KEY = "zf.mainBot.promptStash.v1";
 const LARGE_PASTE_BYTES = 32 * 1024;
 
 const STARTERS = [
@@ -115,28 +117,6 @@ const STARTERS = [
   { icon: MessagesSquare, label: "Discuss options",
     prompt: "$zf-committee Compare the following options from development, testing and maintenance perspectives. Explain the trade-offs and recommend one." },
 ] as const;
-
-function loadStashes(projectId: string): PromptStashEntry[] {
-  try {
-    const raw = window.localStorage.getItem(`${STASH_STORAGE_KEY}:${projectId}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveStashesSync(projectId: string, list: PromptStashEntry[]): boolean {
-  try {
-    const key = `${STASH_STORAGE_KEY}:${projectId}`;
-    const serialized = JSON.stringify(list);
-    window.localStorage.setItem(key, serialized);
-    return window.localStorage.getItem(key) === serialized;
-  } catch {
-    return false;
-  }
-}
 
 interface AutocompleteCandidate {
   id: string;
@@ -187,6 +167,7 @@ export function MainBotComposer({
   checkout,
   onOpenDiff,
   permissionTier,
+  permissionBusy,
   onPermissionTierChange,
   onBrowserCheck,
   activeRunId,
@@ -208,7 +189,6 @@ export function MainBotComposer({
   onPromoteQueueItem,
   leasedQueueIds,
   onRefreshRuntime,
-  tasks,
   promptHistory,
   onSubmit,
   onStopRun,
@@ -319,6 +299,20 @@ export function MainBotComposer({
       });
     return () => controller.abort();
   }, [needsCatalog, scope, projectId, provider, checkoutId, checkout.ready]);
+
+  const wantsTasks = activeTrigger?.symbol === "#" || activeTrigger?.symbol === "@";
+  const [board, setBoard] = useState<BoardTaskBootstrap>();
+  useEffect(() => {
+    if (!wantsTasks || !projectId) return;
+    const controller = new AbortController();
+    void getBoardTasks(projectId, controller.signal).then(data => {
+      if (!controller.signal.aborted && data.project_id === projectId && Array.isArray(data.tasks)) setBoard(data);
+    }).catch(() => { /* File suggestions remain usable without task data. */ });
+    return () => controller.abort();
+  }, [projectId, wantsTasks]);
+  const tasks = useMemo(() => board?.project_id === projectId ? allBoardTasks(board).map(task => ({
+    id: task.id, title: task.title || task.id, status: task.status || "todo",
+  })) : [], [board, projectId]);
 
   const fileQuery = activeTrigger?.symbol === "@" ? activeTrigger.query : undefined;
   const fileScope = JSON.stringify([projectId, threadId, checkoutId, fileQuery]);
@@ -848,7 +842,7 @@ export function MainBotComposer({
             {morePanel === "permissions" && (
               <div className="mb-mini-popover mb-more-actions" role="dialog" aria-label={t("Permissions")}>
                 {PERMISSION_TIERS.map((tier) => <button key={tier.id} type="button" autoFocus={tier.id === permissionTier} aria-pressed={tier.id === permissionTier}
-                  disabled={tier.id === "text" && !picker.supportsText}
+                  disabled={permissionBusy || (tier.id === "text" && !picker.supportsText)}
                   title={tier.id === "text" && !picker.supportsText ? t("Text only is unavailable for this agent.") : t(permissionDescription(tier, provider))}
                   onClick={() => { permission.choose(tier.id); setMorePanel(null); shieldButton.current?.focus(); }}>
                   <span>{t(tier.label)}</span>{tier.id === permissionTier && <Check size={14} />}
@@ -901,7 +895,7 @@ export function MainBotComposer({
           <div className="mb-control-right">
             {toast && <span className="mb-composer-toast" role="status">{toast}</span>}
             <AgentModelPicker picker={picker} onModelEntry={() => setMorePanel(null)}
-              permissionTier={permissionTier} onPermissionTierChange={onPermissionTierChange} />
+              permissionTier={permissionTier} permissionBusy={permissionBusy} onPermissionTierChange={permission.choose} />
             <div className="mb-popover-anchor">
               <button type="button" ref={contextButton} className="mb-icon-btn mb-context-ring"
                 aria-label={[t("Context usage"), percentLabel].filter(Boolean).join(" · ")} aria-expanded={morePanel === "context"}

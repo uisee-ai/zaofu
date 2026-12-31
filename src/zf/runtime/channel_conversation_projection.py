@@ -74,23 +74,19 @@ def project_channel_conversation(
     """
 
     state_dir = Path(state_dir)
+    page_limit = max(1, min(int(limit or DEFAULT_CONVERSATION_LIMIT), MAX_CONVERSATION_LIMIT))
     detail = project_channel(
         state_dir,
         channel_id,
         events=events,
         include_linked_events=False,
+        message_window=(page_limit, before),
     )
     if detail is None:
         return None
-    messages = [
-        item for item in detail.get("messages") or []
-        if isinstance(item, dict)
-    ]
-    page_messages, has_more, next_before = _message_page(
-        messages,
-        limit=limit,
-        before=before,
-    )
+    page_messages = detail["messages"]
+    has_more = detail["has_more"]
+    next_before = detail["next_before"]
     page_message_ids = {
         str(item.get("message_id") or "") for item in page_messages
     }
@@ -184,9 +180,9 @@ def project_channel_conversation(
         "pinned_message_ids": detail.get("pinned_message_ids") or [],
         "attention": detail.get("attention") or [],
         "messages": public_messages,
-        "message_count": detail.get("message_count") or len(messages),
+        "message_count": detail["message_count"],
         "page": {
-            "limit": max(1, min(int(limit or DEFAULT_CONVERSATION_LIMIT), MAX_CONVERSATION_LIMIT)),
+            "limit": page_limit,
             "returned": len(public_messages),
             "before": str(before or ""),
             "has_more": has_more,
@@ -298,30 +294,6 @@ def _attach_recipients(messages: list[dict], detail: dict, requests: list[dict],
                 })
         if rows:
             message["recipient_status"] = list(rows.values())
-
-
-def _message_page(
-    messages: list[dict[str, Any]],
-    *,
-    limit: int,
-    before: str,
-) -> tuple[list[dict[str, Any]], bool, str]:
-    safe_limit = max(1, min(int(limit or DEFAULT_CONVERSATION_LIMIT), MAX_CONVERSATION_LIMIT))
-    end = len(messages)
-    cursor = str(before or "").strip()
-    if cursor:
-        for index, item in enumerate(messages):
-            if cursor in {
-                str(item.get("message_id") or ""),
-                str(item.get("event_id") or ""),
-            }:
-                end = index
-                break
-    start = max(0, end - safe_limit)
-    page = messages[start:end]
-    has_more = start > 0
-    next_before = str(page[0].get("message_id") or "") if has_more and page else ""
-    return page, has_more, next_before
 
 
 def _conversation_message(
