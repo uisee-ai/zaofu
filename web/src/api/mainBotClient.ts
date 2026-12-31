@@ -569,7 +569,7 @@ export function getMainBotSkillsCommands(
 export function previewMainBotHtml(
   projectId: string,
   html: string,
-  viewport?: "fixed",
+  viewport: "fixed",
 ): Promise<{ ok: boolean; html: string; csp: string; warnings: string[] }> {
   return mbFetch(projectId, "/html-preview", { method: "POST", body: { html, viewport } });
 }

@@ -82,6 +82,59 @@ test("cancelled run clears a pending permission increase", async ({page}) => {
   await expect(page.getByText(/Continue previous task/)).toHaveCount(0);
 });
 
+test("inline HTML uses the panel viewport without rewriting CSS or resizing to its content", async ({page}) => {
+  const html = [
+    "<style>body{margin:0} main{margin:10vh auto;height:100vh}",
+    "@media(max-width:600px){main{margin:5vh auto}}</style>",
+    "<main>Papertrail</main><button onclick=\"this.textContent='Archived'\">Archive</button>",
+  ].join("\n");
+  const requests: unknown[] = [];
+  await conversation(page, "completed", false, false, "```html\n" + html + "\n```", async () => {
+    await page.route("**/main-bot/html-preview", route => {
+      const body = route.request().postDataJSON();
+      requests.push(body);
+      if (body.viewport !== "fixed" || body.html !== html)
+        return route.fulfill({status:400, json:{detail:"Preview blocked"}});
+      return route.fulfill({json:{ok:true, html, csp:"default-src 'none'", sandbox:"allow-scripts"}});
+    });
+  });
+  expect(requests).toHaveLength(0);
+  await page.getByRole("button", {name:"Preview HTML",exact:true}).click();
+  await expect.poll(() => requests).toEqual([{html, viewport:"fixed"}]);
+  const pane = page.getByTestId("mb-pane-preview");
+  const frame = pane.getByTestId("mb-html-preview-iframe");
+  await expect(frame).toHaveAttribute("sandbox","allow-scripts");
+  await expect(frame).toHaveAttribute("referrerpolicy","no-referrer");
+  const app = pane.frameLocator("iframe");
+  await expect(app.getByRole("main")).toHaveText("Papertrail");
+  const size = () => frame.evaluate(el => el.clientHeight);
+  const height = await size();
+  const checkViewport = async () => {
+    const layout = await app.getByRole("main").evaluate(el => ({
+      height: el.getBoundingClientRect().height, margin: parseFloat(getComputedStyle(el).marginTop),
+      ratio: matchMedia("(max-width:600px)").matches ? 0.05 : 0.1,
+    }));
+    expect(layout.height).toBeCloseTo(await size(), 0);
+    expect(layout.margin).toBeCloseTo(layout.height * layout.ratio, 0);
+  };
+  await checkViewport();
+  await app.getByRole("button", {name:"Archive"}).click();
+  await expect(app.getByRole("button")).toHaveText("Archived");
+  expect(await size()).toBe(height);
+  await page.setViewportSize({width:1280, height:height+500});
+  await expect.poll(size).not.toBe(height);
+  await checkViewport();
+  expect(requests).toHaveLength(1);
+
+  await pane.locator("summary").click();
+  const source = pane.getByTestId("mb-html-preview-source");
+  await expect(source).toHaveValue(html);
+  await source.fill("<div>Rejected by server</div>");
+  await expect(pane.getByRole("alert")).toBeVisible();
+  await expect(frame).toHaveCount(0);
+  await expect(pane.getByText("sandbox=allow-scripts")).toHaveCount(0);
+});
+
 test("reply and change pill open the same version, scoped evidence and isolated page", async ({page},info) => {
   const content = '<style>body{height:100vh}</style><button onclick="this.innerText=42">Start</button>';
   const blob = createHash("sha1").update("blob "+Buffer.byteLength(content)+"\0"+content).digest("hex");

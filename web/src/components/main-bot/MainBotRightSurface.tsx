@@ -204,21 +204,23 @@ export function MainBotRightSurface({
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [projectId, fileQuery, checkoutId, activeTab]);
 
-  // Auto-run HTML preview sanitization when previewSourceHtml updates
+  // The panel sizes the iframe independently of its contents, so viewport units
+  // resolve against the frame without feeding its scroll height back into layout.
   useEffect(() => {
+    setPreviewCsp("");
+    setPreviewError("");
     if (!projectId || !previewSourceHtml.trim()) {
       setSanitizedHtml("");
-      setPreviewError("");
+      setPreviewBusy(false);
       return;
     }
     let cancelled = false;
     setPreviewBusy(true);
-    void previewMainBotHtml(projectId, previewSourceHtml)
+    void previewMainBotHtml(projectId, previewSourceHtml, "fixed")
       .then((res) => {
         if (!cancelled) {
           setSanitizedHtml(res.html);
           setPreviewCsp(res.csp);
-          setPreviewError("");
         }
       })
       .catch((err) => {
