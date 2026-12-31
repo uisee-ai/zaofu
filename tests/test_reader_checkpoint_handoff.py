@@ -181,3 +181,37 @@ def test_handoff_replay_keeps_frozen_digest(tmp_path):
     replay = next(s for s in payload['input_refs'] if s['source_id'] == 'reader-handoff')
     assert replay['sha256'] == original['sha256']
     assert hydrate_sidecar_ref(state, replay).payload['target']['operation_id'] == current['operation_id']
+
+
+def test_product_retry_rebinds_only_derived_handoff_reads(tmp_path):
+    from tests.test_product_acceptance_agent import _product_reader
+    from zf.core.config.product_acceptance_agent import PRODUCT_AGENT
+    from zf.runtime.reader_retry_reads import explicit_retry_reads
+
+    runtime, token, op, _, _ = _product_reader(tmp_path, 'Answer 42')
+    state, log = runtime.state_dir, runtime.event_log
+    record = publish_work_record(state_dir=state, event_log=log, operation_id=op['operation_id'],
+        role=PRODUCT_AGENT, credential=token, request_id='first', record_body={
+            'completed_actions': ['Checked the first product journey'], 'pending': ['Check the rest'],
+            'next_step': 'Recheck current requirements', 'evidence_files': [], 'report_draft': 'Not final'})
+    values = state, log, runtime, op, token, record, None
+    digests = set()
+    for _ in range(3):
+        values = fail_current(values, op)
+        dispatch = values[-1]
+        result = runtime._rerun_fanout_child(dispatch.payload['fanout_id'], dispatch.payload['child_id'])
+        assert result.action == 'rerun_fanout_child', result.reason
+        events = log.read_all()
+        fresh = next(e for e in reversed(events) if e.type == 'fanout.child.dispatched')
+        op = reduce_workflow_operations(events)[fresh.payload['operation_id']]
+        service = SemanticResultSubmitService(state_dir=state, event_log=log, event_writer=runtime.event_writer)
+        binding, manifest, _ = authorize_work_record(service, op['operation_id'], PRODUCT_AGENT, token)
+        assert predecessor_work_record(state, manifest, binding)[0] == record['work_record_ref']
+        handoff, = [s for s in manifest['sources'] if s['source_id'] == 'reader-handoff']
+        child = fresh.payload['payload']
+        row, = [r for r in child['required_reads'] if r['source_id'] == 'reader-handoff']
+        assert row['artifact_sha256'] == handoff['sha256'] and handoff['sha256'] not in digests
+        digests.add(handoff['sha256'])
+    custom = {**row, 'min_returned_bytes': 256}
+    retained = explicit_retry_reads(runtime, {**child, 'required_reads': [row, custom]}, op['operation_id'])
+    assert retained == [custom]
