@@ -158,6 +158,7 @@ class RecoveryActionsMixin:
             from zf.runtime.reader_rebuild_admission import reader_rebuild_error, reader_rebuild_key
             events = self.writer.event_log.read_all()
             error = reader_rebuild_error(self.state_dir, events, payload,
+                                         web_request_id=requested.id if self.actor == "web" else "",
                                          config=self.config if self.actor == "run-manager" else None)
             if error:
                 return self._recovery_failed(requested, action, requested_action, error, 409)

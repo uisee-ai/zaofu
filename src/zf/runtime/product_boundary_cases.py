@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from zf.core.security.redaction import redact_text
 from zf.runtime.product_milestone_assertions import assertion_bindings
 
 
@@ -37,6 +38,9 @@ def validate_boundary_plan(policy: dict, task_map: Mapping) -> None:
         ids.add(key)
         _check(_text(case["input"]) and _text(case["expected"])
                and len(case["expected"].splitlines()) == 1, f"input and single-line expected strings for {key}")
+        line = f"[{key}] {case['expected']}"
+        _check(len(line) <= 1024 and redact_text(line, product_observations=True) == line,
+               f"a publishable work-record observation for {key}")
         covered.update(assertion_bindings(case, (), criteria))
     missing = {key for key, row in criteria.items() if row["mandatory"]} - covered
     _check(not missing, f"coverage of mandatory task criteria: {sorted(missing)}")

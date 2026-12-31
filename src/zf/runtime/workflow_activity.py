@@ -49,6 +49,9 @@ def _replaced_readers(events: list[ZfEvent], operations: dict[str, dict], run: s
         if (not op or op["operation_type"] != "fanout_reader_child"
                 or (op["task_id"], op["role_instance"], op["parent_stage_id"]) != (*slot[:2], stage)):
             continue
+        previous = dispatched.get((stage, fanout, slot))
+        if previous and _same_reader_rebuild(previous, event, op, operations):
+            replaced.add(previous.payload["operation_id"])
         dispatched[stage, fanout, slot] = event
         source = failures.get(str(data.get("stage_replan_generation_source_event_id") or ""))
         retry = discovery_retries.get(str(event.causation_id or ""))
@@ -65,6 +68,33 @@ def _replaced_readers(events: list[ZfEvent], operations: dict[str, dict], run: s
         if old and old != operation:
             replaced.add(old)
     return replaced
+
+
+def _same_reader_rebuild(previous: ZfEvent, current: ZfEvent, op: dict, operations: dict[str, dict]) -> bool:
+    """Retire only the failed call replaced by a fresh delivery in this Reader slot."""
+    old, new = previous.payload, current.payload
+    prior = operations[old["operation_id"]]
+    if (not operation_failed(prior) or previous.id != current.causation_id
+            or not old.get("run_id") or new.get("retry_of_run_id") != old["run_id"]
+            or not new.get("run_id") or new["run_id"] == old["run_id"]
+            or not op.get("started_event_id") or op.get("dispatch_id") != new["run_id"]
+            or op.get("parent_operation_id") != old["operation_id"]
+            or op["operation_id"] == old["operation_id"]
+            or op.get("task_map_generation") != prior.get("task_map_generation")):
+        return False
+    # The outer attempt can be a transport retry. The nested delivery is
+    # bound to the durable operation and the original candidate.
+    call, parent = new.get("payload"), old.get("payload")
+    if not isinstance(call, dict) or not isinstance(parent, dict):
+        return False
+    return (call.get("retry_of_operation_id") == old["operation_id"]
+            and call.get("target_commit") == parent.get("target_commit")
+            and all(item.get("request_hash") and item.get("attempt_id")
+                    and item.get("operation_id") == operation["operation_id"]
+                    and item.get("request_hash") == operation.get("request_hash")
+                    and item.get("attempt_id") == operation.get("active_attempt_id")
+                    and item.get("task_map_generation", "") == operation.get("task_map_generation", "")
+                    for item, operation in ((call, op), (parent, prior))))
 
 
 def _same_discovery_retry(prior: ZfEvent, failure: ZfEvent, request: ZfEvent, current: ZfEvent, op: dict) -> bool:
