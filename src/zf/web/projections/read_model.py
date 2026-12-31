@@ -1291,8 +1291,11 @@ def inbox_snapshot_events(snapshot: Sequence[ZfEvent]) -> list[ZfEvent]:
     selected = [e for e in snapshot if e.type in exact or e.type.startswith(prefixes)]
     # Plan synthesis can point at an event outside the inbox types. Keep
     # that evidence in its original position without duplicating it.
-    sources = {str(e.payload.get("source_event_id") or "").strip() for e in selected
-               if e.payload.get("owner_route") == "plan_synth_owner_decision"}
+    sources = {
+        str(e.payload.get("source_event_id") or "").strip()
+        for e in selected
+        if isinstance(e.payload, dict) and e.payload.get("owner_route") == "plan_synth_owner_decision"
+    }
     sources.discard("")
     if sources:
         return [e for e in snapshot if e.id in sources or e.type in exact or e.type.startswith(prefixes)]
