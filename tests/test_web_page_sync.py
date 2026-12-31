@@ -244,3 +244,19 @@ def test_inbox_snapshot_keeps_synthesis_sources_in_order_once():
     })
     events = (noise, evidence, approval, workflow, known)
     assert read_model.inbox_snapshot_events(events) == [evidence, approval, workflow, known]
+
+
+def test_inbox_panel_and_count_keep_approvals_after_legacy_null_payload(tmp_path):
+    state = tmp_path / "custom"
+    state.mkdir()
+    log = EventLog(state / "events.jsonl")
+    log.append(ZfEvent.from_dict({"type": "run.completed", "payload": None}))
+    log.append(ZfEvent(type="plan.approval.requested", payload={"plan_id": "first"}))
+    client = client_for(state)
+    path = "/api/projects/default/operator/inbox"
+    panel = client.get(path, headers={"X-ZF-View": "v1"})
+    badge = client.get(path, headers={"X-ZF-View": "count"})
+    assert panel.status_code == badge.status_code == 200
+    assert [row["plan_id"] for row in panel.json()["pending"]] == ["first"]
+    assert panel.json()["summary"] == badge.json()["summary"]
+    assert badge.json()["summary"]["pending"] == 1
