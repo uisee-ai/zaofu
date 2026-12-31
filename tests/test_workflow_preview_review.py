@@ -22,12 +22,22 @@ from tests.test_web_workflow_proposals import _client
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def setup(tmp_path, monkeypatch, request):
+    options = getattr(request, "param", "light")
+    topology = options.get("topology", "light") if isinstance(options, dict) else options
     client, state = _client(tmp_path, monkeypatch)
     config_path = tmp_path / "zf.yaml"
     config_path.write_text(
-        config_path.read_text().replace("  lanes:", "  topology: light\n  lanes:")
+        config_path.read_text().replace("  lanes:", f"  topology: {topology}\n  lanes:")
     )
+    if isinstance(options, dict) and options.get("project_profiles"):
+        (tmp_path / "controller").mkdir()
+        (tmp_path / "controller/profiles.yaml").write_text(
+            "apiVersion: zaofu.dev/v1\nkind: ConfigProfile\nmetadata: {name: approval/v1}\n"
+            "spec: {workflow: {plan_approval: true}}\n"
+        )
+        with config_path.open("a") as config:
+            config.write("  profile_sources: [controller/profiles.yaml]\n  uses: [approval/v1]\n")
     writer = EventWriter(EventLog(state / "events.jsonl"))
     intake = build_flow_intake(
         kind="issue",
@@ -221,6 +231,23 @@ def test_config_patch_builds_candidate_without_applying_yaml(setup):
     assert not list(service.project_root.glob(".zf-preview-*.yaml"))
 
 
+@pytest.mark.parametrize("setup", [{"topology": "fanout", "project_profiles": True}], indirect=True)
+def test_http_context_resolves_profiles_from_project(setup):
+    client, service, binding = setup
+    private = next((service.state_dir / "private/workflow-config-candidates").rglob("*.yaml"))
+    decoy = private.parent / "controller/profiles.yaml"
+    decoy.parent.mkdir()
+    decoy.write_text("invalid: [")
+    response = client.post(
+        "/api/projects/default/workflow-preview-review",
+        json={**binding, "operation": "context"},
+        headers={"x-zf-web-token": "test-token"},
+    )
+    assert response.status_code == 200, response.text
+    fields = response.json()["fields"]
+    assert fields["config.1.workflow.plan_approval"]["value"] is True
+
+
 def test_http_context_auth_and_apply_are_wired(setup, monkeypatch):
     client, service, binding = setup
     url = "/api/projects/default/workflow-preview-review"
@@ -240,10 +267,15 @@ def test_http_context_auth_and_apply_are_wired(setup, monkeypatch):
             "field": "requirement.objective",
             "message": "Adjust",
             "mode": "revise",
+            "backend": "antigravity-headless",
+            "model": "gemini-4-neon-xhigh",
+            "thinking_level": "xhigh",
         },
         headers=headers,
     )
     assert draft.status_code == 200, draft.text
+    assert agent.calls[0]["model"] == "gemini-4-neon-xhigh"
+    assert agent.calls[0]["thinking_level"] == "xhigh"
     applied = client.post(
         url,
         json={"operation": "apply", "draft_ref": draft.json()["draft_ref"]},
@@ -253,11 +285,18 @@ def test_http_context_auth_and_apply_are_wired(setup, monkeypatch):
     assert applied.json()["revision"] == binding["revision"] + 1
 
 
-@pytest.mark.parametrize("field,replacement", [
-    ("config.0.roleDefaults.model", "test-model"),
-    ("config.1.workflow.plan_approval", True),
-    ("config.0.roleSkillBundles.impl", ["zf-yoke-dev-worker-role-context", "zf-plan-task-map-contract"]),
-])
+def test_light_preview_omits_inapplicable_plan_approval(setup):
+    _, service, binding = setup
+    fields = service.context(binding)["fields"]
+    assert "config.0.roleDefaults.model" in fields
+    assert not any(".workflow.plan_approval" in key for key in fields)
+
+
+@pytest.mark.parametrize("setup,field,replacement", [
+    ("light", "config.0.roleDefaults.model", "test-model"),
+    ("fanout", "config.1.workflow.plan_approval", True),
+    ("light", "config.0.roleSkillBundles.impl", ["zf-yoke-dev-worker-role-context", "zf-plan-task-map-contract"]),
+], indirect=["setup"])
 def test_nested_model_and_skills_recompile_exact_selected_input(setup, field, replacement):
     import yaml
     from zf.runtime.workflow_config_apply import WorkflowConfigApplyService
@@ -644,3 +683,31 @@ def test_issue_skill_input_matches_selected_topology(tmp_path, topology, bundle)
     assert field in fields
     path.write_text(yaml.safe_dump_all(apply_config_field(docs, field, ['zf-plan-task-map-contract'])))
     assert any(role.skills == ['zf-plan-task-map-contract'] and 'fix' in role.name for role in load_config(path).roles)
+
+
+def test_delivery_choice_is_token_gated_and_bound_to_the_preview(setup):
+    client, service, binding = setup
+    url = "/api/projects/default/workflow-preview-review"
+    headers = {"x-zf-web-token": "test-token"}
+    choice = {**binding, "operation": "delivery", "delivery_policy": "ship_candidate"}
+    assert client.post(url, json=choice).status_code == 403
+    assert client.post(url, json={**choice, "delivery_policy": "push_remote"}, headers=headers).status_code == 422
+    assert client.post(url, json={**choice, "revision": 1000}, headers=headers).status_code == 409
+    # Candidate delivery also requires a clean local Git baseline.
+    import subprocess
+
+    blocked = client.post(url, json=choice, headers=headers)
+    assert blocked.status_code == 422 and blocked.json()["status"] == "config_preflight_blocked"
+    for args in (("init", "-b", "dev"), ("-c", "user.name=Tester", "-c", "user.email=test@example.test",
+                                         "commit", "--allow-empty", "-m", "test: initialize")):
+        subprocess.run(["git", *args], cwd=service.project_root, check=True, capture_output=True)
+    before = service.config_path.read_bytes()
+    result = client.post(url, json=choice, headers=headers)
+    assert result.status_code == 200, result.text
+    draft = result.json()
+    assert draft["changes"] == [dict(field="config.0.deliveryPolicy", before="report_only", after="ship_candidate")]
+    applied = client.post(url, json=dict(operation="apply", draft_ref=draft["draft_ref"]), headers=headers)
+    assert applied.status_code == 200, applied.text
+    assert not applied.json()["started"] and not applied.json()["blockers"]
+    assert service.config_path.read_bytes() == before
+    assert client.post(url, json=choice, headers=headers).status_code == 409

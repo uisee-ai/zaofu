@@ -198,7 +198,8 @@ def test_claude_auth_probe_summarizes_logged_out_json(monkeypatch):
     assert not detail.startswith("{")
 
 
-def test_codex_headless_uses_codex_cli_auth_probe(monkeypatch):
+def test_codex_headless_uses_codex_cli_auth_probe(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     monkeypatch.setattr("zf.runtime.preflight.shutil.which", lambda command: command)
     monkeypatch.setattr(
         "zf.runtime.preflight.subprocess.run",

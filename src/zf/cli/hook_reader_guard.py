@@ -19,6 +19,7 @@ from pathlib import Path
 from zf.cli.hook_workdir_guard import (
     _command_uses_only_authorized_result_scratch,
     actor_from_workdir_cwd,
+    explicit_actor_from_hook,
     bash_command_looks_mutating,
     is_authorized_result_scratch_target,
     runtime_write_guard_text,
@@ -175,6 +176,9 @@ def resolve_non_codex_hook_actor(
     ).strip()
     if env_instance:
         return env_instance
+    explicit_actor = explicit_actor_from_hook(payload)
+    if explicit_actor:
+        return explicit_actor
     cwd_actor = actor_from_workdir_cwd(state_dir, payload)
     if cwd_actor:
         return cwd_actor

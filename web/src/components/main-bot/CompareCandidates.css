@@ -1,0 +1,17 @@
+.zc-dialog .zt-title {margin:0}
+.zc-dialog .zt-row {margin:0}
+.zc-dialog .zt-block {align-content:start}
+.zc-source {display:flex; flex-wrap:wrap; gap:8px 20px; padding:12px 0; color:var(--text-secondary); font-size:.91em}
+.zc-grid {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px}
+.zc-grid .zt-block[data-selected=true] {border-color:var(--brand)}
+.zc-grid .zt-code {max-height:25dvh; font-size:.88em; overflow-wrap:anywhere}
+.zc-grid details {color:var(--text-secondary)}
+@media(max-width:720px) {
+  .zc-grid, .zc-dialog .zt-pair {grid-template-columns:minmax(0,1fr)}
+}
+.zc-dialog.zt-walk {padding:clamp(14px,2vw,24px)}
+.zc-dialog.zt-walk .zt-row {margin:0}
+.zc-dialog .zt-block {gap:8px}
+.zc-dialog .zc-context {display:flex; align-items:center; gap:6px; color:var(--text-secondary); font-size:.88em}
+.zc-dialog .zc-context input {display:inline; margin:0; width:auto}
+.zc-equal {display:block; color:var(--brand)}

@@ -50,6 +50,8 @@ class StallFinding:
     trace_id: str = ""
     fanout_id: str = ""
     flow_kind: str = ""
+    task_id: str = ""
+    operation_id: str = ""
 
 
 def _payload(event) -> dict:
@@ -375,6 +377,17 @@ def detect_structural_stalls(
             or ""
         )
         fanout_id = str(trigger_payload.get("fanout_id") or "")
+        finding_task_id = str(
+            getattr(trigger_event, "task_id", "")
+            or trigger_payload.get("task_id")
+            or trigger_payload.get("parent_task_id")
+            or ""
+        )
+        finding_operation_id = str(
+            trigger_payload.get("operation_id")
+            or trigger_payload.get("workflow_operation_id")
+            or ""
+        )
         identity_scope = workflow_run_id or trace_id or "legacy"
         findings.append(StallFinding(
             trigger=trigger,
@@ -390,6 +403,8 @@ def detect_structural_stalls(
             trace_id=trace_id,
             fanout_id=fanout_id,
             flow_kind=stage_flow_kind,
+            task_id=finding_task_id,
+            operation_id=finding_operation_id,
         ))
     return findings
 
@@ -600,6 +615,7 @@ def emit_stall_recoveries(
     stages,
     redispatch_cap: int = DEFAULT_REDISPATCH_CAP,
     min_events_after: int = DEFAULT_MIN_EVENTS_AFTER,
+    findings=None,
 ) -> int:
     """B1 no-dead-end recovery: for each structural stall, RE-DISPATCH the trigger
     first (bounded), escalating to autoresearch self-repair only once the
@@ -609,9 +625,14 @@ def emit_stall_recoveries(
     """
     events = list(events)
     n = 0
-    for finding in detect_structural_stalls(
-        events, stages=stages, min_events_after=min_events_after,
-    ):
+    selected = (
+        list(findings)
+        if findings is not None
+        else detect_structural_stalls(
+            events, stages=stages, min_events_after=min_events_after,
+        )
+    )
+    for finding in selected:
         redispatch = stall_redispatch_event(finding, events, cap=redispatch_cap)
         if redispatch is not None:
             writer.append(redispatch)

@@ -23,8 +23,13 @@ def test_managed_runtime_generated_role_uses_spawned_contract_and_accounting(man
     monkeypatch.setattr(tmux.layout, "create_slot", lambda *args: None)
     monkeypatch.setattr(tmux, "send_keys", lambda *args, **kwargs: None)
     monkeypatch.setattr(tmux, "clear_input", lambda *args: None)
-    monkeypatch.setattr(tmux, "send_paste", lambda name, prompt: sent.append((name, prompt)))
-    monkeypatch.setattr(tmux, "capture_pane", lambda *args, **kwargs: "")
+
+    def send_paste(name, prompt, *, before_submit):
+        before_submit()
+        sent.append((name, prompt))
+
+    monkeypatch.setattr(tmux, "send_paste", send_paste)
+    monkeypatch.setattr(tmux, "capture_pane", lambda *args, **kwargs: "› Ask Codex")
     monkeypatch.setattr(transport, "_wait_for_shell_handshake", lambda *args: None)
     monkeypatch.setattr(transport, "_assert_expected_cwd", lambda *args: None)
     monkeypatch.setattr(transport, "_agent_process_liveness", lambda *args: (True, ""))

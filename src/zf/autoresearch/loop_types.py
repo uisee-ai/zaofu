@@ -27,7 +27,7 @@ class LoopConfig:
     fix_wait_strategy: str = "head_change"   # head_change | manual | none
     fix_wait_timeout: int = 1800             # seconds
     config_template: Path = Path(
-        "examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
+        "zf-prd-v5.yaml"
     )
     # §9 playwright screenshot — empty url disables, default mcp image.
     screenshot_url: str = ""                 # e.g. "http://127.0.0.1:8765"
@@ -44,6 +44,7 @@ class LoopConfig:
     # Standalone loops keep legacy task creation; resident callers disable it.
     backlog_on_failure: bool = True
     diagnostic_resources: DiagnosticResourcePolicy | None = None
+    fast_incident_triage: bool = False
 
 
 def default_metric_sources() -> dict[str, str]:

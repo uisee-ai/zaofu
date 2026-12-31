@@ -12,13 +12,15 @@ orchestrator is driving.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.events.log import EventLog
-from zf.runtime.self_repair_runner import dispatch_pending_self_repairs
+from zf.runtime.rsi_worktree_gc import gc_rsi_workspaces
+from zf.runtime.self_repair_runner import dispatch_pending_self_repairs, harness_root
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -37,9 +39,54 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     run.add_argument(
         "--backend",
         default="",
-        help="Headless backend id for --spawn (codex or claude-code)",
+        help="Headless backend id for --spawn (codex, claude-code, or antigravity)",
     )
     run.set_defaults(func=run_cmd)
+
+    gc = sub.add_parser(
+        "gc",
+        help="Audit or safely prune RSI (self-repair/autoresearch) worktrees and refs",
+    )
+    gc.add_argument("--harness-root", default=None, help="ZaoFu repo root (default: detected from zf package)")
+    gc.add_argument("--target-branch", default="HEAD", help="Branch/commit used for merge proof (default: HEAD)")
+    gc.add_argument("--apply", action="store_true", help="Remove safe_to_prune worktrees and proven refs (default: dry-run)")
+    gc.add_argument(
+        "--archive-unmerged",
+        action="store_true",
+        help="Archive unmerged/dirty RSI worktrees to reports/worktree-archives/ before pruning (requires --apply)",
+    )
+    gc.add_argument("--format", choices=("text", "json"), default="text")
+    gc.set_defaults(func=gc_cmd)
+
+
+def gc_cmd(args: argparse.Namespace) -> int:
+    hroot = harness_root(getattr(args, "harness_root", None))
+    report = gc_rsi_workspaces(
+        hroot,
+        target_branch=str(getattr(args, "target_branch", "HEAD") or "HEAD"),
+        apply=bool(getattr(args, "apply", False)),
+        archive_unmerged=bool(getattr(args, "archive_unmerged", False)),
+    )
+    if getattr(args, "format", "text") == "json":
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    summary = report["summary"]
+    mb = round(summary["reclaimable_bytes"] / (1024 * 1024), 1)
+    print(
+        f"RSI GC ({report['mode']}) root={report['harness_root']} target={report['target_branch']}\n"
+        f"  worktrees: total={summary['worktrees_total']} "
+        f"safe_to_prune={summary['worktrees_safe_to_prune']} "
+        f"archive_then_prune={summary['worktrees_archive_then_prune']} "
+        f"active_protected={summary['worktrees_active_protected']} "
+        f"(reclaimable={mb} MiB)\n"
+        f"  refs: total={summary['refs_total']} "
+        f"safe_to_prune={summary['refs_safe_to_prune']} "
+        f"archive_then_prune={summary['refs_archive_then_prune']}"
+    )
+    if report["mode"] == "apply":
+        reclaimed_mb = round(report.get("reclaimed_bytes", 0) / (1024 * 1024), 1)
+        print(f"  applied actions={len(report.get('actions', []))} reclaimed={reclaimed_mb} MiB")
+    return 0
 
 
 def run_cmd(args: argparse.Namespace) -> int:

@@ -56,6 +56,8 @@ _WORKER_ACK_EVENTS = frozenset({
     "agent.thinking",
     "agent.tool.use",
     "agent.usage",
+    "artifact.input.observed",
+    "worker.evidence.recorded",
     "worker.heartbeat",
     "worker.runtime.observed",
     "dev.progress",
@@ -177,6 +179,94 @@ def should_exempt_stuck_for_active_work(
     if proc_active:
         _refresh_guard_heartbeat(registry, instance_id, source="active_workspace_process_guard")
         return True, proc_detail
+
+    if getattr(role, "backend", "") == "antigravity":
+        agy_active, agy_detail = has_active_antigravity_progress(
+            orchestrator,
+            instance_id,
+            role,
+            events=event_list,
+            now=now,
+        )
+        if agy_active:
+            _refresh_guard_heartbeat(registry, instance_id, source="antigravity_active_session_guard")
+            return True, agy_detail
+    return False, ""
+
+
+_ANTIGRAVITY_PROGRESS_EVENTS = frozenset({
+    "artifact.input.observed",
+    "worker.evidence.recorded",
+    "agent.usage",
+})
+
+
+def has_active_antigravity_progress(
+    orchestrator: Any,
+    instance_id: str,
+    role: Any,
+    *,
+    events: list[ZfEvent],
+    now: datetime | None = None,
+    max_dispatch_grace_s: float = IN_FLIGHT_TOOL_GRACE_MAX_S,
+) -> tuple[bool, str]:
+    """Protect active Antigravity workers via verified progress events or transcript activity."""
+    check_now = now or datetime.now(timezone.utc)
+    cfg_liveness = getattr(getattr(getattr(orchestrator, "config", None), "runtime", None), "liveness", None)
+    default_threshold = float(getattr(cfg_liveness, "stuck_threshold_seconds", 600.0) or 600.0)
+    threshold_s = float(getattr(role, "stuck_threshold_seconds", None) or default_threshold)
+    dispatch_dt: datetime | None = None
+    for event in reversed(events):
+        etype = str(getattr(event, "type", "") or "")
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if etype in {"task.dispatched", "fanout.child.dispatched"}:
+            target = str(
+                payload.get("assignee")
+                or payload.get("role_instance")
+                or payload.get("instance_id")
+                or ""
+            )
+            if target == instance_id:
+                dispatch_dt = _parse_iso(getattr(event, "ts", ""))
+                break
+        if str(getattr(event, "actor", "") or "") != instance_id:
+            continue
+        if etype in _TOOL_OR_TURN_CLOSE_EVENTS:
+            return False, ""
+        if etype in _ANTIGRAVITY_PROGRESS_EVENTS:
+            dt = _parse_iso(getattr(event, "ts", ""))
+            if dt is not None:
+                age_s = max(0.0, (check_now - dt).total_seconds())
+                if age_s <= threshold_s:
+                    return True, f"antigravity_progress:{etype}:{round(age_s, 1)}s"
+    if dispatch_dt is not None:
+        since_dispatch_s = max(0.0, (check_now - dispatch_dt).total_seconds())
+        if since_dispatch_s > max_dispatch_grace_s:
+            return False, ""
+    state_dir = getattr(orchestrator, "state_dir", None)
+    if state_dir is None:
+        return False, ""
+    try:
+        from zf.core.state.role_sessions import RoleSessionRegistry
+        from zf.runtime.antigravity_session_reader import antigravity_transcript_mtime_age_s
+
+        reg = RoleSessionRegistry(
+            Path(state_dir) / "role_sessions.yaml",
+            project_root=str(getattr(orchestrator, "project_root", "")),
+        )
+        sid = str(reg.get_native_session_id(instance_id) or reg.get(instance_id) or "")
+        cached_path = reg.get_path(instance_id)
+        if not sid and cached_path is None:
+            return False, ""
+        age_s = antigravity_transcript_mtime_age_s(
+            sid,
+            cached_path=cached_path,
+            now_epoch=check_now.timestamp(),
+        )
+        if age_s is not None and age_s <= threshold_s:
+            return True, f"antigravity_transcript_active:{round(age_s, 1)}s"
+    except Exception:
+        return False, ""
     return False, ""
 
 
@@ -222,6 +312,110 @@ def _has_worker_activity_since_dispatch(
         if ev.actor == instance_id and ev.type in _WORKER_ACK_EVENTS:
             has_ack = True
     return has_ack, has_spawn_warning, dispatch_id
+
+
+def dead_startup_basis(runtime: Any, role: Any, task: Any, child: dict[str, Any] | None, basis: str) -> str:
+    from zf.runtime.provider_exit_evidence import active_provider_exit_confirmed
+
+    if active_provider_exit_confirmed(runtime, role):
+        return "registered_provider_exited_workspace_idle"
+    if basis.startswith("dispatch_seed_age="):
+        if task is None and child and unacknowledged_fanout_timeout(runtime, role, child):
+            return "fanout_startup_timeout_workspace_idle"
+        if unacknowledged_pipeline_timeout(runtime, role, task):
+            return "pipeline_startup_timeout_workspace_idle"
+    return ""
+
+
+def unacknowledged_fanout_timeout(runtime: Any, role: Any, child: dict[str, Any]) -> bool:
+    """Require an unanswered dispatch, corroborating timeout and idle reader workspace."""
+    if role.backend != "codex" or not runtime.config.runtime.workdirs.enabled:
+        return False
+    instance = role.instance_id
+    signal = None
+    try:
+        for event in reversed(runtime.event_log.read_all()):
+            data = event.payload
+            if event.actor == instance and event.type in _WORKER_ACK_EVENTS:
+                # Cumulative disk telemetry may belong to a previous reader.
+                if not (event.type == "agent.usage" and event.origin == "kernel"
+                        and data.get("capture_phase") == "lifecycle_poll"
+                        and data.get("source") == "disk_reader" and not data.get("task_id")):
+                    return False
+            if instance not in (data.get("instance_id"), data.get("role_instance"), data.get("assignee")):
+                continue
+            if event.type in {"worker.respawned", "worker.restarted", "worker.recycled", "worker.recovery.injected"}:
+                return False
+            if event.type == "worker.spawn_warning" and event.actor == "zf-cli" and (
+                data.get("code") == "codex_observe_timeout" and data.get("backend") == "codex"
+            ):
+                signal = (event, 30)
+            if (event.type == "worker.probe.silent" and event.origin == "kernel"
+                    and data.get("source") == "heartbeat_sweep"
+                    and float(data.get("heartbeat_age_s") or 0) >= STARTUP_ACK_DEFAULT_TIMEOUT_S):
+                signal = (event, STARTUP_ACK_DEFAULT_TIMEOUT_S)
+            if event.type not in STARTUP_DISPATCH_SEED_SOURCES:
+                continue
+            if (not signal or event.type != "fanout.child.dispatched" or event.origin != "kernel"
+                    or event.id != child.get("event_id") or not child.get("run_id")
+                    or data.get("dispatch_id") != child["run_id"]):
+                return False
+            start, end = _parse_iso(event.ts), _parse_iso(signal[0].ts)
+            if not start or not end or (end - start).total_seconds() < signal[1]:
+                return False
+            from zf.runtime.environment_usage import assert_workspace_idle
+            from zf.runtime.workdirs import WorkdirManager
+
+            plan = WorkdirManager(state_dir=runtime.state_dir, project_root=runtime.project_root,
+                                  config=runtime.config).plan(role)
+            if not plan.enabled or not plan.project_path or not Path(plan.project_path).is_dir():
+                return False
+            assert_workspace_idle(Path(plan.project_path))
+            return True
+    except (RuntimeError, OSError, ValueError, TypeError):
+        return False
+    return False
+
+
+def unacknowledged_pipeline_timeout(runtime: Any, role: Any, task: Any) -> bool:
+    """Corroborate a dead startup with the current dispatch and an idle workspace."""
+    if not task or not task.active_dispatch_id or role.backend != "codex":
+        return False
+    instance = role.instance_id
+    try:
+        events = runtime.event_log.read_all()
+        warning = None
+        for event in reversed(events):
+            payload = event.payload
+            if event.actor == instance and event.type in _WORKER_ACK_EVENTS:
+                return False
+            if instance not in (payload.get("instance_id"), payload.get("role_instance"), payload.get("assignee")):
+                continue
+            if event.type in {"worker.respawned", "worker.restarted", "worker.recycled"}:
+                return False
+            if event.type == "worker.spawn_warning" and event.actor == "zf-cli" and (
+                payload.get("code") == "codex_observe_timeout" and payload.get("backend") == "codex"
+            ):
+                warning = event
+            if event.type in STARTUP_DISPATCH_SEED_SOURCES:
+                if (not warning or event.type != "task.dispatched" or event.origin != "kernel"
+                        or event.task_id != task.id or not payload.get("task_pipeline_stage")
+                        or payload.get("dispatch_id") != task.active_dispatch_id):
+                    return False
+                start = _parse_iso(event.ts)
+                end = _parse_iso(warning.ts)
+                if not start or not end or (end - start).total_seconds() < 30:
+                    return False
+                workspace = runtime._active_task_pipeline_spawn_cwd(role)
+                if not workspace or not Path(workspace).is_dir():
+                    return False
+                from zf.runtime.environment_usage import assert_workspace_idle
+
+                assert_workspace_idle(Path(workspace))
+                return True
+    except (RuntimeError, OSError, ValueError, TypeError):
+        return False
+    return False
 
 
 def _refresh_guard_heartbeat(registry: Any, instance_id: str, *, source: str) -> None:

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, PanelRightClose } from "lucide-react";
 import type { Task, TaskDetail, TaskRelation } from "../../api/types";
+import { workFeatureHref } from "../../app/pageCompatibility";
 import { textValue } from "../../app/shared";
 import { formatTime } from "../../lib/format";
 import { taskPriority } from "../../lib/task-display";
+import { TaskFollow } from "../automations/ScheduleFollow";
 import { TaskSessionControlPanel } from "./TaskSessionControlPanel";
 
 interface Props {
@@ -77,7 +79,7 @@ export function TaskProperties({ task, detail, worker, attemptId, projectId, onO
       <dt>优先级</dt><dd>P{taskPriority(task)}</dd>
       {(source || sourceLabel || sourceUrl) && <><dt>来源</dt><dd>
         {source?.kind === "task" ? taskLink(source.id, source.title || source.id)
-          : source?.kind === "feature" ? <a href={`?page=delivery-trace&project=${project}&feature=${encodeURIComponent(source.id)}`}>{source.title || source.id}</a>
+          : source?.kind === "feature" ? <a href={workFeatureHref(projectId ?? "", source.id)}>{source.title || source.id}</a>
           : sourceUrl ? <a href={sourceUrl.href} target="_blank" rel="noreferrer">{sourceLabel || sourceUrl.hostname}</a>
           : sourceLabel}
       </dd></>}
@@ -102,6 +104,7 @@ export function TaskProperties({ task, detail, worker, attemptId, projectId, onO
       {upstream.length > 0 && <><h3>依赖任务</h3>{relationList(upstream)}</>}
       {downstream.length > 0 && <><h3>下游任务</h3>{relationList(downstream)}</>}
     </section>}
+    {projectId && <TaskFollow key={projectId + ":" + task.id} project={projectId} taskId={task.id} />}
     <TaskSessionControlPanel
       projectId={projectId}
       taskId={task.id}

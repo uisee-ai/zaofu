@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from zf.core.events import EventLog, EventWriter
+from zf.core.events import EventWriter
+from zf.core.events.factory import event_log_for_state_dir
 from zf.core.events.model import ZfEvent
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
@@ -181,7 +182,7 @@ def sync_kanban_bitable(
     if task_ids is not None:
         tasks = [task for task in tasks if task.id in task_ids]
     try:
-        events = EventLog(Path(state_dir) / "events.jsonl").read_all()
+        events = event_log_for_state_dir(Path(state_dir)).read_all()
     except Exception:
         events = []
     try:

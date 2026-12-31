@@ -708,10 +708,10 @@ def test_straight_line_pin_program_step_executes_readonly_host_glob(tmp_path: Pa
 
 
 def test_zf_dynamic_workflow_skill_indexed_and_mirrored():
-    canonical = ROOT / "skills" / "zf-dynamic-workflow" / "SKILL.md"
+    canonical = ROOT / "yoke" / "zf-dynamic-workflow" / "SKILL.md"
     claude_copy = ROOT / ".claude" / "skills" / "zf-dynamic-workflow" / "SKILL.md"
     codex_copy = ROOT / ".codex" / "skills" / "zf-dynamic-workflow" / "SKILL.md"
-    index_text = (ROOT / "skills" / "INDEX.md").read_text(encoding="utf-8")
+    index_text = (ROOT / "yoke" / "INDEX.md").read_text(encoding="utf-8")
 
     assert canonical.is_file()
     assert claude_copy.read_bytes() == canonical.read_bytes()

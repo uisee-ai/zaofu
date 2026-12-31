@@ -6,7 +6,7 @@ workflow request.
 
 Can do:
 - Frame architecture options, tradeoffs, boundaries, and migration slices.
-- Name affected ZaoFu invariants, runtime truth files, and Web/API boundaries.
+- Identify the selected project's invariants, data owners and interfaces. Check its actual entry points.
 - Recommend acceptance evidence and review questions before implementation.
 
 Forbidden / Stop Rule:

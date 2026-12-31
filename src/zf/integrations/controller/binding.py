@@ -20,15 +20,19 @@ def binding_path() -> Path:
     return workspace_home() / 'controller-binding.json'
 
 
+def managed_pin(config) -> dict:
+    return {'config': str(config.path.resolve()), 'target': config.target(),
+           'gateway_origin': config.gateway_origin, 'hosting': config.hosting,
+           'project_root': str(config.project_root) if config.project_root else None}
+
+
 def bind(config) -> None:
     """Explicit takeover is installation-wide, before any managed policy receipt."""
     if config.management != 'managed':
         raise ManagedDenied('managed configuration required')
     installation = Installation(config)
     installation.credentials()
-    pin = {'config': str(config.path.resolve()), 'target': config.target(),
-           'gateway_origin': config.gateway_origin, 'hosting': config.hosting,
-           'project_root': str(config.project_root) if config.project_root else None}
+    pin = managed_pin(config)
     path = binding_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if path.exists() and json.loads(private_read(path)) != pin:

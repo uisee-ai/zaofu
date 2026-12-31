@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
-from zf.runtime.plan_preview_artifacts import preview_artifact_path
+from zf.runtime.plan_preview_artifacts import preview_artifact_path, verify_review_task_map
 
 
 def validate_changed_task_ids(
@@ -25,8 +25,9 @@ def validate_changed_task_ids(
         raise ValueError("changed task scope belongs to a different Plan run")
     ports = [port for port in [*package.get("produced", []), *package.get("inherited", [])]
              if port.get("logical_name") == "task_map"]
-    if len(ports) != 1 or ports[0].get("ref") != request.get("task_map_ref"):
+    if len(ports) != 1 or not request.get("task_map_ref"):
         raise ValueError("changed task scope requires the pending Plan task map")
+    verify_review_task_map(request, package, ports[0], state_dir=state_dir, project_root=project_root)
     raw = preview_artifact_path(ports[0]["ref"], state_dir=state_dir,
                                 project_root=project_root).read_bytes()
     if hashlib.sha256(raw).hexdigest() != ports[0].get("sha256"):

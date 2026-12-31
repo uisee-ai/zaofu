@@ -47,8 +47,10 @@ class WirePeer:
         self.receipts, self.records, self.requests = [], {}, []
         self.lose_enrollment_response = False
         self.fail_batches = False
+        self.capabilities = ["cumulative_baseline"]
         self.lose_ack = False
         self.revoked = False
+        self.machine_status = "active"
         self.override = {}
         self.token_requests = 0
 
@@ -83,8 +85,8 @@ class WirePeer:
         if path == '/internal/v1/me':
             return httpx2.Response(200, json={'protocol': 'zfc.telemetry.v1',
                 'workspace_id': self.config.workspace_id, 'deployment_id': self.deployment_id,
-                'generation': self.generation, 'status': 'active', 'max_batch': 32,
-                'capabilities': ['cumulative_baseline']})
+                'generation': self.generation, 'status': self.machine_status, 'max_batch': 32,
+                'capabilities': self.capabilities})
         if path == '/internal/v1/schema':
             schema = json.loads((Path(__file__).parent / 'fixtures/controller/telemetry-v1.schema.json').read_text())
             return httpx2.Response(200, json=schema)
@@ -235,6 +237,33 @@ def test_sealed_credentials_cannot_retarget_installation(workspace, field, value
     with pytest.raises(ValueError):
         installation.enroll(code)
     assert not (installation.path / 'binding.json').exists()
+
+
+def test_repeated_credential_reads_reuse_only_the_same_validated_key(workspace, monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+
+    original = serialization.load_pem_private_key
+    calls = []
+
+    def counting_load(*args, **kwargs):
+        calls.append(None)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(serialization, "load_pem_private_key", counting_load)
+    installation = enrolled(workspace)
+    calls.clear()
+    first = installation.credentials()
+    assert Installation(installation.config).credentials() == first
+    assert not calls
+    key_path = installation.path / "private.pem"
+    key_path.chmod(0o644)
+    with pytest.raises(ValueError, match="owner-only"):
+        installation.credentials()
+    key_path.chmod(0o600)
+    key_path.write_text("invalid replacement")
+    with pytest.raises(ValueError):
+        installation.credentials()
+    assert len(calls) == 1
 
 
 def test_private_input_permissions_symlinks_and_missing_key_fail_closed(workspace, tmp_path):
@@ -488,3 +517,102 @@ def test_boolean_generation_cannot_impersonate_integer_generation(workspace):
     with pytest.raises(ValueError, match='generation'):
         synchronize_workspace(config)
     assert not peer.records and not peer.receipts
+
+
+def test_sync_diagnostics_survive_delivery_failure_and_negotiate_wire_fields(workspace):
+    from zf.integrations.controller.workspace import workspace_status
+
+    config, peer, _ = workspace
+    enrolled(workspace)
+    synchronize_workspace(config)
+    assert "sync_diagnostics" not in next(reversed(peer.records.values()))["payload"]
+    first = workspace_status(config)["sync_diagnostics"]
+    assert first["last_result"] == "success"
+    peer.capabilities.append("sync_diagnostics_v1")
+    peer.fail_batches = True
+    with pytest.raises(httpx2.HTTPStatusError):
+        synchronize_workspace(config)
+    failed = workspace_status(config)["sync_diagnostics"]
+    assert failed["last_result"] == "failed" and failed["last_error"] == "http"
+    assert failed["last_success_at"] == first["last_success_at"]
+    assert "pending_records" not in failed
+    peer.fail_batches = False
+    synchronize_workspace(config)
+    heartbeat = next(reversed(peer.records.values()))["payload"]
+    assert heartbeat["sync_diagnostics"]["last_error"] == "http"
+    assert heartbeat["sync_diagnostics"]["last_result"] == "failed"
+    assert workspace_status(config)["sync_diagnostics"]["last_result"] == "success"
+
+
+def test_workspace_heartbeat_during_project_replay(workspace, tmp_path, monkeypatch):
+    import zf.integrations.controller.workspace as sync
+
+    config, peer, code = workspace
+    projects = [add_project(config, tmp_path / f"p{i}")[0] for i in range(2)]
+    config = configure_projects(config, peer, projects)
+    enrolled((config, peer, code))
+    monkeypatch.setattr(sync, "PROGRESS_HEARTBEAT_SECONDS", 0)
+    synchronize_workspace(config)
+    kinds = [msg["payload"]["kind"] for msg in peer.records.values()]
+    assert kinds.index("heartbeat") < max(i for i, kind in enumerate(kinds) if kind == "project")
+    assert kinds.count("project") == 2
+    assert kinds[-1] == "heartbeat"
+
+    peer.machine_status = "draining"
+    before = len(peer.records)
+    synchronize_workspace(config)
+    assert len(peer.records) == before
+
+
+def test_failed_progress_pulse_allows_other_project_outboxes_to_collect(workspace, tmp_path, monkeypatch):
+    import zf.integrations.controller.workspace as sync
+
+    config, peer, code = workspace
+    projects = [add_project(config, tmp_path / f"p{i}")[0] for i in range(2)]
+    config = configure_projects(config, peer, projects)
+    installation = enrolled((config, peer, code))
+    monkeypatch.setattr(sync, "PROGRESS_HEARTBEAT_SECONDS", 0)
+    peer.fail_batches = True
+    with pytest.raises(httpx2.HTTPStatusError):
+        synchronize_workspace(config)
+    contexts = sync.project_contexts(config, installation.credentials(), projects)
+    for ctx in contexts:
+        box = Outbox(ctx.state_dir, ctx.config.observability.controller)
+        assert any(row["payload"]["kind"] == "project" for row in box.pending(32))
+    peer.fail_batches = False
+    assert synchronize_workspace(config)["status"] == "synchronized"
+    assert sum(row["payload"]["kind"] == "project" for row in peer.records.values()) == 2
+
+
+def test_damaged_diagnostics_do_not_block_telemetry(workspace):
+    from zf.integrations.controller import sync_diagnostics
+
+    config, peer, _ = workspace
+    installation = enrolled(workspace)
+    peer.capabilities.append("sync_diagnostics_v1")
+    installation.write(sync_diagnostics.FILE, {"deployment_id": peer.deployment_id,
+        "generation": peer.generation, "last_result": "failed", "last_error": "private error text",
+        "last_attempt_at": 1, "last_duration_ms": 1})
+    assert synchronize_workspace(config)["status"] == "synchronized"
+    assert "sync_diagnostics" not in next(reversed(peer.records.values()))["payload"]
+
+
+def test_downgrade_defers_unconfirmed_diagnostic_heartbeat_until_supported(workspace):
+    config, peer, _ = workspace
+    installation = enrolled(workspace)
+    peer.capabilities.append("sync_diagnostics_v1")
+    synchronize_workspace(config)
+    peer.lose_ack = True
+    with pytest.raises(httpx2.ReadTimeout):
+        synchronize_workspace(config)
+    box = Outbox(config.state_dir, observation(config, installation.credentials()))
+    unconfirmed, = box.pending(32)
+    assert unconfirmed["payload"]["sync_diagnostics"]["last_result"] == "success"
+    peer.capabilities.remove("sync_diagnostics_v1")
+    synchronize_workspace(config)
+    assert box.pending(32) == [unconfirmed]
+    assert "sync_diagnostics" not in next(reversed(peer.records.values()))["payload"]
+    peer.capabilities.append("sync_diagnostics_v1")
+    synchronize_workspace(config)
+    assert box.pending(32) == []
+    assert peer.records[unconfirmed["message_id"]] == unconfirmed

@@ -109,6 +109,7 @@ def _bind_current_plan_package_identity(
     events: list[ZfEvent],
     workflow_run_id: str,
     state_dir: Path | None = None,
+    rejected_plan_sources: set[str] | None = None,
 ) -> None:
     """Keep stage replans on the canonical admitted package for the run."""
 
@@ -133,6 +134,19 @@ def _bind_current_plan_package_identity(
     )
     current = projection.get("current")
     if not isinstance(current, dict) or not current:
+        # A cancelled admission leaves repair input, never execution authority.
+        # Keep the map ref/digest so the replacement must cover the original claims.
+        for row in projection["rejected"]:
+            if (row.get("reason") == "aborted_plan_admission"
+                    and row.get("source_event_id") in (rejected_plan_sources or ())
+                    and row.get("package_id") and all(
+                        payload.get(key) == row.get(key.removeprefix("plan_artifact_"))
+                        for key in _PLAN_PACKAGE_IDENTITY_KEYS
+                    )):
+                for key in (*_PLAN_PACKAGE_IDENTITY_KEYS, *_GOAL_CLAIM_SET_IDENTITY_KEYS,
+                            "task_map_generation", "plan_revision", "artifact_package_status"):
+                    payload.pop(key, None)
+                break
         return
     for key in _GOAL_CLAIM_SET_IDENTITY_KEYS:
         payload.pop(key, None)
@@ -447,6 +461,18 @@ def reader_stage_lineage_payload(
         )
         if fanout_id:
             lineage = dict(trigger_payload)
+            # A task bridge can supply its group through the event envelope alone.
+            # The reader start records the resolved identity before the retry loses that envelope.
+            if (
+                trigger is not None and trigger.type == "task.fanout.requested"
+                and trigger.origin == event.origin == "kernel" and event.causation_id == trigger.id
+                and trigger.task_id and event.task_id == trigger.task_id == lineage.get("task_id")
+                and lineage.get("workflow_run_id") == payload.get("workflow_run_id")
+                and lineage.get("workflow_run_id")
+                and not (lineage.get("pdd_id") or lineage.get("feature_id"))
+                and payload.get("pdd_id") == payload.get("feature_id") == trigger.task_id
+            ):
+                lineage.update(pdd_id=trigger.task_id, feature_id=trigger.task_id)
         else:
             for key, value in trigger_payload.items():
                 if value not in (None, "", [], {}):
@@ -539,6 +565,15 @@ def plan_reader_stage_replan(
         failure_payload.get("trigger_event_id") or failure_event.causation_id or ""
     ).strip()
     rejected_plan = index.by_id.get(rejected_id)
+    discovery_input = None
+    if failure_payload.get("failure_scope") == "plan_admission" and not failure_fanout_id:
+        from zf.runtime.plan_admission_rework_lineage import task_discovery_admission_input
+        try:
+            discovery_input = task_discovery_admission_input(index, failure_event, rejected_plan)
+        except (ValueError, TypeError, KeyError) as exc:
+            return None, f"unverified_discovery_admission: {exc}"
+        if discovery_input:
+            failure_run_id = index.run_id(failure_event)
     if rejected_plan is not None and (
         rejected_plan.type != "task_map.ready" or not _same_run(rejected_plan, failure_run_id)
     ):
@@ -562,7 +597,7 @@ def plan_reader_stage_replan(
             # The old writer receipt is immutable. Retry accounting uses its proved ready/approval scope.
             failure_payload = {**failure_payload, **generation_lineage}
             failure_event = replace(failure_event, payload=failure_payload)
-        origin_payload = dict(rejected_plan.payload)
+        origin_payload = discovery_input or dict(rejected_plan.payload)
         from zf.runtime.plan_team_handoff import admission_replan_entry
 
         trigger_type, retry_entry_types = admission_replan_entry(
@@ -638,7 +673,11 @@ def plan_reader_stage_replan(
     if superseding_success is not None:
         return None, "superseded_by_candidate_ready"
     from zf.runtime.orchestrator_gap_admission import rejected_gap_admission
+    from zf.runtime.plan_admission_reader_closeout import admitted_discovery_gap
 
+    # Earlier discovery bridges dropped the owner's replan generation.
+    if admitted_discovery_gap(events, failure_event) is not None:
+        return None, "handled_by_gap_plan"
     gap_repairs: list[dict[str, Any]] = []
     failure_index = index.positions.get(failure_event.id, -1)
     for position, event in index.ordered(_GAP_PLAN_READY_EVENTS):
@@ -738,6 +777,19 @@ def plan_reader_stage_replan(
         for item in failure_payload.get("findings", []) or []
         if isinstance(item, dict)
     ]
+    if failure_event.type == "flow.discovery.failed":
+        from zf.runtime.module_gap_task_declarations import discovery_gap_feedback
+
+        if discovery_input and failure_payload.get("reason"):
+            findings.insert(0, {"severity": "high", "category": "gap_admission",
+                                "path": f"event:{failure_event.id}",
+                                "message": str(failure_payload["reason"])})
+        messages = discovery_gap_feedback(failure_payload.get("gap_task_contract_errors"))
+        findings[:0] = [
+            {"severity": "high", "category": "gap_task_contract", "message": message}
+            for message in messages
+            if not any(item.get("message") == message for item in findings)
+        ]
     # A new replan must name this rejection's adjudications, not an older
     # generation's inherited assessment. Failed packets never authorize approval.
     origin_payload.pop("plan_review_disposition_ref", None)
@@ -864,6 +916,7 @@ def plan_reader_stage_replan(
         events=events,
         workflow_run_id=failure_run_id,
         state_dir=state_dir,
+        rejected_plan_sources=source_event_ids if failure_payload.get("failure_scope") == "plan_admission" else None,
     )
     if target_ref:
         origin_payload.setdefault("target_ref", target_ref)
@@ -882,6 +935,17 @@ def plan_reader_stage_replan(
             f"{failure_event.type}"
         ),
     })
+    if (not authorized_generation and not origin_payload.get("stage_replan_generation")
+            and failure_payload.get("failure_scope") == "plan_admission" and rejected_plan is not None
+            and rejected_plan.payload.get("resume_scope") == "candidate_diagnosis_only"):
+        # Causation links this retry to the admission failure. The read-only
+        # diagnosis must still reference the original frozen Candidate failure.
+        from zf.runtime.plan_admission_rework_lineage import diagnosis_admission_retry
+
+        try:
+            origin_payload.update(diagnosis_admission_retry(index, failure_event, rejected_plan, failure_run_id))
+        except (KeyError, ValueError, TypeError) as exc:
+            return None, f"unverified_diagnosis_admission: {exc}"
     if authorized_generation:
         origin_payload.update({
             "stage_replan_generation": authorized_generation,

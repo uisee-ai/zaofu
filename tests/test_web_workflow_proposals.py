@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import pytest
 import yaml
 
 from zf.cli.flow import build_flow_intake, build_flow_submit_preview
@@ -304,6 +305,8 @@ def test_web_proposal_projection_and_exact_controlled_decisions(
             "create-workflow-proposal",
             {
                 "request_id": "REQ-WEB-PROPOSAL",
+                "conversation_id": "kanban-agent:default",
+                "thread_key": "orders-chat",
                 "kind": "issue",
                 "objective": "Fix checkout expiry and add a regression test",
                 "acceptance": ["Checkout remains valid for an active session."],
@@ -397,6 +400,13 @@ def test_web_proposal_projection_and_exact_controlled_decisions(
     ).json()
     assert submitted_detail["lifecycle"]["submitted"] is True
     assert submitted_detail["links"]["run_contract_ref"]
+    receipts = client.get("/api/projects/default/workflow-requests").json()["items"]
+    assert len(receipts) == 1 and receipts[0]["request_id"] == request_id
+    assert receipts[0]["origin_binding"]["thread_key"] == "orders-chat"
+    assert receipts[0]["origin_binding"]["conversation_id"] == "kanban-agent:default"
+    preview = client.post("/api/projects/default/main-bot/workflow-preview", json={"request_id": request_id}).json()
+    assert preview["status"] in {"submitted", "running"}
+    assert preview["acceptance"] == detail["requirement"]["acceptance"]
 
 
 def test_web_clarification_prepares_current_prd_request_without_agent_roundtrip(
@@ -874,3 +884,145 @@ def test_web_frozen_plan_detail_and_live_source_checks_at_approval(tmp_path, mon
     assert any(b["kind"] == "plan_input_invalid" for b in action.json()["blockers"])
     assert not writer.event_log.query(type="workflow.request.approved")
     assert not writer.event_log.query(type="workflow.invoke.requested")
+
+
+def test_workflow_history_exposes_only_verified_predecessor(tmp_path, monkeypatch):
+    client, state = _client(tmp_path, monkeypatch)
+    path = "/api/projects/default/workflow-requests/REQ-HISTORY"
+    for index in (1, 2):
+        key = f"prepare-{index}"
+        response = client.post(
+            "/api/projects/default/actions/workflow-request",
+            headers={"x-zf-web-token": "test-token", "x-idempotency-key": key},
+            json=_action_body(key, {
+                "request_id": "REQ-HISTORY", "kind": "issue", "backend": "mock", "allow_missing_env": True,
+                "objective": f"Fix checkout expiry and add a regression test {index}",
+                "acceptance": ["Checkout remains valid for an active session."],
+            }),
+        )
+        assert response.status_code == 202, response.text
+        detail = client.get(path).json()
+        if index == 1:
+            assert detail["previous_proposal"] is None
+            original = detail
+    prior = detail["previous_proposal"]
+    assert prior and prior["request_revision"] == original["result"]["revision"] == detail["result"]["revision"] - 1
+    assert prior["stage_graph"] == original["proposal"]["stage_graph"]
+    assert prior["permissions"] == original["proposal"]["permissions"]
+    assert "private_config_candidate_ref" not in prior
+    (state / original["result"]["proposal_ref"]["ref"]).unlink()
+    assert client.get(path).json()["previous_proposal"] is None
+
+
+def test_two_clients_submit_the_same_workflow_only_once(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from zf.runtime.control_actions import ControlledActionService
+
+    first, state = _client(tmp_path, monkeypatch)
+    second = TestClient(first.app)
+    headers = {"x-zf-web-token": "test-token"}
+    actions = "/api/projects/default/actions/"
+    response = first.post(actions + "workflow-request", headers=headers, json=_action_body("prepare-race", {
+        "request_id": "REQ-RACE", "kind": "issue", "backend": "mock", "allow_missing_env": True,
+        "objective": "Fix checkout expiry and add a regression test",
+        "acceptance": ["Checkout remains valid for an active session."],
+    }))
+    assert response.status_code == 202, response.text
+    prepared = response.json()
+    body = _action_body("two-tabs-same-approval", {
+        "request_id": prepared["request_id"], "proposal_digest": prepared["proposal_digest"],
+        "proposal_ref": prepared["proposal_ref"], "kind": "issue", "intake_ref": prepared["intake_ref"],
+        "allow_missing_env": True,
+    })
+    url = actions + "workflow-submit"
+    entered, release = Event(), Event()
+    submit = ControlledActionService._workflow_submit
+
+    def pause_at_submit(service, **kwargs):
+        entered.set()
+        assert release.wait(15)
+        return submit(service, **kwargs)
+
+    monkeypatch.setattr(ControlledActionService, "_workflow_submit", pause_at_submit)
+    monkeypatch.setattr("zf.runtime.workflow_delivery.ensure_submitted_workflow_runtime", lambda value, **kw: value)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(first.post, url, headers=headers, json=body)
+        try:
+            assert entered.wait(10)
+            duplicate = pool.submit(second.post, url, headers=headers, json=body).result(timeout=10)
+            assert duplicate.status_code == 202 and duplicate.json()["status"] == "duplicate_pending", duplicate.text
+        finally:
+            release.set()
+        submitted = pending.result(timeout=15)
+    assert submitted.status_code == 202, submitted.text
+    assert second.post(url, json=body).status_code == 403
+    replay = second.post(url, headers=headers, json=body)
+    assert replay.status_code == 202 and replay.json()["idempotency"]["status"] == "replayed"
+    assert len([e for e in EventLog(state / "events.jsonl").read_all() if e.type == "workflow.invoke.requested"]) == 1
+
+
+def test_workflow_submit_releases_only_its_idle_codex_process(tmp_path, monkeypatch):
+    """An idle app server's cwd is a real holder, even without an advisory lock."""
+    import subprocess
+    import sys
+    from zf.web import codex_app_server_pool as servers
+    from zf.web.codex_rpc_mux import CodexSharedServerKey
+    from zf.runtime.environment_usage import environment_mutation
+    from zf.runtime.control_actions import ControlledActionService
+
+    project = tmp_path / "project"
+    project.mkdir()
+    client, _ = _client(project, monkeypatch)
+    pool = servers.CodexAppServerPool()
+    monkeypatch.setattr(servers, "CODEX_APP_SERVER_POOL", pool)
+
+    def start(server, **_):
+        server._process = subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+            cwd=server.cwd, text=True,
+        )
+
+    monkeypatch.setattr(servers.PooledCodexAppServer, "start", start)
+
+    def acquire(name, cwd):
+        key = CodexSharedServerKey.build(binary_path=name)
+        return pool.acquire(key=key, args=[name], cwd=cwd, env=None, init_params={})
+
+    try:
+        idle, busy, other = acquire("one", project), acquire("two", project), acquire("three", tmp_path)
+        bound = acquire("thread-bound", project)
+        pool.bind_thread("turn", bound)
+        bound.release_handle()
+        idle.release_handle()
+        other.release_handle()
+        seen = []
+
+        def launch(self, **kwargs):
+            seen.append(kwargs["action"])
+            assert not idle.is_alive() and other.is_alive()
+            if busy.active_handles:
+                assert busy.is_alive() and bound.is_alive()
+                with pytest.raises(TimeoutError, match="resource in use"):
+                    with environment_mutation(project):
+                        pass
+            else:
+                with environment_mutation(project):
+                    assert not busy.is_alive() and not bound.is_alive()
+            return {"ok": True}
+
+        monkeypatch.setattr(ControlledActionService, "execute", launch)
+        url = "/api/projects/default/actions/workflow-submit"
+        headers = {"x-zf-web-token": "test-token"}
+        body = {"request_id": "cold", "intake_ref": "intake.json", "kind": "issue"}
+        assert client.post(url, json=_action_body("unauth", body)).status_code >= 400
+        assert idle.is_alive()
+        for name in ("active", "idle"):
+            result = client.post(url, headers=headers, json=_action_body(name, body))
+            assert result.is_success, result.text
+            pool.unbind_thread("turn", bound)
+            busy.release_handle()
+        assert seen == ["workflow-submit"] * 2
+    finally:
+        pool.shutdown_all()

@@ -4,134 +4,43 @@ paths:
   - "tasks/**"
 ---
 
-# Backlog & Sprint Rules
+# 候选、立项与归档
 
-This rule auto-loads only when working on `backlogs/` or `tasks/` files.
-Keeps the main CLAUDE.md focused on architecture; pulls in
-sprint/backlog discipline only when relevant.
+`backlogs/` 是本地候选，未经批准不提交。只有用户明确批准执行的**新任务**才使用
+`tasks/active/YYYY-MM-DD-HHMM-approved-<slug>.md`，完成后同名归档至 `tasks/done/`。
+`approved-` 是 slug 前缀，不能由文件名推断授权。历史文件保留原位置和名称，不迁移，不批量纳入版本库。
 
-## 目录边界(2026-05-19 audit 后确定)
+## 状态与验收
 
-- **`backlogs/` = 候选项**(候选 / 调研 / 想法 / DEFER)。状态为
-  `proposed` 或 `defer`。**未立项时停留在这里**。注意:`backlogs/`
-  在 .gitignore 里,候选项是 local working notes,不上 git。
-- **`tasks/` = 活跃 sprint + 归档**(git-tracked)。状态为 `active` 或
-  `done`。**一旦立项,整个文件移到这里并按精确路径 stage**;完成后**留在 tasks/
-  归档**(不要再 mv 回去)。
-- 两个目录文件命名一致:`YYYY-MM-DD-HHMM-<slug>.md`,UTC 时戳生成
-  `date -u +%Y-%m-%d-%H%M`。Lex order = chronological,所以
-  `ls tasks/ | tail` 永远是最新 sprint。
-- 历史无时戳文件保留原样,**新文件必须遵守**。
+新建候选使用 `YYYY-MM-DD-HHMM-<slug>.md`（UTC，`date -u +%Y-%m-%d-%H%M`）。
+第一段必须含 `> 状态:`，使用下列值之一。
 
-## 状态字段强制(2026-05-19 起所有新建文件必须有)
+| 状态 | 需要记录 |
+| --- | --- |
+| `proposed` | 本地候选和待验证问题 |
+| `active` | 已批准范围、可测试的验收步骤和预期结果，每项用 `step -> verify: check` |
+| `done` | 验证结果与单独一行 `> 实现 commit: <short-sha> <subject>`，用真实提交至少 7 位短哈希和原始标题 |
+| `defer` | 可观察的具体重启条件 |
+| `superseded` | 替代任务路径和原因 |
+| `obsoleted` | 不再成立的前提 |
 
-每个 backlog / sprint 文件**第一段**必须含 `> 状态:` 行,取值之一:
+## 仅对批准范围执行
 
-| 状态 | 含义 | 必填附注 |
-|---|---|---|
-| `proposed` | backlog 候选项,未立项 | — |
-| `active` | 已立项,正在做或即将做 | sprint plan 必须包含 TDD acceptance |
-| `done` | 已完成 | **必须**带 commit hash 引用(短 7 位 + 提交标题) |
-| `defer` | 延期 | **必须**带具体触发条件("当 X 发生时再做") |
-| `superseded` | 被另一 sprint 取代 | 必须指向新 sprint 路径 + 解释为什么 |
-| `obsoleted` | 设计前提已不成立 | 必须解释为什么(对比 superseded:前者主动取代,后者前提变了) |
+1. 确认授权和目标文件不存在。先建所需目录。对通常未跟踪的本地候选，保留原 UTC 时间并加一次前缀，
+   例如 `mv backlogs/2026-12-12-0015-fix.md tasks/active/2026-12-12-0015-approved-fix.md`。
+   只有 `git ls-files --error-unmatch -- <source>` 成功且在授权范围内才用 `git mv -- <source> <target>`。
+2. 更新为 `active`，按验收步骤实现并聚焦验证。按精确路径暂存，例如
+   `git add -- tasks/active/2026-12-12-0015-approved-fix.md`。遵守根目录 Git 规则，逐一指定实现、测试和任务路径。
+   不得强制暂存被忽略的文件。仅分析或未批准候选不自动提交。
+3. 提交已验证的实现和 active 任务。核实实现提交已进入当前历史，记录 `git show -s --format='%h %s' <sha>`。
+   满足全部验收后再写 `done`，将该任务移入 `tasks/done/`，精确指定移出和移入路径，单独提交归档。
+   用户已批准执行的批次须在最终回复前完成实现与状态提交。仅在用户明确要求时 push。
 
-**反 pattern 案例**(2026-05-19 audit 抓到的 21 个 "状态: backlog" 滞后头):
-PWF-AUGMENT-BATCH-3、EVAL-METRIC-SNAPSHOT-IN-HEALTH、PREREQ-A/B/C、
-ZF-LH-SP-001、Long-Horizon P0 batch-2、PWF-PRECOMPACT/SESSION-ISO、
-11 个 EVAL-* — 都已实施但 backlog 文件状态头未更新。
+## 复现与审计
 
-## 立项 / 完成 / 延期的机械动作
-
-```bash
-# 立项(候选项 → 活跃 sprint)
-mv backlogs/2026-05-19-tr-foo.md tasks/
-# 然后编辑 status → active
-# commit 时只 stage 精确目标: git add -- tasks/2026-05-19-tr-foo.md
-# 仅当 git ls-files --error-unmatch <source> 成功时才使用 git mv
-
-# 完成
-# 编辑 status → done (2026-05-19 commit `abc1234` "feat: TR-FOO-001 — ...")
-# 文件留在 tasks/(归档,不要 git rm)
-# 用户已明确批准执行的 backlog/task batch,完成聚焦验证后直接 commit
-# 实现与任务状态;未批准候选和纯分析不自动 commit;push 仍需显式要求。
-
-# 延期
-# 编辑 status → defer (2026-05-19 audit) — 具体触发条件: "<X>"
-# 文件留在原目录
-```
-
-## Acceptance criteria 用 `step → verify: check` 格式
-
-每个 sprint 任务机械化 TDD-able:
-
-```
-1. add MemoryStore.get(last_days=N)   → verify: unit test green
-2. wire into recovery._render_memory  → verify: integration test green
-3. delete StalenessChecker age branch → verify: full pytest green
-```
-
-Weak verification ("make it work") forces rework;strong verification
-lets the TDD loop run unattended.
-
-## 周期性 audit(2026-05-19 起每周或主线 batch 完成时跑一次)
-
-**推荐**:如果本地存在 slash command `/audit-backlogs`,优先用它机械化执行;
-否则直接按下面的底层配方 dry-run:
-
-```
-/audit-backlogs                         # dry-run report
-/audit-backlogs --apply                 # 看完报告后应用 DONE 更新
-/audit-backlogs --since "1 month ago"   # 拓宽时间窗
-```
-
-DEFER 类**不会被自动改**(需要人填触发条件),会列在报告里让你手工补。
-
-**底层配方**:
-
-```bash
-# 找所有"状态: backlog/proposed"但实际可能已实施的文件
-grep -lE "^> 状态: (backlog|proposed)$" backlogs/*.md tasks/*.md 2>/dev/null
-
-# 交叉对照 git log 看是否有匹配 commit
-git log --since="2 weeks ago" --oneline | grep -iE "<sprint-id-pattern>"
-
-# 也查 src/ 是否有引用(本会话已实施但未 commit 的情况)
-grep -rln "<sprint-id>" src/zf/ 2>/dev/null | grep -v __pycache__
-
-# 滞后但已 commit → 改 status 为 done + commit hash
-# 滞后但未 commit → 改 status 为 done UNCOMMITTED + src 引用
-# 真未做的 → 改 status 为 defer + 触发条件(人填)
-```
-
-**经验值**:每开 ≥10 个 backlog 后,做一次 audit。本周 80 个 backlog
-中 27 个标"状态: backlog",其中 **21 个其实已 done**,差点变成永久债。
-
-## Validate-First Discipline (Stale-Backlog Anti-Pattern)
-
-Bug candidates identified in one sprint (e.g. B-NEW-X "candidate"
-items) **must be re-validated against current HEAD before
-implementation**. Codebase moves fast — an upstream fix in a related
-B-NEW commit can incidentally close a downstream candidate, and
-implementing the obsolete fix wastes engineering or modifies code that
-no longer needs it.
-
-Before opening a kernel-fix PR for a carried-over backlog item:
-
-1. **Reproduce on current HEAD** — find the original failure
-   signature (events.jsonl line, log message, exception) and confirm
-   it still appears. For ship-blocking bugs, the most recent
-   `ship.blocked.blockers` payload is canonical.
-2. **If not reproducing**, downgrade the item to "verified resolved",
-   note which commit closed it, and skip the fix.
-3. **If reproducing**, the test cases must include the **exact**
-   replay payload from current state, not the historical one.
-
-Past saves: 2026-05-17 confirmed B-NEW-13/14 still reproduce by
-reading the configured state dir's `events.jsonl` tail (avoided premature fire); B-NEW-1..10
-churn shows how fast the bug surface shifts within one cangjie cycle.
-
-Corollary for cangjie-driven sprints: **fire a real cangjie task
-before doing kernel work**, not the other way around. The cangjie
-event stream is the current evidence source for "what zaofu still fails on
-today".
+- 旧缺陷在当前 HEAD 先复现，核实原事件、日志或异常。发布阻塞以最新 `ship.blocked.blockers` 为准。
+  仍复现则测试回放当下的实际载荷。确认已解决则记录 `verified-resolved`、验证和对应提交，避免重复修补。
+  证据不足不得宣称完成。cangjie 驱动的批次先在获准范围内运行真实 cangjie 任务，再据当前事件决定内核修复。
+- 每周、每累计至少 10 个候选以及主线批次结束时审计陈旧候选。先按
+  [审计流程](../commands/audit-backlogs.md) 比对近期 Git 历史和现有实现。已验证完成的更新为 `done`，
+  未解决的标为 `defer` 并给出具体触发条件。不得凭关键词、注释或未提交代码断言完成。

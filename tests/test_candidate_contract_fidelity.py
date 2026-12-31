@@ -149,6 +149,41 @@ def test_planner_and_critic_preflight_reports_ambiguous_ids_without_losing_oblig
     )
 
 
+def test_scoped_candidate_defers_post_delivery_checks_but_keeps_shared_probes():
+    from zf.runtime.candidate_reader_assignments import scope_reader_contract
+    from zf.runtime.task_pipeline_briefing import verification_result_template
+
+    probe = {"command_id": "head", "command_digest": "a"*64, "command": "git rev-parse HEAD",
+             "tier": "fast", "owner": "candidate_verify", "acceptance_ids": ["scope", "delivery"]}
+    human = {"command_id": "dev", "command_digest": "b"*64, "command": "git rev-parse dev",
+             "tier": "fast", "owner": "human", "acceptance_ids": ["delivery"]}
+    snapshot = {"task_id": "audit", "verification_commands": [probe, human],
+                "acceptance_criteria": [
+                    {"acceptance_id": "scope", "verification_command_ids": ["head"]},
+                    {"acceptance_id": "delivery", "verification_owner": "human",
+                     "verification_command_ids": ["head", "dev"]}]}
+    contract = _aggregate_contract_snapshot(
+        [snapshot], workflow_run_id="run", task_id="candidate", contract_revision="r1",
+        task_map_generation="g1", base_commit="base", task_ref="candidate",
+        candidate_event_id="event", freeze_descriptor={}, child_authorities=[],
+        package_identity={"plan_artifact_package_digest": "d"*64},
+    )
+    spec = {"candidate_reader_assignments": [{
+        "role_instance": "reader", "journey_ids": [],
+        "acceptance": [{"task_id": "audit", "acceptance_id": name} for name in ("scope", "delivery")],
+    }]}
+    scope = scope_reader_contract(contract, spec, role="reader", target="a"*40)
+    template = verification_result_template(contract)
+    assert [p["command"] for p in template["probe_receipts"]] == [probe["command"]]
+    assert len(template["requirement_results"]) == 2
+    rows = {r["verification_owner"]: r for r in template["requirement_results"]}
+    assert rows["candidate_verify"]["status"] == "passed"
+    assert scope["human_acceptance_ids"] == [rows["human"]["acceptance_id"]]
+    assert rows["human"]["status"] == "not_applicable"
+    assert rows["human"]["evidence_refs"] == rows["human"]["reproduction_commands"] == []
+    assert snapshot["verification_commands"] == [probe, human]
+
+
 def test_unbound_impl_self_check_stays_out_of_scoped_candidate_contract():
     from zf.runtime.candidate_reader_assignments import scope_reader_contract
     from zf.runtime.verification_commands import command_digest

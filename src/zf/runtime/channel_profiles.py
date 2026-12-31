@@ -12,6 +12,7 @@ from zf.runtime.channel_contracts import (
     CHANNEL_PERMISSION_PROFILES,
     CHANNEL_VISIBILITY_PROFILES,
     normalize_channel_role,
+    MAX_DIRECT_CHANNEL_SKILLS,
     normalize_channel_skill_refs,
     normalize_member_type,
     normalize_permission_profile,
@@ -117,6 +118,8 @@ def bind_channel_member_profile(
             f"{visibility_ceiling!r}"
         )
 
+    if len(profile.skill_refs) > MAX_DIRECT_CHANNEL_SKILLS:
+        return None, "profile skill_refs supports at most 8 direct methods"
     profile_skills = normalize_channel_skill_refs(profile.skill_refs)
     requested_skills = normalize_channel_skill_refs(payload.get("skill_refs"))
     if requested_skills and not set(requested_skills).issubset(profile_skills):

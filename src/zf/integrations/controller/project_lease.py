@@ -3,6 +3,15 @@
 from urllib.parse import urlencode
 
 
+def release_project(transport, body):
+    from zf.integrations.controller.commands import digest
+    lease = body['lease']['id']
+    evidence = {'lease': lease, 'project': body['project_id'], 'policy_version': body['policy_version']}
+    return transport.request('POST', '/internal/v1/me/execution-leases/' + lease, {
+        'action': 'release', 'policy_version': body['policy_version'],
+        'result_ref': 'runtime:' + lease, 'digest': digest(evidence)})
+
+
 def retire_released(ledger, key, transport, policy, credentials, state_dir):
     from zf.integrations.controller.execution import process_identity
     from zf.runtime.workflow_runtime_start import _runtime_owner

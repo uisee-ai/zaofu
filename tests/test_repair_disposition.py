@@ -97,7 +97,7 @@ def test_disposition_rejects_stale_or_unbound_evidence(tmp_path, fault):
 
 
 def test_resident_disposition_uses_current_bound_case_and_runtime_entry(tmp_path):
-    _, log, writer, config, old, _, payload, service, _, _ = _replacement(tmp_path)
+    root, log, writer, config, old, _, payload, service, _, _ = _replacement(tmp_path)
     writer.emit("run.manager.resident.prompted", payload={"request_id": "disposition-1", "instance_id": "run-manager"})
     writer.emit("run.manager.action.effect.pending", payload={"request_id": "disposition-1",
         "action": "resident-agent-reprompt", "recovery_case_id": "diagnosis",
@@ -106,7 +106,10 @@ def test_resident_disposition_uses_current_bound_case_and_runtime_entry(tmp_path
         "request_id": "disposition-1", "recommended_route": "controlled_action", "action": "repair-closeout-dispose"})
     prior = next(x for x in build_recovery_case_projection(log.read_all())["cases"]
                  if x["recovery_case_id"] == "diagnosis")
-    run_manager_tick(state_dir=service.state_dir, writer=writer, config=config, project_root=tmp_path, spawn_repairs=False)
+    with patch("zf.runtime.self_repair_runner.harness_root", return_value=root), patch(
+        "zf.runtime.self_repair_runner.tempfile.gettempdir", return_value=str(tmp_path / "tmp"),
+    ):
+        run_manager_tick(state_dir=service.state_dir, writer=writer, config=config, project_root=tmp_path, spawn_repairs=False)
     row = next(x for x in build_repair_merge_queue(log.read_all())["items"] if x["queue_id"] == old["queue_id"])
     assert row["status"] == "discarded"
     assert next(x for x in build_recovery_case_projection(log.read_all())["cases"]
@@ -153,7 +156,7 @@ def test_legacy_operator_failure_needs_complete_bound_causation(tmp_path, broken
 def test_resident_cannot_bypass_either_case_gate(tmp_path, blocked_case):
     from zf.runtime.repair_disposition import prepare_disposition
 
-    _, log, writer, config, _, _, payload, service, _, _ = _replacement(tmp_path)
+    root, log, writer, config, _, _, payload, service, _, _ = _replacement(tmp_path)
     prepared = prepare_disposition(state_dir=service.state_dir, events=log.read_all(), config=config,
                                    payload=payload, request_event_id="preview")
     writer.emit("run.manager.resident.prompted", payload={"request_id": "gated", "instance_id": "run-manager"})
@@ -164,5 +167,8 @@ def test_resident_cannot_bypass_either_case_gate(tmp_path, blocked_case):
         "recovery_case_id": "request-case" if blocked_case == "request" else prepared["recovery_case_id"]})
     writer.emit("run.manager.agent.recommendation", actor="run-manager", payload={**payload,
         "request_id": "gated", "recommended_route": "controlled_action", "action": "repair-closeout-dispose"})
-    run_manager_tick(state_dir=service.state_dir, writer=writer, config=config, project_root=tmp_path, spawn_repairs=False)
+    with patch("zf.runtime.self_repair_runner.harness_root", return_value=root), patch(
+        "zf.runtime.self_repair_runner.tempfile.gettempdir", return_value=str(tmp_path / "tmp"),
+    ):
+        run_manager_tick(state_dir=service.state_dir, writer=writer, config=config, project_root=tmp_path, spawn_repairs=False)
     assert not any(e.type == "run.manager.repair.merge.discarded" for e in log.read_all())

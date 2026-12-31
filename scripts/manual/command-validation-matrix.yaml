@@ -1,0 +1,172 @@
+schema_version: zf-manual-command-validation.v1
+
+# `parser` is covered for every fenced manual invocation by manual_commands.py.
+# These examples link to their CLI implementations or regression tests.
+# The execution class keeps state-writing and external commands out of
+# smoke runs against an original completed project.
+cases:
+  - id: cli-version
+    execution_class: completed-project-readonly
+    command: [--version]
+    documents: [src/zf/cli/main.py]
+
+  - id: validate-config
+    execution_class: completed-project-runtime-cache-refresh
+    command: [validate, --path, "{config_path}"]
+    documents: [src/zf/cli/validate.py]
+
+  - id: status-workers
+    execution_class: completed-project-readonly
+    command: [status, --workers]
+    documents: [src/zf/cli/status.py]
+
+  - id: kanban-board
+    execution_class: completed-project-readonly
+    command: [kanban, --board, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/kanban.py]
+
+  - id: task-trace
+    execution_class: completed-project-readonly
+    command: [task, trace, "{task_id}", --format, json, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/task_trace.py]
+
+  - id: events-tail
+    execution_class: completed-project-readonly
+    command: [events, --last, "50", --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/events.py]
+
+  - id: workflow-routes
+    execution_class: completed-project-readonly
+    command: [workflow, routes, --task, "{task_id}", --format, json, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/workflow.py]
+
+  - id: workflow-inspect
+    execution_class: completed-project-readonly
+    command: [workflow, inspect, --config, "{config_path}", --format, json]
+    documents: [src/zf/cli/workflow.py]
+
+  - id: workflow-audit
+    execution_class: completed-project-readonly
+    command: [workflow, audit, --task, "{task_id}", --format, json, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/workflow.py]
+
+  - id: workflow-gates
+    execution_class: completed-project-readonly
+    command: [workflow, gates, --format, json, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/workflow.py]
+
+  - id: projection-status
+    execution_class: completed-project-projection-refresh
+    command: [projection, --state-dir, "{state_dir}", status, --json]
+    documents: [src/zf/cli/projection.py]
+
+  - id: projection-doctor
+    execution_class: completed-project-projection-refresh
+    command: [projection, --state-dir, "{state_dir}", doctor, --projection, all, --json]
+    documents: [src/zf/cli/projection.py]
+
+  - id: runs-list
+    execution_class: completed-project-projection-refresh
+    command: [runs, --state-dir, "{state_dir}", list, --json]
+    documents: [src/zf/cli/runs.py]
+
+  - id: runs-for-task
+    execution_class: completed-project-readonly
+    command: [runs, --state-dir, "{state_dir}", for-task, "{task_id}"]
+    documents: [src/zf/cli/runs.py]
+
+  - id: goal-show
+    execution_class: completed-project-readonly
+    command: [goal, show, --state-dir, "{state_dir}", --json]
+    documents: [src/zf/cli/goal.py]
+
+  - id: metrics-snapshot
+    execution_class: completed-project-readonly
+    command: [metrics, snapshot, --format, json, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/metrics.py]
+
+  - id: refs-verify
+    execution_class: completed-project-readonly
+    command: [refs, verify]
+    documents: [src/zf/cli/refs.py]
+
+  - id: trace-delivery
+    execution_class: completed-project-readonly
+    command: [trace, delivery, "{feature_id}", --format, json, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/trace.py]
+
+  - id: ctx-check
+    execution_class: completed-project-readonly
+    command: [ctx, --task, "{task_id}", --mode, check, --json, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/ctx.py]
+
+  - id: attempt-inspect
+    execution_class: completed-project-projection-refresh
+    command: [attempt, inspect, "{attempt_id}", --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/attempt.py]
+
+  - id: artifact-list
+    execution_class: completed-project-readonly
+    command: [artifact, list, --attempt, "{attempt_id}", --json, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/artifact.py]
+
+  - id: attempt-missing-reads
+    execution_class: completed-project-projection-refresh
+    command: [attempt, missing-reads, "{attempt_id}", --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/attempt.py]
+
+  - id: artifact-catalog-list
+    execution_class: completed-project-projection-refresh
+    command: [artifact, catalog, list, --limit, "20", --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/artifact.py]
+
+  - id: goal-dossier
+    execution_class: completed-project-projection-output
+    command: [report, goal-dossier, --run-id, "{run_id}", --state-dir, "{state_dir}", --out, "{output_dir}/goal-dossier"]
+    documents: [src/zf/cli/report.py]
+
+  - id: recover-workflow-preview
+    execution_class: snapshot-state-projection-write
+    command: [recover, workflow, --dry-run, --json, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/recover.py]
+
+  - id: runs-rebuild
+    execution_class: snapshot-state-projection-write
+    command: [runs, --state-dir, "{state_dir}", rebuild]
+    documents: [src/zf/cli/runs.py]
+
+  - id: artifact-read
+    execution_class: live-runtime-worker-credential
+    command: [artifact, read, --attempt, "{attempt_id}", --source, "{source_id}", --artifact, "{artifact_id}", --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/artifact.py]
+
+  - id: artifact-read-denied
+    execution_class: snapshot-canonical-event-write
+    command: [artifact, read, --attempt, "{attempt_id}", --source, "{source_id}", --artifact, "{artifact_id}", --state-dir, "{state_dir}"]
+    expected_exit_codes: [1]
+    documents: [src/zf/cli/artifact.py]
+
+  - id: channel-say
+    execution_class: snapshot-canonical-event-write
+    command: [channel, say, "{channel_id}", --text, command-validation, --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/channel.py]
+
+  - id: workflow-start-apply
+    execution_class: authorized-canonical-write
+    command: [workflow, start, --apply, --proposal-event-id, "{proposal_event_id}", --authorization-ref, "{authorization_ref}", --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/workflow.py]
+
+  - id: runtime-start-stop
+    execution_class: live-runtime-provider
+    command: [start]
+    documents: [src/zf/cli/start.py]
+
+  - id: web-playwright
+    execution_class: live-service-browser
+    command: [web, --host, 0.0.0.0, --port, "8002", --state-dir, "{state_dir}"]
+    documents: [src/zf/cli/web.py]
+
+  - id: feishu-sync
+    execution_class: external-integration
+    command: [feishu, sync-kanban-table, --dry-run]
+    documents: [tests/test_cli_feishu.py]

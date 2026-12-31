@@ -112,6 +112,27 @@ def test_ensure_minimal_runtime_state_bootstraps_and_is_idempotent(tmp_path: Pat
     assert TaskStore(state / "kanban.json").get("KEEP-1") is not None
 
 
+@pytest.mark.parametrize("propose", [False, True])
+def test_auto_issue_never_falls_through_to_prd(tmp_path: Path, monkeypatch, capsys, propose):
+    _write_multi_kind_config(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zf.cli.workflow_run.workflow_route_catalog", lambda config: {"routes": [
+        {"route_id": "delivery:issue:standard", "kind": "issue", "available": False},
+        {"route_id": "delivery:prd:standard", "kind": "prd"},
+    ]})
+    (tmp_path / "bug.md").write_text(
+        "---\nschema: issue-candidate.v1\nbug_id: BUG-42\ntitle: Filter regression\n"
+        "dedupe_key: filter-42\nrepro_command: pytest\nallowed_paths: [app.py]\n---\nReproduce."
+    )
+    args = ["workflow", "run", "--from", "bug.md", "--format", "json"]
+    assert main(args + (["--propose"] if propose else [])) != 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "workflow_route_unavailable"
+    assert result["route_id"] == "delivery:issue:standard"
+    assert "prd_ref" not in result
+    assert not (tmp_path / ".zf" / "kanban.json").exists()
+
+
 def test_workflow_run_preview_selects_routes_across_all_demand_kinds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ):
@@ -370,3 +391,30 @@ def test_candidate_continuation_action_auto_launches_runtime(
     assert out["runtime_start"]["status"] == "running"
     workflow_runtime_launcher.assert_called_once()
 
+
+
+@pytest.mark.parametrize("action", [[], ["--propose"], ["--apply"]])
+@pytest.mark.parametrize("missing", ["repro_command", "allowed_paths"])
+def test_typed_issue_requires_reproduction_and_scope_before_writes(
+    tmp_path: Path, monkeypatch, capsys, action, missing,
+):
+    config = _write_multi_kind_config(tmp_path, state_dir="intake-state")
+    state = tmp_path / load_config(config).project.state_dir
+    monkeypatch.chdir(tmp_path)
+    fields = {"repro_command": "pytest tests/test_filter.py", "allowed_paths": "[src/filter.py]"}
+    del fields[missing]
+    (tmp_path / "bug.md").write_text(
+        "---\nschema: issue-candidate.v1\nbug_id: BUG-7\ntitle: Wrong owner\ndedupe_key: owner-7\n"
+        + "".join(f"{key}: {value}\n" for key, value in fields.items()) + "---\nReproduce."
+    )
+    args = ["workflow", "run", "--from", "bug.md", "--format", "json"]
+    assert main(args + action) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "invalid_payload"
+    assert missing in result["reason"]
+    assert result["route_id"] == "delivery:issue:standard"
+    assert not (state / "kanban.json").exists()
+    assert not (state / "events.jsonl").exists()
+    override = ["--verification", "pytest tests/test_filter.py"] if missing == "repro_command" else ["--scope", "src/filter.py"]
+    assert main(args + override) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "preview"

@@ -237,7 +237,7 @@ def test_invalid_skill_frontmatter_is_reported(tmp_path: Path):
 
 
 def test_prod_verify_and_judge_skill_activation_boundaries():
-    root = Path(__file__).resolve().parents[1] / "skills"
+    root = Path(__file__).resolve().parents[1] / "yoke"
     judge = read_skill_metadata(
         root / "zf-goal-closure-judge-contract" / "SKILL.md",
         expected_name="zf-goal-closure-judge-contract",
@@ -538,12 +538,12 @@ def test_dev_codex_example_materializes_each_role_skills_and_dependencies(
 ):
     example = (
         Path(__file__).parent.parent
-        / "examples"
+        / "tests/fixtures/legacy"
         / "tmp"
         / "dev-codex-backends.yaml"
     )
     if not example.exists():
-        pytest.skip("examples/tmp/dev-codex-backends.yaml not present")
+        pytest.skip("tests/fixtures/legacy/tmp/dev-codex-backends.yaml not present")
 
     config = load_config(example)
     missing_sources = [

@@ -19,7 +19,7 @@ def build_plan_material_router(resolve_ctx):
         if ctx is None:
             raise HTTPException(404, "unknown project")
         summary = build_plan_preview_summary(ctx.state_dir,
-            list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all()),
+            list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()),
             plan_id=plan_id, project_root=ctx.project_root)
         if not summary.get("ok"):
             raise HTTPException(404, "unknown plan")

@@ -48,6 +48,8 @@ def delivery_evidence(events: list[ZfEvent], channel: dict[str, Any], thread_id:
     }
     plans = [
         {"request_id": row.get("request_id"), "subject_type": row.get("subject_type"),
+         "event_id": row["request_event_id"], "revision": row.get("revision") or 1,
+         "agent_thread": row.get("thread_key") or row.get("thread_id") or "",
          "task_id": row.get("task_id"), "status": "awaiting_approval"}
         for row in pending_kanban_plan_requests(events)
         if _matches(row.get("workflow_parameters") or {}, channel["channel_id"], thread_id, prd)
@@ -61,7 +63,9 @@ def delivery_evidence(events: list[ZfEvent], channel: dict[str, Any], thread_id:
             continue
         if not _matches(authority, channel["channel_id"], thread_id, prd):
             continue
-        plans.append({"request_id": proposal["proposal_id"], "task_id": payload.get("task_id") or "",
+        plans.append({"event_id": proposal["proposal_event_id"], "revision": proposal.get("revision") or 1,
+                      "agent_thread": proposal.get("thread_key") or "",
+                      "request_id": proposal["proposal_id"], "task_id": payload.get("task_id") or "",
                       "subject_type": "task_create" if action == "create-task" else "task_workflow",
                       "status": "awaiting_approval" if proposal["valid"] else "needs_revision"})
     projection = build_run_admission_projection(events)

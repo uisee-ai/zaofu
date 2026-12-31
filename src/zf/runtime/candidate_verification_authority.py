@@ -9,7 +9,8 @@ from typing import Any, Mapping
 
 from zf.core.events.model import ZfEvent
 from zf.runtime.candidate_command_identity import candidate_command_ids
-from zf.runtime.candidate_reader_assignments import candidate_acceptance_id
+from zf.runtime.candidate_criteria_recovery import recover_candidate_criteria
+from zf.runtime.candidate_reader_assignments import assigned_spec, candidate_acceptance_id, scope_reader_contract
 from zf.runtime.candidate_freeze_recovery_identity import frozen_candidate_occurrences, native_freeze_for_recovery
 from zf.runtime.candidate_result_binding import (
     candidate_task_source_commits,
@@ -133,6 +134,7 @@ def prepare_candidate_verification_authority(
         raise CandidateVerificationAuthorityError(str(exc)) from exc
     child_authorities: list[dict[str, Any]] = []
     child_snapshots: list[dict[str, Any]] = []
+    retained_plans = {}
     for child_task_id in completed_task_ids:
         reuse = reused.get(child_task_id)
         child_generation = str(reuse["task_map_generation"]) if reuse else generation
@@ -183,6 +185,9 @@ def prepare_candidate_verification_authority(
                 raise CandidateVerificationAuthorityError(
                     f"candidate task {child_task_id!r} has no current TaskStore authority"
                 )
+            if reuse and reuse.get("retained_task_evidence"):
+                # candidate_child_proofs already checked both Plan rows and the original Verify.
+                retained_plans[child_task_id] = current_task.contract.evidence_contract.get("source_refs") or {}
             try:
                 current_identity = reuse["prior_identity"] if reuse else current_task_contract_identity(current_task)
             except Exception as exc:
@@ -264,6 +269,10 @@ def prepare_candidate_verification_authority(
             )
         completed_task_ids = sorted(row["task_id"] for row in child_authorities)
 
+    spec = assigned_spec(Path(runtime.state_dir), body)
+    candidate_inputs = recover_candidate_criteria(
+        Path(runtime.state_dir), body, spec, child_snapshots, retained_plans=retained_plans,
+    )
     authority_seed = {
         "workflow_run_id": workflow_run_id,
         "anchor_task_id": anchor_task_id,
@@ -275,10 +284,14 @@ def prepare_candidate_verification_authority(
         "freeze_receipt_digest": freeze_digest,
         "child_authorities": child_authorities,
     }
+    if candidate_inputs is not child_snapshots:
+        authority_seed["recovered_criteria_digest"] = _digest(
+            {item["task_id"]: item["acceptance_criteria"] for item in candidate_inputs}
+        )
     authority_digest = _digest(authority_seed)
     contract_revision = f"candidate-contract-r{authority_digest[:20]}"
     aggregate = _aggregate_contract_snapshot(
-        child_snapshots,
+        candidate_inputs,
         workflow_run_id=workflow_run_id,
         task_id=anchor_task_id,
         contract_revision=contract_revision,
@@ -300,16 +313,14 @@ def prepare_candidate_verification_authority(
             ),
         },
     )
-    from zf.runtime.candidate_finding_partition import retained_candidate_obligations
+    from zf.runtime.candidate_finding_partition import reader_obligations, retained_candidate_obligations
 
     obligations = retained_candidate_obligations(
-        events[:events.index(candidate) + 1], run_id=workflow_run_id, task_id=anchor_task_id, candidate=candidate,
+        events[:events.index(candidate) + 1], run_id=workflow_run_id,
+        task_id=body.get("pdd_id") or anchor_task_id, candidate=candidate,
     )
     if obligations:
         aggregate["candidate_recovery_obligations"] = obligations
-    from zf.runtime.candidate_reader_assignments import assigned_spec, scope_reader_contract
-
-    spec = assigned_spec(Path(runtime.state_dir), body)
     if spec:
         if any("stage_obligation" in row for row in spec["candidate_reader_assignments"]):
             from zf.runtime.candidate_reader_assignments import approved_roster_ref
@@ -322,6 +333,10 @@ def prepare_candidate_verification_authority(
                                       # Before OA roster approval, old immutable freezes only guaranteed mandatory ACs.
                                       all_declared=bool(body.get("candidate_reader_approval") or spec.get("integration_checks")))
         payload["candidate_reader_scope"] = scope
+        if obligations:
+            aggregate["candidate_recovery_obligations"] = reader_obligations(
+                obligations, spec, body.get("completed_task_replacements") or {}, scope["role_instance"],
+            )
         contract_revision = aggregate["contract_revision"]
     contract_descriptor = write_task_contract_snapshot(
         Path(runtime.state_dir),
@@ -513,6 +528,10 @@ def _candidate_snapshot_commands(snapshot: Mapping[str, Any]) -> list[dict[str, 
         if not isinstance(item, Mapping):
             continue
         owner = str(item.get("owner") or "").strip()
+        # The frozen child retains the human check. Never schedule it on a
+        # pre-delivery reader, even when it shares a digest with a probe.
+        if owner == "human":
+            continue
         command_id = str(item.get("command_id") or "")
         bound = any(str(aid) in criteria_ids for aid in item.get("acceptance_ids") or [])
         # Impl-only local self-checks with no AC binding never enter Candidate Verify scope.
@@ -571,6 +590,7 @@ def _aggregate_contract_snapshot(
                 "command": command,
                 "command_digest": digest,
                 "acceptance_ids": [],
+                "source_task_ids": [],
                 "owner": "candidate_verify",
                 "tier": tier,
                 "producer_paths": [],
@@ -582,6 +602,8 @@ def _aggregate_contract_snapshot(
                 int(row.get("timeout_seconds") or 0),
                 int(item.get("timeout_seconds") or 0),
             )
+            if child_task_id:
+                row["source_task_ids"] = _unique([*row.get("source_task_ids", []), child_task_id])
             row["producer_paths"] = _unique([*row["producer_paths"], *item.get("producer_paths", [])])
             row["deterministic"] = row["deterministic"] and bool(item.get("deterministic", True))
             row["acceptance_ids"] = _unique([
@@ -615,7 +637,7 @@ def _aggregate_contract_snapshot(
                 "statement": f"[{child_task_id}] {statement}",
                 "text": f"[{child_task_id}] {statement}",
                 "mandatory": bool(item.get("mandatory", True)),
-                "verification_owner": "candidate_verify",
+                "verification_owner": "human" if item.get("verification_owner") == "human" else "candidate_verify",
                 "verification_tier": str(item.get("verification_tier") or "integration"),
                 "producer_paths": list(item.get("producer_paths") or []),
                 "verification_command_ids": mapped_commands,

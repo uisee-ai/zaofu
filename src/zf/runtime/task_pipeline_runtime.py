@@ -506,9 +506,7 @@ def reconcile_task_pipeline_runtime(
     from zf.runtime.task_pipeline_acceptance import (
         reconcile_task_pipeline_acceptance_routes,
     )
-    from zf.runtime.task_pipeline_integration import (
-        reconcile_task_pipeline_integration,
-    )
+    from zf.runtime.task_pipeline_integration import reconcile_task_pipeline_integration
     from zf.runtime.task_pipeline_dispatch import dispatch_task_pipeline_stage
     from zf.runtime.task_pipeline_projection import (
         normalize_task_pipeline_operation_semantics,
@@ -566,7 +564,8 @@ def reconcile_task_pipeline_runtime(
             for task_id in sorted(group_contexts)
             if (task := runtime.task_store.get(task_id)) is not None
         ]
-        attempts = list(task_attempt_store(runtime).current_rows())
+        from zf.runtime.task_pipeline_placement import with_gate_evidence
+        attempts = with_gate_evidence(task_attempt_store(runtime).current_rows(), group_operations, events)
         impl_rework_requests = derive_impl_rework_requests(
             events=events,
             generation_contexts=group_contexts,
@@ -744,15 +743,12 @@ def _effective_pipeline_role(
         ),
         {},
     )
+    shared = [str(name) for name in getattr(task, "skills_required", ()) or () if name]
     skills = list(dict.fromkeys([
         *list(role.skills),
         *[str(item) for item in pool.get("skills") or [] if str(item)],
         *[str(item) for item in profile.get("skills") or [] if str(item)],
-        *[
-            str(item)
-            for item in getattr(task, "skills_required", ()) or ()
-            if str(item)
-        ],
+        *shared,
     ]))
     registry = RoleSessionRegistry(
         Path(runtime.state_dir) / "role_sessions.yaml", project_root=str(runtime.project_root)
@@ -763,17 +759,22 @@ def _effective_pipeline_role(
     )
     declared = (binding.get("stage_skills_required", []) if binding
                 else getattr(task, "stage_skills_required", {}).get(stage, []))
-    if declared:
+    required = dict.fromkeys([*shared, *declared], "required")
+    if required:
         from zf.core.skills.provenance import resolve_skill_source
 
-        for name in declared:
+        for name in required:
             if not resolve_skill_source(project_root=Path(runtime.project_root),
                                         state_dir=Path(runtime.state_dir), config=runtime.config, name=name):
                 raise TaskPipelineWaiting("waiting_for_compatible_role", f"missing Task-stage Skill: {name}")
             if name not in skills:
                 skills.append(name)
     # Pre-policy bindings used the Skill frontmatter. A retry keeps the original treatment.
-    loading = binding.get("skill_loading", {}) if binding else role.skill_loading
+    if binding:
+        loading = binding.get("skill_loading", {})
+    else:
+        # A task's explicit methods take precedence over role defaults on first dispatch.
+        loading = {**role.skill_loading, **required}
     if set(loading).difference(skills):
         raise TaskPipelineWaiting("waiting_for_compatible_role", "role lacks a frozen Task-stage Skill")
     return replace(role, skills=skills, skill_loading=loading)

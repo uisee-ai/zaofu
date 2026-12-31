@@ -120,7 +120,8 @@ def test_controlled_retry_rechecks_released_environment_before_rejecting(tmp_pat
     runtime, context, _, _ = _waiting(tmp_path)
     released = []
     probes = []
-    def pin(*_):
+    def pin(*_, operation_id="", untrusted_source=False):
+        assert operation_id and not untrusted_source
         probes.append(True)
         if not released:
             raise EnvironmentInUse("managed idle holder")
@@ -140,7 +141,8 @@ def test_released_holder_does_not_waive_second_pin_failure(tmp_path, monkeypatch
     from zf.runtime.workdirs import WorkdirManager
     runtime, context, _, _ = _waiting(tmp_path)
     probes = []
-    def pin(*_):
+    def pin(*_, operation_id="", untrusted_source=False):
+        assert operation_id and not untrusted_source
         probes.append(True)
         if len(probes) == 1 or second_error == "busy":
             raise EnvironmentInUse("still held")

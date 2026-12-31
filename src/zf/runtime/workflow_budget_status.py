@@ -20,6 +20,7 @@ def budget_headroom(
     dimensions = {}
     for name, limit_key, used_key in (
         ("tokens", "token_budget", "total_tokens"),
+        ("non_cache_tokens", "non_cache_token_budget", "non_cache_read_tokens"),
         ("usd", "cost_budget_usd", "total_usd"),
         ("usage_samples", "max_usage_samples", "usage_samples"),
         ("wall_clock", "timeout_seconds", "elapsed_seconds"),
@@ -28,6 +29,8 @@ def budget_headroom(
         if not limit:
             continue
         known = name == "wall_clock" or bool(measurement.get("meter_available"))
+        if name == "non_cache_tokens" and measurement.get("non_cache_read_tokens") is None:
+            known = False
         if name == "usd" and (
             measurement.get("unpriced_entries") or measurement.get("partial_entries")
         ):
@@ -38,6 +41,11 @@ def budget_headroom(
             "remaining": max(0, limit - used) if known else None,
             "ratio": used / limit if known else None,
         }
+    if "tokens" in dimensions:
+        dimensions["tokens"].update({
+            key: measurement.get(key) if measurement.get("meter_available") else None
+            for key in ("cache_read_tokens", "non_cache_read_tokens")
+        })
     highest = max((row["ratio"] or 0 for row in dimensions.values()), default=0)
     level = 100 if highest >= 1 else 80 if highest >= .8 else 50 if highest >= .5 else 0
     return {

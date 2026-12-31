@@ -128,6 +128,73 @@ def test_cloud_paths_rejected_before_config_or_git_writes(cloud, tmp_path):
     assert not (config.project_root / 'bad-state').exists()
 
 
+def test_cloud_web_inspection_matches_project_creation(cloud, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from tests.test_controller_managed import gateway_token
+    from zf.web.server import create_app
+
+    config, peer = cloud
+    home = tmp_path / 'home'
+    home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    config.project_root.mkdir()
+    previous = peer.handle
+
+    def handle(request):
+        if request.url.path == '/__zf/jwks.json':
+            return httpx2.Response(200, json=peer.jwks)
+        if request.url.path == '/internal/v1/me/access/check':
+            return httpx2.Response(200, json={**json.loads(request.content), 'authorized': True,
+                'workspace_id': config.workspace_id, 'deployment_id': peer.deployment_id,
+                'generation': peer.generation})
+        return previous(request)
+
+    monkeypatch.setattr(peer, 'handle', handle)
+    with TestClient(create_app(tmp_path / 'web-state'), base_url=config.gateway_origin) as client:
+        def request(method, route, **kwargs):
+            path = '/api/workspace/' + route
+            token = gateway_token(config, peer, path=path, method=method,
+                                  overrides={'policy_version': peer.policy['version']})
+            return client.request(method, path, headers={
+                'origin': config.gateway_origin, 'x-zf-access-context': token,
+            }, **kwargs)
+
+        link = config.project_root / 'link'
+        link.symlink_to(home, target_is_directory=True)
+        for root in ('~/gm-work', str(config.project_root), str(link / 'gm-work')):
+            response = request('POST', 'projects/validate-path', json={'root': root})
+            assert response.status_code == 422
+            assert 'private project directory' in response.json()['reason']
+        unsafe = config.project_root / 'outside-state'
+        unsafe.mkdir()
+        (unsafe / 'zf.yaml').write_text(yaml.safe_dump({
+            'version': '1.0', 'project': {'name': 'outside-state', 'state_dir': str(home)},
+        }))
+        blocked = request('POST', 'projects/validate-path', json={'root': str(unsafe)})
+        assert blocked.status_code == 422 and 'state must remain' in blocked.json()['reason']
+        assert request('POST', 'projects/init', json={'root': '~/gm-work'}).status_code == 422
+        assert not (home / 'gm-work').exists() and not peer.admissions
+        (home / 'zf.yaml').write_text('project: [')
+        refused = request('POST', 'projects/init', json={'root': str(home)})
+        assert refused.status_code == 422 and 'private project directory' in refused.json()['reason']
+        assert 'inspection' not in refused.json()
+        info = request('GET', 'onboarding').json()
+        assert info['private_project_root'] == str(config.project_root)
+        target = config.project_root / 'gm-work'
+        inspected = request('POST', 'projects/validate-path', json={'root': str(target)}).json()
+        assert inspected['admission']['action'] == 'initialize_project'
+        assert not target.exists() and not peer.admissions
+        created = request('POST', 'projects/init', json={
+            'root': str(target), 'name': 'gm-work', 'stack': 'node',
+            'backend': 'codex', 'mixed_enabled': True,
+        })
+        assert created.status_code == 201, created.text
+        assert created.json()['project']['project_id'] in peer.policy['projects']
+        assert request('POST', 'projects/validate-path', json={'root': str(target)}).json()[
+            'admission']['action'] == 'open'
+        assert len(peer.admissions) == 1
+
+
 def test_concurrent_same_root_initialization_does_not_reset_state(cloud):
     config, peer = cloud
     root = config.project_root / 'parallel'
@@ -222,3 +289,43 @@ def test_pending_cloud_initialization_can_retry_after_generation_replacement(clo
     assert not list(root.glob('**/events.jsonl'))
     peer.deny_admission = False
     assert initialize(root).ok and len(peer.admissions) == 1
+
+
+def test_cloud_explicit_issue_has_worktree_baseline(cloud):
+    import subprocess
+    from zf.web.project_init_policy import draft_project_init_config
+    from zf.web.project_init_service import initialize_admitted_project, managed_greenfield
+
+    config, peer = cloud
+    root = config.project_root / "game"
+    payload = {"kind": "issue", "name": "game", "backend": "codex", "description": "Test game"}
+    assert managed_greenfield(root, payload, "issue")
+    draft = draft_project_init_config(payload=payload, root=root, flow_kind="issue", inherit_onboarding=False)
+    result, status = initialize_admitted_project(payload=payload, root=root, generated_config=draft,
+                                                admission_inspection={"root_exists": False})
+    assert status == 201, result.get("reason")
+    assert peer.admissions and not managed_greenfield(root, payload, "issue")
+    subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD"], check=True)
+    existing = config.project_root / "existing"
+    existing.mkdir()
+    (existing / "private").touch()
+    assert not managed_greenfield(existing, payload, "issue")
+    assert not managed_greenfield(config.project_root / "other", dict(payload, apply_profile=True), "issue")
+
+
+def test_model_bound_startup_keeps_per_turn_and_unbound_roles():
+    from types import SimpleNamespace
+    from zf.core.config.schema import RoleConfig, ZfConfig
+    from zf.integrations.controller.project_runtime import apply_startup_policy
+
+    config = ZfConfig(roles=[RoleConfig(name="dev", backend="codex", transport="tmux"),
+                             RoleConfig(name="reader", backend="claude-code", transport="tmux"),
+                             RoleConfig(name="native", backend="codex", transport="stream-json")])
+    manager = config.runtime.run_manager
+    manager.backend = "codex"
+    manager.resident_agent.enabled = config.runtime.autoresearch_resident.enabled = True
+    apply_startup_policy(config, None)
+    assert manager.resident_agent.enabled and all(r.lifecycle.mode == "eager" for r in config.roles)
+    apply_startup_policy(config, SimpleNamespace(defaults={"codex": "model"}))
+    assert not manager.resident_agent.enabled and not config.runtime.autoresearch_resident.enabled
+    assert [r.lifecycle.mode for r in config.roles] == ["on_demand", "eager", "eager"]

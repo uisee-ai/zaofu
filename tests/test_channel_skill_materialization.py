@@ -40,7 +40,7 @@ def _service(
 
 
 def test_channel_review_skill_keeps_complete_package_in_custom_state(tmp_path: Path) -> None:
-    source = Path(__file__).resolve().parents[1] / "skills"
+    source = Path(__file__).resolve().parents[1] / "yoke"
     service, log, root = _service(
         tmp_path, state_dir_name="runtime-data",
         skill_sources=[SkillSourceConfig(name="canonical", path=str(source))],

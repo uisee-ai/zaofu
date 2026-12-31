@@ -1,4 +1,5 @@
-import { localWebActionToken } from "./dashboardLaunch.js";
+import { browserReceiptId, receiptFetch, type TrackedRequest } from "./mainBotReceipts.js";
+import { webActionAuthHeaders } from "./dashboardLaunch.js";
 import { clearGetCache } from "./queryClient.js";
 import { uploadWebChatArtifact } from "./client.js";
 
@@ -6,61 +7,39 @@ function projectPrefix(projectId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}`;
 }
 
-function normalizeToken(value: string): string {
-  let base = value.trim();
-  if (
-    base.length >= 2
-    && ((base.startsWith('"') && base.endsWith('"'))
-      || (base.startsWith("'") && base.endsWith("'"))
-      || (base.startsWith("`") && base.endsWith("`")))
-  ) {
-    base = base.slice(1, -1).trim();
-  }
-  let out = "";
-  for (const ch of base) {
-    const code = ch.charCodeAt(0);
-    if (code >= 0x21 && code <= 0x7e) out += ch;
-  }
-  return out;
-}
-
-function authHeaders(): Record<string, string> {
-  const token = normalizeToken(localWebActionToken());
-  return token
-    ? { "X-ZF-Web-Token": token, Authorization: `Bearer ${token}` }
-    : {};
-}
-
-async function mbFetch<T>(
+export async function mbFetch<T>(
   projectId: string,
   path: string,
   options: {
     method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
     body?: Record<string, unknown>;
     signal?: AbortSignal;
+    receipt?: TrackedRequest;
+    checkReceipt?: boolean;
   } = {},
 ): Promise<T> {
   const method = options.method ?? "GET";
-  const response = await fetch(`${projectPrefix(projectId)}/main-bot${path}`, {
+  const response = await receiptFetch(`${projectPrefix(projectId)}/main-bot${path}`, {
     method,
     headers: {
       Accept: "application/json",
       ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...authHeaders(),
+      ...webActionAuthHeaders(),
+      ...(options.checkReceipt ? { "X-ZF-Client-Id": browserReceiptId() } : {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
     cache: "no-store",
-  });
+  }, options.receipt);
   const data = (await response.json().catch(() => ({}))) as T & {
     detail?: string;
     reason?: string;
     error?: string;
   };
   if (!response.ok) {
-    throw new Error(
+    throw Object.assign(new Error(
       String(data.detail || data.reason || data.error || `Agent API failed (${response.status})`),
-    );
+    ), { status: response.status });
   }
   if (method !== "GET") {
     clearGetCache(`${projectPrefix(projectId)}/webchat`);
@@ -70,6 +49,7 @@ async function mbFetch<T>(
 
 export type ThreadAttentionBucket =
   | "needs_you"
+  | "attention"
   | "working"
   | "pinned"
   | "active"
@@ -77,6 +57,8 @@ export type ThreadAttentionBucket =
   | "archived";
 
 export interface MainBotThreadSummary {
+  l1_read_only_lock?: { read_only: boolean; task_id: string } | null;
+  has_team?: boolean;
   thread_id: string;
   project_id: string;
   conversation_id: string;
@@ -87,6 +69,7 @@ export interface MainBotThreadSummary {
   archived: boolean;
   settled: boolean;
   goal_text: string;
+  goal_revision?: number;
   linked_issue?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
@@ -94,6 +77,7 @@ export interface MainBotThreadSummary {
   priority: number;
   turn_count: number;
   pending_count: number;
+  latest_turn_id?: string;
   latest_state: string;
   latest_backend: string;
   latest_updated_at: string;
@@ -113,6 +97,8 @@ export interface MainBotProviderDriverStatus {
 }
 
 export interface MainBotOverview {
+  thread_permissions?: boolean;
+  browser_enabled?: boolean;
   schema_version: string;
   project_id: string;
   conversation_id: string;
@@ -156,6 +142,8 @@ export interface MainBotModelCatalog {
 
 export interface MainBotCheckpoint {
   checkpoint_id: string;
+  message_id?: string;
+  checkout_id?: string;
   project_id: string;
   thread_id: string;
   turn_id: string;
@@ -181,9 +169,10 @@ export interface MainBotDiffResponse {
     status: string;
     additions?: number;
     insertions?: number;
+    preview_blob?: string;
     deletions: number;
   }>;
-  diff: string;
+  diff?: string;
   truncated?: boolean;
 }
 
@@ -214,6 +203,12 @@ export interface MainBotMemoryWriteResponse extends MainBotMemoryResponse {
 }
 
 export interface MainBotTurnDiagnostics {
+  permission_profile?: string;
+  web_authorization?: string;
+  provider_credentials?: string;
+  inference?: string;
+  tool_execution?: string;
+  remediation?: string;
   turn_id: string;
   state: string;
   backend: string;
@@ -224,17 +219,39 @@ export interface MainBotTurnDiagnostics {
   error_message: string;
   exit_code: number | null;
   latency_ms: number | null;
-  tokens_in: number;
-  tokens_out: number;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  context_usage?: {
+    session: "fresh" | "resumed" | "recovered";
+    bridge: "handoff" | "delta" | "none";
+    turns: number;
+    prompt_chars: number;
+    bridge_chars: number;
+    summary_chars: number;
+  };
+  token_scope?: "turn" | "last_request" | "unavailable";
   stderr_tail: string;
   parts_count: number;
   created_at: string;
   updated_at: string;
 }
 
+export interface MainBotSkill {
+  name: string;
+  id: string;
+  kind: string;
+  description: string;
+  source: string;
+  publication: "developer_mirrors" | "explicit_only" | "role_or_on_demand" | "project";
+  mirror_status: "matched" | "missing_source" | "missing_mirror" | "drifted" | "undeclared" | "unverified" | "not_applicable";
+  provider_source: string;
+  mirror_source: string;
+}
+
 export interface MainBotSkillsCommands {
   commands: Array<{ name: string; kind: string; description: string }>;
-  skills: Array<{ name: string; id: string; kind: string; description: string; source: string }>;
+  skills: MainBotSkill[];
+  skill_error?: string;
 }
 
 export function getMainBotOverview(
@@ -242,8 +259,27 @@ export function getMainBotOverview(
   includeArchived = false,
   signal?: AbortSignal,
 ): Promise<MainBotOverview> {
-  const qs = includeArchived ? "?include_archived=true" : "";
-  return mbFetch<MainBotOverview>(projectId, `/overview${qs}`, { signal });
+  const qs = new URLSearchParams({ include_needs_you: "false" });
+  if (includeArchived) qs.set("include_archived", "true");
+  return mbFetch<MainBotOverview>(projectId, `/overview?${qs}`, { signal });
+}
+
+export function followUpWorkerReport(
+  projectId: string,
+  reportId: string,
+  payload: {
+    thread_id: string;
+    checkout_id: string;
+    head: string;
+    question: string;
+    request_id: string;
+    backend: string;
+    model?: string;
+  },
+): Promise<{ turn_id?: string; status: string }> {
+  return mbFetch(projectId, `/worker-reports/${encodeURIComponent(reportId)}/follow-ups`, {
+    method: "POST", body: payload, receipt: { project: projectId, thread: payload.thread_id, kind: "dispatch" },
+  });
 }
 
 export function createMainBotThread(
@@ -334,10 +370,11 @@ export function leaseMainBotQueueItem(
   projectId: string,
   queueId: string,
   release = false,
+  owner = "web",
 ): Promise<{ ok: boolean; queue_id: string; leased: boolean }> {
   return mbFetch(projectId, `/queue/${encodeURIComponent(queueId)}/edit-lease`, {
     method: "POST",
-    body: { release, owner: "web" },
+    body: { release, owner },
   });
 }
 
@@ -345,10 +382,11 @@ export function patchMainBotQueueItem(
   projectId: string,
   queueId: string,
   message: string,
+  owner = "web",
 ): Promise<{ ok: boolean; item: Record<string, unknown> }> {
   return mbFetch(projectId, `/queue/${encodeURIComponent(queueId)}`, {
     method: "PATCH",
-    body: { message },
+    body: { message, owner },
   });
 }
 
@@ -356,10 +394,11 @@ export function reorderMainBotQueue(
   projectId: string,
   threadId: string,
   queueIds: string[],
+  conversationId?: string,
 ): Promise<{ ok: boolean; queue_ids: string[] }> {
   return mbFetch(projectId, "/queue/reorder", {
     method: "POST",
-    body: { thread_id: threadId, queue_ids: queueIds },
+    body: { thread_id: threadId, queue_ids: queueIds, conversation_id: conversationId },
   });
 }
 
@@ -381,10 +420,33 @@ export function createMainBotCheckpoint(
   projectId: string,
   threadId: string,
   promptPreview = "Manual checkpoint",
+  checkoutId?: string,
 ): Promise<{ ok: boolean; checkpoint: MainBotCheckpoint }> {
   return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/checkpoints`, {
     method: "POST",
-    body: { prompt_preview: promptPreview },
+    body: { prompt_preview: promptPreview, checkout_id: checkoutId },
+  });
+}
+
+export interface MainBotRewindPreview {
+  checkpoint_id: string;
+  checkout_id: string;
+  branch: string;
+  head_sha: string;
+  overwrite: string[];
+  preserve: string[];
+  staged: string[];
+  messages: number;
+  preview_version: string;
+}
+
+export function previewMainBotRewind(
+  projectId: string, threadId: string, checkpointId: string, checkoutId?: string, signal?: AbortSignal,
+): Promise<MainBotRewindPreview> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/rewind/preview`, {
+    method: "POST",
+    signal,
+    body: { checkpoint_id: checkpointId, checkout_id: checkoutId },
   });
 }
 
@@ -393,6 +455,8 @@ export function rewindMainBotThread(
   threadId: string,
   checkpointId: string,
   restoreFiles: boolean,
+  checkoutId?: string,
+  previewVersion?: string,
 ): Promise<{
   ok: boolean;
   checkpoint_id: string;
@@ -402,32 +466,66 @@ export function rewindMainBotThread(
 }> {
   return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/rewind`, {
     method: "POST",
-    body: { checkpoint_id: checkpointId, restore_files: restoreFiles },
+    body: { checkpoint_id: checkpointId, restore_files: restoreFiles, checkout_id: checkoutId, preview_version: previewVersion },
+  });
+}
+
+export interface ChatWorktree {
+  linked?: boolean;
+  id: string;
+  path: string;
+  name: string;
+  branch: string;
+  head: string;
+}
+
+export interface ChatCheckoutCatalog {
+  host: string;
+  worktrees: ChatWorktree[];
+  branches: string[];
+  default_id: string;
+}
+
+export function getChatCheckouts(projectId: string, checkoutId = "") {
+  return mbFetch<ChatCheckoutCatalog>(projectId, `/checkouts?checkout_id=${encodeURIComponent(checkoutId)}`, {
+    signal: AbortSignal.timeout(15000),
+  });
+}
+
+export function selectChatBranch(projectId: string, source: string, branch: string, create: boolean) {
+  return mbFetch<ChatCheckoutCatalog & { selected_id: string }>(projectId, "/checkouts", {
+    method: "POST", body: { source, branch, create },
   });
 }
 
 export function getMainBotDiff(
   projectId: string,
   baseRef = "",
+  checkoutId = "",
 ): Promise<MainBotDiffResponse> {
-  const qs = baseRef ? `?base_ref=${encodeURIComponent(baseRef)}` : "";
-  return mbFetch(projectId, `/diff${qs}`);
+  const qs = new URLSearchParams({ base_ref: baseRef, checkout_id: checkoutId });
+  return mbFetch(projectId, `/diff?${qs}`);
 }
 
 export function listMainBotFiles(
   projectId: string,
   q = "",
   limit = 80,
+  checkoutId = "",
 ): Promise<{ items: Array<{ path: string; size: number; kind: string }> }> {
-  const qs = new URLSearchParams({ q, limit: String(limit) });
+  const qs = new URLSearchParams({ q, limit: String(limit), checkout_id: checkoutId });
   return mbFetch(projectId, `/files?${qs.toString()}`);
 }
+
+export type FilePresentation = { html?: string; media?: string; entry?: string; error?: string };
 
 export function readMainBotFile(
   projectId: string,
   path: string,
-): Promise<{ path: string; content: string; lines: number; truncated: boolean; size: number }> {
-  const qs = new URLSearchParams({ path });
+  checkoutId = "",
+): Promise<{ path: string; content: string; lines: number; truncated: boolean; size: number; preview_blobs?: string[];
+  preview?: FilePresentation }> {
+  const qs = new URLSearchParams({ path, checkout_id: checkoutId });
   return mbFetch(projectId, `/file?${qs.toString()}`);
 }
 
@@ -466,16 +564,18 @@ export function storeMainBotSecret(
 }
 
 export function getMainBotSkillsCommands(
-  projectId: string,
+  projectId: string, provider: string, checkoutId: string | undefined, signal: AbortSignal,
 ): Promise<MainBotSkillsCommands> {
-  return mbFetch(projectId, "/skills-commands");
+  const qs = new URLSearchParams({ provider, checkout_id: checkoutId ?? "" });
+  return mbFetch(projectId, `/skills-commands?${qs}`, { signal });
 }
 
 export function previewMainBotHtml(
   projectId: string,
   html: string,
+  viewport?: "fixed",
 ): Promise<{ ok: boolean; html: string; csp: string; warnings: string[] }> {
-  return mbFetch(projectId, "/html-preview", { method: "POST", body: { html } });
+  return mbFetch(projectId, "/html-preview", { method: "POST", body: { html, viewport } });
 }
 
 export async function uploadMainBotImageFile(
@@ -525,13 +625,26 @@ export interface MainBotPrdRevisionSummary {
   artifact_digest: string;
   byte_count: number;
   turn_id: string;
-  approval_state: "draft" | "approved" | "superseded" | string;
+  summary?: string;
+  acceptance?: string[];
+  changes?: string;
+  exclusions?: string[];
+  revises_revision?: number;
+  withdrawn?: boolean;
+  withdrawable?: boolean;
+  approval_state: "draft" | "approved" | "superseded" | "withdrawn" | string;
   approval?: {
     revision: number;
     approval_event_id: string;
     ts: string;
     task_id: string;
     workflow_plan_event_id: string;
+    actor?: string;
+    matched_routes?: string[];
+    workflow_plan_warning?: string;
+    full_prd_recommended?: boolean;
+    workflow_paused?: boolean;
+    workflow_deferred?: boolean;
   } | null;
 }
 
@@ -557,6 +670,11 @@ export interface MainBotThreadPrdList {
 }
 
 export interface MainBotPrdRoutingRecommendation {
+  light_conflict?: {
+    message: string; criteria_count: number; max_acceptance_criteria?: number;
+    scope_count: number; max_scope_files?: number;
+  };
+  flow_topology?: string;
   schema_version?: string;
   recommended_prd_readiness?: "approved" | "raw" | string;
   recommended_plan_mode?: "task_map_only" | "full" | string;
@@ -585,6 +703,8 @@ export interface MainBotPrdPreviewDoc {
   markdown: string;
   read_views?: Record<string, unknown>;
   diff_from_previous: string;
+  diff_status?: "initial" | "changed" | "unchanged" | "unavailable";
+  previous_revision?: number;
   routing_recommendation?: MainBotPrdRoutingRecommendation | null;
   routing_if_approved?: MainBotPrdRoutingRecommendation | null;
   readiness?: { verdict?: string; gaps?: unknown[]; risks?: unknown[] } | null;
@@ -602,10 +722,18 @@ export interface MainBotPrdApproveResult {
   workflow_plan_event_id: string;
   workflow_plan_warning?: string;
   matched_routes?: string[];
+  workflow_preview?: {
+    route_id?: string;
+    objective?: string;
+    parameters?: Record<string, unknown>;
+    config_digest?: string;
+  };
   routing_recommendation?: MainBotPrdRoutingRecommendation | null;
 }
 
 export interface MainBotWorkflowPreviewResponse {
+  prd_blocker?: string;
+  prd_review_event_id?: string;
   schema_version: string;
   ok: boolean;
   reason?: string;
@@ -616,6 +744,12 @@ export interface MainBotWorkflowPreviewResponse {
   task_id: string;
   kind: string;
   status: string;
+  task_contract_digest?: string;
+  run_id?: string;
+  origin_binding?: Record<string, unknown>;
+  objective?: string;
+  scope?: string[];
+  acceptance?: string[];
   change_mode?: string;
   proposal_digest?: string;
   compiled_stages?: string[];
@@ -632,6 +766,7 @@ export interface MainBotWorkflowPreviewResponse {
     kind?: string;
     tier?: string;
     start_adapter?: string;
+    entry_pattern_id?: string;
     topology?: string;
     roles?: string[];
     writer_roles?: string[];
@@ -678,6 +813,9 @@ export function publishMainBotPrd(
     source_path?: string;
     conversation_id?: string;
     turn_id?: string;
+    idempotency_key?: string;
+    revises_revision?: number;
+    revises_digest?: string;
   },
 ): Promise<MainBotPrdRevisionSummary & { ok: boolean }> {
   return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/publish`, {
@@ -686,22 +824,46 @@ export function publishMainBotPrd(
   });
 }
 
+type PrdBinding = {
+  revision: number;
+  artifact_ref: string;
+  artifact_digest: string;
+  conversation_id?: string;
+};
+
 export function approveMainBotPrd(
   projectId: string,
   threadId: string,
-  payload: {
-    revision: number;
-    artifact_ref: string;
-    artifact_digest: string;
-    task_id?: string;
-    conversation_id?: string;
-    auto_match_workflow?: boolean;
-  },
+  payload: PrdBinding & { task_id?: string; auto_match_workflow?: boolean },
 ): Promise<MainBotPrdApproveResult> {
   return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/approve`, {
     method: "POST",
     body: payload,
   });
+}
+
+export function withdrawMainBotPrd(
+  projectId: string,
+  threadId: string,
+  payload: PrdBinding,
+): Promise<{ ok: boolean; status: "withdrawn"; revision: number; latest_revision: number }> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/withdraw`, { method: "POST", body: payload });
+}
+
+export function rematchMainBotPrd(
+  projectId: string,
+  threadId: string,
+  payload: PrdBinding & { workflow_plan_event_id?: string },
+): Promise<MainBotPrdApproveResult> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/rematch`, { method: "POST", body: payload });
+}
+
+export function deferMainBotPrd(
+  projectId: string,
+  threadId: string,
+  payload: PrdBinding & { workflow_plan_event_id?: string },
+): Promise<{ ok: boolean; status: "deferred"; revision: number }> {
+  return mbFetch(projectId, `/threads/${encodeURIComponent(threadId)}/prd/defer`, { method: "POST", body: payload });
 }
 
 export function previewMainBotWorkflow(

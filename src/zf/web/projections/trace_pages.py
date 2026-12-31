@@ -58,6 +58,10 @@ def trace_list_page(
     state_dir: Path,
     *,
     limit: int = 50,
+    task_id: str = "",
+    actor: str = "",
+    q: str = "",
+    category: str = "",
     cursor: str = "",
     config: ZfConfig | None = None,
 ) -> dict[str, Any]:
@@ -72,6 +76,14 @@ def trace_list_page(
         fallback = _events_with_seq(state_dir, config=config)
         current_seq = int(fallback[-1][0]) if fallback else 0
     scope = _scope_digest(state_dir)
+    if category not in {"", "trace", "task", "risk"}:
+        raise TraceCursorError("unknown trace category")
+    filters = {"task_id": task_id.strip(), "actor": actor.strip().casefold(), "q": q.strip().casefold(),
+               "category": category}
+    if any(len(value) > 256 for value in filters.values()):
+        raise TraceCursorError("trace filter too long")
+    if any(filters.values()):
+        scope = hashlib.sha256((scope + json.dumps(filters)).encode()).hexdigest()[:24]
     before_seq: int | None = None
     as_of_seq = current_seq
     if cursor:
@@ -89,11 +101,11 @@ def trace_list_page(
         )
 
     try:
-        summaries = (_trace_summaries(fallback, as_of_seq=as_of_seq) if fallback is not None
+        summaries = (_trace_summaries(fallback, as_of_seq=as_of_seq, **filters) if fallback is not None
                      else metric_traces.summaries(state_dir, as_of_seq=as_of_seq,
-                                                 before_seq=before_seq, limit=bounded_limit + 1))
+                                                 before_seq=before_seq, limit=bounded_limit + 1, **filters))
     except sqlite3.DatabaseError:
-        summaries = _trace_summaries(_events_with_seq(state_dir, config=config), as_of_seq=as_of_seq)
+        summaries = _trace_summaries(_events_with_seq(state_dir, config=config), as_of_seq=as_of_seq, **filters)
     if before_seq is not None:
         summaries = [
             item for item in summaries
@@ -112,6 +124,7 @@ def trace_list_page(
     return {
         "schema_version": "trace-list.v2",
         "items": items,
+        "membership_filters": filters,
         "limit": bounded_limit,
         "has_more": has_more,
         "next_cursor": next_cursor or None,
@@ -125,6 +138,7 @@ def trace_detail_page(
     trace_id: str,
     *,
     limit: int = 80,
+    focus_event_id: str = "",
     cursor: str = "",
     config: ZfConfig | None = None,
 ) -> dict[str, Any]:
@@ -173,6 +187,13 @@ def trace_detail_page(
         as_of_seq=as_of_seq,
     )
     eligible = trace_events
+    focus_seq = None
+    if focus_event_id and not cursor:
+        indices = [i for i, (_, e) in enumerate(trace_events) if e.id == focus_event_id]
+        if len(indices) == 1:
+            pos = indices[0]
+            focus_seq = trace_events[pos][0]
+            eligible = trace_events[:max(bounded_limit, pos + (bounded_limit + 1) // 2)]
     if before_seq is not None:
         eligible = [(seq, event) for seq, event in eligible if seq < before_seq]
     has_more = len(eligible) > bounded_limit
@@ -207,6 +228,8 @@ def trace_detail_page(
         "trace_id": trace_id,
         "trace_id_opaque": resolved_trace_id != trace_id,
         "event_count": len(trace_events),
+        "focus_seq": focus_seq,
+        "has_newer": bool(page and page[-1][0] < last_seq),
         "first_seq": first_seq,
         "last_seq": last_seq,
         "first_ts": _bounded_metadata_value(first_ts),
@@ -235,15 +258,44 @@ def _trace_summaries(
     events: list[tuple[int, object]],
     *,
     as_of_seq: int,
+    task_id: str = "",
+    actor: str = "",
+    q: str = "",
+    category: str = "",
 ) -> list[dict[str, Any]]:
     """Group exactly like the legacy ``_traces`` projection, without its cap."""
 
     grouped: dict[str, dict[str, Any]] = {}
+    matches: dict[str, set[str]] = {}
+    active = {name for name, value in (("task", task_id), ("actor", actor), ("q", q), ("category", category)) if value}
     for seq, event in events:
         if seq > as_of_seq:
             break
-        _accumulate_trace_summary(grouped, seq, event)
+        key = _event_trace_id(event)
+        if active and key:
+            found = matches.setdefault(key, set())
+            if task_id and task_id == event.task_id:
+                found.add("task")
+            if actor and actor in (event.actor or "").casefold():
+                found.add("actor")
+            if category and _matches_category(key, event.type, category):
+                found.add("category")
+            if q and _matches_query(key, event.task_id, event.actor, event.type, q):
+                found.add("q")
+        _accumulate_trace_summary(grouped, seq, event, trace_key=key)
+    if active:
+        grouped = {k: v for k, v in grouped.items() if matches.get(k) == active}
     return _finalize_trace_summaries(grouped)
+
+
+def _matches_category(key: str, kind: str, category: str) -> bool:
+    if category == "risk":
+        return kind.endswith((".failed", ".blocked", ".deadlettered", ".rejected", ".timed_out", ".error"))
+    return key.startswith("task:") == (category == "task")
+
+
+def _matches_query(key: str, task: str | None, actor: str | None, kind: str, q: str) -> bool:
+    return any(q in (value or "").casefold() for value in (_wire_trace_id(key)[0], task, actor, kind))
 
 
 def _accumulate_trace_summary(grouped: dict, seq: int, event: object, *, trace_key: str | None = None) -> None:
@@ -400,7 +452,10 @@ def _bounded_execution_route(
         staged_event_count += 1
         actor = _actor_for_event(event, payload, stage)  # type: ignore[arg-type]
         status = _route_event_status(event, payload)  # type: ignore[arg-type]
+        raw_id = str(getattr(event, "id", "") or "")
+        event_id = raw_id if len(raw_id) <= _MAX_TIMELINE_SCALAR_CHARS else ""
         item = stages.setdefault(stage, {
+            "first_event_id": event_id,
             "stage": stage,
             "first_seq": seq,
             "last_seq": seq,
@@ -420,6 +475,7 @@ def _bounded_execution_route(
         item["last_ts"] = str(getattr(event, "ts", "") or "")
         item["event_count"] += 1
         item["failed_count"] += int(status == "failed")
+        item["last_event_id"] = event_id
         item["actor_statuses"][actor or "system"] = status
         _add_bounded_list_value(item, "actors", actor)
         _add_bounded_list_value(
@@ -454,6 +510,8 @@ def _bounded_execution_route(
             "status": _combine_statuses(list(item["actor_statuses"].values())),
             "parallel": len(item["actor_statuses"]) > 1,
             "actors": actors,
+            "first_event_id": item["first_event_id"],
+            "last_event_id": item["last_event_id"],
             "first_seq": item["first_seq"],
             "last_seq": item["last_seq"],
             "first_ts": _bounded_metadata_value(item["first_ts"]),

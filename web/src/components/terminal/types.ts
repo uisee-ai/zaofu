@@ -8,6 +8,17 @@ export type TerminalProvider =
   | "pi";
 export type TerminalAttachmentMode = "observe" | "control";
 
+export interface TerminalHandoffRequest {
+  projectId: string;
+  checkoutId?: string;
+  cwd?: string;
+  requestId: string;
+  provider: TerminalProvider;
+  providerSessionId?: string;
+  threadId: string;
+  title: string;
+}
+
 export interface TerminalProviderInfo {
   id: TerminalProvider;
   label: string;
@@ -58,6 +69,7 @@ export interface TerminalSession {
   title: string;
   provider: TerminalProvider;
   provider_kind: string;
+  model?: string;
   project_id: string;
   state: "active" | "stopped" | "missing" | string;
   generation: number;
@@ -80,6 +92,7 @@ export interface TerminalSessionsPage {
   backend: string;
   allowed_providers: TerminalProvider[];
   providers?: TerminalProviderInfo[];
+  model_clients?: TerminalProvider[];
   allow_takeover: boolean;
   capability: TerminalCapability;
   sessions: TerminalSession[];

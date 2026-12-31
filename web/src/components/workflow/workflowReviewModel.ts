@@ -6,8 +6,16 @@ export function reviewBinding(detail: WorkflowRequestDetail): Record<string, unk
 }
 export function reviewablePreview(detail: WorkflowRequestDetail): boolean {
   const request = detail.result || {};
+  const proposal = detail.proposal;
+  // Automatic preparation can stop after persisting a blocked preview.
+  // Only offer repair for the original, version-bound scope diagnostic.
+  const scopeStop = request.status === "preparation_failed" && !!proposal?.proposal_digest
+    && !!request.request_id && request.request_id === proposal.request_id
+    && request.revision != null && request.revision === proposal.request_revision
+    && (!request.proposal_digest || request.proposal_digest === proposal.proposal_digest)
+    && Array.isArray(proposal.blockers) && proposal.blockers.some(b => b?.kind === "light_verification_scope");
   return !detail.lifecycle?.submitted && !detail.links?.run_id && !request.run_id
-    && (request.status === "proposed" || (request.status === "ready" && detail.proposal?.approval_status === "blocked"));
+    && (request.status === "proposed" || ((request.status === "ready" || scopeStop) && proposal?.approval_status === "blocked"));
 }
 export function previewUnavailableReason(detail: WorkflowRequestDetail, actionReady: boolean): string {
   if (!actionReady) return "当前页面没有 Agent 调用权限，请启用写入访问后再发送。";
@@ -43,6 +51,7 @@ export function reviewFieldLabel(field: string): string {
   if (field.includes(".workflow.plan_approval")) return "计划生成后等待审批";
   if (field === "execution_plan") return "执行计划";
   const parts = field.split(".");
+  if (["deliveryPolicy", "delivery_policy"].includes(parts[2])) return "执行配置 · 产出方式";
   if (["roleDefaults", "role_defaults"].includes(parts[2])) return "执行配置 · 模型（model）";
   if (["roleSkillBundles", "role_skill_bundles"].includes(parts[2])) return `执行配置 · ${parts[3]} skills`;
   if (parts[0] === "requirement") {

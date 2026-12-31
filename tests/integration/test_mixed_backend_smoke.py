@@ -25,7 +25,7 @@ from zf.runtime.backend import (
 
 MIXED_YAML = (
     Path(__file__).resolve().parents[2]
-    / "examples"
+    / "tests/fixtures/legacy"
     / "tmp"
     / "mixed-team.yaml"
 )

@@ -1,0 +1,31 @@
+.mb-edit-preview {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.mb-edit-preview .mb-write-name { background: var(--surface-2); padding: 7px 10px; }
+.mb-edit-preview label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  cursor: pointer;
+  font-size: var(--text-12);
+}
+.mb-edit-diff {
+  overflow: auto;
+  max-height: min(32dvh, 300px);
+  font-size: var(--text-13);
+  line-height: 1.8;
+}
+.mb-edit-diff:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: -2px; }
+.mb-edit-diff [data-side="before"] { --change: var(--err-strong); background: var(--err-subtle); }
+.mb-edit-diff [data-side="after"] { --change: var(--ok-strong); background: var(--ok-subtle); }
+.mb-edit-diff [data-side] { min-width: 100%; width: max-content; }
+.mb-edit-line { display: flex; align-items: baseline; padding-inline: 10px; gap: 10px; }
+.mb-edit-line span { width: 5ch; text-align: right; font-variant-numeric: tabular-nums; }
+.mb-edit-line b { color: var(--change); }
+.mb-edit-line code { white-space: pre; tab-size: 4; font: inherit; color: var(--text-primary); }
+.mb-edit-line small { user-select: none; margin-inline-start: auto; font-size: var(--text-11); }
+.mb-edit-versions { font-size: var(--text-12); }
+.mb-edit-versions summary { cursor: pointer; width: fit-content; }

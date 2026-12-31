@@ -262,6 +262,7 @@ class ChannelAdminActionsMixin(ChannelCreationActionsMixin):
                 "channel_role": channel_role,
                 "member_type": member_type,
                 "legacy_member_type": str(payload.get("member_type") or ""),
+                **({"model": str(payload["model"])} if payload.get("model") else {}),
                 "provider": provider,
                 "backend": str(payload.get("backend") or provider),
                 "provider_binding_id": provider_binding_id,
@@ -393,6 +394,27 @@ class ChannelAdminActionsMixin(ChannelCreationActionsMixin):
                 "member_id": member_id,
                 "reason": "channel member not found",
             }
+        if "model" in payload:
+            from zf.integrations.controller.binding import ManagedDenied, project_binding
+            from zf.integrations.controller.model_catalog import ModelAccessError, resolve
+            model = payload["model"]
+            if not isinstance(model, str) or "permissions" in payload or "permission_profile" in payload:
+                return {"_status_code": 422, "ok": False, "reason": "invalid_member_model_update"}
+            client = {"codex-headless": "codex", "claude-headless": "claude-code", "claude": "claude-code"}.get(
+                member.get("backend"), member.get("provider"))
+            try:
+                binding = project_binding(self.project_root or self.state_dir.parent)
+                if not binding or not binding[0].cpa_model_policy or client not in binding[0].cpa_model_policy.defaults:
+                    raise ModelAccessError("model_policy_not_configured", 422)
+                resolve(binding, client, model)
+            except ManagedDenied as exc:
+                return {"_status_code": getattr(exc, "status", 403), "ok": False, "reason": str(exc)}
+            event = self.writer.emit("channel.member.model.updated", actor=self.actor, causation_id=requested.id,
+                                     correlation_id=channel_id, payload={"channel_id": channel_id, "thread_id": thread_id,
+                                     "member_id": member_id, "model": model, "source": self.surface})
+            self._completed(requested=requested, event=event, action=action, requested_action=requested_action,
+                            status="model_updated", task_id=_task_id_from_payload(payload), extra={"member_id": member_id})
+            return {"ok": True, "status": "model_updated", "event_id": event.id, "model": model}
         permission_profile = normalize_permission_profile(payload.get("permission_profile"))
         write_policy = permission_profile_write_policy(permission_profile)
         event = self.writer.emit(

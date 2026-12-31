@@ -25,6 +25,26 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         default=None,
         help="Runtime state dir (default: project.state_dir from zf.yaml)",
     )
+    parser.add_argument(
+        "--rsi",
+        action="store_true",
+        help="Audit (or with --apply, safely prune) RSI self-repair/autoresearch worktrees and refs",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Apply safe RSI worktree/ref cleanup when used with --rsi (default: dry-run)",
+    )
+    parser.add_argument(
+        "--archive-unmerged",
+        action="store_true",
+        help="Archive unmerged RSI worktrees before pruning when used with --rsi --apply",
+    )
+    parser.add_argument(
+        "--harness-root",
+        default=None,
+        help="Optional harness repo root for --rsi cleanup",
+    )
     parser.set_defaults(func=run)
 
 
@@ -100,6 +120,29 @@ def run(args: argparse.Namespace) -> int:
                 return 1
             lock_path.unlink()
             actions.append("Removed stale loop.lock")
+
+    if getattr(args, "rsi", False):
+        from zf.runtime.rsi_worktree_gc import gc_rsi_workspaces
+        from zf.runtime.self_repair_runner import harness_root
+
+        report = gc_rsi_workspaces(
+            harness_root(getattr(args, "harness_root", None)),
+            apply=bool(getattr(args, "apply", False)),
+            archive_unmerged=bool(getattr(args, "archive_unmerged", False)),
+        )
+        summary = report["summary"]
+        reclaim_mb = round(summary["reclaimable_bytes"] / (1024 * 1024), 1)
+        if report["mode"] == "apply":
+            reclaimed_mb = round(report.get("reclaimed_bytes", 0) / (1024 * 1024), 1)
+            actions.append(
+                f"RSI GC applied: actions={len(report.get('actions', []))}, "
+                f"reclaimed={reclaimed_mb} MiB"
+            )
+        else:
+            actions.append(
+                f"RSI GC dry-run: safe_to_prune={summary['worktrees_safe_to_prune']} worktrees / "
+                f"{summary['refs_safe_to_prune']} refs ({reclaim_mb} MiB); re-run with --rsi --apply"
+            )
 
     if actions:
         print("Cleanup completed:")

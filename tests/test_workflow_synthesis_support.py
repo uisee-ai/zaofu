@@ -39,5 +39,30 @@ def test_software_oa_receives_the_same_version_and_fields_as_admission(tmp_path)
     fields = instruction.split("top-level output fields are ")[1].split(". ")[0].split(", ")
     assert set(fields) == RESULT_KEYS | {"returned_program"}
     assert "source_ref" not in fields
+    assert "source_resolution" not in embedded
+    chat = synthesis_prompt(request={"request_id": "R", "revision": 2},
+                            requirement={"source_ref": "evt-1234567890ab", "task_input_binding": {"task_id": "T"}},
+                            catalog=catalog)
+    assert "project user.message" in json.loads(chat.split("JSON input:\n")[1])["source_resolution"]
     assert embedded["schema_version"] == SYNTHESIS_V2
     assert embedded["requirement_ref"] == "requirements/R.json" and embedded["requirement"]["source_ref"] == "prd.md"
+
+
+def test_synthesis_discovers_current_and_legacy_project_methods_once(tmp_path):
+    config = tmp_path / "zf.yaml"
+    _write_config(config)
+    for rel in ("skills/legacy", "skills/both", "yoke/both", "yoke/current", "yoke/diagnosis"):
+        path = tmp_path / rel / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text("# Local method")
+    methods = admission_contract(admission_catalog(load_config(config), tmp_path))["allowed_skills"]
+    assert {"legacy", "current", "diagnosis"} <= set(methods)
+    assert methods.count("both") == 1
+
+    (tmp_path / "yoke/publication.json").write_text(json.dumps({
+        "schema_version": "zf-skill-publication.v1",
+        "developer_mirrors": [], "role_or_on_demand": ["current", "both"],
+    }))
+    published = admission_catalog(load_config(config), tmp_path)["skills"]
+    assert {"legacy", "current", "both"} <= set(published)
+    assert "diagnosis" not in published

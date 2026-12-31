@@ -197,12 +197,10 @@ test("Web Terminal keeps native dock tabs mounted, maximizes, reconnects, and st
   await dismissWelcomeIfNeeded(page);
   if (targetProjectId) await expect(page.getByLabel("Project")).toHaveValue(targetProjectId);
 
-  const refreshDashboard = page.getByRole("button", { name: "Refresh" });
-  await expect(refreshDashboard.locator("svg")).toHaveCount(1);
-  await expect(refreshDashboard).toHaveText("");
-  await expect(refreshDashboard).toHaveClass(/topbar-refresh-button/);
-  await expect(page.locator(".topbar-runtime-cluster").getByRole("button")).toHaveCount(1);
-  await expect(page.locator(".status-pill.status-live")).toHaveText("synced");
+  if (!targetProjectId) await expect(page.getByTestId("mb-thread-header")).toBeVisible();
+  await expect(page.locator(".workspace-tools").getByRole("button")).toHaveCount(2);
+  await expect(page.locator(".workspace-tools .lucide-refresh-cw")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Workspace connection · Workspace connected/ })).toBeVisible();
   const terminalToggle = page.getByRole("button", { name: "Toggle Terminal" });
   await expect(terminalToggle).toBeInViewport();
   await expect(terminalToggle).toHaveClass(/topbar-terminal-launch/);

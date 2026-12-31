@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -153,6 +154,47 @@ def provider_home_from_config(config: Any | None) -> tuple[str | None, Path | No
         Path(raw_codex).expanduser() if raw_codex else None,
         Path(raw_claude).expanduser() if raw_claude else None,
     )
+
+
+def codex_project_trust_args(
+    config: Any, project_root: Path, state_dir: Path, cwd: Path, codex_home: Path,
+) -> list[str]:
+    """Bind operator consent to one Codex launch, never to the shared config."""
+    grant = os.environ.get("ZF_CODEX_TRUSTED_PROJECT_ROOT")
+    if not grant or provider_home_from_config(config)[0] != "user_shared":
+        return []
+    root = project_root.resolve()
+    if grant != str(root) or root == root.parent or not root.is_dir():
+        return []
+    try:
+        if cwd != root:
+            from zf.runtime.workdirs import WorkdirManager
+
+            # Readers may reuse the frozen candidate outside the worker pool.
+            # Both locations require Git registration in the approved repository.
+            if config is None or not (cwd / ".git").is_file():
+                return []
+            manager = WorkdirManager(state_dir=state_dir, project_root=root, config=config)
+            candidate = cwd.name == "worktree" and cwd.parent.parent == state_dir.resolve() / "candidates"
+            if not candidate and not cwd.is_relative_to(manager.root.resolve()):
+                return []
+            registered = subprocess.check_output(
+                ["git", "worktree", "list", "--porcelain", "-z"], cwd=root,
+                stderr=subprocess.DEVNULL, timeout=5,
+            ).split(b"\0")
+            if b"worktree " + os.fsencode(cwd) not in registered:
+                return []
+        path = codex_home / "config.toml"
+        if path.exists() or path.is_symlink():
+            with path.open("rb") as stream:
+                projects = tomllib.load(stream).get("projects", {})
+            if not isinstance(projects, dict) or any(str(key) in projects for key in (root, cwd)):
+                return []
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return []
+    # CLI dotted keys split paths containing dots. Encode the exact root as a
+    # quoted TOML inline-table key. Never grant the worker path separately.
+    return ["-c", 'projects={' + json.dumps(grant, ensure_ascii=False) + '={trust_level="trusted"}}']
 
 
 def resolve_claude_home(

@@ -35,22 +35,25 @@ def evidence(tmp_path, request, monkeypatch):
     fault = getattr(request, 'param', '')
     runtime = _runtime(tmp_path)
     extra = {}
-    if fault == 'scoped':
+    if fault in {'scoped', 'reassessment-package'}:
         from tests import test_product_acceptance as product
         from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package, package_event_payload
 
-        spec = product._spec()
-        spec["candidate_reader_assignments"] = [
-            {"role_instance": role, "acceptance": [{"task_id": "TASK-1", "acceptance_id": ac_id}],
-             "journey_ids": journeys}
-            for role, ac_id, journeys in (("source-reader", "AC-1", ["journey-create"]),
-                                          ("consumer-reader", "AC-2", []), ("other-reader", "AC-3", []),
-                                          ("refreeze-consumer", "AC-2", []))
-        ]
-        monkeypatch.setattr(product, "_spec", lambda **kw: spec)
+        if fault == 'scoped':
+            spec = product._spec()
+            spec["candidate_reader_assignments"] = [
+                {"role_instance": role, "acceptance": [{"task_id": "TASK-1", "acceptance_id": ac_id}],
+                 "journey_ids": journeys}
+                for role, ac_id, journeys in (("source-reader", "AC-1", ["journey-create"]),
+                                              ("consumer-reader", "AC-2", []), ("other-reader", "AC-3", []),
+                                              ("refreeze-consumer", "AC-2", []))
+            ]
+            monkeypatch.setattr(product, "_spec", lambda **kw: spec)
         package, _ = product._package(runtime.state_dir)
         admitted = package_event_payload(hydrate_plan_artifact_package(runtime.state_dir, package),
                                          package, status="admitted")
+        if fault == "reassessment-package":
+            admitted.update(mode="blocking", artifact_package_mode="blocking")
         runtime.event_log.append(ZfEvent(type="plan.artifact_package.admitted", origin="kernel",
                                          correlation_id=product.RUN_ID, payload=admitted))
         extra = dict(run_id=product.RUN_ID, generation=product.GENERATION,
@@ -173,6 +176,8 @@ def test_candidate_draft_keeps_only_uncovered_local_probes(evidence, probe_count
     orch = Orchestrator.__new__(Orchestrator)
     orch.state_dir, orch.project_root, orch.event_log = runtime.state_dir, runtime.project_root, runtime.event_log
     orch.config = ZfConfig(project=ProjectConfig(name="reader-draft"))
+    orch.config.runtime.host_verification = runtime.config.runtime.host_verification
+    orch.config.runtime.execution_preflight.container_commands = [seeded["command"]]
     payload.update(operation_id=prepared.operation_id, semantic_result_submit_mode="blocking",
                    attempt_id="attempt-" + role)
     context = FanoutContext("fanout-candidate", payload["stage_id"], "fanout_reader",
@@ -188,6 +193,7 @@ def test_candidate_draft_keeps_only_uncovered_local_probes(evidence, probe_count
     assert len(draft["probe_receipts"]) == probe_count
     assert draft["host_execution_receipt_ids"] == []
     assert "host_execution_receipt_ids" in briefing.read_text()
+    assert "Container-only checks:" in briefing.read_text()
 
 
 def test_shared_host_fact_validation_is_read_only_and_accepts_generation_zero(evidence):

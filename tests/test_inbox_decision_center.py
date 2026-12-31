@@ -14,7 +14,7 @@ def event(event_type: str, event_id: str, **payload: object) -> ZfEvent:
     return ZfEvent(id=event_id, type=event_type, actor="test", payload=payload)
 
 
-def test_only_reviews_are_in_inbox_and_legacy_requests_remain_in_runtime(tmp_path: Path) -> None:
+def test_owner_questions_and_reviews_are_pending_while_legacy_requests_remain_in_runtime(tmp_path: Path) -> None:
     events = [
         event("plan.approved", "auto", plan_id="auto-plan", auto=True),
         event("plan.approval.requested", "plan-request", plan_id="plan-1"),
@@ -30,9 +30,13 @@ def test_only_reviews_are_in_inbox_and_legacy_requests_remain_in_runtime(tmp_pat
     ]
     result = build_operator_inbox(tmp_path, events)
     assert {item["kind"] for item in result["pending"]} == {
-        "plan_approval",
+        "plan_approval", "approval",
     }
-    assert result["summary"]["unread"] == 1
+    assert result["summary"]["unread"] == 2
+    assert len(result["pending"]) == 2
+    question = next(row for row in result["pending"] if row["source_role"] == "channel")
+    assert question["created_event_id"] == "channel" and question["actions"] == []
+    assert "channel=c&thread=t&question=q" in question["deep_link"]
     result = {"items": build_runtime_requests(tmp_path, events)}
     legacy = next(item for item in result["items"] if item["id"] == "human:legacy")
     assert legacy["verification_required"] is True
@@ -92,8 +96,9 @@ def test_sqlite_and_event_ledger_agree_on_decisions_and_reads(tmp_path: Path) ->
     projected = read_model.operator_inbox(state, project_root=tmp_path)
     assert projected is not None and projected["source"] == "read_model.sqlite"
     assert projected["items"] == expected["items"]
-    assert projected["summary"]["unread"] == 1
-    assert projected["summary"]["action_required_pending"] == 2
+    assert projected["summary"]["unread"] == 2
+    assert projected["summary"]["action_required_pending"] == 3
+    assert {row["created_event_id"] for row in projected["pending"]} == {"open", "p1", "p2"}
 
 
 def test_channel_inbox_obeys_authoritative_question_admission(tmp_path: Path) -> None:
@@ -117,7 +122,8 @@ def test_channel_inbox_obeys_authoritative_question_admission(tmp_path: Path) ->
     indexed = read_model.operator_inbox(state, project_root=tmp_path)
     assert raw["items"] == indexed["items"]
     from zf.runtime.channel_projection import project_channel
-    assert raw["items"] == []
+    assert len(raw["items"]) == 1
+    assert "question=q-db" in raw["items"][0]["deep_link"]
     assert project_channel(state, CH)["open_questions"][0]["status"] == "open"
     assert defer(service, writer)["ok"]
     raw = build_operator_inbox(state, log.read_all(), project_root=tmp_path)
@@ -133,7 +139,8 @@ def test_channel_question_identity_is_scoped_to_its_channel(tmp_path: Path) -> N
         event("channel.question.opened", "second", channel_id="b", question_id="q", question="Second?"),
         event("channel.question.resolved", "answer", channel_id="b", question_id="q", resolution="answered"),
     ]
-    assert build_operator_inbox(tmp_path, events)["items"] == []
+    pending = build_operator_inbox(tmp_path, events)["items"]
+    assert [(row["channel_id"], row["created_event_id"]) for row in pending] == [("a", "first")]
     assert len(events) == 3
 
 

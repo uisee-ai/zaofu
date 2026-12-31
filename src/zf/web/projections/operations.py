@@ -10,6 +10,7 @@ from zf.core.events.model import ZfEvent
 from zf.runtime.operation_projection import (
     project_operation,
     project_task_operations,
+    project_task_operations_batch,
     project_workflow_operation,
 )
 from zf.web.projections import read_model
@@ -20,17 +21,30 @@ def task_operations(
     task_id: str,
     *,
     config: ZfConfig | None = None,
+    task_events: list[tuple[int, ZfEvent]] | None = None,
 ) -> dict[str, Any]:
+    status = read_model.projection_status(state_dir) if task_events is not None else None
+    if status and (status["projection_state"] != "ready" or status["tail_behind"]):
+        # Match the event_index UNION event_ref query using the pinned task
+        # candidates. Do not build the whole project index to open one task.
+        from zf.core.security.redaction import public_event_metadata
+
+        keys = [name for name, kind in read_model._PAYLOAD_EVENT_REF_KEYS if kind == "task"]
+        rows = []
+        for _, event in task_events:
+            if event.task_id == task_id:
+                rows.append(event)
+            elif isinstance(event.payload, dict) and any(key in event.payload for key in keys):
+                if ("task", task_id) in read_model._event_refs(public_event_metadata(event.type, event.payload)):
+                    rows.append(event)
+        return {**next(project_task_operations_batch(state_dir, [task_id], events=rows)),
+                "source": "events.jsonl", "projection_state": "pinned"}
     return _project(
         state_dir,
         ref_kind="task",
         ref_id=task_id,
         config=config,
-        projector=lambda events: project_task_operations(
-            state_dir,
-            task_id,
-            events=events,
-        ),
+        projector=lambda events: next(project_task_operations_batch(state_dir, [task_id], events=events)),
         fallback=lambda: project_task_operations(state_dir, task_id),
     )
 

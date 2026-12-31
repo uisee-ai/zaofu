@@ -85,7 +85,18 @@ def planning_execution_context(config: Any, *, flow_kind: str = "") -> list[str]
     if seats:
         reader_guidance.append(
             "For product_acceptance_spec.candidate_reader_assignments, choose role_instance from these "
-            f"configured seats: {', '.join(seats)}. Use plan_reads selectors that exist in the submitted ports."
+            f"configured seats: {', '.join(seats)}. Use plan_reads selectors that exist in the submitted ports. "
+            "For scoped Readers, before the first preflight, enumerate every Task Map acceptance criterion, "
+            "including task-local task_verify, read-only and optional criteria. Compare those (task_id, "
+            "acceptance_id) pairs with the union of all Reader acceptance arrays. Both sets must match "
+            "exactly. For example, an AC named A in tasks T1 and T2 needs both "
+            '{"task_id":"T1","acceptance_id":"A"} and {"task_id":"T2","acceptance_id":"A"}. '
+            "Keep the original verification_owner. Assign every mandatory journey_id (including final-only "
+            "journeys) and every integration check. Show the responsible Reader for each AC in the human "
+            "Plan. With scoped Readers, bind every Candidate command, including the full suite, to explicit "
+            "acceptance_ids of its owning task in both validation.commands and test_matrix.commands. "
+            "Include the command ID in the matching verification_command_ids in both the Task Map and "
+            "acceptance_matrix. Keep task-local checks. A full suite cannot have empty acceptance_ids."
         )
     policy.update({
         "plan_review": metadata.get("plan_review", {}),
@@ -426,6 +437,7 @@ def plan_candidate_writer_policy(config: Any) -> dict[str, Any]:
 
     from zf.runtime.candidate_verification_stages import has_candidate_verification_consumer
     from zf.runtime.plan_candidate_role_preflight import writer_role_policy
+    from zf.runtime.writer_task_skills import task_skill_policy
 
     workflow = getattr(config, "workflow", None)
     work_units = getattr(workflow, "work_units", None)
@@ -436,6 +448,7 @@ def plan_candidate_writer_policy(config: Any) -> dict[str, Any]:
         "host_verification_commands": compiled["host_verification_commands"],
         "harness_profile": str(getattr(workflow, "harness_profile", "") or ""),
         "role_closure": writer_role_policy(config),
+        "task_skills": task_skill_policy(config),
         "execution": compiled,
         "candidate_quality_source": str(
             getattr(workflow, "candidate_quality_source", "auto") or "auto"

@@ -37,13 +37,18 @@ def _row_fields(row: Any, path: str, *, required: set[str], optional: tuple[str,
 
 
 def integration_checks(spec: Mapping[str, Any]) -> dict[str, dict]:
+    from zf.runtime.candidate_scope_review import concrete_path
+
     rows = spec.get("integration_checks", [])
     if not isinstance(rows, list):
         raise ValueError("Candidate integration_checks must be a list")
     checks = {}
     for index, row in enumerate(rows):
         path = f"Candidate integration_checks[{index}]"
-        _row_fields(row, path, required={"check_id", "task_ids", "assertion"})
+        _row_fields(row, path, required={"check_id", "task_ids", "assertion"}, optional=("regression_paths",))
+        paths = row.get("regression_paths", [])
+        if not isinstance(paths, list) or not all(concrete_path(p) for p in paths) or len(paths) != len(set(paths)):
+            raise ValueError(f"{path}.regression_paths requires distinct concrete repository paths")
         if not _identifier(row["check_id"]):
             raise ValueError(f"{path}.check_id must be a nonempty trimmed string")
         if row["check_id"] in checks:
@@ -194,6 +199,13 @@ def validate_candidate_reader_inputs(spec: Mapping[str, Any], metadata: Mapping[
     team = (metadata.get("stage_teams") or {}).get("candidate_verify") or {}
     seats = configured_candidate_reader_seats(metadata)
     rows = spec.get("candidate_reader_assignments") or []
+    if (rows and metadata.get("flow_kind") in {"prd", "issue"}
+            and (metadata.get("product_acceptance") or {}).get("mode") == "blocking"
+            and metadata.get("post_verify_discovery") != "product_completeness"):
+        raise ValueError(
+            "Scoped Candidate Readers require product_completeness to assemble the full acceptance report. "
+            "When discovery is disabled, use an unscoped full-product Verify if the approved policy allows it."
+        )
     if team and len(rows) != team["width"]:
         raise ValueError("Candidate Reader roster must match the approved width and Reader seats")
     if not seats and not team:
@@ -321,10 +333,8 @@ def validate_acceptance_coverage(rows: list[dict], criteria: list[dict], *, all_
                          f"unknown={sorted(assigned-known)}")
 
 
-def validate_plan_assignment_coverage(spec: Mapping[str, Any], task_map: Mapping[str, Any]) -> None:
-    """The Plan must name stable AC IDs before assigning independent reviewers."""
-    if "candidate_reader_assignments" not in spec:
-        return
+def plan_acceptance_criteria(task_map: Mapping[str, Any]) -> tuple[list, list[dict]]:
+    """Resolve task-qualified criteria shared by Reader assignments and boundary checks."""
     criteria = []
     tasks = next((task_map[k] for k in ("tasks", "children", "task_order", "order")
                   if isinstance(task_map.get(k), list)), [])
@@ -343,10 +353,57 @@ def validate_plan_assignment_coverage(spec: Mapping[str, Any], task_map: Mapping
                 raise ValueError(f"scoped Candidate plan needs stable acceptance IDs for {task_id}")
             criteria.append({"source_task_id": task_id, "source_acceptance_id": ac_id,
                              "mandatory": ac.get("mandatory", True)})
+    return tasks, criteria
+
+
+def validate_plan_assignment_coverage(spec: Mapping[str, Any], task_map: Mapping[str, Any]) -> None:
+    """The Plan must name stable AC IDs before assigning independent reviewers."""
+    if "candidate_reader_assignments" not in spec:
+        return
+    tasks, criteria = plan_acceptance_criteria(task_map)
     known_tasks = {r["source_task_id"] for r in criteria}
-    if any(set(c["task_ids"]) - known_tasks for c in integration_checks(spec).values()):
+    checks = integration_checks(spec).values()
+    if any(set(c["task_ids"]) - known_tasks for c in checks):
         raise ValueError("Candidate integration check names a task outside the Plan")
+    from zf.runtime.candidate_scope_review import validate_regression_paths
+
+    for check in checks:
+        validate_regression_paths(tasks, check.get("regression_paths", []), participants=check["task_ids"])
     validate_acceptance_coverage(spec["candidate_reader_assignments"], criteria)
+    _validate_scoped_commands(tasks)
+
+
+def _validate_scoped_commands(tasks: list[dict]) -> None:
+    """Check the same command groups as the frozen Candidate before starting writers."""
+    from zf.runtime.plan_matrix_admission import _refs
+    from zf.runtime.verification_commands import task_map_verification_commands
+
+    # The registry projects shared commands into tasks that cite their IDs.
+    # Candidate aggregation then joins forward and reverse links by literal and tier.
+    referenced = {
+        ref for task in tasks for ac in task.get("acceptance_criteria") or task["acceptance"]
+        for ref in _refs(ac, "verification_command_ids", "command_ids", "verification_commands")
+    }
+    bound = set()
+    required = {}
+    for task in tasks:
+        task_id = task.get("task_id") or task.get("id") or task.get("task")
+        local = {ac.get("id") or ac.get("acceptance_id")
+                 for ac in task.get("acceptance_criteria") or task["acceptance"]}
+        for command in task_map_verification_commands(task):
+            key = (command["command_digest"], command["tier"])
+            if command["id"] in referenced or local.intersection(command["acceptance_ids"]):
+                bound.add(key)
+            elif command["owner"] != "impl_self_check":
+                required.setdefault(key, (task_id, command["id"]))
+    for key, (task_id, command_id) in required.items():
+        if key not in bound:
+            raise ValueError(
+                f"{task_id}.validation.commands[{command_id}].acceptance_ids lacks a binding for scoped "
+                "Candidate verification. Bind the command to the applicable task acceptance IDs and "
+                "cite its ID in verification_command_ids. Mirror both links in the test and acceptance "
+                "matrices. Keep the local checks and the full suite."
+            )
 
 
 def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str, all_declared: bool = True) -> dict:
@@ -361,10 +418,29 @@ def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str
     selected = [a for a in criteria if a["acceptance_id"] in ids]
     if {a["acceptance_id"] for a in selected} != ids:
         raise ValueError("Candidate Reader AC identity differs from the frozen contract")
+    reader_tasks = {a["task_id"] for a in row["acceptance"]}
     commands = []
     for command in aggregate["verification_commands"]:
         linked = set(command["acceptance_ids"])
         if not linked:
+            # A task hint can scope legacy static checks, but cannot grant
+            # acceptance authority to an explicitly owned verification.
+            if command.get("owner") == "candidate_verify":
+                # This invalidates the shared freeze for every Reader. Route it through
+                # the existing batch authority incident instead of per-role test failures.
+                from zf.runtime.candidate_verification_authority import CandidateVerificationAuthorityError
+
+                raise CandidateVerificationAuthorityError(
+                    "scoped Candidate commands require an explicit AC binding: " + command["command_id"]
+                )
+            source_tasks = set(command.get("source_task_ids") or [])
+            if source_tasks:
+                if source_tasks & reader_tasks:
+                    commands.append({**command, "acceptance_ids": []})
+                continue
+            if len(rows) == 1:
+                commands.append({**command, "acceptance_ids": []})
+                continue
             raise ValueError("scoped Candidate commands require an explicit AC binding: " + command["command_id"])
         if linked & ids:
             commands.append({**command, "acceptance_ids": sorted(linked & ids)})
@@ -378,7 +454,9 @@ def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str
                          "verification_owner": "candidate_verify", "verification_tier": "integration",
                          "integration_check_id": check["check_id"], "task_ids": check["task_ids"]})
         ids.add(check_ac)
+    human_ids = sorted(a["acceptance_id"] for a in selected if a.get("verification_owner") == "human")
     scope = {
+        **({"human_acceptance_ids": human_ids} if human_ids else {}),
         **({"integration_check_ids": list(row["integration_check_ids"])} if assigned_checks else {}),
         "role_instance": role, "task_ids": sorted({a["task_id"] for a in row["acceptance"]} |
                                                 {t for c in assigned_checks for t in c["task_ids"]}),
@@ -396,6 +474,8 @@ def scope_reader_contract(aggregate: dict, spec: dict, *, role: str, target: str
                          aggregate["contract_revision"], scope])[:20],
                      candidate_reader_scope=scope,
                      behavior="Verify the assigned acceptance criteria and journeys on the frozen candidate.")
+    if human_ids:
+        aggregate["behavior"] += " Keep human-owned rows as not_applicable. Do not certify their outcomes."
     return scope
 
 

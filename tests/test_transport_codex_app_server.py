@@ -137,6 +137,8 @@ def test_multiplexed_8_plus_8_lanes_share_one_app_server_and_enforce_single_writ
 
     # Level-3 Human takeover on dev-lane-0: interrupts active turn, locks automatic writes,
     # while dev-lane-1 continues unaffected!
+    with pytest.raises(TakeoverLeaseError):
+        transport.request_human_takeover("dev-lane-0", owner="kernel")
     takeover = transport.request_human_takeover("dev-lane-0", reason="manual pg debug", task_id="T17")
     assert takeover["ok"] is True
     assert takeover["interrupted_active_turn"] is True
@@ -153,12 +155,17 @@ def test_multiplexed_8_plus_8_lanes_share_one_app_server_and_enforce_single_writ
     # Other lane (dev-lane-1) continues dispatching normally!
     transport.send_task("dev-lane-1", briefing, "implement T18")
 
+    for invalid in (None, True, 1.5, "1"):
+        with pytest.raises(TakeoverLeaseError):
+            transport.release_human_takeover("dev-lane-0", expected_generation=invalid)
     # Wrong generation release rejected; matching generation releases cleanly
     with pytest.raises(TakeoverLeaseError):
         transport.release_human_takeover("dev-lane-0", expected_generation=999)
     released = transport.release_human_takeover("dev-lane-0", expected_generation=takeover["lease_generation"], task_id="T17")
     assert released["write_owner"] == "kernel"
 
+    with pytest.raises(TakeoverLeaseError):
+        transport.release_human_takeover("dev-lane-0", expected_generation=takeover["lease_generation"])
     # Automatic dispatch resumes cleanly after release
     transport.send_task("dev-lane-0", briefing, "continue after human return")
     takeover_events = [e.type for e in transport.poll_events()]

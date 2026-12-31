@@ -29,6 +29,29 @@ def instant(value: str) -> datetime:
 def definitions(config: Any) -> list[dict]:
     metadata = getattr(getattr(config, "workflow", None), "flow_metadata", {}) or {}
     rows = metadata.get("orchestration_schedules", [])
+    return _validate_rows(rows)
+
+
+def valid_definitions(config):
+    """A malformed sibling must not block an independent bound wait."""
+    metadata = getattr(getattr(config, "workflow", None), "flow_metadata", {}) or {}
+    rows = metadata.get("orchestration_schedules", [])
+    if not isinstance(rows, list):
+        raise ValueError("orchestration_schedules requires a list")
+    valid, errors = {}, {}
+    for index, row in enumerate(rows):
+        key = str(row.get("id") or index) if isinstance(row, dict) else str(index)
+        try:
+            if key in valid or key in errors:
+                raise ValueError("duplicate schedule ID")
+            valid[key] = _validate_rows([row])[0]
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            errors[key] = str(exc)
+            valid.pop(key, None)
+    return list(valid.values()), errors
+
+
+def _validate_rows(rows):
     if not isinstance(rows, list):
         raise ValueError("orchestration_schedules requires a list")
     seen = set()
@@ -49,6 +72,10 @@ def definitions(config: Any) -> list[dict]:
             raise ValueError(
                 "schedule requires identity, revision, owner, goal, run and effective_at"
             )
+        if "registered_id" in definition or "revoked" in definition or (
+            definition["id"].startswith("follow-") and len(definition["id"]) == 71
+        ):
+            raise ValueError("reserved operator wait identity")
         if definition["id"] in seen:
             raise ValueError("duplicate schedule ID")
         seen.add(definition["id"])
@@ -142,6 +169,10 @@ def _due(d, history, events, now, manual_id):
     activation = instant(d["effective_at"])
     if now < activation or (d.get("expires_at") and now > instant(d["expires_at"])):
         return []
+    if d.get("registered_id"):
+        from zf.runtime.schedule_follow import due
+
+        return due(d, events, now)
     if manual_id:
         return [(f"manual:{manual_id}", now, "manual", "")]
     if d["action"] == "notify":
@@ -212,6 +243,13 @@ def _execute(runtime, d, claim, events):
                 created_by=ACTOR,
             )
         }
+    follow = d.get("registered_id")
+    if follow:
+        from zf.runtime.schedule_follow import outcome
+
+        result = outcome(runtime, d, claim, events)
+        if result is not None:
+            return result
     existing = next(
         (
             e
@@ -223,8 +261,9 @@ def _execute(runtime, d, claim, events):
         ),
         None,
     )
+    response = {"status": "requested", "evidence_event_id": claim.payload["trigger_ref"]} if follow else {}
     if existing:
-        return {"notification_event_id": existing.id}
+        return {"notification_event_id": existing.id, **response}
     binding = {
         "operation_id": d["operation_id"],
         "attempt_id": d["attempt_id"],
@@ -247,16 +286,25 @@ def _execute(runtime, d, claim, events):
                 "lease_id": op.get("lease_id"),
                 "request_hash": d["request_hash"],
                 "notification_key": claim.id,
+                **({"evidence_event_id": claim.payload["trigger_ref"]} if follow else {}),
                 "message": f"Bound wait {d['id']} reached {claim.payload['reason']}. "
-                "Consult the current operation and its original authorization before continuing.",
+                "Consult the current operation and its original authorization before continuing."
+                + (f" Read admitted result event {claim.payload['trigger_ref']} for the same Run." if follow else ""),
             },
         )
     )
-    return {"notification_event_id": wake.id}
+    return {"notification_event_id": wake.id, **response}
 
 
-def reconcile_schedules(runtime, *, now=None, manual_id="", definition_id="") -> list:
-    definitions_ = definitions(runtime.config)
+def reconcile_schedules(runtime, *, now=None, manual_id="", definition_id="", follows_only=False) -> list:
+    from zf.runtime.schedule_follow import definitions as registered
+
+    definitions_, invalid = ([], {}) if follows_only else valid_definitions(runtime.config)
+    if not manual_id and (runtime.state_dir / "artifacts" / "project-schedules").is_dir():
+        dynamic = registered(runtime.state_dir, runtime.config, runtime.event_log.read_all(), pending_only=True)
+        definitions_.extend(dynamic.values())
+    if invalid and not definitions_:
+        definitions(runtime.config)
     locks = runtime.state_dir / "locks" / "schedule"
     if not definitions_ and not locks.exists() and not manual_id:
         return []
@@ -267,8 +315,8 @@ def reconcile_schedules(runtime, *, now=None, manual_id="", definition_id="") ->
     if manual_id and not definition_id:
         raise ValueError("manual run requires a definition")
     emitted = []
-    if locks.exists() and not definition_id:
-        live_ids = {d["id"] for d in definitions_}
+    if locks.exists() and not definition_id and not follows_only:
+        live_ids = {d["id"] for d in definitions_} | invalid.keys()
         history = [
             e
             for e in runtime.event_log.read_all()
@@ -317,6 +365,11 @@ def reconcile_schedules(runtime, *, now=None, manual_id="", definition_id="") ->
             runtime.state_dir / "locks" / "schedule" / canonical_json_sha256(d["id"])
         ):
             events = runtime.event_log.read_all()
+            if d.get("registered_id"):
+                current = registered(runtime.state_dir, runtime.config, events, pending_only=True).get(d["id"])
+                if not current or not current["enabled"]:
+                    continue
+                d = current
             prior = [
                 e
                 for e in events
@@ -363,7 +416,7 @@ def reconcile_schedules(runtime, *, now=None, manual_id="", definition_id="") ->
                 and e.payload.get("revision") == d["revision"]
             ]
             digest = canonical_json_sha256(
-                {k: v for k, v in d.items() if k != "enabled"}
+                {k: v for k, v in d.items() if k not in {"enabled","revoked"}}
             )
             if any(e.payload["definition_digest"] != digest for e in history):
                 raise ValueError(

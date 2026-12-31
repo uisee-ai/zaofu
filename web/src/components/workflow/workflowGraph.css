@@ -5,6 +5,22 @@
 .workflow-goal-context strong { font-size:var(--text-13); overflow-wrap:anywhere; }
 .workflow-goal-toggle { align-self:flex-start; border:0; padding:2px 0; color:var(--brand); background:none; cursor:pointer; font-size:var(--text-11); }
 .workflow-goal-meta { display:flex; flex-wrap:wrap; align-items:center; gap:12px; color:var(--text-secondary); font-size:var(--text-11); }
+.workflow-proposal-notice.wf-start-failure {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 8px;
+  margin: 0 16px 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--err) 28%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--err-subtle) 44%, var(--panel));
+  line-height: 1.5;
+}
+.wf-start-failure svg { margin-top: 2px; }
+.wf-start-failure strong { font-size: var(--text-13); }
+.wf-start-failure span { grid-column: 2; overflow-wrap: anywhere; color: var(--text-secondary); }
+.wf-start-failure button { grid-column: 2; justify-self: start; margin-top: 6px; }
 .workflow-goal-meta a,.loop-context a { color:var(--brand); }
 .sdlc-summary-note { margin:4px 0 8px; color:var(--text-secondary); font-size:var(--text-12); }
 .sdlc-summary-note button { margin-left:8px; }
@@ -143,3 +159,34 @@
 .stage-team-members > div { padding-block:3px; border-top:1px solid var(--line); }
 
 .stage-team-roster .team-member-facts { display:block; margin-top:2px; color:var(--text-secondary); }
+
+/* Preserve the graph controls and Fit view in short desktop windows. */
+@media (min-width: 1101px) and (max-height: 600px) {
+  .workflow-graph-page .workflow-proposal-toolbar { padding-block: 8px; }
+  .workflow-graph-page .workflow-goal-context { padding-block: 6px; margin-bottom: 4px; }
+  .workflow-graph-main .sdlc-main { padding-block: 4px; }
+  .workflow-graph-main .sdlc-heading { margin-bottom: 2px; }
+  .workflow-graph-main .sdlc-views button { padding-block: 6px; }
+  .workflow-graph-main .sdlc-graph-mode button { padding-block: 4px; }
+  .workflow-graph-main .sdlc-body { min-height: 112px; }
+  .workflow-graph-main .sdlc-footer { padding-block: 4px; }
+}
+
+/* Distinguish the canvas mode switch from the page's primary tabs. */
+.workflow-graph-main .sdlc-views {
+  flex:0 1 auto; padding:3px; gap:2px; border:1px solid var(--line-soft);
+  border-radius:8px; background:var(--surface);
+}
+.workflow-graph-main .sdlc-views button {
+  font-size:var(--text-12); color:var(--text-secondary);
+  padding:4px 10px; border:0; border-radius:5px;
+}
+.workflow-graph-main .sdlc-views button[aria-pressed=true] {
+  color:var(--text); background:var(--panel); box-shadow:0 1px 3px color-mix(in srgb,var(--text) 10%,transparent);
+}
+.workflow-graph-main .sdlc-graph-mode button { font-size:var(--text-12); padding:4px 8px; }
+.workflow-graph-main .sdlc-heading { gap:6px; }
+@media(max-width:600px) {
+  .workflow-graph-main .sdlc-views { width:100%; }
+  .workflow-graph-main .sdlc-views button { flex:auto; }
+}

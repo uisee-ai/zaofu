@@ -751,8 +751,11 @@ def test_incremental_integration_ignores_untracked_provisioned_environment(
     result = _integrate(tmp_path, state_dir, config, log, writer, base)
     candidate_worktree = state_dir / "candidates" / "F-11111111" / "worktree"
 
-    assert (candidate_worktree / "node_modules").is_symlink()
-    assert _git(candidate_worktree, "status", "--porcelain") == "?? node_modules"
+    provisioned = candidate_worktree / "node_modules"
+    assert provisioned.is_symlink()
+    assert provisioned.resolve(strict=True) == (tmp_path / "node_modules").resolve()
+    assert _git(candidate_worktree, "check-ignore", "--", "node_modules") == "node_modules"
+    assert _git(candidate_worktree, "status", "--porcelain") == ""
     assert result.status == "integrated"
 
 

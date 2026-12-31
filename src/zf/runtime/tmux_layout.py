@@ -214,19 +214,11 @@ class PaneGridLayout(TmuxLayout):
                 pane = self._allocate_dry_run_index()
             else:
                 try:
-                    result = session._run(
-                        [
-                            "tmux", "split-window",
-                            "-P", "-F", "#{pane_id}",
-                            "-t", target,
-                        ],
-                        capture=True,
-                    )
-                    pane = result.stdout.strip() or self._current_pane_id(session)
+                    pane = self._split_pane(session, target)
                 except Exception as exc:
                     if not self._stale_target_error(exc):
                         raise
-                    pane = self._recreate_shared_window(session, name)
+                    pane = self._recreate_shared_window(session)
                     target = self._window_target(session)
                 self._set_pane_identity(session, pane, name)
             session._run(["tmux", "select-layout", "-t", target, "tiled"])
@@ -294,7 +286,7 @@ class PaneGridLayout(TmuxLayout):
         if idx == target.pane:
             del self._panes[expected_owner]
             self._expected_cwds.pop(expected_owner, None)
-            self._forget_binding(expected_owner)
+            self._forget_binding(expected_owner, idx)
             if session.dry_run and isinstance(idx, int):
                 self._free.append(idx)
                 self._free.sort()
@@ -327,7 +319,7 @@ class PaneGridLayout(TmuxLayout):
         ):
             self._panes.pop(instance_id, None)
             self._expected_cwds.pop(instance_id, None)
-            self._forget_binding(instance_id)
+            self._forget_binding(instance_id, pane)
             pane = None
         if pane is None:
             pane = self._pane_from_binding(session, instance_id)
@@ -451,12 +443,11 @@ class PaneGridLayout(TmuxLayout):
             )
         )
 
-    def _recreate_shared_window(
-        self,
-        session: "TmuxSession",
-        instance_id: str,
-    ) -> str:
-        self._forget_all_bindings()
+    def _recreate_shared_window(self, session: "TmuxSession") -> str:
+        live = self._owned_grid_panes(session)
+        for owner, cached in self._panes.items():
+            if not any(pane == cached and label == owner for _, pane, label in live):
+                self._forget_binding(owner, cached)
         self._panes.clear()
         self._expected_cwds.clear()
         self._free.clear()
@@ -464,12 +455,21 @@ class PaneGridLayout(TmuxLayout):
         self._window_id = None
         self._window_created = False
 
+        if live:
+            # Another controller replaced the last worker and created a new grid.
+            self._window_id = live[0][0]
+            self._window_created = True
+            return self._split_pane(session, self._window_id)
         session.create_window(self.window_name)
         self._window_created = True
         self._window_id = self._find_shared_window_id(session)
-        pane = self._current_pane_id(session)
-        self._set_pane_identity(session, pane, instance_id)
-        return pane
+        return self._current_pane_id(session)
+
+    def _split_pane(self, session: "TmuxSession", target: str) -> str:
+        result = session._run(
+            ["tmux", "split-window", "-P", "-F", "#{pane_id}", "-t", target], capture=True,
+        )
+        return result.stdout.strip() or self._current_pane_id(session)
 
     def _find_shared_window_id(self, session: "TmuxSession") -> str | None:
         result = session._run(
@@ -566,7 +566,7 @@ class PaneGridLayout(TmuxLayout):
         if not session.dry_run and not self._pane_binding_still_valid(
             session, str(pane), instance_id,
         ):
-            self._forget_binding(instance_id)
+            self._forget_binding(instance_id, pane)
             return None
         self._panes[instance_id] = pane
         cwd = str(entry.get("cwd") or "")
@@ -668,29 +668,44 @@ class PaneGridLayout(TmuxLayout):
         data["window"] = self.window_name
         self._write_bindings(data)
 
-    def _forget_binding(self, instance_id: str) -> None:
+    def _forget_binding(self, instance_id: str, pane: int | str) -> None:
         if self.binding_path is None:
             return
         data = self._read_bindings()
         roles = data.get("roles")
-        if isinstance(roles, dict) and instance_id in roles:
-            roles.pop(instance_id, None)
+        entry = roles.get(instance_id) if isinstance(roles, dict) else None
+        # A CLI restart can publish a replacement before a resident controller
+        # notices that its cached pane is gone.
+        if isinstance(entry, dict) and entry.get("pane", entry.get("pane_id")) == pane:
+            roles.pop(instance_id)
             self._write_bindings(data)
 
-    def _forget_all_bindings(self) -> None:
-        if self.binding_path is None:
-            return
-        data = self._read_bindings()
-        roles = data.get("roles")
-        if isinstance(roles, dict) and roles:
-            roles.clear()
-            self._write_bindings(data)
+    def _owned_grid_panes(self, session: "TmuxSession") -> list[tuple[str, str, str]]:
+        """Find explicitly labelled panes across same-named windows in this session."""
+        result = session._run(
+            ["tmux", "list-panes", "-s", "-t", session.session_name,
+             "-F", "#{window_id}\t#{window_name}\t#{pane_id}\t#{@zf_instance_id}"],
+            check=False, capture=True,
+        )
+        if result.returncode != 0:
+            return []
+        owned = []
+        for line in result.stdout.splitlines():
+            fields = line.split("\t")
+            if len(fields) == 4:
+                window_id, window, pane, owner = fields
+                if window == self.window_name and pane.startswith("%") and owner:
+                    owned.append((window_id, pane, owner))
+        return owned
 
     def _find_pane_by_instance(
         self,
         session: "TmuxSession",
         instance_id: str,
     ) -> str | None:
+        matches = [pane for _, pane, owner in self._owned_grid_panes(session) if owner == instance_id]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
         result = session._run(
             [
                 "tmux", "list-panes",
@@ -711,8 +726,8 @@ class PaneGridLayout(TmuxLayout):
             pane_id, opt_instance, pane_title, pane_path = parts
             if not pane_id:
                 continue
-            if opt_instance == instance_id:
-                return pane_id
+            if opt_instance:
+                continue
             if pane_title == instance_id:
                 return pane_id
             if workdir_marker in pane_path:

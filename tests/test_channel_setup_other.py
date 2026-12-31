@@ -23,7 +23,10 @@ def test_other_resumes_exact_plan_and_replaces_it_without_creating_channel(tmp_p
         _channel_setup_answer(),
     ])
 
+    permissions = []
+
     def run_turn(**kwargs):
+        permissions.append(kwargs["permission_profile"])
         return HeadlessTurnResult(
             ok=True, status="completed", backend="codex-headless", thread_id="main",
             provider_session_id="other-session", reply=next(replies), messages=[], usage={},
@@ -56,6 +59,7 @@ def test_other_resumes_exact_plan_and_replaces_it_without_creating_channel(tmp_p
     assert sent.status_code == 200, sent.text
     fresh = _wait(lambda: next((item for item in store.list_interactions(turn_id="other-turn", status="pending")
                                if item["revision"] > old["revision"]), None))
+    assert permissions == ["workspace_writer", "read_only"]
     assert fresh["interaction_id"] == old["interaction_id"]
     revised = fresh["request"]
     assert revised["request_id"] == plan["request_id"]

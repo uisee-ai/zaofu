@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 from typing import Callable, TypeVar
@@ -77,9 +79,15 @@ class TerminalRegistry:
             json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         )
 
+    @contextmanager
+    def locked_snapshot(self, *, timeout_seconds: float | None = None) -> Iterator[dict[str, object]]:
+        """Keep terminal launches fenced while a caller acts on an observed idle workspace."""
+        with self._thread_lock, locked_path(self.path, timeout_seconds=timeout_seconds):
+            yield self._read_unlocked()
+
     def read(self) -> dict[str, object]:
-        with self._thread_lock, locked_path(self.path):
-            return self._read_unlocked()
+        with self.locked_snapshot() as snapshot:
+            return snapshot
 
     def mutate(self, fn: Callable[[dict[str, object]], T]) -> T:
         """Run one read/side-effect/write transaction under the project lock.

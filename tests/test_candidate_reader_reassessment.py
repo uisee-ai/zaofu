@@ -99,6 +99,54 @@ def setup_scope(evidence, monkeypatch, *, frozen=True, native=False, next_action
     return runtime, marker, original, original_request, original_payload, receipt
 
 
+@pytest.mark.parametrize("fault", ["", "disabled", "changed_policy", "wrong_marker", "no_request"])
+def test_late_host_receipt_is_frozen_only_for_the_authorized_supplemental_reader(evidence, monkeypatch, fault):
+    from zf.runtime.candidate_obligation_followup import (
+        execute_reader_obligation, pending_reader_obligations, UNAVAILABLE,
+    )
+
+    runtime, _, _, _, _, completion = evidence
+    # Delay the container's completion until after the immutable first Reader input.
+    log = runtime.event_log
+    events = log.read_all()
+    assert events[-1].id == completion.id
+    log.path.write_text("")
+    for event in events[:-1]:
+        runtime.event_writer.append(event)
+    runtime, marker, op, request, _, _ = setup_scope(evidence, monkeypatch,
+        next_action="" if fault == "no_request" else "reassess_host_evidence")
+    assert not request.get("candidate_host_evidence_ref")
+    runtime.event_writer.append(completion)
+    policy = runtime.config.runtime.host_verification
+    if fault == "disabled":
+        policy.enabled = False
+    if fault == "changed_policy":
+        policy.commands = ["echo unrelated"]
+    action, = pending_reader_obligations(runtime.state_dir, log.read_all())
+    if fault == "wrong_marker":
+        with pytest.raises(ValueError, match="marker"):
+            execute_reader_obligation(runtime, {**action, "reader_marker_id": "other"})
+        return
+    receipt = execute_reader_obligation(runtime, action)
+    assert execute_reader_obligation(runtime, action).id == receipt.id
+    if fault:
+        assert receipt.type == UNAVAILABLE
+        return
+    assert receipt.type == REQUESTED, receipt.payload.get("reason")
+    scope = hydrate_sidecar_ref(runtime.state_dir, receipt.payload["evidence_scope_ref"]).payload
+    assert list(scope["receipt_refs"]) == [completion.id]
+    assert scope["host_evidence_recovery"] == "collected" and not scope["authorizes_execution"]
+    host = hydrate_sidecar_ref(runtime.state_dir, scope["candidate_host_evidence_ref"]).payload
+    assert host["consumer"]["reassessment_marker_id"] == marker.id
+    assert not host["authorizes_execution"]
+    assert hydrate_sidecar_ref(runtime.state_dir, op["request_ref"]).payload["request"] == request
+    assert sum(e.type == "runtime.action.attempt.started" for e in log.read_all()) == 1
+    policy.enabled = False
+    dispatch_pending_reassessments(runtime)
+    blocked = [e for e in log.read_all() if e.type == "candidate.reader.reassessment.blocked"]
+    assert len(blocked) == 1 and "policy revoked" in blocked[0].payload["reason"]
+
+
 def test_no_retroactive_authorization_and_revocation(evidence, monkeypatch):
     runtime, marker, op, request, _, _ = setup_scope(
         evidence, monkeypatch, frozen=False
@@ -121,6 +169,7 @@ def test_no_retroactive_authorization_and_revocation(evidence, monkeypatch):
         )
 
 
+@pytest.mark.parametrize("evidence", ["", "reassessment-package"], indirect=True, ids=["legacy", "bound"])
 def test_single_supplemental_reader_admits_exact_results_without_host_execution(
     evidence, monkeypatch
 ):
@@ -173,6 +222,16 @@ def test_single_supplemental_reader_admits_exact_results_without_host_execution(
     dispatch_pending_reassessments(runtime)
     assert [role for _, _, role in dispatched] == ["reader-1"]
     prepared, payload, _ = dispatched[0]
+    op = reduce_workflow_operations(runtime.event_log.read_all())[prepared.operation_id]
+    pinned = hydrate_sidecar_ref(runtime.state_dir, op["request_ref"]).payload["request"]["result_identity"]
+    for field in ("plan_artifact_package_id", "plan_artifact_package_ref", "plan_artifact_package_digest"):
+        assert pinned.get(field) == req["result_identity"].get(field)
+    if pinned.get("plan_artifact_package_digest"):
+        from zf.runtime.call_result_plan_authority import plan_package_currentness_issues
+
+        stale = {**pinned, "plan_artifact_package_digest": "e" * 64}
+        issues = plan_package_currentness_issues(runtime.state_dir, runtime.event_log, {"identity": stale}, op)
+        assert [row["code"] for row in issues] == ["stale_plan_artifact_package"]
     assert (
         prepared.output_profile_id == "workflow-read"
         and prepared.operation_id != old["operation_id"]
@@ -442,6 +501,7 @@ def test_live_kernel_dispatches_one_reader_through_normal_briefing_and_transport
         "finding_results" in briefing
         and "result submit" in briefing
         and "reassessment.json" in briefing
+        and "ship.completed" in briefing
     )
     assert (
         reader_reassessment_state(

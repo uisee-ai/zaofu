@@ -251,7 +251,9 @@ def _source_currentness_reason(
     if project_root is None:
         return ""
     expected = str((row.get("activation") or {}).get("previous_digest") or "")
-    source = project_root / "skills" / skill_name / "SKILL.md"
+    from zf.core.skills.provenance import project_skill_path
+
+    source = project_skill_path(project_root, skill_name)
     if not source.is_file():
         return "" if not expected else "previous_source_missing"
     actual = hashlib.sha256(source.read_bytes()).hexdigest()

@@ -7,7 +7,7 @@ import os
 import re
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -17,6 +17,7 @@ from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
 from zf.core.task.store import TaskStore
 from zf.runtime.provider_permissions import normalize_kanban_permission_profile
+from zf.web.decision_answer import custom_response, draft_message
 from zf.runtime.channel_prd_context import workflow_context_for_project
 from zf.runtime.channel_workflow_authority import bind_task_channel_authority
 from zf.runtime.runtime_snapshot import (
@@ -26,6 +27,7 @@ from zf.runtime.runtime_snapshot import (
     write_runtime_snapshot,
 )
 from zf.web.agent_session_runtime import begin_agent_session_run, run_key
+from zf.web.agent_conversation_store import ConversationConflict
 from zf.web.agent_turn_store import AgentTurnConflict, AgentTurnNotFound, AgentTurnStore
 from zf.web.headless_agent import HeadlessThreadStore
 from zf.web.webchat_runtime import (
@@ -127,6 +129,9 @@ def resume_durable_webchat_turn(
     plan_response = response.get("plan_response")
     if isinstance(plan_response, dict):
         payload["plan_response"] = dict(plan_response)
+    if interaction_kind == "ask_user" and custom_response(response):
+        payload["message"] = draft_message(answer)
+        payload["decision_draft_only"] = True
     resume_writer = EventWriter(event_log_from_project(
         context.state_dir,
         config=context.config,
@@ -166,13 +171,61 @@ def schedule_durable_webchat_recovery(
 
     if not durable_webchat_enabled():
         return 0
+    from types import SimpleNamespace
+
     store = AgentTurnStore(state_dir)
+    all_resume_queued = store.list_turns(states=("resume_queued",), limit=500)
     candidates = [
-        item for item in store.list_turns(states=("resume_queued",), limit=500)
+        item for item in all_resume_queued
         if str(item.get("terminal_reason") or "") == "lost_owner_lease_expired"
     ]
+    answered_candidates = (
+        [
+            item for item in all_resume_queued
+            if str(item.get("terminal_reason") or "") in {"", "pending_interaction"}
+        ]
+        if callable(getattr(store, "list_interactions", None))
+        else []
+    )
     scheduled = 0
     writer = EventWriter(event_log_from_project(state_dir, config=config))
+    for turn in answered_candidates:
+        turn_id = str(turn["turn_id"])
+        answered_items = [
+            it for it in store.list_interactions(turn_id=turn_id, status="answered", limit=5)
+            if str(it.get("kind") or "") == "ask_user"
+            and it.get("attempt_id") == turn.get("current_attempt_id")
+        ]
+        if not answered_items:
+            continue
+        result = resume_durable_webchat_turn(
+            SimpleNamespace(state_dir=state_dir, project_root=project_root, config=config),
+            turn,
+            answered_items[0],
+            chat_handler=chat_handler,
+        )
+        if result.get("ok"):
+            scheduled += 1
+            continue
+        try:
+            store.fail_recovery(
+                turn_id,
+                reason=(
+                    "recovery_start_rejected:"
+                    + str(result.get("reason") or result.get("status") or "unknown")
+                ),
+            )
+        except (AgentTurnConflict, AgentTurnNotFound):
+            pass
+        writer.emit(
+            "agent.session.turn.recovery_failed",
+            actor="web",
+            task_id=str(turn.get("task_id") or "") or None,
+            payload={
+                "turn_id": turn_id,
+                "reason": str(result.get("reason") or result.get("status") or "unknown"),
+            },
+        )
     for turn in candidates:
         turn_id = str(turn["turn_id"])
         request_snapshot = turn.get("request") if isinstance(turn.get("request"), dict) else {}
@@ -205,6 +258,10 @@ def schedule_durable_webchat_recovery(
             "recovery_from_attempt_id": str(turn.get("current_attempt_id") or ""),
             "sync": False,
         }
+        answered = store.list_interactions(turn_id=turn_id, status="answered", limit=1)
+        if answered and answered[0]["kind"] == "ask_user" and custom_response(answered[0]["response"]):
+            payload["message"] = draft_message(str(answered[0]["response"].get("answer") or ""))
+            payload["decision_draft_only"] = True
         requested = writer.emit(
             "web.action.requested",
             actor="web",
@@ -279,19 +336,12 @@ def safe_dispatch_next_durable_webchat_queue(
         from zf.web.main_bot_runtime import QUEUE_EDIT_LEASES
 
         turn_store = AgentTurnStore(state_dir)
-        pending_queue = turn_store.list_queue(
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-            include_terminal=False,
-        )
-        if pending_queue and QUEUE_EDIT_LEASES.is_leased(str(pending_queue[0].get("queue_id") or "")):
-            return None
         item = turn_store.claim_next_queue(
             project_id=project_id,
             conversation_id=conversation_id,
             thread_id=thread_id,
             claimed_turn_id=str(uuid.uuid4()),
+            is_leased=QUEUE_EDIT_LEASES.is_leased,
         )
         if item is None:
             return None
@@ -312,6 +362,12 @@ def safe_dispatch_next_durable_webchat_queue(
             "source_queue_id": queue_id,
             "sync": False,
         }
+        if not payload.get("attachment_refs"):
+            # Queued drafts carry file chips and inline images separately. The provider reads attachment_refs.
+            payload["attachment_refs"] = [
+                ref for field in ("attachments", "image_inputs") if isinstance(payload.get(field), list)
+                for ref in payload[field]
+            ]
         requested = writer.emit(
             "web.action.requested",
             actor="web",
@@ -357,6 +413,20 @@ def safe_dispatch_next_durable_webchat_queue(
         return {"status": "dispatch_failed", "reason": str(exc)}
 
 
+def bind_channel_conversation(state_dir: Path, payload: dict) -> dict:
+    """Bind both the user event and the durable turn to the same project thread."""
+    if payload.get("source") not in ("web-channel-workflow-plan", "web-channel-project-profile"):
+        return payload
+    if payload.get("conversation_id") or not payload.get("project_id") or not payload.get("thread_key"):
+        return payload
+    from zf.web.main_bot_threads import MainBotThreadMetaStore
+
+    conversation = MainBotThreadMetaStore(state_dir).conversation_for_thread(
+        str(payload["project_id"]), str(payload["thread_key"]),
+    )
+    return {**payload, "conversation_id": conversation}
+
+
 def handle_headless_kanban_agent_chat(
     state_dir: Path,
     writer: EventWriter,
@@ -379,12 +449,38 @@ def handle_headless_kanban_agent_chat(
         from zf.core.config.provider_registry import get_provider_descriptor
 
         desc = get_provider_descriptor(backend)
+        from zf.integrations.controller.model_catalog import configured_client
+        managed_client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(backend)
+        managed = managed_client and configured_client(project_root, managed_client)
         if (
-            desc is None
-            or not desc.supports_model_selection
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model)
+            (not managed and (desc is None or not desc.supports_model_selection))
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}", model)
         ):
             return {"_status_code": 400, "ok": False, "status": "invalid_model", "reason": "model selection is not supported"}
+    if payload.get("source") == "main-bot":
+        from zf.web.main_bot_providers import require_provider
+
+        try:
+            require_provider(backend, "text_only" if payload.get("text_only") is True else "chat")
+        except ValueError as exc:
+            reason = str(exc)
+            kind = "provider_credentials"
+            if "missing_cli" in reason or reason == "Unknown provider":
+                kind = "provider_setup"
+            elif "unsupported_text_only" in reason:
+                kind = "unsupported_text_only"
+            return {"_status_code": 409, "ok": False, "status": "provider_unavailable",
+                    "reason": reason, "error_kind": kind, "inference": "not_started"}
+
+    from zf.web.chat_checkout import CheckoutError, resolve_checkout
+
+    checkout_id = str(payload.get("checkout_id") or "")
+    if checkout_id and payload.get("scope", "project") != "project":
+        return {"_status_code": 400, "ok": False, "reason": "Git selection requires project chat."}
+    try:
+        workdir = resolve_checkout(project_root, checkout_id)
+    except CheckoutError as exc:
+        return {"_status_code": 409, "ok": False, "status": "checkout_changed", "reason": str(exc)}
     workflow_context = workflow_context_for_project(payload, project_root)
     thread_key = str(payload.get("thread_key") or "").strip()
     permission_profile = normalize_kanban_permission_profile(payload.get("permission_profile"))
@@ -392,6 +488,29 @@ def handle_headless_kanban_agent_chat(
     project_id = str(payload.get("project_id") or "")
     conversation_id = str(payload.get("conversation_id") or "")
     run_thread_id = thread_key or str(payload.get("thread_id") or "").strip() or "main"
+    if "page_annotation" in payload:
+        from fastapi import HTTPException
+        from zf.core.config.project_context import ProjectContext
+        from zf.web.main_bot_page_review import validate_annotation
+
+        try:
+            validate_annotation(
+                ProjectContext(project_root, project_root / "zf.yaml", config, state_dir),
+                project_id=project_id, thread_id=run_thread_id, checkout_id=checkout_id,
+                annotation=payload["page_annotation"], message=message,
+            )
+        except (RuntimeError, ValueError, HTTPException, OSError) as exc:
+            return {"_status_code": 409, "ok": False, "status": "stale_annotation", "reason": str(exc)}
+    if "review_notes" in payload:
+        from zf.web.main_bot_review import validate_review_notes
+
+        try:
+            validate_review_notes(
+                state_dir, workdir, project_id=project_id, thread_id=run_thread_id,
+                checkout_id=checkout_id, notes=payload["review_notes"], message=message,
+            )
+        except (RuntimeError, ValueError) as exc:
+            return {"_status_code": 409, "ok": False, "status": "stale_review", "reason": str(exc)}
 
     durable_run = None
     if durable_webchat_enabled():
@@ -406,8 +525,9 @@ def handle_headless_kanban_agent_chat(
                 turn_id=turn_id,
                 user_message_id=str(payload.get("webchat_input_message_id") or user_message.id),
                 task_id=task_id or "",
+                events=writer.event_log.read_all(),
             )
-        except AgentTurnConflict as exc:
+        except (AgentTurnConflict, ConversationConflict) as exc:
             return {
                 "_status_code": 409,
                 "ok": False,
@@ -425,24 +545,33 @@ def handle_headless_kanban_agent_chat(
         project_id = project_id or project_root.name or "default"
         conversation_id = conversation_id or f"kanban-agent:{project_id}"
         thread_key = run_thread_id
-    if durable_run is not None and permission_profile in {
+    # Fence the original turn against its admitted profile before narrowing this attempt.
+    if payload.get("decision_draft_only") is True:
+        permission_profile = "read_only"
+    if durable_run is not None and (payload.get("source") == "main-bot-team" or permission_profile in {
         "project_writer",
         "workspace_writer",
         "isolated_writer",
         "dangerous_full",
-    }:
+    }):
         try:
             from zf.web.main_bot_checkpoints import capture_turn_checkpoint
 
-            capture_turn_checkpoint(
+            checkpoint = capture_turn_checkpoint(
                 state_dir,
-                project_root,
+                workdir,
                 project_id=project_id,
                 thread_id=thread_key,
                 turn_id=turn_id,
                 message_id=str(durable_run.user_message_id or ""),
                 prompt_preview=message,
+                checkout_id=checkout_id,
             )
+            if checkpoint:
+                durable_run = replace(durable_run, review_checkpoint={
+                    "checkpoint_id": checkpoint["checkpoint_id"], "checkout_id": checkpoint["checkout_id"],
+                    "project_root": project_root, "workdir": workdir.resolve(),
+                })
         except Exception:
             pass
     process_run_id = (
@@ -518,12 +647,15 @@ def handle_headless_kanban_agent_chat(
         "durable_run": durable_run,
         "process_run_id": process_run_id,
     }
+    from zf.integrations.controller.access import request_subject, run_attributed_turn
+
+    subject = request_subject.get()
     if _headless_chat_sync(payload):
-        return run_turn(**runner_kwargs)
+        return run_attributed_turn(run_turn, subject, process_run_id, runner_kwargs)
 
     def run_background() -> None:
         bg_writer = EventWriter(event_log_from_project(state_dir, config=config))
-        run_turn(**{**runner_kwargs, "writer": bg_writer})
+        run_attributed_turn(run_turn, subject, process_run_id, {**runner_kwargs, "writer": bg_writer})
 
     threading.Thread(
         target=run_background,

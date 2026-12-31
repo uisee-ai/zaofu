@@ -280,26 +280,6 @@
   cursor: pointer;
 }
 
-.mb-file-open-btn span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mb-file-preview-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.mb-file-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--text-12);
-}
-
 .mb-code-block {
   margin: 0;
   padding: 10px 12px;
@@ -728,6 +708,23 @@
   color: var(--text-secondary);
 }
 
+.mb-wf-preview-panel {
+  overflow-wrap: anywhere;
+}
+
+.mb-thread-workflows {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-13);
+}
+
+.mb-thread-workflows button {
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  justify-content: space-between;
+}
+
 .mb-wf-meta-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -849,14 +846,43 @@
   .mb-shell.has-sidebar.has-right {
     grid-template-columns: minmax(0, 1fr);
   }
-  .mb-sidebar,
-  .mb-right-surface {
+  .mb-shell.has-sidebar .mb-center-column,
+  .mb-shell.has-right .mb-center-column {
     display: none;
   }
-  .mb-starter-grid {
-    grid-template-columns: minmax(0, 1fr);
+  .mb-sidebar-cta-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+  }
+  .mb-right-surface {
+    min-width: 0;
+    border-left: 0;
   }
   .mb-minimap {
     display: none;
   }
 }
+
+/* Preserve the entire diff when its review controls and evidence share the pane. */
+.mb-diff-code, .mb-regression { flex-shrink: 0; }
+.mb-review-toolbar .mb-inline-input { min-width: 0; flex: 1; }
+.mb-diff-summary-meta { flex-wrap: wrap; font-size: var(--text-12); }
+.mb-diff-summary-meta, .mb-diff-file-pill, .mb-diff-hunk, .mb-diff-file-header, .mb-review-note-chip {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.mb-regression {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+.mb-regression small { color: var(--text-secondary); font-size: var(--text-12); }
+.mb-regression .mb-inline-input { min-width: 0; width: 100%; }
+.mb-regression-result { border-top: 1px solid var(--line-soft); padding-top: 5px; }
+.mb-regression-result summary { cursor: pointer; }
+.mb-regression-result[open] > * + * { display: block; margin: 5px 0; }

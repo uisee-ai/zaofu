@@ -56,19 +56,11 @@
   background: var(--surface-2);
 }
 
-.topbar-runtime-summary,
-.topbar-runtime-cluster {
+.topbar-runtime-summary {
   min-width: 0;
   display: flex;
   align-items: center;
-}
-
-.topbar-runtime-summary {
   gap: 8px;
-}
-
-.topbar-runtime-cluster {
-  gap: 3px;
 }
 
 .topbar-activity {
@@ -94,10 +86,6 @@
     background-color 120ms ease,
     color 120ms ease,
     transform 80ms ease;
-}
-
-.topbar-refresh-button {
-  height: 28px;
 }
 
 .topbar-tool-separator {

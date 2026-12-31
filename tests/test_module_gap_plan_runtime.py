@@ -561,12 +561,17 @@ def test_issue_flow_discovery_blocking_call_stays_candidate_scoped(
     assert [sent[0] for sent in transport.sent] == ["flow-discovery"]
 
 
-def test_prd_test_passed_flow_discovery_can_start_reader_fanout(tmp_path: Path) -> None:
+@pytest.mark.parametrize("metadata", [
+    {},
+    {"change_surface": "library", "product_acceptance": {"mode": "blocking"}},
+])
+def test_prd_test_passed_flow_discovery_can_start_reader_fanout(tmp_path: Path, metadata: dict) -> None:
     _state_dir, log, transport, orch = _flow_discovery_state(
         tmp_path,
         flow_kind="prd",
         discovery_profile="product_completeness",
         with_discovery_stage=True,
+        extra_flow_metadata=metadata,
     )
 
     decisions = orch.run_once(events=[ZfEvent(
@@ -1010,6 +1015,8 @@ def test_flow_discovery_completed_with_prd_gaps_amends_task_map(
         actor="flow-discovery",
         correlation_id="trace-prd-gap",
         payload={
+            "stage_replan_generation": "recovery-2",
+            "stage_replan_generation_source_event_id": "escalation",
             "schema_version": "flow-discovery-result.v1",
             "pdd_id": "CANGJIE",
             "feature_id": "CANGJIE",
@@ -1044,6 +1051,8 @@ def test_flow_discovery_completed_with_prd_gaps_amends_task_map(
     gap_ready = next(event for event in events if event.type == "flow.gap_plan.ready")
     ready = next(event for event in events if event.type == "task_map.ready")
     assert gap_ready.payload["goal_kind"] == "prd"
+    assert gap_ready.payload["stage_replan_generation"] == "recovery-2"
+    assert gap_ready.payload["stage_replan_generation_source_event_id"] == "escalation"
     assert gap_ready.payload["gap_category"] == "acceptance_gap"
     assert gap_ready.payload["target_ref"] == "candidate/CANGJIE"
     assert gap_ready.payload["source_commit"] == "candidate-head-123"

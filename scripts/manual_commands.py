@@ -15,7 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MANUAL_DIR = ROOT / "docs" / "manual"
-COMMAND_MATRIX = MANUAL_DIR / "reference" / "command-validation-matrix.yaml"
+COMMAND_MATRIX = ROOT / "scripts" / "manual" / "command-validation-matrix.yaml"
 COMMAND_MATRIX_SCHEMA = "zf-manual-command-validation.v1"
 SHELL_FENCE_LANGUAGES = {"bash", "console", "sh", "shell", "zsh"}
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*([^\s`]*)")
@@ -83,7 +83,12 @@ def _logical_shell_commands(
 ) -> Iterable[tuple[int, str, list[str]]]:
     buffered: list[str] = []
     logical_start = start_line
+    heredoc_end: str | None = None
     for offset, line in enumerate(lines):
+        if heredoc_end is not None:
+            if line == heredoc_end:
+                heredoc_end = None
+            continue
         if not buffered:
             logical_start = start_line + offset
         stripped = line.rstrip()
@@ -98,6 +103,12 @@ def _logical_shell_commands(
             tokens = _shell_tokens(command)
         except ValueError:
             continue
+        # shlex removes quotes from <<'END' and leaves << END as two tokens.
+        for index, token in enumerate(tokens):
+            if token == "<<" and index + 1 < len(tokens):
+                heredoc_end = tokens[index + 1]
+            elif re.fullmatch(r"<<\w+", token):
+                heredoc_end = token[2:]
         yield logical_start, command, tokens
         buffered = []
     if buffered:
@@ -129,9 +140,17 @@ def _command_argvs(tokens: list[str]) -> Iterable[tuple[str, ...]]:
         yield tuple(argv)
 
 
+def _manual_sources(manual_dir: Path) -> Iterable[Path]:
+    if manual_dir == MANUAL_DIR:
+        for name in ("README.md", "README.zh-CN.md"):
+            if (ROOT / name).is_file():
+                yield ROOT / name
+    yield from sorted(manual_dir.rglob("*.md"))
+
+
 def collect_manual_commands(manual_dir: Path = MANUAL_DIR) -> list[CommandSnippet]:
     snippets: list[CommandSnippet] = []
-    for source in sorted(manual_dir.rglob("*.md")):
+    for source in _manual_sources(manual_dir):
         for start_line, block in _shell_blocks(source):
             for line, command, tokens in _logical_shell_commands(block, start_line):
                 for argv in _command_argvs(tokens):
@@ -149,15 +168,21 @@ def collect_manual_commands(manual_dir: Path = MANUAL_DIR) -> list[CommandSnippe
 def local_command_reference_errors(manual_dir: Path = MANUAL_DIR) -> list[str]:
     errors: list[str] = []
     seen: set[tuple[Path, int, str]] = set()
-    for source in sorted(manual_dir.rglob("*.md")):
+    for source in _manual_sources(manual_dir):
         for start_line, block in _shell_blocks(source):
             for line, _command, tokens in _logical_shell_commands(block, start_line):
-                for token in tokens:
+                for index, token in enumerate(tokens):
+                    # Output redirections and workflow scopes may name new files.
+                    previous = tokens[index - 1] if index else ""
+                    if previous == "--scope" or re.fullmatch(r"\d*>>?", previous):
+                        continue
                     normalized = token.removeprefix("./")
                     for root_prefix in ("$ZAOFU_ROOT/", "${ZAOFU_ROOT}/"):
                         if normalized.startswith(root_prefix):
                             normalized = normalized[len(root_prefix) :]
-                    if not normalized.startswith(REPO_COMMAND_PREFIXES):
+                    if normalized != "install.sh" and not normalized.startswith(
+                        REPO_COMMAND_PREFIXES
+                    ):
                         continue
                     if any(marker in normalized for marker in ("<", ">", "*", "{")):
                         continue

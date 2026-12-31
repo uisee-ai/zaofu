@@ -8,7 +8,7 @@ import sys
 
 from zf.core.config.project_context import resolve_project_context
 from zf.core.feature.schema import Feature
-from zf.core.feature.store import FeatureStore
+from zf.core.feature.store import TERMINAL_STATES, FeatureStore
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -38,7 +38,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     add.set_defaults(func=_add)
 
     list_p = sub.add_parser("list", help="List features")
-    list_p.add_argument("--status", default=None, help="Filter by status")
+    list_p.add_argument("--status", default=None, help="Filter by status (done and cancelled include archived features)")
     list_p.set_defaults(func=_list)
 
     show = sub.add_parser("show", help="Show a feature in detail")
@@ -87,7 +87,10 @@ def _add(args: argparse.Namespace) -> int:
 
 def _list(args: argparse.Namespace) -> int:
     store = _store(args)
-    features = store.filter(status=args.status) if args.status else store.list_all()
+    if args.status in TERMINAL_STATES:
+        features = [f for f in store.list_all_with_archive() if f.status == args.status]
+    else:
+        features = store.filter(status=args.status) if args.status else store.list_all()
     if not features:
         print("(no features)")
         return 0

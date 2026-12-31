@@ -40,7 +40,8 @@ def test_pending_pin_releases_only_its_never_delivered_idle_provider(tmp_path, m
         lambda _: {"active": True} if fault == "active_turn" else None)
     if fault == "unknown_transport":
         monkeypatch.setattr(transport, "is_alive", lambda _: (_ for _ in ()).throw(RuntimeError("unknown")))
-    def pin(*args):
+    def pin(*args, operation_id="", untrusted_source=False):
+        assert operation_id == "attempt" and not untrusted_source
         if role.instance_id in transport.alive:
             raise EnvironmentInUse("idle provider owns workspace")
         return "a" * 40
@@ -89,7 +90,8 @@ def test_dead_provider_shell_is_released_only_in_its_managed_idle_slot(tmp_path,
                        'pane_pid': '321' if fault == 'wrong_pid' else '123',
                        'processes': [{'pid': '124', 'command': 'work'}] if fault == 'child_process' else []})
     transport.lifecycle_snapshot = lambda _: snapshot
-    def pin(*args):
+    def pin(*args, operation_id="", untrusted_source=False):
+        assert operation_id == "attempt" and not untrusted_source
         if not transport.terminated:
             raise EnvironmentInUse('managed shell cwd holds workspace after provider exit')
         return 'a' * 40

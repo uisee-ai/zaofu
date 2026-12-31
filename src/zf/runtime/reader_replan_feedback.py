@@ -54,15 +54,25 @@ def input_task_ids(payload: Mapping[str, Any]) -> list[str]:
     return sorted({item.strip() for item in value})
 
 
-def operator_feedback(payload: Mapping[str, Any]) -> list[str]:
-    if 'operator_feedback' not in payload:
-        return []
-    value = payload['operator_feedback']
+def _feedback_list(payload: Mapping[str, Any]) -> list[str]:
+    value = payload.get('operator_feedback', [])
     if not isinstance(value, list) or any(
         not isinstance(item, str) or not item.strip() for item in value
     ):
         raise ValueError('operator_feedback must be a list of non-empty strings')
-    return [item.strip() for item in value]
+    return value
+
+
+def operator_feedback(payload: Mapping[str, Any]) -> list[str]:
+    return [item.strip() for item in _feedback_list(payload)]
+
+
+def diagnosis_feedback(source: Mapping[str, Any], *copies: Mapping[str, Any]) -> list[str]:
+    """Preserve signed text exactly. Older empty diagnoses omitted the field."""
+    value = _feedback_list(source)
+    if any(copy.get('operator_feedback', []) != value for copy in copies):
+        raise ValueError('operator_feedback differs from the signed diagnosis')
+    return list(value)
 
 
 def bind_operator_feedback(trigger: ZfEvent, feedback: list[str], *, request_id: str) -> None:
@@ -124,7 +134,7 @@ def repair_input_refs(state_dir, payload: Mapping[str, Any], *, workflow_run_id:
 
 
 def _fresh_retry_repair_inputs(state_dir, payload, *, fields, workflow_run_id, task_id):
-    """Keep unchanged recovery bodies pinned when minting a new reader call.
+    """Keep unchanged recovery bodies pinned when minting a new fanout call.
 
     A new dispatch causation must not replace an immutable input while its old
     required-read locator remains in the request. Retain both original content
@@ -141,18 +151,30 @@ def _fresh_retry_repair_inputs(state_dir, payload, *, fields, workflow_run_id, t
     if not parent or not reads:
         return []
     operation = load_workflow_operation(EventLog(Path(state_dir) / 'events.jsonl'), parent)
-    if not operation or operation.get('operation_type') != 'fanout_reader_child':
-        raise ValueError('reader retry recovery input has no parent Reader operation')
+    # The handoff authority is bound by prepare_call_operation. Never infer
+    # the caller's authority from the parent it asks to reuse.
+    authority = payload.get('handoff_authority_contract') or {}
+    writer = authority.get('operation_type') == 'fanout_writer_child'
+    kind = 'writer' if writer else 'reader'
+    if not operation or operation.get('operation_type') != f'fanout_{kind}_child':
+        raise ValueError(f'{kind} retry recovery input has no parent {kind.title()} operation')
     body = hydrate_sidecar_ref(state_dir, operation['request_ref']).payload
     if any(body.get(key) != value for key, value in (
         ('workflow_run_id', workflow_run_id), ('task_id', task_id), ('operation_id', parent),
         ('role_instance', payload.get('role_instance')),
     )):
-        raise ValueError('reader retry recovery input parent identity mismatch')
+        raise ValueError(f'{kind} retry recovery input parent identity mismatch')
+    if writer and (
+        body.get('operation_type') != 'fanout_writer_child'
+        or any(not payload.get(key) or body['request'].get(key) != payload[key]
+               for key in ('fanout_id', 'stage_id', 'child_id'))
+        or body['request'].get('task_map_generation') != payload.get('task_map_generation')
+    ):
+        raise ValueError('writer retry recovery input child identity mismatch')
     refs = []
     for row in reads:
         if row not in body['request'].get('required_reads', []):
-            raise ValueError('reader retry recovery input was not pinned by its parent')
+            raise ValueError(f'{kind} retry recovery input was not pinned by its parent')
         digest = str(row.get('artifact_sha256') or '')
         descriptor = {'ref': f'artifacts/reader-repair-context/{digest}.json', 'sha256': digest,
                       'kind': 'reader_repair_context', 'content_type': 'application/json'}
@@ -162,7 +184,7 @@ def _fresh_retry_repair_inputs(state_dir, payload, *, fields, workflow_run_id, t
                 or context.get('workflow_run_id') != workflow_run_id
                 or context.get('task_id') != task_id
                 or any(context.get(key) != value for key, value in fields.items())):
-            raise ValueError('reader retry recovery context changed; requires a new recovery input')
+            raise ValueError(f'{kind} retry recovery context changed; requires a new recovery input')
         refs.append({**descriptor, 'source_id': row['source_id'], 'allowed_paths': ['$']})
     return refs
 

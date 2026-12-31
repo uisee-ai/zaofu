@@ -36,7 +36,8 @@ def prepare(root: Path, mode: str, journey: str, *, review_policy=None,
                ZF_STATE_DIR=str(project / ".ui-state"), ZF_WEB_ACTION_TOKEN="ui-test-" + root.name,
                ZF_KANBAN_AGENT_BACKEND="codex-headless", ZF_KANBAN_AGENT_HEADLESS_TIMEOUT_S="600",
                ZF_CODEX_HEADLESS_TOOL_TIMEOUT_S="600", PYTHONUNBUFFERED="1")
-    for key in ("ZF_PROJECT_ROOT", "ZF_CLI_CMD", "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
+    for key in ("TMUX", "TMUX_PANE", "ZF_PROJECT_ROOT", "ZF_CLI_CMD",
+                "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
                 "ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD", "ZF_KANBAN_AGENT_CODEX_CMD"):
         env.pop(key, None)
     if mode == "fake":
@@ -46,21 +47,25 @@ def prepare(root: Path, mode: str, journey: str, *, review_policy=None,
         shim.write_text(f"#!{sys.executable}\nimport runpy\nrunpy.run_path({str(REPO / 'tests/e2e/prd_ui/provider.py')!r}, run_name='__main__')\n")
         shim.chmod(0o755)
         env["PATH"] = str(binary) + os.pathsep + env["PATH"]
-        env["ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD"] = str(shim)
+        # Identify the scripted transport separately from the installed Codex CLI.
+        scripted = binary / "prd-ui-provider"
+        scripted.hardlink_to(shim)
+        env["ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD"] = str(scripted)
     elif kanban_model:
         env["ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD"] = shlex.join(
             ["codex", "-c", f"model={json.dumps(kanban_model)}"],
         )
     documents = list(yaml.safe_load_all((REPO / "zf-prd-v5.yaml").read_text()))
     flow, controller = documents
-    flow["spec"].update(prdRef="docs/prd/ui-requirement.md", targetRoot=str(project))
+    flow["spec"].update(prdRef="docs/design/ui-requirement.md", targetRoot=str(project))
     if review_policy:
         flow["spec"]["planReview"] = review_policy
         env["ZF_UI_REVIEW_POLICY"] = json.dumps(review_policy, ensure_ascii=False)
     env["ZF_UI_CHANNEL_TEMPLATE"] = channel_template
     spec = controller["spec"]
     spec["profile_sources"] = [str(REPO / path) for path in spec["profile_sources"]]
-    spec["skill_sources"][0]["path"] = str(REPO / "skills")
+    source = spec["skill_sources"][0]
+    source["path"] = str(REPO / source["path"])
     spec["project"] = {"name": f"ui-prd-{journey}-{mode}", "state_dir": ".ui-state"}
     spec["session"] = {"tmux_session": "zf-ui-prd"}
     spec["runtime"]["run_manager"] = {"backend": "codex", "resident_agent": {"enabled": False}}
@@ -78,7 +83,7 @@ def prepare(root: Path, mode: str, journey: str, *, review_policy=None,
         configure(spec, env, REPO)
     (project / "zf.yaml").write_text(yaml.safe_dump_all(documents, sort_keys=False))
     (project / "README.md").write_text("# Isolated PRD UI acceptance project\n")
-    (project / ".gitignore").write_text(".ui-state/\nartifacts/\ndocs/intake/\ndocs/prd/\n.claude/\n.codex/\n")
+    (project / ".gitignore").write_text(".ui-state/\nartifacts/\ndocs/intake/\ndocs/prd/\ndocs/design/ui-requirement.md\n.claude/\n.codex/\n")
     command(["git", "init", "-q", "-b", "dev"], cwd=project, env=env)
     command(["git", "config", "user.name", "ZaoFu UI test"], cwd=project, env=env)
     command(["git", "config", "user.email", "ui-test@example.invalid"], cwd=project, env=env)
@@ -187,14 +192,17 @@ def main() -> int:
         manifest["fake_fault"] = env.get("ZF_UI_FAKE_FAULT", "")
     manifest["owner_checkpoint_required"] = args.owner_checkpoint
     manifest["source_diff_sha256"] = hashlib.sha256(subprocess.check_output(
-        ["git", "diff", "HEAD", "--", "src", "web/src", "web/tests", "tests", "skills"], cwd=REPO)).hexdigest()
+        ["git", "diff", "HEAD", "--", "src", "web/src", "web/tests", "tests", "yoke", "skills"], cwd=REPO)).hexdigest()
     manifest["test_sources"] = {str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest()
                                 for path in [*sorted((REPO / "tests/e2e/prd_ui").glob("*.py")), REPO / "web/tests/prd-ui-journeys.spec.ts", REPO / "web/tests/codex-channel-recovery.spec.ts"]}
     (evidence / "run.json").write_text(json.dumps(manifest, indent=2))
     # Freeze the actual configured Skill source, not only the runtime commit.
-    skill_hashes = {str(p.relative_to(REPO / "skills")): hashlib.sha256(p.read_bytes()).hexdigest()
-                    for p in sorted((REPO / "skills").rglob("*")) if p.is_file() and ".git" not in p.parts}
-    (evidence / "skill-source.json").write_text(json.dumps({"path": str(REPO / "skills"), "files": skill_hashes}, indent=2))
+    from zf.core.config.loader import load_config
+
+    skill_root = project / load_config(project / "zf.yaml").skill_sources[0].path
+    skill_hashes = {str(p.relative_to(skill_root)): hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in sorted(skill_root.rglob("*")) if p.is_file() and ".git" not in p.parts}
+    (evidence / "skill-source.json").write_text(json.dumps({"path": str(skill_root), "files": skill_hashes}, indent=2))
     if args.requirement_file:
         requirement = args.requirement_file.read_bytes()
         if args.execution_replan:
@@ -211,14 +219,25 @@ def main() -> int:
     print(f"[run] {root} http://127.0.0.1:{port}", flush=True)
     result = 1
     try:
+        if args.journey != "channel-recovery":
+            runtime_log = (root / "runtime.log").open("w")
+            runtime = subprocess.Popen([str(REPO / ".venv/bin/zf"), "start"], cwd=project, env=env, stdout=runtime_log, stderr=subprocess.STDOUT, start_new_session=True)
+            processes.append(runtime)
+            # Let zf start finish declaring dependency locks before any other
+            # process uses this checkout as its working directory.
+            from zf.runtime.environment_resources import read_resource_paths
+            workdirs = load_config(project / "zf.yaml").runtime.workdirs
+            if workdirs.enabled:
+                deadline = time.monotonic() + 45
+                while not set(workdirs.provision_paths).issubset(read_resource_paths(project)):
+                    if runtime.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("Runtime did not declare its resources; see runtime.log")
+                    time.sleep(0.1)
         if args.provider == "fake":
             worker_log = (root / "worker.log").open("w")
             processes.append(subprocess.Popen([sys.executable, str(REPO / "tests/e2e/prd_ui/worker.py"), str(project)], cwd=project, env=env, stdout=worker_log, stderr=subprocess.STDOUT, start_new_session=True))
-        if args.journey != "channel-recovery":
-            runtime_log = (root / "runtime.log").open("w")
-            processes.append(subprocess.Popen([str(REPO / ".venv/bin/zf"), "start"], cwd=project, env=env, stdout=runtime_log, stderr=subprocess.STDOUT, start_new_session=True))
         log = (root / "web.log").open("w")
-        processes.append(subprocess.Popen([str(REPO / ".venv/bin/zf"), "web", "--host", "0.0.0.0", "--port", str(port)],
+        processes.append(subprocess.Popen([str(REPO / ".venv/bin/zf"), "web", "--host", "127.0.0.1", "--port", str(port)],
                                           cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True))
         for _ in range(90):
             if processes[-1].poll() is not None:
@@ -267,7 +286,6 @@ def main() -> int:
             if (args.workflow_runtime == "cold" and not handoff.exists()
                     and (evidence / "runtime-handoff-request.json").exists()):
                 from zf.core.events import EventLog
-                from zf.core.config.loader import load_config
                 from zf.runtime.workflow_operation import reduce_workflow_operations, TERMINAL_OPERATION_STATUSES
                 from zf.runtime.workflow_runtime_start import _runtime_owner, _process_identity
                 state = project / load_config(project / "zf.yaml").project.state_dir
@@ -318,7 +336,7 @@ def main() -> int:
                     result_audit = audit(project, journey=args.journey, owner_checkpoint=args.owner_checkpoint, replan=args.replan)
                 if args.provider == "fake" and args.workflow_runtime == "existing":
                     from zf.core.events import EventLog
-                    from zf.core.config.loader import load_config
+
                     state = project / load_config(project / "zf.yaml").project.state_dir
                     log = EventLog(state / "events.jsonl")
                     try:
@@ -355,7 +373,18 @@ def main() -> int:
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
-        subprocess.run(["tmux", "kill-server"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        tmux_dir = root / "tmux"
+        if tmux_dir.is_dir():
+            for sock in tmux_dir.rglob("*"):
+                if sock.is_socket():
+                    subprocess.run(
+                        ["tmux", "-S", str(sock), "kill-server"],
+                        env=env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=15,
+                        check=False,
+                    )
         print(f"[evidence] {evidence}", flush=True)
     return result
 

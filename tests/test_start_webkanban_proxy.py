@@ -4,8 +4,11 @@ import os
 from pathlib import Path
 import subprocess
 
+import pytest
 
-def test_launcher_forwards_proxy_without_shell_expansion(tmp_path):
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_launcher_forwards_proxy_without_shell_expansion(tmp_path, installed):
     root = Path(__file__).resolve().parents[1]
     checkout = tmp_path / "checkout"
     (checkout / "tools").mkdir(parents=True)
@@ -29,13 +32,24 @@ def test_launcher_forwards_proxy_without_shell_expansion(tmp_path):
     env = {"HOME": os.environ["HOME"], "PATH": str(bin_dir) + ":" + os.environ["PATH"],
            "https_proxy": proxy, "HTTPS_PROXY": "http://127.0.0.1:3129", "NO_PROXY": "",
            "LAUNCH_ARGS": str(tmp_path / "args"), "ZF_WEB_ACTION_TOKEN": "test-only"}
-    result = subprocess.run(["/bin/bash", str(script), "--no-build", "--workspace-home", str(workspace),
+    args = []
+    if installed:
+        cli = checkout / ".venv/bin/zf"
+        cli.parent.mkdir(parents=True)
+        cli.touch(mode=0o755)
+        args.append("--use-venv")
+    result = subprocess.run(["/bin/bash", str(script), *args, "--no-build", "--workspace-home", str(workspace),
                              "--port", "8002"], env=env, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
     runtime_env = workspace / "webkanban-8002.env"
     assert runtime_env.stat().st_mode & 0o777 == 0o600
     assert (workspace / "webkanban-8002.log").stat().st_mode & 0o777 == 0o600
-    assert str(runtime_env) in (tmp_path / "args").read_text()
+    forwarded = (tmp_path / "args").read_text()
+    assert str(runtime_env) in forwarded
+    if installed:
+        assert str(cli) in forwarded and "uv run" not in forwarded
+    else:
+        assert "uv run --extra web zf" in forwarded
     # Installer-provisioned uv/Node must also survive an older tmux server PATH.
     forwarded_path = subprocess.check_output(
         ["/bin/bash", "-c", '. "$1"; printf "%s" "$PATH"', "_", str(runtime_env)],

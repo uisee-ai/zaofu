@@ -6,7 +6,7 @@ import json
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping, Sequence
 
 import yaml
 
@@ -98,6 +98,33 @@ def resolve_skill_source(
     return resolution.path
 
 
+# Standalone methods available to legacy projects without a configured source.
+COMPANION_METHODS = frozenset({
+    "context-hygiene", "debugging-triage", "diagnosis", "source-verification", "tdd-evidence",
+})
+
+
+def project_skill_path(root: Path, name: str) -> Path:
+    """Locate a local source, preserving real legacy overrides and ignoring migration links."""
+    name = _normalize_dependency_name(name)
+    legacy = root / "skills" / name
+    current = root / "yoke" / name
+    if legacy.is_symlink() and legacy.resolve() == current.resolve():
+        return current / "SKILL.md"
+    if (legacy / "SKILL.md").is_file():
+        return legacy / "SKILL.md"
+    if current.is_dir() or (root / "yoke/publication.json").is_file() or (
+        (root / "yoke").is_dir() and not (root / "skills").is_dir()
+    ):
+        return current / "SKILL.md"
+    return legacy / "SKILL.md"
+
+
+def builtin_yoke_root() -> Path:
+    """Return the installation's method directory, independent of the selected project."""
+    return _zaofu_repo_root() / "yoke"
+
+
 def resolve_builtin_skill_source(name: str) -> Path | None:
     """Resolve one ZaoFu-shipped Skill for a built-in runtime template.
 
@@ -106,8 +133,12 @@ def resolve_builtin_skill_source(name: str) -> Path | None:
     only built-in runtime templates may request this fallback explicitly.
     """
     normalized = _normalize_dependency_name(name)
-    path = _zaofu_repo_root() / "skills" / normalized / "SKILL.md"
-    return path if path.is_file() else None
+    root = _zaofu_repo_root()
+    for folder in ("yoke", "skills"):
+        path = root / folder / normalized / "SKILL.md"
+        if path.is_file():
+            return path
+    return None
 
 
 def resolve_skill(
@@ -151,8 +182,10 @@ def find_skill_candidates(
     name = _normalize_dependency_name(name)
     candidate_paths: list[tuple[str, Path]] = [
         ("state", state_dir / "skills" / name / "SKILL.md"),
-        ("project", project_root / "skills" / name / "SKILL.md"),
     ]
+    local = project_skill_path(project_root, name)
+    if local.parent.parent == project_root / "skills":
+        candidate_paths.append(("project", local))
     if config is not None:
         for source in config.skill_sources:
             root = Path(source.path).expanduser()
@@ -193,33 +226,23 @@ def _repo_local_yoke_candidates(project_root: Path, name: str) -> list[tuple[str
     every project zf.yaml to declare another absolute skill source.
     """
     normalized = _normalize_dependency_name(name)
-    roots = [project_root / "yoke"]
     # A runner may import ZaoFu from a different checkout while executing a
     # project worktree (the real-provider harness does this deliberately).
     # In that shape both checkouts expose the same yoke skill name.  The
     # project-local overlay is authoritative; only fall back to the packaged
     # checkout when the local overlay does not provide this exact skill.
-    local_path = roots[0] / _normalize_dependency_name(name) / "SKILL.md"
-    if not local_path.is_file():
-        roots.append(_zaofu_repo_root() / "yoke")
-    candidates: list[tuple[str, Path]] = []
-    seen: set[Path] = set()
-    for root in roots:
-        path = root / normalized / "SKILL.md"
-        resolved = path.resolve(strict=False)
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        candidates.append(("yoke", path))
-    return candidates
+    path = project_root / "yoke" / normalized / "SKILL.md"
+    if not path.is_file() and normalized in COMPANION_METHODS:
+        path = _zaofu_repo_root() / "yoke" / normalized / "SKILL.md"
+    return [("yoke", path)]
 
 
 def _zaofu_repo_root() -> Path:
     package_root = Path(__file__).resolve().parents[4]
-    if (package_root / "skills").is_dir():
+    if (package_root / "yoke").is_dir() or (package_root / "skills").is_dir():
         return package_root
     installed_root = installed_local_source_root()
-    if installed_root is not None and (installed_root / "skills").is_dir():
+    if installed_root is not None and any((installed_root / folder).is_dir() for folder in ("yoke", "skills")):
         return installed_root
     return package_root
 
@@ -419,7 +442,191 @@ def validate_skill_sources(
                 skill=skill,
                 dependency_of=(),
             )
+    warnings.extend(
+        _validate_configured_and_active_stage_skills(
+            config=config,
+            project_root=project_root,
+            state_dir=state_dir,
+        )
+    )
     return warnings
+
+
+_VALID_TASK_STAGE_SKILL_KEYS = frozenset({"impl", "verify", "acceptance_review"})
+
+
+def validate_task_stage_skills(
+    task_items: Sequence[Mapping[str, Any]],
+    *,
+    config: ZfConfig,
+    project_root: Path,
+    state_dir: Path | None = None,
+) -> list[str]:
+    """Preflight availability of `skills_required` and `stage_skills_required` on tasks.
+
+    Prevents Task Maps from being admitted or dispatched when a required
+    on-demand stage skill (such as `zf-browser-e2e-contract`) is missing from
+    all configured skill sources.
+    """
+    resolved_state = state_dir or (project_root / config.project.state_dir)
+    issues: list[str] = []
+    seen_issues: set[str] = set()
+
+    def _record(msg: str) -> None:
+        if msg not in seen_issues:
+            seen_issues.add(msg)
+            issues.append(msg)
+
+    for item in task_items:
+        if not isinstance(item, Mapping):
+            continue
+        task_id = str(item.get("task_id") or item.get("id") or "<unknown>").strip() or "<unknown>"
+        shared = item.get("skills_required") or []
+        if isinstance(shared, (list, tuple)):
+            for raw in shared:
+                name = _normalize_dependency_name(str(raw or ""))
+                if not name:
+                    continue
+                res = resolve_skill(
+                    project_root=project_root,
+                    state_dir=resolved_state,
+                    name=name,
+                    config=config,
+                )
+                if res.path is None:
+                    _record(
+                        f"task {task_id!r} skills_required references missing skill {name!r}"
+                    )
+        stage_map = item.get("stage_skills_required") or {}
+        if not isinstance(stage_map, Mapping):
+            _record(
+                f"task {task_id!r} stage_skills_required must be a mapping of stage -> skills"
+            )
+            continue
+        for stage, names in stage_map.items():
+            stage_key = str(stage or "").strip()
+            if stage_key not in _VALID_TASK_STAGE_SKILL_KEYS:
+                _record(
+                    f"task {task_id!r} stage_skills_required uses invalid stage {stage_key!r} "
+                    f"(allowed: {sorted(_VALID_TASK_STAGE_SKILL_KEYS)})"
+                )
+                continue
+            if not isinstance(names, (list, tuple)):
+                _record(
+                    f"task {task_id!r} stage_skills_required.{stage_key} must be a list of skill names"
+                )
+                continue
+            for raw in names:
+                name = _normalize_dependency_name(str(raw or ""))
+                if not name:
+                    continue
+                res = resolve_skill(
+                    project_root=project_root,
+                    state_dir=resolved_state,
+                    name=name,
+                    config=config,
+                )
+                if res.path is None:
+                    _record(
+                        f"task {task_id!r} stage_skills_required.{stage_key} "
+                        f"references missing skill {name!r}"
+                    )
+    return issues
+
+
+def _validate_configured_and_active_stage_skills(
+    *,
+    config: ZfConfig,
+    project_root: Path,
+    state_dir: Path,
+) -> list[str]:
+    issues: list[str] = []
+    seen: set[str] = set()
+
+    def _check_skill(owner: str, raw_name: str) -> None:
+        name = _normalize_dependency_name(str(raw_name or ""))
+        if not name:
+            return
+        res = resolve_skill(
+            project_root=project_root,
+            state_dir=state_dir,
+            name=name,
+            config=config,
+        )
+        if res.path is None:
+            msg = f"{owner} references missing skill {name!r}"
+            if msg not in seen:
+                seen.add(msg)
+                issues.append(msg)
+
+    workflow = getattr(config, "workflow", None)
+    if workflow is not None:
+        task_pipeline = getattr(workflow, "task_pipeline", None)
+        pools = (
+            task_pipeline.get("pools")
+            if isinstance(task_pipeline, Mapping)
+            else getattr(task_pipeline, "pools", None)
+        )
+        if isinstance(pools, Mapping):
+            for pool_name, pool_cfg in pools.items():
+                pool_skills = (
+                    pool_cfg.get("skills")
+                    if isinstance(pool_cfg, Mapping)
+                    else getattr(pool_cfg, "skills", None)
+                )
+                for skill in pool_skills or ():
+                    _check_skill(f"task_pipeline.pools.{pool_name}", str(skill))
+        bundles = getattr(workflow, "role_skill_bundles", None)
+        if isinstance(bundles, Mapping):
+            for bundle_key, bundle_skills in bundles.items():
+                for skill in bundle_skills or ():
+                    _check_skill(f"workflow.role_skill_bundles.{bundle_key}", str(skill))
+        for stage in getattr(workflow, "stages", ()) or ():
+            sid = str(getattr(stage, "id", "") or "<stage>")
+            for skill in getattr(stage, "skills_required", ()) or ():
+                _check_skill(f"workflow.stage {sid!r} skills_required", str(skill))
+            stage_skills = getattr(stage, "stage_skills_required", None)
+            if isinstance(stage_skills, Mapping):
+                for sk, slist in stage_skills.items():
+                    for skill in slist or ():
+                        _check_skill(
+                            f"workflow.stage {sid!r} stage_skills_required.{sk}",
+                            str(skill),
+                        )
+
+    # Also preflight any non-terminal tasks currently materialized in TaskStore.
+    kanban_path = state_dir / "kanban.json"
+    if kanban_path.is_file():
+        try:
+            from zf.core.task.store import TaskStore
+
+            active_rows: list[dict[str, Any]] = []
+            for task in TaskStore(kanban_path).list_all():
+                if str(getattr(task, "status", "") or "").lower() in {
+                    "done",
+                    "cancelled",
+                    "superseded",
+                }:
+                    continue
+                if task.skills_required or task.stage_skills_required:
+                    active_rows.append({
+                        "task_id": task.id,
+                        "skills_required": list(task.skills_required or ()),
+                        "stage_skills_required": dict(task.stage_skills_required or {}),
+                    })
+            if active_rows:
+                for msg in validate_task_stage_skills(
+                    active_rows,
+                    config=config,
+                    project_root=project_root,
+                    state_dir=state_dir,
+                ):
+                    if msg not in seen:
+                        seen.add(msg)
+                        issues.append(msg)
+        except Exception:
+            pass
+    return issues
 
 
 def _validate_skill_recursive(

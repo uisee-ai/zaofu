@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,19 @@ from zf.runtime.repair_validation_binding import validation_matches_candidate
 
 ACTION = "repair-closeout-dispose"
 DISCARDED = "run.manager.repair.merge.discarded"
+
+
+def _resolve_worktree_harness(worktree: Path) -> Path | None:
+    proc = subprocess.run(
+        ["git", "-C", str(worktree), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    common = Path(proc.stdout.strip()).resolve()
+    return common.parent if common.name == ".git" else common
 
 
 def _trusted_failure(event, events: list) -> bool:
@@ -128,6 +142,11 @@ def prepare_disposition(*, state_dir: Path, events: list, config: Any,
         "original_failure_case_id": str(failed.payload.get("recovery_case_id") or ""),
         "failure_class": "repair_candidate_disposition", "disposition": "replaced",
         "queue_id": old["queue_id"], "source_commit": old["source_commit"],
+        "base_commit": str(old.get("base_commit") or ""),
+        "branch": str(old.get("branch") or ""),
+        "repair_ref": str(old.get("repair_ref") or ""),
+        "worktree_path": str(old.get("worktree_path") or old.get("worktree") or ""),
+        "slot_id": str(old.get("slot_id") or ""),
         "repair_contract_digest": old["repair_contract_digest"],
         "previous_validation_event_id": failed.id,
         "replacement_queue_id": new["queue_id"],
@@ -162,8 +181,36 @@ def execute_disposition(*, state_dir, writer, config, action, causation_id):
                           causation_id=causation_id, payload=prepared)
     discarded = writer.emit(DISCARDED, actor="run-manager", causation_id=planned.id,
                             payload=prepared)
+    reclaim_outcome: dict[str, Any] = {}
+    wt_raw = str(prepared.get("worktree_path") or "").strip()
+    if wt_raw and Path(wt_raw).exists():
+        try:
+            from zf.runtime.rsi_worktree_lifecycle import reclaim_self_repair_workspace
+            from zf.runtime.self_repair_runner import harness_root
+
+            wt_path = Path(wt_raw)
+            common_out = _resolve_worktree_harness(wt_path)
+            if common_out is not None:
+                reclaim_outcome = reclaim_self_repair_workspace(
+                    harness_root=common_out,
+                    worktree=wt_path,
+                    outcome="discarded",
+                    state_dir=Path(state_dir),
+                    branch=str(prepared.get("branch") or ""),
+                    repair_ref=str(prepared.get("repair_ref") or ""),
+                    base_commit=str(prepared.get("base_commit") or ""),
+                    source_commit=str(prepared.get("source_commit") or ""),
+                    slot_id=str(prepared.get("slot_id") or ""),
+                    reason=str(prepared.get("reason") or "repair_closeout_discarded"),
+                )
+        except Exception:
+            reclaim_outcome = {}
     applied = writer.emit("run.manager.action.applied", actor="run-manager",
-                          causation_id=discarded.id, payload={**prepared, "status": "applied"})
+                          causation_id=discarded.id, payload={
+                              **prepared,
+                              "status": "applied",
+                              **({"worktree_reclaim": reclaim_outcome} if reclaim_outcome else {}),
+                          })
     _post_verify_action(writer, prepared, {"ok": True, "status": "applied",
         "emitted_event_ids": [discarded.id, applied.id]}, causation_id=applied.id)
     return "applied"

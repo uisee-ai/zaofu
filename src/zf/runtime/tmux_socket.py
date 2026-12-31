@@ -318,7 +318,15 @@ def reap_orphaned_tmux_server(
     except OSError:
         pass
     try:
-        if socket_dir.exists() and not any(socket_dir.iterdir()):
+        effective_env = os.environ if env is None else env
+        configured_tmpdir = str(effective_env.get("TMUX_TMPDIR") or "").strip()
+        is_tmux_tmpdir = False
+        if configured_tmpdir:
+            try:
+                is_tmux_tmpdir = socket_dir.resolve() == Path(configured_tmpdir).resolve()
+            except OSError:
+                is_tmux_tmpdir = str(socket_dir) == configured_tmpdir
+        if not is_tmux_tmpdir and socket_dir.exists() and not any(socket_dir.iterdir()):
             socket_dir.rmdir()
     except OSError:
         pass

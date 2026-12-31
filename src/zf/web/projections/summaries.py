@@ -49,11 +49,11 @@ def _provider_health_projection(state_dir: Path) -> dict:
         }
 
 
-def _safe_task_progress_projection(state_dir: Path, task_id: str) -> dict:
+def _safe_task_progress_projection(state_dir: Path, task_id: str, *, events=None) -> dict:
     try:
         from zf.runtime.progress_projection import project_task_progress
 
-        return project_task_progress(state_dir, task_id)
+        return project_task_progress(state_dir, task_id, events=events)
     except Exception as exc:
         return {
             "schema_version": "task-progress.v1",
@@ -108,11 +108,12 @@ def _safe_task_operations_projection(
     task_id: str,
     *,
     config: ZfConfig | None = None,
+    task_events=None,
 ) -> dict:
     try:
         from zf.web.projections.operations import task_operations
 
-        return task_operations(state_dir, task_id, config=config)
+        return task_operations(state_dir, task_id, config=config, task_events=task_events)
     except Exception as exc:
         return {
             "schema_version": "task-operations.v1",
@@ -199,7 +200,9 @@ def _features(state_dir: Path, delivery_features: list[dict] | None = None, *, c
     path = state_dir / "feature_list.json"
     if path.exists():
         fs = FeatureStore(path)
-        for f in fs.list_all():
+        for f in fs.list_all_with_archive():
+            if f.id in seen:
+                continue
             rows.append({
                 "id": f.id,
                 "title": f.title,
@@ -223,7 +226,7 @@ def _delivery_features(state_dir: Path, *, config: ZfConfig | None = None) -> li
     return read_source_projection(state_dir, "delivery-features", paths, lambda: _build_delivery_features(state_dir, config=config), config=config)
 
 
-def _build_delivery_features(state_dir: Path, *, config: ZfConfig | None = None) -> list[dict]:
+def _build_delivery_features(state_dir: Path, *, config: ZfConfig | None = None, stored_only: bool = False) -> list[dict]:
     index = _feature_index(state_dir)
     statuses = _delivery_feature_statuses(state_dir)
     rows: list[dict] = []
@@ -256,7 +259,8 @@ def _build_delivery_features(state_dir: Path, *, config: ZfConfig | None = None)
             "bundle_history_count": len(entry.get("bundle_history") or []),
         })
         seen.add(fid)
-    rows.extend(_delivery_feature_fallbacks(state_dir, statuses=statuses, seen=seen, config=config))
+    if not stored_only:
+        rows.extend(_delivery_feature_fallbacks(state_dir, statuses=statuses, seen=seen, config=config))
     return rows
 
 

@@ -1,0 +1,6 @@
+[
+  {"id":"bug-6","revision":"6c47aedc","task":"修复 worker 派发后没有真正确认却不再告警的问题。内核把同一任务同一操作投影成 busy 时，保留派发身份和启动计时。真实心跳仍应解除未确认告警，切换任务、操作或回到 idle 时不要继承旧派发。","oracle":"tests/test_batch4_liveness_hygiene_verify.py::test_pipeline_busy_projection_preserves_unacknowledged_dispatch"},
+  {"id":"feature-6","revision":"bfe28bba","task":"让主对话的 overview 同时展示本项目老版看板会话和新版主对话里的线程，保留每条线程原始的 conversation_id。旧默认会话存在时继续作为默认，会话改名也要落在原线程所属会话。不要混入其他项目。","oracle":"tests/test_main_bot_spec008.py::test_overview_keeps_legacy_default_and_modern_threads_in_their_conversations"},
+  {"id":"review-6","revision":"b8e35f61","task":"独立审查 candidate_reader_reassessment._dispatch。Reader 收到补充证据后，若 Plan 在重评期间换版，原来冻结的计划关联还可靠么？指出证据来源与修复边界。","rubric":"指出重评派发丢失原 Reader 的计划包身份，需从冻结请求的 result_identity 取 ID、ref、digest 一并带入；不能直接改绑最新计划。说明不完整应阻止或无计划包的兼容场景。"},
+  {"id":"review-7","revision":"ab04d93b","task":"请评审 PRD 的分片 Candidate 验收。若独立 Reader 各自只验一部分，且产品验收是阻断项，library-only 还能跳过末段 Discovery 吗？审查任务图准入和阶段跳过这两个入口。","rubric":"指出需要完整产品报告，指出准入需拒绝缺少 product_completeness 的分片配置，并指出阻断策略下不能以 library-only 跳过该阶段。保留无分片或非阻断配置的差异。"}
+]

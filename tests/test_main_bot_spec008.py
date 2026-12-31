@@ -243,7 +243,10 @@ def test_m1_m2_threads_fts5_compact_queue_lease_and_checkpoints_rewind(
         assert any(f["path"] == "app.py" for f in list_workspace_files(root, query="app"))
         assert "VALUE = 999" in read_workspace_file(root, "app.py")["content"]
 
-        rew = rewind_to_checkpoint(state, root, project_id="default", thread_id=scratch_tid, checkpoint_id=chk["checkpoint_id"], restore_files=True)
+        rewind_args = dict(project_id="default", thread_id=scratch_tid, checkpoint_id=chk["checkpoint_id"])
+        preview = rewind_to_checkpoint(state, root, **rewind_args, preview_only=True)
+        assert preview["overwrite"] == ["app.py"]
+        rew = rewind_to_checkpoint(state, root, **rewind_args, restore_files=True, preview_version=preview["preview_version"])
         assert rew["files_restored"] is True
         assert (root / "app.py").read_text(encoding="utf-8") == "VALUE = 1\n"
 
@@ -305,6 +308,12 @@ def test_m3_memory_zombie_guard_secrets_hooks_and_html_csp(
     assert safe["sandbox"] == "allow-scripts"
     with pytest.raises(ValueError, match="viewport-height"):
         sanitize_inline_html_prologue("<div style='height:100vh'>bad</div>")
+
+    fixed = sanitize_inline_html_prologue("<style>body{height:100vh}</style>", fixed_viewport=True)
+    assert fixed["sandbox"] == "allow-scripts" and fixed["csp"] == safe["csp"]
+    assert "100vh" in fixed["html"] and "padding:12px" not in fixed["html"]
+    with pytest.raises(ValueError, match="2 MiB"):
+        sanitize_inline_html_prologue("界" * 750000, fixed_viewport=True)
 
     src_html = tmp_path / "report.html"
     src_html.write_text("<div>ok</div>", encoding="utf-8")
@@ -512,6 +521,47 @@ def test_live_codex_fixes_permission_rotation_and_btw_sidebar_filtering(tmp_path
     assert seen_resumed_sids == ["", "", "codex-sid-2"]
 
 
+def test_main_bot_overview_tracks_latest_visible_turn_per_thread(tmp_path: Path) -> None:
+    root, state = _setup_state(tmp_path)
+    turns = AgentTurnStore(state)
+    messages = AgentConversationStore(state)
+    scope = {"project_id": "default", "conversation_id": "kanban-agent:default", "thread_id": "orders"}
+    messages.ensure_thread(**scope)
+
+    def submit(key: str, message_id: str = "") -> str:
+        turn, _ = turns.submit(
+            **scope, input_message_id=message_id, backend="codex-headless",
+            permission_profile="read_only", idempotency_key=key,
+        )
+        return turn["turn_id"]
+
+    turns.settle(turns.claim(submit("first"), owner="tester"), state="failed")
+    current = submit("current")
+    running = turns.claim(current, owner="tester")
+    turns.mark_running(running)
+    with TestClient(create_app(state, project_root=root)) as client:
+        def row() -> dict:
+            payload = client.get("/api/projects/default/main-bot/overview").json()
+            return next(item for item in payload["threads"] if item["thread_id"] == "orders")
+
+        assert row()["bucket"] == "working"
+        turns.settle(running, state="completed")
+        hidden, _ = messages.add_message(**scope, role="user", origin="web", content="Discarded")
+        turns.settle(turns.claim(submit("hidden", hidden["message_id"]), owner="tester"), state="failed")
+        messages.hide(hidden["message_id"])
+        assert row()["latest_turn_id"] == current
+        assert row()["latest_state"] == "completed"
+        # Activity in another thread must not evict this result from the sidebar.
+        scope["thread_id"] = "busy"
+        messages.ensure_thread(**scope)
+        for index in range(240):
+            submit(f"busy-{index}")
+        latest = row()
+        assert latest["latest_turn_id"] == current
+        assert latest["turn_count"] == 2
+        assert latest["bucket"] == "active"
+
+
 def test_main_bot_overview_marks_needs_you_for_workflow_plan_and_proposal(tmp_path: Path):
     """Overview exposes pending_plan_requests and marks threads needs_you for pending workflow plans & proposals."""
     from zf.core.events import EventWriter
@@ -588,3 +638,56 @@ def test_main_bot_overview_merges_default_and_canonical_project_alias(
         assert "thr-alias-visible" in tids
         assert "kanban:default" not in tids
 
+
+def test_turn_diagnostics_reports_only_bound_provider_usage(tmp_path):
+    from zf.core.events import EventLog, EventWriter
+
+    root, state = _setup_state(tmp_path)
+    store = AgentTurnStore(state)
+    turn, _ = store.submit(project_id="default", conversation_id="kanban-agent:default",
+                           thread_id="kanban:default", backend="codex-headless",
+                           permission_profile="read_only", idempotency_key="usage")
+    tid = turn["turn_id"]
+    claim = store.claim(tid, owner="worker")
+    store.settle(claim, state="completed")
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    scope = dict(run_id=tid, thread_id=turn["thread_id"], project_id="default",
+                 conversation_id=turn["conversation_id"], backend="codex-headless")
+    with TestClient(create_app(state, project_root=root)) as client:
+        def counters():
+            response = client.get(f"/api/projects/default/main-bot/turns/{tid}/diagnostics")
+            assert response.status_code == 200
+            data = response.json()
+            return data["tokens_in"], data["tokens_out"], data["token_scope"]
+
+        assert counters() == (None, None, "unavailable")
+        usage = {"tokenUsage": {"last": {"inputTokens": 14, "outputTokens": 0},
+                                "total": {"inputTokens": 314, "outputTokens": 83}}}
+        for overrides in ({"run_id": "other"}, {"thread_id": "other"}, {"project_id": "other"}):
+            writer.emit("agent.session.run.completed", actor="web",
+                        payload={**scope, **overrides, "usage": usage})
+        assert counters() == (None, None, "unavailable")
+        writer.emit("agent.session.run.completed", actor="web", payload={**scope, "usage": usage})
+        assert counters() == (14, 0, "last_request")
+        usage["codex_turn_usage"] = {"input_tokens": 140, "output_tokens": 7}
+        writer.emit("agent.session.run.completed", actor="web", payload={**scope, "usage": usage})
+        assert counters() == (140, 7, "turn")
+
+
+def test_overview_keeps_legacy_default_and_modern_threads_in_their_conversations(tmp_path, monkeypatch):
+    root, state = _setup_state(tmp_path)
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-legacy-chat")
+    headers = {"x-zf-web-token": "test-legacy-chat"}
+    store = AgentConversationStore(state)
+    store.ensure_thread(project_id="default", conversation_id="kanban:default", thread_id="kanban:default")
+    store.ensure_thread(project_id="default", conversation_id="kanban-agent:default", thread_id="modern")
+    store.ensure_thread(project_id="unrelated", conversation_id="kanban:default", thread_id="foreign")
+    with TestClient(create_app(state, project_root=root)) as client:
+        prefix = "/api/projects/default/main-bot"
+        data = client.get(prefix + "/overview").json()
+        assert data["conversation_id"] == "kanban:default"
+        by_id = {t["thread_id"]: t["conversation_id"] for t in data["threads"]}
+        assert by_id == {"kanban:default": "kanban:default", "modern": "kanban-agent:default"}
+        res = client.patch(prefix + "/threads/kanban:default", headers=headers, json={"title": "Renamed"})
+        assert res.status_code == 200
+        assert res.json()["thread"]["conversation_id"] == "kanban:default"

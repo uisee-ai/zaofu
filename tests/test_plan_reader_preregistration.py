@@ -15,13 +15,13 @@ from zf.runtime.stage_failure_replan import plan_reader_stage_replan
 
 
 @pytest.fixture
-def prereg(tmp_path, monkeypatch):
+def prereg(tmp_path, monkeypatch, request):
     state = tmp_path / "state"
     state.mkdir()
     config = ZfConfig(project=ProjectConfig(name="test", state_dir=str(state)),
         roles=[RoleConfig(name=r, backend="mock", role_kind="reader") for r in ("planner", "plan-critic")],
         workflow=WorkflowConfig(stages=[WorkflowStageConfig(id="prd-plan", topology="fanout_reader",
-            trigger="prd.scan.completed", attempt_domain="plan",
+            trigger="prd.scan.completed", attempt_domain=getattr(request, "param", "plan"),
             children=[FanoutChildConfig(role_instance="planner")],
             aggregate=FanoutAggregateConfig(synth_role="plan-critic", success_event="task_map.ready",
                 failure_event="prd.plan.failed", child_success_event="prd.plan.child.completed",
@@ -40,6 +40,14 @@ def prereg(tmp_path, monkeypatch):
     events = runtime.event_log.read_all()
     failure = next(e for e in events if e.type == "prd.plan.failed")
     return runtime, events, child, failure
+
+
+@pytest.mark.parametrize("prereg", [""], indirect=True)
+def test_reportless_failure_outside_plan_skips_synthesis(prereg):
+    runtime, events, _, failure = prereg
+    assert failure.payload["failure_kind"] == "infra"
+    assert not runtime.transport.sent
+    assert not any(e.type.startswith("fanout.synth.") for e in events)
 
 
 def test_plan_reader_preregistration_routes_without_plan_rejection(prereg):

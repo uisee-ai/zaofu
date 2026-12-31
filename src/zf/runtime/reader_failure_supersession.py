@@ -58,7 +58,12 @@ def reader_replacement_admission(
     source = by_id.get(source_id)
     if source is None or _run_id(source) != run_id:
         return None
-    from zf.runtime.plan_admission_reader_closeout import recovered_plan_admission
+    from zf.runtime.plan_admission_reader_closeout import admitted_discovery_gap, recovered_plan_admission
+
+    if source.type == "flow.discovery.failed":
+        admitted = admitted_discovery_gap(events, source, trigger)
+        if admitted is not None:
+            return admitted
 
     recovered = recovered_plan_admission(
         events, source=source, trigger=trigger, workflow_run_id=run_id)

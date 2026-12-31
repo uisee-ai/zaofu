@@ -19,7 +19,7 @@ def test_prd_planner_handoff_keeps_critic_decision_independent(
 ) -> None:
     monkeypatch.setenv("ZF_TASK_PIPELINE_MODE", "blocking")
     root = Path(__file__).resolve().parents[1]
-    config = load_config(root / "examples/prod/controller" / controller)
+    config = load_config(root / "tests/fixtures/legacy/prod/controller" / controller)
     stage = next(s for s in config.workflow.stages if s.id == "prd-plan")
     child = SimpleNamespace(payload={})
     apply_stage_result_semantics(stage, [child])

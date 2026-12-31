@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from zf.core.events.model import ZfEvent
+from zf.runtime.run_admission import build_run_admission_projection
+from zf.runtime.run_scope import event_run_id, run_aliases
 from zf.runtime.workflow_operation import (
     TERMINAL_OPERATION_STATUSES,
     reduce_workflow_operations,
@@ -98,11 +100,20 @@ def audit_stillness(
     digest_stall_threshold: int = 3,
 ) -> StillnessReport:
     events = list(events)
+    run_projection = build_run_admission_projection(events)
+    terminal_runs = {
+        entry.run_id
+        for entry in run_projection.runs.values()
+        if entry.terminal
+    }
+    active_run_ids = sorted(run_projection.active_run_ids)
+    aliases = run_aliases(events)
     inflight_fanouts: dict[str, str] = {}
     consumed_triggers: set[str] = set()
     driving: dict[str, ZfEvent] = {}
     redriven: set[str] = set()
-    open_escalations = 0
+    open_escalation_ids: dict[str, str] = {}
+    anonymous_escalations = 0
     last_budget_epoch = 0.0
     last_loop_started_epoch = 0.0
     quiescent = False
@@ -110,6 +121,7 @@ def audit_stillness(
     for event in events:
         etype = event.type
         payload = event.payload if isinstance(event.payload, dict) else {}
+        ev_run_id = event_run_id(event, aliases=aliases)
         if etype == "fanout.started":
             fanout_id = str(payload.get("fanout_id") or "")
             if fanout_id:
@@ -129,14 +141,46 @@ def audit_stillness(
             if trigger:
                 consumed_triggers.add(trigger)
         elif etype in _DRIVING_EVENT_TYPES:
-            if not _is_recovery_driver(event, payload):
+            if (
+                not _is_recovery_driver(event, payload)
+                and (not ev_run_id or ev_run_id not in terminal_runs)
+            ):
                 driving[event.id] = event
         elif etype == "human.escalate":
-            open_escalations += 1
-        elif etype == "human.escalation.acknowledged":
-            open_escalations = max(0, open_escalations - 1)
+            blocking_scope = str(payload.get("blocking_scope") or "").strip().lower()
+            if blocking_scope in {"none", "advisory", "side"}:
+                pass
+            elif ev_run_id and ev_run_id in terminal_runs:
+                pass
+            else:
+                token = str(payload.get("decision_token") or event.id or "").strip()
+                if token:
+                    open_escalation_ids[token] = ev_run_id
+                else:
+                    anonymous_escalations += 1
+        elif etype in {"human.escalation.acknowledged", "run.manager.human_decision.applied"}:
+            if etype == "run.manager.human_decision.applied" and str(
+                payload.get("decision") or ""
+            ) not in {"dismissed", "snooze", "create_backlog_only", "approve_controlled_action"}:
+                pass
+            else:
+                closed = False
+                for key in (
+                    str(payload.get("decision_token") or "").strip(),
+                    str(payload.get("source_escalation_event_id") or "").strip(),
+                    str(getattr(event, "causation_id", "") or "").strip(),
+                ):
+                    if key and key in open_escalation_ids:
+                        open_escalation_ids.pop(key, None)
+                        closed = True
+                if not closed and etype == "human.escalation.acknowledged":
+                    if open_escalation_ids:
+                        open_escalation_ids.pop(next(iter(open_escalation_ids)), None)
+                    elif anonymous_escalations > 0:
+                        anonymous_escalations -= 1
         elif etype == "cost.budget.exceeded":
-            last_budget_epoch = max(last_budget_epoch, _event_epoch(event))
+            if not ev_run_id or ev_run_id not in terminal_runs:
+                last_budget_epoch = max(last_budget_epoch, _event_epoch(event))
         elif etype in ("loop.started", "session.started"):
             last_loop_started_epoch = max(
                 last_loop_started_epoch, _event_epoch(event),
@@ -153,12 +197,14 @@ def audit_stillness(
         if redrive_of:
             redriven.add(redrive_of)
 
+    open_escalations = len(open_escalation_ids) + anonymous_escalations
+
     if inflight_fanouts:
         return StillnessReport(state="active", reason="inflight_fanouts")
     operations = reduce_workflow_operations(events)
     if any(
-        str(operation.get("status") or "")
-        not in TERMINAL_OPERATION_STATUSES
+        str(operation.get("status") or "") not in TERMINAL_OPERATION_STATUSES
+        and str(operation.get("workflow_run_id") or "") not in terminal_runs
         for operation in operations.values()
     ):
         return StillnessReport(
@@ -192,37 +238,66 @@ def audit_stillness(
             "age_seconds": round(age, 1),
         })
 
-    pending_digest = hashlib.sha256(json.dumps(
-        sorted(bp["event_id"] for bp in breakpoints),
-    ).encode()).hexdigest()[:16] if breakpoints else ""
+    if breakpoints:
+        pending_digest = hashlib.sha256(json.dumps(
+            sorted(bp["event_id"] for bp in breakpoints),
+        ).encode()).hexdigest()[:16]
+    elif active_run_ids and events:
+        last_event_id = str(events[-1].id or f"{events[-1].type}:{events[-1].ts}")
+        pending_digest = hashlib.sha256(json.dumps(
+            {"active_runs": active_run_ids, "tail": last_event_id},
+            sort_keys=True,
+        ).encode()).hexdigest()[:16]
+    else:
+        pending_digest = ""
 
     if state is not None:
-        if breakpoints and pending_digest == state.last_digest:
+        if pending_digest and pending_digest == state.last_digest:
             state.unchanged_count += 1
         else:
             state.unchanged_count = max(0, state.unchanged_count - 1)
         state.last_digest = pending_digest
 
-    if not breakpoints:
-        return StillnessReport(state="parked" if (
-            quiescent or open_escalations
-            or now_epoch - last_budget_epoch < _BUDGET_PARK_WINDOW_S
-        ) else "active", reason="no_pending_work")
-
+    parked_reason = ""
     if quiescent:
+        parked_reason = "quiescent"
+    elif open_escalations:
+        parked_reason = "open_escalation"
+    elif now_epoch - last_budget_epoch < _BUDGET_PARK_WINDOW_S:
+        parked_reason = "budget_exceeded"
+
+    if not breakpoints:
+        if parked_reason:
+            return StillnessReport(
+                state="parked",
+                reason="no_pending_work",
+                pending_digest=pending_digest,
+            )
+        if (
+            state is not None
+            and active_run_ids
+            and pending_digest
+            and digest_stall_threshold > 0
+            and state.unchanged_count >= digest_stall_threshold
+        ):
+            return StillnessReport(
+                state="stalled",
+                reason="digest_unchanged_stall",
+                breakpoints=[],
+                pending_digest=pending_digest,
+            )
         return StillnessReport(
-            state="parked", reason="quiescent",
-            breakpoints=breakpoints, pending_digest=pending_digest,
+            state="active",
+            reason="no_pending_work",
+            pending_digest=pending_digest,
         )
-    if open_escalations:
+
+    if parked_reason:
         return StillnessReport(
-            state="parked", reason="open_escalation",
-            breakpoints=breakpoints, pending_digest=pending_digest,
-        )
-    if now_epoch - last_budget_epoch < _BUDGET_PARK_WINDOW_S:
-        return StillnessReport(
-            state="parked", reason="budget_exceeded",
-            breakpoints=breakpoints, pending_digest=pending_digest,
+            state="parked",
+            reason=parked_reason,
+            breakpoints=breakpoints,
+            pending_digest=pending_digest,
         )
 
     return StillnessReport(

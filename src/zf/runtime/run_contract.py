@@ -52,6 +52,7 @@ def build_run_contract(
             state_dir = project_root / state_dir
     state_dir = state_dir.expanduser().resolve(strict=False)
     from zf.core.workflow.flow_metadata import flow_metadata_for
+    from zf.runtime.delivery_phase import delivery_approval_fields
 
     metadata = flow_metadata_for(config)
     manifest_ref = workflow_input_manifest_ref or str(
@@ -172,6 +173,10 @@ def build_run_contract(
                     "cost_budget_usd",
                     0.0,
                 ) or 0.0),
+                **({"max_provider_turns": int(getattr(getattr(getattr(config, "workflow", None), "run_limits", None), "max_provider_turns", 0) or 0)}
+                   if int(getattr(getattr(getattr(config, "workflow", None), "run_limits", None), "max_provider_turns", 0) or 0) else {}),
+                **({"max_diagnostic_runs": int(getattr(getattr(getattr(config, "workflow", None), "run_limits", None), "max_diagnostic_runs", 0) or 0)}
+                   if int(getattr(getattr(getattr(config, "workflow", None), "run_limits", None), "max_diagnostic_runs", 0) or 0) else {}),
             },
         },
         "config": {
@@ -228,6 +233,7 @@ def build_run_contract(
                 "completion_profile": completion_profile,
                 "delivery_policy": str(metadata.get("delivery_policy") or "report_only"),
                 "approval_policy": str(metadata.get("approval_policy") or ""),
+                **delivery_approval_fields(config, metadata, manifest),
                 "target_ref": str(
                     getattr(getattr(getattr(config, "runtime", None), "git", None), "ship_target_branch", "")
                     or ""

@@ -40,6 +40,51 @@ def _chain():
     return [old, started, ready, failure]
 
 
+def test_cancelled_shadow_admission_is_input_for_repair_without_authority(tmp_path):
+    from tests.test_call_result_runtime import _runtime
+    from zf.runtime.call_result_runtime import prepare_call_operation
+
+    runtime = _runtime(tmp_path)
+    events = _chain()
+    ready, failure = events[-2:]
+    ready.payload.update(
+        plan_artifact_package_id="rejected", plan_artifact_package_ref="package.json",
+        plan_artifact_package_digest="d" * 64, goal_claim_set_ref="claims.json",
+        goal_claim_set_digest="c" * 64, artifact_package_status="admitted",
+    )
+    admitted = ZfEvent(type="plan.artifact_package.admitted", correlation_id="run", payload={
+        "workflow_run_id": "run", "source_event_id": ready.id,
+        "package_id": "rejected", "package_ref": "package.json", "package_digest": "d" * 64,
+        "task_map_generation": "bad-generation", "mode": "shadow",
+    })
+    cancelled = ZfEvent(type="fanout.cancelled", correlation_id="run", payload={
+        "workflow_run_id": "run", "failure_scope": "plan_admission", "trigger_event_id": ready.id,
+    })
+    events.insert(-1, admitted)
+    events.append(cancelled)
+    for event in events:
+        runtime.event_log.append(event)
+    result, note = plan_reader_stage_replan(_config(), events, failure)
+    assert result is not None, note
+    assert result.payload["task_ids"] == ["NEW"]
+    assert result.payload["task_map_ref"] == ready.payload["task_map_ref"]
+    assert result.payload["task_map_digest"] == ready.payload["task_map_digest"]
+    assert result.payload["rework_feedback"]
+    assert plan_reader_stage_replan(_config(), [*events, result], failure)[0] is None
+    assert not set(result.payload) & {
+        "plan_artifact_package_id", "plan_artifact_package_ref", "plan_artifact_package_digest",
+        "task_map_generation", "goal_claim_set_ref", "goal_claim_set_digest", "artifact_package_status",
+    }
+    for _ in range(2):
+        prepare_call_operation(
+            runtime, payload={**result.payload, "output_profile_id": "workflow-read", "attempt_domain": "plan",
+                              "fanout_id": "F", "child_id": "planner", "role_instance": "planner"},
+            operation_type="fanout_reader_child", operation_key="planner", stage_id="prd-plan",
+            task_id="", dispatch_id="repair-attempt", causation_id=result.id,
+        )
+    assert sum(e.type == "workflow.operation.requested" for e in runtime.event_log.read_all()) == 1
+
+
 @pytest.mark.parametrize("source_field", ["trigger_event_id", "causation_id"])
 def test_admission_replan_uses_current_ready_without_historical_authority(source_field):
     events = _chain()

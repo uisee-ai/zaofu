@@ -1,6 +1,8 @@
 import {
   canBootstrapScopedPageBeforeWorkspace,
   projectionPageQuery,
+  workFeatureHref,
+  workItemParent,
   projectionSelectionForPage,
   resolvePageCompatibility,
 } from "../src/app/pageCompatibility.js";
@@ -12,6 +14,18 @@ function assert(condition: unknown, message: string): void {
 function resolve(query: string) {
   return resolvePageCompatibility(new URLSearchParams(query));
 }
+
+for (const legacy of ["agents", "roles"]) {
+  const resolved = resolve("project=alpha&page=" + legacy);
+  assert(resolved.changed && resolved.page === "project", "Monitor aliases should load Overview");
+  assert(resolved.params.get("overview") === "agents" && resolved.params.get("project") === "alpha",
+    "Legacy monitor links retain the selected project and tab");
+  assert(!resolve(resolved.params.toString()).changed, "Canonical links are stable");
+  assert(!projectionPageQuery(resolved.params, "trace", "T1").params.has("overview"),
+    "Leaving Overview clears its tab");
+}
+assert(!resolve("page=project&overview=unknown").params.has("overview"), "Invalid tabs open the summary");
+assert(!resolve("page=board&overview=agents").params.has("overview"), "Other pages cannot select an Overview tab");
 
 function testTraceAliasesBecomeCanonicalBeforeBootstrap(): void {
   for (const query of [
@@ -145,3 +159,32 @@ assert(
   canBootstrapScopedPageBeforeWorkspace("runs", "project-a"),
   "scoped observation routes must not wait for workspace discovery",
 );
+
+{
+  const old = resolve("project=A&page=project&agent=open&agent_thread=qa%3A1&agent_request=evt-1");
+  assert(old.page === "chat" && old.changed, "Open the former agent review in Chat");
+  assert(old.params.get("project") === "A" && old.params.get("focusThread") === "qa:1"
+    && old.params.get("requestEvent") === "evt-1" && old.params.get("rev") === "1",
+    "Keep the scoped request without following later revisions");
+  assert(!old.params.has("agent") && !old.params.has("agent_request") && !old.params.has("agent_thread")
+    && !resolve(old.params.toString()).changed, "Canonical chat links are stable");
+  const mixed = resolve("page=project&agent=open&agent_thread=old&agent_request=old-event&focusThread=other");
+  assert(mixed.params.get("focusThread") === "other" && !mixed.params.has("requestEvent"),
+    "Never mix a legacy event into a different thread");
+  const newTarget = resolve("page=project&agent=open&agent_thread=old&agent_request=old-event&focusThread=new&requestEvent=evt-2&rev=3");
+  assert(newTarget.params.get("requestEvent") === "evt-2" && newTarget.params.get("rev") === "3",
+    "Keep an explicit current target and revision together");
+  assert(!resolve("page=project&agent=open&agent_request=evt-1").params.has("requestEvent"),
+    "A legacy request without its thread cannot identify the source");
+  assert(resolve("page=project&agent_thread=abc").page === "project", "No redirect without an open action");
+}
+
+for (const page of ["features", "workflows", "delivery", "delivery-trace", "delivery-graph"] as const) {
+  assert(workItemParent(page) === "issues", page + " belongs to Work items");
+}
+for (const page of ["behavior-loop", "traces", "board"] as const) {
+  assert(workItemParent(page) === page, page + " retains its own rail entry");
+}
+const link = new URLSearchParams(workFeatureHref("demo / 1", "F&2#1"));
+assert(link.get("page") === "features" && link.get("work") === "goal:F&2#1" && link.get("project") === "demo / 1",
+  "feature links must preserve the exact project and feature identity");

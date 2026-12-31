@@ -39,13 +39,13 @@ def templates(output):
             directory = output / "templates" / role_id / arm
             project = directory / "project"
             subprocess.run(["git", "init", "-q", str(project)], check=True)
-            source = ROOT / "skills" / card
+            source = ROOT / "yoke" / card
             overlay = directory / "overlay" / card
             shutil.copytree(source, overlay)
             entry = overlay / "SKILL.md"
             meta, body = entry.read_text().split("---\n", 2)[1:]
             if stage == "impl":
-                shutil.copytree(ROOT / "skills" / METHOD, project / "skills" / METHOD)
+                shutil.copytree(ROOT / "yoke" / METHOD, project / "skills" / METHOD)
                 if arm == "candidate":
                     if METHOD + ", " not in meta or body.count("`" + METHOD + "`") != 1:
                         raise ValueError("current Impl dependency changed")

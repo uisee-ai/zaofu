@@ -91,7 +91,9 @@ class WorkspaceTransport:
                         'message_id': identifiers[start:start + 32]})
                     outbox.reconcile(origin['origin_id'], response)
             outbox.prune(retention_seconds=getattr(self.config, 'receipt_retention_seconds', 604800))
-        batch = outbox.pending(min(self.config.batch_size, self.hello['max_batch']), receipt_only=self.hello['status'] != 'active')
+        batch = outbox.pending(min(self.config.batch_size, self.hello['max_batch']), receipt_only=self.hello['status'] != 'active',
+                               include_turns='turn_observation_v1' in self.hello.get('capabilities', []),
+                               include_sync_diagnostics='sync_diagnostics_v1' in self.hello.get('capabilities', []))
         if any(message['payload'].get('baseline_only') for message in batch):
             if 'cumulative_baseline' not in self.hello.get('capabilities', []):
                 raise ValueError('Controller cumulative baseline capability is required')

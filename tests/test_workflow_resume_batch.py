@@ -12,7 +12,7 @@ def _projection(tmp_path: Path, events: list[ZfEvent]) -> dict:
     state_dir = tmp_path / ".zf"
     state_dir.mkdir()
     (state_dir / "kanban.json").write_text("[]\n", encoding="utf-8")
-    config = load_config(Path("examples/prod/controller/prd-fanout-v3.yaml"))
+    config = load_config(Path("tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml"))
     return build_workflow_resume_projection(
         state_dir,
         config,

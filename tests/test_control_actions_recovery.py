@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
@@ -277,8 +279,9 @@ def test_stage_replan_new_generation_reopens_run_and_parent_once(
     assert task.blocked_reason == ""
 
 
+@pytest.mark.parametrize("source_type", ["flow.discovery.completed", "module.parity.scan.completed"])
 def test_fanout_aggregate_rebuild_requires_terminal_manifest_and_is_idempotent(
-    tmp_path: Path,
+    tmp_path: Path, source_type: str,
 ) -> None:
     svc = _service(tmp_path)
     log = svc.writer.event_log
@@ -287,16 +290,17 @@ def test_fanout_aggregate_rebuild_requires_terminal_manifest_and_is_idempotent(
     manifest_path.parent.mkdir(parents=True)
     manifest_path.write_text(json.dumps({
         "fanout_id": fanout_id,
+        "aggregate_config": {"success_event": source_type},
         "children": [{"child_id": "child-1", "status": "completed"}],
     }), encoding="utf-8")
     source = svc.writer.append(ZfEvent(
-        type="flow.discovery.completed",
+        type=source_type, origin="kernel",
         actor="zf-cli",
         correlation_id="run-1",
         payload={"fanout_id": fanout_id, "goal_id": "wrong"},
     ))
     invalid = svc.writer.append(ZfEvent(
-        type="goal.closure.identity.invalid",
+        type="goal.closure.identity.invalid", origin="kernel",
         actor="zf-cli",
         correlation_id="run-1",
         payload={"source_event_id": source.id, "goal_id": "goal-1"},
@@ -324,6 +328,33 @@ def test_fanout_aggregate_rebuild_requires_terminal_manifest_and_is_idempotent(
     assert requests[0].payload["source_event_id"] == source.id
     assert requests[0].payload["identity_invalid_event_id"] == invalid.id
     assert duplicate["ok"] is False
+
+
+@pytest.mark.parametrize("fault", ["untrusted", "unbound", "no-manifest-policy", "other-stage"])
+def test_parity_rebuild_needs_kernel_error_and_exact_manifest(tmp_path, fault):
+    service = _service(tmp_path)
+    name = "fanout-aggregate-rebuild"
+    manifest = service.state_dir / "fanouts" / "parity" / "manifest.json"
+    manifest.parent.mkdir(parents=True)
+    source = service.writer.append(ZfEvent(
+        type="module.parity.scan.completed", actor="zf-cli", origin="kernel",
+        payload={"fanout_id": "parity"},
+    ))
+    failure = service.writer.append(ZfEvent(
+        type="goal.closure.identity.invalid", actor="zf-cli", origin="worker" if fault == "untrusted" else "kernel",
+        payload={"source_event_id": source.id},
+    ))
+    config = {"success_event": "test.passed" if fault == "other-stage" else source.type}
+    manifest.write_text(json.dumps({
+        "fanout_id": "parity", "children": [{"child_id": "one", "status": "completed"}],
+        "aggregate_config": {} if fault == "no-manifest-policy" else config,
+    }))
+    result = service._fanout_aggregate_rebuild_action(
+        requested=_req({}), action=name, requested_action=name,
+        payload={"source_event_id": source.id if fault == "unbound" else failure.id},
+    )
+    assert not result["ok"]
+    assert all(e.type != "fanout.aggregate.rebuild.requested" for e in service.writer.event_log.read_all())
 
 
 def test_fanout_aggregate_rebuild_accepts_blocked_goal_closure_schema_event(
@@ -561,3 +592,52 @@ def test_stale_candidate_rework_action_rejects_goal_compat_projection(tmp_path):
     assert result["ok"] is False
     assert "compatibility projection" in result["reason"]
     assert not any(e.type == "task_map.ready" for e in svc.writer.event_log.read_all())
+
+
+@pytest.mark.parametrize("fault", ["", "origin", "missing", "closed", "wrong-batch", "newer", "wrong-plan"])
+def test_rebuild_direct_closure_rechecks_complete_current_reader_batch(tmp_path, monkeypatch, fault):
+    from tests.test_goal_candidate_batch import GEN, NEW, REF, RUN_ID, TARGET, batch, event
+    from zf.runtime.goal_judge_admissions import current_judge_admissions
+    from zf.runtime import fanout_aggregate_recovery as recovery
+
+    svc = _service(tmp_path)
+    svc.writer.default_origin = "kernel"
+    rows = batch("current", NEW)
+    source = rows[-1]
+    source.payload.update(flow_kind="prd", plan_artifact_package_digest="a" * 64, candidate_head_commit=TARGET)
+    admissions = current_judge_admissions(rows, source, run=RUN_ID, candidate_ref=REF, target=TARGET, generation=GEN)
+    invalid = event("goal.closure.identity.invalid", "invalid", cause=source.id, source_event_id=source.id,
+                    source_event_type=source.type, plan_artifact_package_digest="a" * 64, candidate_head_commit=TARGET,
+                    task_map_generation=GEN, judge_batch_admissions=admissions)
+    rows.append(invalid)
+    if fault == "origin":
+        invalid.origin = "worker"
+    if fault == "missing":
+        rows.pop(3)
+    if fault == "closed":
+        rows.append(event("flow.goal.closed", "closed", cause=source.id))
+    if fault == "wrong-batch":
+        invalid.payload["judge_batch_admissions"]["readers"].pop()
+    if fault == "newer":
+        rows.extend(batch("later", NEW))
+    if fault == "wrong-plan":
+        invalid.payload["plan_artifact_package_digest"] = "b" * 64
+    for row in rows:
+        svc.writer.append(row)
+    manifest = {"aggregate_config": {"success_event": source.type}, "children": [{"status": "completed"}]}
+    monkeypatch.setattr(svc, "_recovery_fanout_manifest", lambda fid: manifest)
+    result = svc._fanout_aggregate_rebuild_action(
+        requested=_req({}), action="fanout-aggregate-rebuild", requested_action="fanout-aggregate-rebuild",
+        payload={"source_event_id": invalid.id})
+    assert result["ok"] is (not fault), result
+    if fault:
+        return
+    request = next(e for e in svc.writer.event_log.read_all() if e.type == "fanout.aggregate.rebuild.requested")
+    assert request.payload["rebuild_scope"] == "verified_flow_closure"
+    calls = []
+    runtime = SimpleNamespace(_fanout_identity_stale_reason=lambda fid: ("", ""),
+                              _bridge_verify_passed_to_flow_discovery=calls.append)
+    monkeypatch.setattr(recovery, "candidate_binding_current", lambda *args: True)
+    recovery.replay_current_aggregate(runtime, rows, request, source, manifest)
+    recovery.replay_current_aggregate(runtime, [*rows, *batch("later", NEW)], request, source, manifest)
+    assert calls == [source]

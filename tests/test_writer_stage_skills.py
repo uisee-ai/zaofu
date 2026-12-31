@@ -15,6 +15,9 @@ def test_same_task_separates_methods_and_replays_frozen_stage(tmp_path):
     runtime, base, _ = _runtime(tmp_path)
     role = replace(base, skills=["role"])
     task = Task(id="T1", skills_required=["common"], stage_skills_required={"impl": ["diagnose"]})
+    common = runtime.project_root / "skills/common/SKILL.md"
+    common.parent.mkdir(parents=True)
+    common.write_text("---\nname: common\ndescription: common\n---\n")
     method = runtime.project_root / "skills/diagnose/SKILL.md"
     method.parent.mkdir(parents=True)
     method.write_text("---\nname: diagnose\ndescription: diagnose\n---\n")
@@ -27,7 +30,9 @@ def test_same_task_separates_methods_and_replays_frozen_stage(tmp_path):
                                         policy={}, stage=stage, task=task)
 
     assert route("impl").skills == ["role", "common", "diagnose"]
+    assert route("impl").skill_loading == {"common": "required", "diagnose": "required"}
     assert route("verify").skills == ["role", "common"]
+    assert route("verify").skill_loading == {"common": "required"}
     registry = RoleSessionRegistry(runtime.state_dir / "role_sessions.yaml", project_root=runtime.project_root)
     registry.bind_task_stage_session(workflow_run_id="r", task_id=task.id, stage="impl",
                                     rework_affinity_id="v1:impl", role_instance=role.instance_id,
@@ -37,6 +42,7 @@ def test_same_task_separates_methods_and_replays_frozen_stage(tmp_path):
     task.stage_skills_required = {"impl": ["unknown"]}
     assert compute_task_capsule_revisions(task)["contract_revision"] != previous
     assert route("impl").skills == ["role", "common", "diagnose"]
+    assert route("impl").skill_loading == {}  # Previously bound policies must not be upgraded.
     with pytest.raises(TaskPipelineWaiting, match="unknown"):
         route("impl", "v2")
     method.unlink()

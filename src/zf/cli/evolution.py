@@ -259,6 +259,10 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     skill_spec.add_argument("--support-skills-file")
     skill_spec.set_defaults(func=_skill_trial_spec)
 
+    from zf.runtime.rsi_cli_actions import register_rsi_commands
+
+    register_rsi_commands(commands)
+
     skill_materialize = commands.add_parser(
         "skill-trial-materialize",
         help="Materialize one frozen Skill trial arm through the normal resolver",

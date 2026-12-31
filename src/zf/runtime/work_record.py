@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zf.core.config.product_acceptance_agent import PRODUCT_AGENT
 from zf.core.events import EventWriter, ZfEvent
 from zf.core.state.locks import locked_path
 from zf.core.task.store import TaskStore
@@ -48,7 +49,7 @@ def authorize_work_record(service: SemanticResultSubmitService, operation_id: st
             or manifest.get('workflow_run_id') != operation.get('workflow_run_id')
             or input_lifecycle(manifest, service.event_log.read_all(), state_dir=service.state_dir)['requires_rebind']):
         raise ValueError('work record input version needs controlled rebind')
-    workdir = _operation_workdir(service.event_log.read_all(), operation, request)
+    workdir = _operation_workdir(service.event_log.read_all(), operation, request, identity=identity)
     binding = {'workflow_run_id': manifest['workflow_run_id'], 'task_id': task.id,
         'operation_id': operation_id, 'attempt_id': manifest['attempt_id'], 'dispatch_id': task.active_dispatch_id,
         'canonical_attempt_id': identity['attempt_id'], 'lease_id': identity['lease_id'],
@@ -56,10 +57,69 @@ def authorize_work_record(service: SemanticResultSubmitService, operation_id: st
     return binding, manifest, workdir
 
 
-def _operation_workdir(events, operation, request) -> Path:
+def _fanout_writer_workdir(events, operation, request, identity) -> Path:
+    """Bind physical placement to both the operation and the Task transport."""
+    from zf.runtime.fanout_identity import fanout_current_status
+
+    fanout, child = request.get('fanout_id'), request.get('child_id')
+    if not fanout or not child or not identity:
+        raise ValueError('work record requires fanout child and transport identity')
+    status = fanout_current_status(events, fanout)
+    if not status.known or not status.current:
+        raise ValueError('work record fanout is stale or unknown')
+    expected = {key: operation.get(key) for key in (
+        'workflow_run_id', 'task_id', 'operation_id', 'dispatch_id', 'role_instance')}
+    transport = {**expected, 'attempt_id': identity.get('attempt_id'), 'lease_id': identity.get('lease_id')}
+    expected.update(attempt_id=operation.get('active_attempt_id'), run_id=operation.get('dispatch_id'),
+                    lease_id=identity.get('lease_id'), fanout_id=fanout, child_id=child,
+                    stage_id=request.get('stage_id'), request_hash=operation.get('request_hash'))
+    if request.get('task_map_generation'):
+        expected['task_map_generation'] = request['task_map_generation']
+    if (not all(transport.values()) or not all(expected.values())
+            or not operation.get('lease_id') or operation['lease_id'] != request.get('lease_id')
+            or operation.get('active_attempt_id') != request.get('active_attempt_id')):
+        raise ValueError('work record fanout identity mismatch')
+    sent = False
+    pinned = None
+    for event in events:
+        if event.origin != 'kernel':
+            continue
+        payload = event.payload
+        if event.type == 'task.attempt.sent' and payload.get('operation_id') == operation['operation_id']:
+            sent = event.task_id == expected['task_id'] and all(payload.get(k) == v for k, v in transport.items())
+            pinned = None
+        if payload.get('fanout_id') != fanout:
+            continue
+        if event.type in {'fanout.cancelled', 'fanout.timed_out', 'fanout.aggregate.completed'}:
+            raise ValueError('work record fanout is closed')
+        if payload.get('child_id') != child:
+            continue
+        if event.type in {'fanout.child.completed', 'fanout.child.failed', 'fanout.child.queued'}:
+            pinned = None
+        if event.type != 'fanout.child.dispatched':
+            continue
+        if payload.get('operation_id') != operation['operation_id']:
+            pinned = None
+            continue
+        if (not sent or event.task_id not in (None, '', expected['task_id'])
+                or any(payload.get(k) != v for k, v in expected.items())):
+            raise ValueError('work record fanout dispatch identity mismatch')
+        raw = payload.get('workdir')
+        if not isinstance(raw, str) or not Path(raw).is_absolute() or (pinned and raw != pinned):
+            raise ValueError('work record fanout dispatch workdir mismatch')
+        pinned = raw
+    if (not pinned or not Path(pinned).is_dir() or Path(pinned).resolve() != Path(pinned)
+            or (request.get('workdir') and Path(request['workdir']).resolve() != Path(pinned))):
+        raise ValueError('work record requires an available pinned fanout workdir')
+    return Path(pinned)
+
+
+def _operation_workdir(events, operation, request, *, identity=None) -> Path:
     """Physical placement comes from the exact kernel dispatch, not request hashing."""
     from zf.runtime.worker_execution_envelope import normalize_worker_execution_envelope
 
+    if operation.get('operation_type') == 'fanout_writer_child':
+        return _fanout_writer_workdir(events, operation, request, identity)
     raw = str(request.get('workdir') or '')
     dispatches = [event for event in events
                   if event.type == 'task.pipeline.stage.dispatched' and event.origin == 'kernel'
@@ -103,7 +163,7 @@ def _operation_workdir(events, operation, request) -> Path:
     return Path(raw).resolve()
 
 
-def _read_scoped(workdir: Path, file: Path, limit: int) -> bytes:
+def _read_scoped(workdir: Path, file: Path, limit: int, *, product_observations: bool = False) -> bytes:
     import os
     import stat
     path = file.absolute()
@@ -130,7 +190,7 @@ def _read_scoped(workdir: Path, file: Path, limit: int) -> bytes:
         raise ValueError('work record payload exceeds byte budget')
     from zf.core.security.redaction import redact_text
     text = raw.decode('utf-8')
-    if redact_text(text) != text:
+    if redact_text(text, product_observations=product_observations) != text:
         raise ValueError('work record contains sensitive material')
     return raw
 
@@ -144,16 +204,17 @@ def publish_work_record(*, state_dir: Path, event_log, operation_id: str, role: 
     with locked_path(state_dir / 'work-records' / hashlib.sha256(operation_id.encode()).hexdigest()):
         binding, manifest, workdir = authorize_work_record(service, operation_id, role, credential)
         reader = binding.get('record_scope') == 'reader_result_scratch'
+        observations = reader and role == PRODUCT_AGENT
         if (record_file is None) == (record_body is None):
             raise ValueError('work record requires exactly one file or JSON body')
         if record_file is not None:
             if reader and record_file.absolute() != workdir / binding['result_scratch_ref']:
                 raise ValueError('Reader work record must use its signed result scratch')
-            body = json.loads(_read_scoped(workdir, record_file, 16384))
+            body = json.loads(_read_scoped(workdir, record_file, 16384, product_observations=observations))
         else:
             from zf.core.security.redaction import redact_text
             raw = json.dumps(record_body, ensure_ascii=False)
-            if len(raw.encode('utf-8')) > 16384 or redact_text(raw) != raw:
+            if len(raw.encode('utf-8')) > 16384 or redact_text(raw, product_observations=observations) != raw:
                 raise ValueError('work record body exceeds byte budget or contains sensitive material')
             body = json.loads(raw)
         if (not isinstance(body, dict) or set(body) - {'report_draft'} !=

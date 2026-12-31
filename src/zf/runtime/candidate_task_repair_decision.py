@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
+from zf.runtime.canonical_gap_rows import canonical_gap_rows, replacement_row
 from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
@@ -11,6 +12,8 @@ def _prior_product_failures(runtime, events, run_id: str, pdd_id: str, checkpoin
     plan_gates = {(stage.id, stage.aggregate.failure_event) for stage in runtime.config.workflow.stages
                   if stage.attempt_domain == "plan" and stage.aggregate is not None}
     plan_sources = set()
+    maps = {}
+    admission_retries = set()
     prior = set()
     for event in events:
         p = event.payload
@@ -18,7 +21,20 @@ def _prior_product_failures(runtime, events, run_id: str, pdd_id: str, checkpoin
             continue
         if event.origin == "kernel" and (event.type == "plan.rejected" or (p.get("stage_id"), event.type) in plan_gates):
             plan_sources.add(event.id)
+            # An admission retry may point at the rejected map instead of
+            # the failure event. Keep the original product failure charged.
+            trigger = p.get("trigger_event_id")
+            incident = p.get("plan_admission_incident_id")
+            if ((p.get("stage_id"), event.type) in plan_gates and p.get("failure_scope") == "plan_admission"
+                    and trigger and trigger == event.causation_id and incident and p.get("task_map_ref")
+                    and maps.get(trigger) == (p["stage_id"], p["task_map_ref"], p.get("resume_scope"))):
+                admission_retries.add((trigger, p["stage_id"], incident, p.get("resume_scope")))
         elif event.type == "task_map.ready" and p.get("rework_of") and p.get("resume_checkpoint_ref") != checkpoint:
+            if event.origin == "kernel":
+                maps[event.id] = (p.get("stage_id"), p.get("task_map_ref"), p.get("resume_scope"))
+                if (p["rework_of"], p.get("stage_id"), p.get("plan_admission_incident_id"),
+                        p.get("resume_scope")) in admission_retries:
+                    continue
             # Unresolved legacy sources retain their charge until their provenance is known.
             if p["rework_of"] not in plan_sources:
                 prior.add(p["rework_of"])
@@ -98,8 +114,7 @@ def candidate_task_repair_action(runtime: Any, *, decision: Mapping, directive: 
             raise ValueError("candidate repair must start at the frozen failed Candidate")
         # The Agent owns the semantic diagnosis. This narrow route only admits
         # exact copied obligations, with Task identity and Git base rebound.
-        baseline = deepcopy(original[parent])
-        baseline.update(task_id=successor, base_commit=candidate["source_commit"], supersedes_task_ids=[parent])
+        baseline = replacement_row(original[parent], successor, candidate["source_commit"])
         if gap != baseline:
             raise ValueError("candidate repair changed the bound Task row; request scoped Plan revision")
         replaced.add(parent)
@@ -114,8 +129,6 @@ def candidate_task_repair_action(runtime: Any, *, decision: Mapping, directive: 
         supersedes_task_map_ref=descriptor["ref"], successor_base_commit=candidate["source_commit"],
         preserve_task_rows=True)
     generated = {row["task_id"]: row for row in amended["tasks"]}
-    from zf.runtime.canonical_gap_rows import canonical_gap_rows
-
     for gap in canonical_gap_rows(task_map, gaps, target_commit=candidate["source_commit"]):
         for key, value in gap.items():
             if key in {"supersedes_task_ids", "base_commit", "task_id", "wave", "source_refs"}:

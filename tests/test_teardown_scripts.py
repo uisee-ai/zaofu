@@ -20,7 +20,7 @@ def test_zf_run_teardown_uses_stop_fast_without_direct_event_append():
 
 
 def test_scoped_fast_teardown_runbook_bans_process_name_kill():
-    runbook = ROOT / "docs" / "runbooks" / "scoped-fast-teardown.md"
+    runbook = ROOT / "tests/e2e/five-workflow-real-e2e.md"
     text = runbook.read_text(encoding="utf-8")
 
     assert "zf stop --fast" in text
@@ -205,12 +205,13 @@ def test_three_workflow_e2e_pins_initialized_source_and_golden_manifest() -> Non
     assert '"context_windows": sorted(usage_context_windows)' in script
 
 
-def test_product_fanout_manual_uses_parseable_start_and_stop_commands():
-    for name in (
-        "18-product-fanout-real-e2e.md",
-        "18-product-fanout-real-e2e.en.md",
+def test_quickstart_and_e2e_use_project_scoped_start_and_stop_commands():
+    for path in (
+        ROOT / "docs/manual/quickstart.md",
+        ROOT / "docs/manual/quickstart.en.md",
+        ROOT / "tests/e2e/five-workflow-real-e2e.md",
     ):
-        text = (ROOT / "docs" / "manual" / name).read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
         assert "zf start --path" not in text
         assert "zf stop --path" not in text
 

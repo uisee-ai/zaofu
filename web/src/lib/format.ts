@@ -1,4 +1,4 @@
-import { formatDateTime } from "./uiPreferences.js";
+import { formatDateTime, getUiPreferences, resolvedLanguage } from "./uiPreferences.js";
 // 通用格式化 helper —— 从 App.tsx 抽出(WEB-KANBAN-EXTRACT 地基,docs/design/67 §4)。
 // 时间展示使用当前设备偏好；App.tsx 与 kanban 组件共享。
 
@@ -7,7 +7,7 @@ export function formatTime(value?: string | null): string {
 }
 
 export function formatTokens(value: number | undefined): string {
-  return (value ?? 0).toLocaleString("en-US");
+  return (value ?? 0).toLocaleString(resolvedLanguage(getUiPreferences()));
 }
 
 export function contextBadgeTone(ratio: number | null | undefined): "ok" | "warn" | "err" | "muted" {

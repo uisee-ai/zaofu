@@ -30,6 +30,15 @@ _CHANGE_SURFACE_RE = re.compile(
 
 VALID_CHANGE_SURFACES = frozenset({"auto", "library", "backend_library", "api", "ui", "fullstack"})
 LIBRARY_SURFACES = frozenset({"library", "backend_library"})
+TASK_MAP_REF_PREFILL = "artifacts/plan/task_map.json"
+
+
+def uses_inline_task_map(metadata: Mapping[str, Any]) -> bool:
+    if not isinstance(metadata, Mapping):
+        return False
+    review = metadata.get("plan_review")
+    return (metadata.get("plan_mode") == "task_map_only"
+            and isinstance(review, Mapping) and review.get("mode") == "none")
 
 
 @dataclass(frozen=True)
@@ -41,6 +50,7 @@ class TaskMapMechanicalGateResult:
     write_scope_conflicts: list[dict[str, Any]] = field(default_factory=list)
     missing_ac_ids: list[str] = field(default_factory=list)
     missing_verification_tasks: list[str] = field(default_factory=list)
+    missing_stage_skills: list[str] = field(default_factory=list)
     needs_targeted_critic: bool = False
     risk_reasons: list[str] = field(default_factory=list)
     detected_change_surface: str = ""
@@ -299,6 +309,12 @@ def evaluate_task_map_mechanical_gate(
     strict_write_scope: bool = True,
     require_verification: bool = False,
     risk_task_threshold: int = 4,
+    parallel_task_ids: set[str] | None = None,
+    project_root: Path | None = None,
+    state_dir: Path | None = None,
+    skill_config: Any | None = None,
+    strict_stage_skills: bool = False,
+    skill_task_items: Sequence[Mapping[str, Any]] | None = None,
 ) -> TaskMapMechanicalGateResult:
     """Run all deterministic 0-LLM-cost task-map mechanical checks."""
     errors: list[str] = []
@@ -309,6 +325,11 @@ def evaluate_task_map_mechanical_gate(
         errors.append("dependency cycle detected: " + " -> ".join(cyc))
 
     conflicts = detect_parallel_write_scope_conflicts(task_items)
+    if parallel_task_ids is not None:
+        # Historical tasks still participate in cycle and transitive dependency
+        # checks. Only simultaneous writers can conflict in a gap-only replay.
+        conflicts = [pair for pair in conflicts
+                     if {pair["task_a"], pair["task_b"]} <= parallel_task_ids]
     for conflict in conflicts:
         desc = ", ".join(
             f"{ov['path_a']} vs {ov['path_b']}" for ov in conflict["overlaps"][:3]
@@ -346,6 +367,22 @@ def evaluate_task_map_mechanical_gate(
             "tasks missing executable verification command: " + ", ".join(missing_ver)
         )
 
+    missing_stage_skills: list[str] = []
+    if project_root is not None and skill_config is not None:
+        from zf.core.skills.provenance import validate_task_stage_skills
+
+        missing_stage_skills = validate_task_stage_skills(
+            task_items if skill_task_items is None else skill_task_items,
+            config=skill_config,
+            project_root=Path(project_root),
+            state_dir=Path(state_dir) if state_dir is not None else None,
+        )
+        for skill_issue in missing_stage_skills:
+            if strict_stage_skills:
+                errors.append(skill_issue)
+            else:
+                warnings.append(skill_issue)
+
     risk_reasons: list[str] = []
     if len(task_items) > risk_task_threshold:
         risk_reasons.append(f"task_count={len(task_items)} exceeds {risk_task_threshold}")
@@ -368,6 +405,7 @@ def evaluate_task_map_mechanical_gate(
         write_scope_conflicts=conflicts,
         missing_ac_ids=missing_acs,
         missing_verification_tasks=missing_ver,
+        missing_stage_skills=missing_stage_skills,
         needs_targeted_critic=bool(risk_reasons),
         risk_reasons=risk_reasons,
         detected_change_surface=detected_surface,
@@ -412,6 +450,9 @@ def should_skip_post_verify_discovery(
 ) -> bool:
     """True when library-only change_surface allows skipping UI/API post-verify discovery."""
     if payload.get("force_post_verify_discovery"):
+        return False
+    if (metadata.get("post_verify_discovery") == "product_completeness"
+            and (metadata.get("product_acceptance") or {}).get("mode") == "blocking"):
         return False
     surface = str(payload.get("change_surface") or metadata.get("change_surface") or "").strip().lower()
     if not surface:
@@ -546,6 +587,7 @@ def materialize_inline_plan_outputs(
 
 __all__ = [
     "LIBRARY_SURFACES",
+    "TASK_MAP_REF_PREFILL",
     "TaskMapMechanicalGateResult",
     "VALID_CHANGE_SURFACES",
     "check_ac_coverage",
@@ -558,4 +600,5 @@ __all__ = [
     "materialize_inline_plan_outputs",
     "recommend_prd_routing",
     "should_skip_post_verify_discovery",
+    "uses_inline_task_map",
 ]

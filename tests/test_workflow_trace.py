@@ -9,7 +9,7 @@ from zf.core.task.schema import Task, TaskContract
 from zf.runtime.workflow_trace import build_workflow_trace
 
 ROOT = Path(__file__).resolve().parents[1]
-LEGACY_EXAMPLES = ROOT / "examples" / "tmp"
+LEGACY_EXAMPLES = ROOT / "tests/fixtures/legacy" / "tmp"
 
 
 def test_workflow_trace_contains_pending_yaml_stages_without_events() -> None:

@@ -132,8 +132,7 @@ def test_native_provider_image_wire(tmp_path, monkeypatch, backend):
         monkeypatch.setenv('FAKE_CODEX_SANDBOX', 'danger-full-access')
         adapter = CodexHeadlessBackend(command=f'{sys.executable} {script}')
     else:
-        script = _fake_claude_script(tmp_path)
-        monkeypatch.setenv('FAKE_CLAUDE_CAPTURE', str(output))
+        script = _fake_claude_script(tmp_path, output)
         adapter = ClaudeHeadlessBackend(command=f'{sys.executable} {script}')
     result = adapter.run_turn(prompt='describe', image_inputs=images, cwd=tmp_path, system_prompt='', thread_id='thread', provider_session_id='', on_session_id=lambda _: None, on_message=None, timeout_s=5)
     assert result.ok, result.error

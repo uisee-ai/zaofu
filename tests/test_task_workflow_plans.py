@@ -412,12 +412,12 @@ def test_each_executable_task_workflow_option_requires_approve_then_starts(
         (ROOT / "zf.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    (tmp_path / "examples").symlink_to(
-        ROOT / "examples",
+    (tmp_path / "controllers").symlink_to(
+        ROOT / "controllers",
         target_is_directory=True,
     )
-    (tmp_path / "skills").symlink_to(
-        ROOT / "skills",
+    (tmp_path / "yoke").symlink_to(
+        ROOT / "yoke",
         target_is_directory=True,
     )
     state_dir = tmp_path / ".zf"
@@ -584,11 +584,11 @@ def test_task_workflow_start_runs_delivery_request_and_submit(
         (ROOT / "zf.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    (tmp_path / "examples").symlink_to(
-        ROOT / "examples",
+    (tmp_path / "controllers").symlink_to(
+        ROOT / "controllers",
         target_is_directory=True,
     )
-    (tmp_path / "skills").symlink_to(ROOT / "skills", target_is_directory=True)
+    (tmp_path / "yoke").symlink_to(ROOT / "yoke", target_is_directory=True)
     requirement = tmp_path / "requirement.md"
     requirement.write_text(
         "# Requirement\n\nImplement and verify the requested behavior.\n",
@@ -1081,3 +1081,15 @@ def test_event_watcher_does_not_dispatch_new_workflow_managed_task(
         and event.task_id == "TASK-WATCH"
         for event in writer.event_log.read_all()
     )
+
+
+@pytest.mark.parametrize("extra", [
+    {"execution_mode": "direct"},
+    {"execution_mode": "workflow", "workflow_plan": {"route_id": "delivery:issue:light", "parameters": {}}},
+])
+def test_conflicting_automatic_preparation_never_creates_a_partial_task(tmp_path, extra):
+    state, writer, service = _service(tmp_path)
+    result = _execute(service, writer, "create-task", {"title": "Prepare", "prepare_workflow": True, **extra})
+    assert result["_status_code"] == 422
+    assert not TaskStore(state / "kanban.json").list_all()
+    assert not any(e.type == "task.created" for e in writer.event_log.read_all())

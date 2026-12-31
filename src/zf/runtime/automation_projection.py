@@ -32,6 +32,7 @@ from zf.runtime.automation_metrics import (
 
 
 AUTOMATIONS = ("daily-brief", "weekly-review", "project-monitor")
+REPORT_HISTORY_DAYS = 14
 
 
 def project_automations(
@@ -131,6 +132,38 @@ def _automation_runs(events: list[ZfEvent], *, project_id: str) -> list[dict[str
             row["status"] = "skipped"
             row["failure_reason"] = str(payload.get("reason") or "")
     return sorted(by_run.values(), key=lambda row: row.get("run_id", ""))
+
+
+def report_history(events: list[ZfEvent], *, project_id: str) -> list[dict[str, Any]]:
+    """Read recorded report summaries without regenerating metrics or duplicating timer receipts."""
+    recorded = _events_in_window(
+        [
+            event for event in events
+            if event.type.startswith("automation.run.")
+            and isinstance(event.payload, dict)
+            and event.payload.get("source") != "schedule"
+        ],
+        days=REPORT_HISTORY_DAYS,
+    )
+    times = {e.id: e.ts for e in recorded}
+    rows = []
+    for run in _automation_runs(recorded, project_id=project_id):
+        if run["automation_id"] not in AUTOMATIONS:
+            continue
+        event_id = run["source_events"][-1]
+        rows.append({
+            "run_id": run["run_id"],
+            "automation_id": run["automation_id"],
+            "at": times[event_id],
+            "event_id": event_id,
+            "status": run["status"],
+            "failure_reason": run["failure_reason"],
+            "outputs": [
+                {k: output[k] for k in ("summary", "window") if k in output}
+                for output in run.get("outputs", [])
+            ],
+        })
+    return redact_obj(sorted(rows, key=lambda row: row["at"], reverse=True))
 
 
 def _automation_window(automation_id: str) -> str:
@@ -1327,7 +1360,10 @@ def _worker_health(state_dir: Path, events: list[ZfEvent]) -> dict[str, Any]:
 
 
 def _channel_attention(events: list[ZfEvent]) -> dict[str, Any]:
-    replies: dict[str, dict[str, Any]] = {}
+    from zf.runtime.channel_synthesis_lock import reconciles_obsolete_reply
+
+    replies: dict[tuple[str, str], dict[str, Any]] = {}
+    unresolved: dict[tuple[str, str], dict[str, Any]] = {}
     workflows: dict[str, dict[str, Any]] = {}
     delivery_failures: list[dict[str, Any]] = []
     for event in events:
@@ -1335,7 +1371,14 @@ def _channel_attention(events: list[ZfEvent]) -> dict[str, Any]:
         if event.type.startswith("channel.agent.reply."):
             request_id = str(payload.get("request_id") or "")
             if request_id:
-                row = replies.setdefault(request_id, {
+                key = (str(payload.get("channel_id") or ""), request_id)
+                previous = unresolved.pop(key, None)
+                if previous and reconciles_obsolete_reply(previous, event):
+                    replies.pop(key, None)
+                    continue
+                if event.type == "channel.agent.reply.failed" and payload.get("failure_status") == "delivery_unknown":
+                    unresolved[key] = {**payload, "event_id": event.id, "status": "failed"}
+                row = replies.setdefault(key, {
                     "request_id": request_id,
                     "status": "unknown",
                     "channel_id": str(payload.get("channel_id") or ""),

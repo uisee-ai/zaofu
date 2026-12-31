@@ -226,3 +226,79 @@ def test_recovery_acknowledges_only_exact_native_historical_effect(tmp_path, mon
     events = runtime.event_log.read_all()
     assert len([e for e in events if e.type == "task_map.ready"]) == 1
     assert not any(e.type == "run.goal.updated" for e in events)
+
+
+@pytest.mark.parametrize("fault", [
+    "", "another_product", "foreign", "other_pdd", "untrusted", "cause", "trigger", "wrong_scope",
+    "wrong_stage", "wrong_map", "missing_incident", "wrong_incident", "early", "unknown_source",
+])
+def test_candidate_repair_budget_counts_only_bound_plan_admission_retries_as_the_same_repair(
+    tmp_path, monkeypatch, fault,
+):
+    from zf.core.config.schema import FanoutAggregateConfig, WorkflowStageConfig
+    from zf.core.events import ZfEvent
+
+    def previous_maps(runtime, run):
+        runtime.config.workflow.stages.append(WorkflowStageConfig(
+            id="outline", trigger="outline.requested", topology="fanout_reader", attempt_domain="plan",
+            aggregate=FanoutAggregateConfig(success_event="task_map.ready", failure_event="outline.failed")))
+        common = dict(workflow_run_id=run, pdd_id="TASK-1", stage_id="outline", resume_scope="failed_children_only")
+        append = runtime.event_writer.append
+        failure = append(ZfEvent(type="test.failed", origin="kernel", payload={
+            "workflow_run_id": run, "pdd_id": "TASK-1"}))
+        ready = append(ZfEvent(type="task_map.ready", origin="kernel",
+            payload=dict(common, rework_of=failure.id, task_map_ref="map1")))
+        retry = ZfEvent(type="task_map.ready", origin="kernel", payload=dict(
+            common, rework_of="unknown" if fault == "unknown_source" else ready.id,
+            task_map_ref="map2", plan_admission_incident_id="other" if fault == "wrong_incident" else "incident"))
+        if fault == "early":
+            append(retry)
+        append(ZfEvent(type="outline.failed", origin="worker" if fault == "untrusted" else "kernel",
+            causation_id="other" if fault == "cause" else ready.id, payload=dict(common,
+                workflow_run_id="elsewhere" if fault == "foreign" else run,
+                pdd_id="OTHER" if fault == "other_pdd" else "TASK-1",
+                stage_id="other" if fault == "wrong_stage" else "outline",
+                task_map_ref="other" if fault == "wrong_map" else "map1",
+                trigger_event_id="other" if fault == "trigger" else ready.id,
+                failure_scope="execution" if fault == "wrong_scope" else "plan_admission",
+                plan_admission_incident_id="" if fault == "missing_incident" else "incident")))
+        if fault != "early":
+            append(retry)
+        if fault == "another_product":
+            other = append(ZfEvent(type="test.failed", origin="kernel",
+                                   payload={"workflow_run_id": run, "pdd_id": "TASK-1"}))
+            append(ZfEvent(type="task_map.ready", origin="kernel", payload=dict(common, rework_of=other.id)))
+
+    runtime, request, repair = incident(tmp_path, monkeypatch, canonical=True, before_candidate=previous_maps)
+    _, outcome = submit(runtime, request, repair)
+    if fault:
+        assert not outcome["applied"] and outcome["reason"] == "candidate product rework cap exhausted"
+    else:
+        assert outcome["applied"], outcome.get("reason")
+        latest = next(e for e in reversed(runtime.event_log.read_all()) if e.type == "task_map.ready")
+        assert latest.payload["rework_attempt"] == 2 and latest.payload["task_ids"] == ["TASK-2-FIX"]
+
+
+@pytest.mark.parametrize("fault", ["", "stale", "unrelated", "inserted", "changed_scope"])
+def test_candidate_repair_rebinds_an_existing_matching_id_alias_only(tmp_path, monkeypatch, fault):
+    import json
+    from tests import test_candidate_task_repair_decision as module
+
+    source = _task_map()
+    if fault != "inserted":
+        source["tasks"][0]["id"] = "TASK-2"
+    monkeypatch.setattr(module, "_task_map", lambda: source)
+    runtime, request, repair = incident(tmp_path, monkeypatch, canonical=True)
+    gap, = repair["gap_tasks"]
+    gap["id"] = {"stale": "TASK-2", "unrelated": "other"}.get(fault, "TASK-2-FIX")
+    if fault == "changed_scope":
+        gap["allowed_paths"] = ["src/**"]
+    _, outcome = submit(runtime, request, repair)
+    if fault:
+        assert not outcome["applied"] and "changed the bound Task row" in outcome["reason"]
+    else:
+        assert outcome["applied"], outcome.get("reason")
+        latest = next(e for e in reversed(runtime.event_log.read_all()) if e.type == "task_map.ready")
+        body = json.loads((runtime.state_dir / latest.payload["task_map_ref"]).read_text())
+        task = next(t for t in body["tasks"] if t["task_id"] == "TASK-2-FIX")
+        assert task["id"] == task["task_id"] == "TASK-2-FIX"

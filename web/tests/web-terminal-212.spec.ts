@@ -11,12 +11,12 @@ const second = { ...first, session_id: "two", title: "Review terminal", agent_st
 const projection = { enabled: true, backend: "herdr", allowed_providers: ["codex"], allow_takeover: true,
   capability: { available: true, version: "0.9.5", mouse: true }, sessions: [first, second] };
 
-async function dashboard(page: Page) {
+async function dashboard(page: Page, url = "/") {
   await page.addInitScript(token => localStorage.setItem("zf.webActionToken", token), process.env.ZF_WEB_ACTION_TOKEN_FOR_TEST!);
   await page.route("**/terminal-sessions/*/attachments", route => route.fulfill({json: {
     subprotocol: "zf-terminal-v1", ticket: "fixture-ticket",
   }}));
-  await page.goto("/");
+  await page.goto(url);
   const skip = page.getByTestId("welcome-skip");
   if (await skip.waitFor({state: "visible", timeout: 2000}).then(() => true, () => false)) await skip.click();
   await page.getByRole("button", {name: "Toggle Terminal"}).click();
@@ -84,6 +84,7 @@ test("older list success and failure cannot overwrite the latest title or error"
     await expect.poll(() => pending.length).toBe(i + 1);
   }
   await pending[2].fulfill({json: {...projection, sessions: [{...first, title: "Latest title"}]}});
+  await expect(drawer.getByRole("tab")).toHaveCount(1);
   await expect(drawer.getByRole("tab")).toContainText("Latest title");
   await pending[1].fulfill({json: projection});
   await pending[0].fulfill({status: 503, json: {reason: "stale fetch error"}});
@@ -164,6 +165,9 @@ for (const destination of ["channel", "task"] as const) {
       actions: {mutation_enabled: true, allowed: ["chat-orchestrator", "channel-post-message"]},
       web_session: {mode: "local_trusted", actions_enabled: true},
     } }});
+    await page.route("**/webchat/model-catalog?*", route => route.fulfill({json: {
+      backend: "codex-headless", models: [], session_defaults: {},
+    }}));
     const channel = {channel_id: "review", name: "Review room", members: [], messages: []};
     await page.route("**/channels", route => route.fulfill({json: {channels: [channel]}}));
     await page.route("**/channels/review/conversation?**", route => route.fulfill({json: channel}));
@@ -204,53 +208,46 @@ for (const destination of ["channel", "task"] as const) {
 }
 
 for (const hasChildren of [false, true]) {
-  test(`a completed reply with ${hasChildren ? "two children" : "no children"} keeps activity in the resource menu`, async ({page}) => {
+  test(`a completed reply with ${hasChildren ? "two children" : "no children"} scopes background evidence to the thread`, async ({page}, info) => {
     await installUiFixture(page);
-    const thread = "kanban:ui-review";
-    const binding = {project_id: "ui-review", conversation_id: thread, thread_key: thread,
-      turn_id: "turn-review", backend: "codex-headless"};
-    const events = [
-      ["user.message", {target: "kanban-agent", runtime_delivery: "headless", message: "Check the release"}],
-      ["kanban.agent.turn.created", {message_event_id: "child-fixture-1"}],
-      ["kanban.agent.reply", {answer: "Parent has replied"}],
-      ["kanban.agent.turn.completed", {status: "completed"}],
-    ].map(([type, payload], i) => ({id: "child-fixture-" + (i + 1), seq: i + 1, ts: "2026-11-23T09:00:00Z",
-      type, payload: {...binding, ...(payload as object)}}));
-    await page.route("**/agent-session/history?**", route => route.fulfill({json: {items: events, has_more: false}}));
-    await page.route("**/webchat/runtime?**", route => route.fulfill({json: {turns: [{...binding, thread_id: thread,
-      state: "completed", current_attempt_id: "attempt-one"}], interactions: [], queue: [], threads: [], artifacts: [],
-      messages: [], capabilities: {controls: [], actions: []}}}));
-    const activityRequests: URL[] = [];
-    await page.route("**/webchat/child-activities**", route => {
-      activityRequests.push(new URL(route.request().url()));
-      return route.fulfill({json: {items: hasChildren ? [
-        {activity_id: "child-review", parent_turn_id: binding.turn_id, role: "Reviewer", provider: "codex", status: "active",
-          why_not_done: "No host-observed terminal evidence."},
-        {activity_id: "child-test", parent_turn_id: binding.turn_id, role: "Tester", provider: "codex", status: "terminal", terminal_evidence: [
-          {event_id: "test-event", event_type: "worker.done", ref: "tests/receipt.json"}]},
-      ] : []}});
-    });
-    await page.goto("/?project=ui-review");
-    await page.getByRole("button", {name: "Open zaofu"}).click();
+    const scope = {project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders"};
+    const parent = {thread_id: scope.thread_id, parent_turn_id: "turn-review"};
+    const children = [
+      {...parent, activity_id: "child-review", role: "Reviewer", status: "active",
+        why_not_done: "No host-observed terminal evidence."},
+      {...parent, activity_id: "child-test", role: "Tester", status: "terminal",
+        terminal_evidence: [{event_id: "test-event", event_type: "worker.done", ref: "tests/receipt.json"}]},
+    ];
+    await page.route("**/main-bot/overview*", route => route.fulfill({json: {
+      ...scope, default_thread_id: scope.thread_id, counts: {}, threads: [], git_hooks: {},
+      child_activities: [...(hasChildren ? children : []), {...children[0], role: "Other thread", thread_id: "other"}],
+    }}));
+    await page.route("**/webchat/runtime?**", route => route.fulfill({json: {
+      ...scope, turns: [{...scope, turn_id: parent.parent_turn_id, backend: "codex-headless", state: "completed"}],
+      interactions: [], queue: [], threads: [], artifacts: [], capabilities: {}, messages: [
+        {role: "user", message_id: "question", content: "Check the release"},
+        {role: "assistant", message_id: "answer", attachment_refs: [{turn_id: parent.parent_turn_id}], content: "Parent has replied"},
+      ],
+    }}));
+    const activityRequests: string[] = [];
+    page.on("request", req => { if (req.url().includes("/webchat/child-activities")) activityRequests.push(req.url()); });
+    await page.goto("/?project=ui-review&page=chat");
     await expect(page.getByText("Parent has replied", {exact: true})).toBeVisible();
-    await expect(page.getByRole("button", {name: "View child activity"})).toHaveCount(0);
-    const detail = page.getByRole("dialog", {name: "Child activity"});
-    await expect(detail).toHaveCount(0);
-    expect(activityRequests).toHaveLength(0);
-    await page.getByRole("button", {name: "Add to message"}).click();
-    await page.getByRole("button", {name: /Activity.*Follow child agents/}).click();
-    await expect.poll(() => activityRequests.length).toBeGreaterThan(0);
-    expect(activityRequests[0].pathname).toBe("/api/projects/ui-review/webchat/child-activities");
-    expect(activityRequests[0].searchParams.has("parent_turn_id")).toBe(false);
-    if (!hasChildren) {
-      await expect(detail).toContainText("No child activity in this project.");
-      return;
+    const activity = page.getByTestId("mb-child-activity-pill");
+    await expect(activity).toHaveCount(hasChildren ? 1 : 0);
+    if (hasChildren) {
+      await expect(activity).toContainText("1 active / 2 total");
+      await expect(activity.getByText("Reviewer")).toHaveCount(0);
+      await activity.getByRole("button").click();
+      await expect(activity).not.toContainText("Other thread");
+      await expect(activity).toContainText(parent.parent_turn_id);
+      await expect(activity).toContainText("No host-observed terminal evidence");
+      await expect(activity).toContainText("Tester");
+      await activity.getByText("Terminal evidence", {exact: true}).click();
+      await expect(activity.getByText("tests/receipt.json")).toBeVisible();
+      await page.screenshot({path: info.outputPath("activity.png")});
     }
-    await expect(detail).toContainText(binding.turn_id);
-    await expect(detail).toContainText("No host-observed terminal evidence");
-    await detail.getByRole("button", {name: /Tester/}).click();
-    await detail.getByText("Terminal evidence", {exact: true}).click();
-    await expect(detail).toContainText("tests/receipt.json");
+    expect(activityRequests).toEqual([]);
   });
 }
 
@@ -371,7 +368,8 @@ test("mobile control follows the visual viewport when a keyboard opens and close
       if (value.type === "terminal.resize") rows.push(value.rows);
     });
   });
-  const drawer = await dashboard(page);
+  // The compact chat header hides the global terminal toggle. Open it from the board.
+  const drawer = await dashboard(page, "/?page=board");
   await expect(drawer.locator(".is-active .xterm-screen")).toContainText("Mobile input");
   await expect.poll(() => rows.length).toBeGreaterThan(0);
   const initial = rows.at(-1)!;
@@ -387,4 +385,48 @@ test("mobile control follows the visual viewport when a keyboard opens and close
   await expect.poll(() => rows.at(-1)).toBeLessThan(initial);
   await keyboard(844);
   await expect.poll(() => rows.at(-1)).toBe(initial);
+});
+
+test("terminal receives frames when a browser wrapper omits static socket constants", async ({page}) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route(api, route => route.fulfill({ json: { ...projection, sessions: [first] } }));
+  const sent: string[] = [];
+  await page.routeWebSocket("**/control", socket => {
+    socket.onMessage(raw => {
+      const message = JSON.parse(raw.toString());
+      if (message.type === "terminal.input") sent.push(message.text);
+    });
+    frame(socket, "session ready");
+  });
+  await page.addInitScript(() => {
+    const NativeSocket = window.WebSocket;
+    const WrappedSocket = function (url: string, protocols?: string | string[]) {
+      return new NativeSocket(url, protocols);
+    };
+    WrappedSocket.prototype = NativeSocket.prototype;
+    Object.defineProperty(window, "WebSocket", { value: WrappedSocket, configurable: true });
+  });
+  const drawer = await dashboard(page);
+  expect(await page.evaluate(() => typeof WebSocket.OPEN)).toBe("undefined");
+  const view = drawer.locator(".is-active .web-terminal-view");
+  await expect(view).toHaveAttribute("data-terminal-status", "controlling");
+  await expect(view.locator(".xterm-screen")).toContainText("session ready");
+  await view.locator("textarea.xterm-helper-textarea").press("a");
+  await expect.poll(() => sent).toEqual(["a"]);
+  expect(errors).toEqual([]);
+});
+
+test("a controller conflict offers observation without granting takeover", async ({page}) => {
+  await page.route(api, route => route.fulfill({json: {...projection, sessions: [first], allow_takeover: false}}));
+  await page.routeWebSocket("**/control", socket => socket.send(JSON.stringify({
+    type: "terminal.closed", reason: "terminal attach failed: terminal one already has an attached client; retry with --takeover",
+  })));
+  await page.routeWebSocket("**/observe", socket => frame(socket, "shared view"));
+  const drawer = await dashboard(page);
+  await expect(drawer.getByText("Another window controls this terminal.")).toBeVisible();
+  await expect(drawer.getByRole("button", {name: "Take over control"})).toHaveCount(0);
+  await drawer.getByRole("button", {name: "Observe", exact: true}).click();
+  await expect(drawer.locator(".xterm-screen")).toContainText("shared view");
+  await expect(drawer.getByText("Read-only", {exact: true})).toBeVisible();
 });

@@ -84,9 +84,11 @@ import {
 } from "./kanbanSessionEvents";
 import { resolveKanbanTurnPermission } from "./kanbanAgentPermission";
 import { useKanbanComposerDraft } from "./useKanbanComposerDraft";
+import { useUiPreferences } from "../../app/UiPreferences";
+import { useTaskChatCapabilities } from "./useTaskChatCapabilities";
 import { useKanbanModelSelection } from "./useKanbanModelSelection";
 import { ChevronDown, Maximize2, MessageCircle, Minimize2, Minus, Plus, Send, ShieldAlert, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentPanelMode, OrchestratorContext, OperatorBackend } from "../../app/sharedTypes";
 import { actionFailed, actionFailureReason, agentConversationScrollSignature, recordValue, scrollElementToBottom, stringify, supportLabel, textValue } from "../../app/shared";
 
@@ -441,6 +443,7 @@ export function OrchestratorPanel({
   onSaveToken,
   onUnlockSession,
   snapshot,
+  accessKey,
   access,
 }: {
   actionResult: ActionResponse | null;
@@ -460,8 +463,10 @@ export function OrchestratorPanel({
   onSaveToken: (token: string) => void;
   onUnlockSession: (passcode: string) => Promise<{ ok: boolean; status: string; reason?: string }>;
   snapshot: Snapshot | null;
+  accessKey: string;
   access: ReturnType<typeof dashboardActionAccess>;
 }) {
+  const { t } = useUiPreferences();
   const headlessProjectId = kanbanAgentProjectId(
     activeProjectId,
     snapshot?.project?.project_id || "",
@@ -559,9 +564,8 @@ export function OrchestratorPanel({
   const [headlessSplitThreadKey, setHeadlessSplitThreadKey] = useState("");
   const [backendMenuOpen, setBackendMenuOpen] = useState(false);
   const headlessInputRef = useRef<HTMLTextAreaElement | null>(null);
-  // Message typed before the first snapshot resolved the action gate — sent
-  // automatically once the gate is known (2026-07-16 first-message race).
-  const [pendingGateMessage, setPendingGateMessage] = useState<{ message: string; projectId: string; threadId: string; attachmentVersions: string[] } | null>(null);
+  // A send during initialization must still match the draft and session when access resolves.
+  const [pendingGateMessage, setPendingGateMessage] = useState<{ message: string; accessKey: string; projectId: string; threadId: string; attachmentVersions: string[] } | null>(null);
   const headlessThreadRef = useRef<HTMLDivElement | null>(null);
   const headlessThreadScrollPositions = useRef(new Map<string, HeadlessThreadScrollPosition>());
   const headlessThreadProjectRef = useRef(headlessProjectId);
@@ -570,9 +574,10 @@ export function OrchestratorPanel({
   const [headlessPinnedToBottom, setHeadlessPinnedToBottom] = useState(true);
   const [headlessHasNewBelow, setHeadlessHasNewBelow] = useState(false);
 
-  const allowedActions = snapshot?.runtime.actions?.allowed ?? [];
   const { actionReady, actionState, hasToken, mutationEnabled, passcodeRequired, sessionActionReady, showTokenRow } = access;
-  const agentSurface = snapshot?.runtime.agent_surface;
+  const capabilities = useTaskChatCapabilities(headlessProjectId, actionReady ? accessKey : "", snapshot);
+  const allowedActions = capabilities.data?.allowed ?? [];
+  const agentSurface = capabilities.data?.agent_surface;
   const appliedAgentProfile = recordValue(webChatRuntime?.agent_profile?.profile);
   const permissionProfile = textValue(
     appliedAgentProfile?.permission_profile || agentSurface?.permission_profile,
@@ -584,57 +589,6 @@ export function OrchestratorPanel({
     headlessThreadKey,
   );
   webChatResourceIdentityRef.current = `${headlessProjectId}:${headlessConversationId}:${headlessThreadKey}`;
-  const canUseAction = (action: string) => actionReady && allowedActions.includes(action);
-  const awaitingAccess = !snapshot || !access.mode;
-  const chatAccessHint = awaitingAccess ? "正在读取会话权限…"
-    : passcodeRequired ? "请先解锁当前会话。"
-    : taskThread && showTokenRow ? "解锁发送后可提问。"
-    : showTokenRow ? "Save a valid action token to send messages."
-    : actionReady ? "当前项目未开放 Agent 对话。" : "当前会话仅可阅读对话。";
-  const modelSelection = useKanbanModelSelection(headlessProjectId, headlessThreadKey, operatorBackend,
-    visible && canUseAction("chat-orchestrator"),
-    context.taskId && !composerDraft.unreferencedTasks.includes(context.taskId) ? context.taskId : "");
-  useEffect(() => {
-    if (pendingGateMessage === null || awaitingAccess) return;
-    const parked = pendingGateMessage;
-    setPendingGateMessage(null);
-    if (parked.projectId !== headlessProjectId || parked.threadId !== headlessThreadKey) return;
-    if (headlessMessage.trim() !== parked.message || JSON.stringify(webChatAttachments.map((item) => item.version_id)) !== JSON.stringify(parked.attachmentVersions)) {
-      setOperatorError("The draft changed while connecting; send it again when ready.");
-      return;
-    }
-    if (actionReady && allowedActions.includes("chat-orchestrator")) {
-      void submitHeadlessMessage(parked.message);
-    } else {
-      setOperatorError(chatAccessHint);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingGateMessage, awaitingAccess, actionReady]);
-  // 8001 regression (operator report 2026-07-16): when the selected project is
-  // dead (root deleted -> snapshot 404s forever) the parked message became a
-  // black hole — cleared textarea, never sent, no feedback. Bound the park:
-  // if the snapshot still hasn't arrived after 6s, restore the message and
-  // say why instead of silently eating it.
-  useEffect(() => {
-    if (pendingGateMessage === null || snapshot) return;
-    const parked = pendingGateMessage;
-    const timer = window.setTimeout(() => {
-      setPendingGateMessage((current) => {
-        if (current === parked) {
-          if (webChatResourceIdentityRef.current === `${parked.projectId}:${kanbanAgentConversationId(parked.projectId)}:${parked.threadId}`) {
-            setOperatorError(
-              "Runtime snapshot unavailable for this project — message not sent. "
-              + "Check the project selection (its root may be missing).",
-            );
-          }
-          return null;
-        }
-        return current;
-      });
-    }, 6000);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingGateMessage, snapshot]);
   const desiredOperatorScope = "project";
   const operatorBackendOptions = useMemo<OperatorBackendOption[]>(() => {
     const projected: OperatorBackendOption[] = [];
@@ -717,10 +671,58 @@ export function OrchestratorPanel({
     window.localStorage.setItem("zf.operatorBackend", profileBackend);
   }, [webChatRuntime?.agent_profile?.profile_digest]);
 
+  const preferredBackend = preferredHeadlessBackend(headlessBackendOptions);
   useEffect(() => {
-    if (operatorBackendTouched) return;
-    setOperatorBackend(preferredHeadlessBackend(headlessBackendOptions));
-  }, [headlessBackendOptions, operatorBackendTouched]);
+    if (!operatorBackendTouched) setOperatorBackend(preferredBackend);
+  }, [preferredBackend, operatorBackendTouched]);
+
+  // The provider selection can lag the capabilities response by one render.
+  // Hold the first send and the model catalog until they agree.
+  const backendReady = operatorBackendTouched || operatorBackend === preferredBackend;
+  const canUseAction = (action: string) => Boolean(accessKey) && actionReady && backendReady && allowedActions.includes(action);
+  const awaitingAccess = !accessKey || (actionReady && !capabilities.failed && (!capabilities.data || !backendReady));
+  const sendScope = canUseAction("chat-orchestrator")
+    ? JSON.stringify([headlessProjectId, headlessThreadKey, accessKey, operatorBackend]) : "";
+  const currentSendScope = useRef("");
+  useLayoutEffect(() => {
+    currentSendScope.current = sendScope;
+    return () => { currentSendScope.current = ""; };
+  }, [sendScope]);
+  const chatAccessHint = awaitingAccess ? "正在读取会话权限…"
+    : passcodeRequired ? "请先解锁当前会话。"
+    : taskThread && showTokenRow ? "解锁发送后可提问。"
+    : showTokenRow ? "Save a valid action token to send messages."
+    : actionReady ? "当前项目未开放 Agent 对话。" : "当前会话仅可阅读对话。";
+  const catalogSupported = operatorBackend === "codex-headless" || (operatorBackend === "claude-headless" && Boolean(agentSurface?.model_clients?.includes("claude-code")));
+  const modelSelection = useKanbanModelSelection(headlessProjectId, headlessThreadKey, operatorBackend,
+    visible && catalogSupported && canUseAction("chat-orchestrator"),
+    context.taskId && !composerDraft.unreferencedTasks.includes(context.taskId) ? context.taskId : "");
+  useEffect(() => {
+    if (pendingGateMessage === null || awaitingAccess) return;
+    const parked = pendingGateMessage;
+    setPendingGateMessage(null);
+    if (capabilities.failed || parked.projectId !== headlessProjectId || parked.threadId !== headlessThreadKey
+      || (parked.accessKey && parked.accessKey !== accessKey)) return;
+    if (headlessMessage.trim() !== parked.message || JSON.stringify(webChatAttachments.map((item) => item.version_id)) !== JSON.stringify(parked.attachmentVersions)) {
+      setOperatorError("The draft changed while connecting; send it again when ready.");
+      return;
+    }
+    if (canUseAction("chat-orchestrator")) {
+      void submitHeadlessMessage(parked.message);
+    } else {
+      setOperatorError(chatAccessHint);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingGateMessage, awaitingAccess, actionReady]);
+  // Do not silently send a parked draft after a long connection outage.
+  useEffect(() => {
+    if (!pendingGateMessage || !awaitingAccess) return;
+    const timer = window.setTimeout(() => {
+      setPendingGateMessage(null);
+      setOperatorError(t("Connection timed out. Your draft was not sent."));
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [pendingGateMessage, awaitingAccess]);
 
   useEffect(() => {
     const previousProjectId = headlessThreadProjectRef.current;
@@ -1184,12 +1186,9 @@ export function OrchestratorPanel({
     const targetBackend = options.backendOverride ?? boundDiscussionBackend ?? operatorBackend;
     if (!message || !isChatBackend(targetBackend)) return;
     if (!canUseAction("chat-orchestrator")) {
-      // First-message race (operator report 2026-07-16): before the snapshot
-      // arrives the gate reads "read only" and the send silently bounced.
-      // Park the message and let the snapshot effect below flush it instead
-      // of erroring on a gate that is merely unknown.
+      if (capabilities.failed) return;
       if (awaitingAccess) {
-        setPendingGateMessage({ message, projectId: headlessProjectId, threadId: headlessThreadKey,
+        setPendingGateMessage({ message, accessKey, projectId: headlessProjectId, threadId: headlessThreadKey,
           attachmentVersions: webChatAttachments.map((item) => item.version_id) });
         setOperatorError("");
         return;
@@ -1208,40 +1207,16 @@ export function OrchestratorPanel({
         threadId: headlessThreadKey,
       }),
     });
+    // A delayed permission lookup cannot dispatch into a closed task or a new session.
+    if (!sendScope || currentSendScope.current !== sendScope) return;
     const turnPermissionProfile = permissionResolution.permissionProfile;
-    if (
-      permissionResolution.runtime
-      && webChatResourceIdentityRef.current
-        === `${headlessProjectId}:${headlessConversationId}:${headlessThreadKey}`
-    ) {
+    if (permissionResolution.runtime) {
       setWebChatRuntime(permissionResolution.runtime);
       setHeadlessQueue(permissionResolution.runtime.queue ?? []);
       setWebChatArtifacts(permissionResolution.runtime.artifacts ?? []);
     }
     if (activeThreadBusy && !options.force && !isPlanDiscussion) {
       await queueHeadlessMessage(message, requestPatch, targetBackend, turnPermissionProfile);
-      return;
-    }
-    // 2026-07-03 racing-codex e2e round 2 finding (T3 refinement): guarding
-    // on `!agentSurface` alone was not precise enough — agentSurface can
-    // already be populated while the *separate* effect that corrects
-    // operatorBackend from its hardcoded "claude-headless" initial value
-    // (preferredHeadlessBackend, below) hasn't re-rendered yet. Compare the
-    // current selection directly against the project's configured backend
-    // instead of just checking "has any data arrived".
-    const configuredChatBackend = agentSurface?.configured_backend
-      ? kanbanChatBackend(asOperatorBackend(agentSurface.configured_backend) ?? "claude-headless")
-      : null;
-    const stillOnUncorrectedDefault = (
-      !operatorBackendTouched
-      && !options.backendOverride
-      && !boundDiscussionBackend
-      && operatorBackend === "claude-headless"
-      && !!configuredChatBackend
-      && configuredChatBackend !== "claude-headless"
-    );
-    if (!agentSurface || stillOnUncorrectedDefault) {
-      setOperatorError("Agent backend list is still loading; try again in a moment.");
       return;
     }
     const directAction = taskThread ? null : slashAction(message);
@@ -2229,6 +2204,14 @@ export function OrchestratorPanel({
     && !permissionEscalation,
   );
 
+  const modelMenu = <KanbanModelMenu
+    provider={taskThread ? { current: operatorBackend, select: selectOperatorBackend,
+      options: headlessBackendOptions.filter(item => item.available || item.id === operatorBackend) } : undefined}
+    selection={modelSelection} disabled={headlessSubmitting}
+    catalogSupported={catalogSupported} unlocked={canUseAction("chat-orchestrator")}
+    onReauthorize={hasToken ? () => { onSaveToken(""); if (taskThread) setTaskUnlockOpen(true); } : undefined}
+    onSwitchToCodex={headlessBackendOptions.some((item) => item.id === "codex-headless" && item.available !== false)
+      ? () => selectOperatorBackend("codex-headless") : undefined} />;
   return (
     <section
       className={`panel orchestrator-panel ${panelMode}`}
@@ -2237,6 +2220,7 @@ export function OrchestratorPanel({
       aria-label={taskThread ? "Task conversation" : "zaofu"}
     >
       {taskThread ? <TaskChatHeader
+        modelMenu={canUseAction("chat-orchestrator") && modelMenu}
         thread={activeHeadlessThread} hasMore={headlessHistoryHasMore} open={taskHistoryOpen}
         onToggle={() => setTaskHistoryOpen(open => !open)}
         accessControl={passcodeRequired || showTokenRow ? <button type="button" aria-expanded={taskUnlockOpen}
@@ -2741,6 +2725,11 @@ export function OrchestratorPanel({
                   </button>
                 </div>
               </div>
+            ) : capabilities.failed ? (
+              <div className="headless-composer-alert" role="alert">
+                {t("Could not load task chat capabilities.")}
+                <button type="button" className="workbench-control" onClick={() => { setOperatorError(""); capabilities.retry(); }}>{t("Retry")}</button>
+              </div>
             ) : operatorError ? (
               <div className="headless-composer-alert" role="alert">{operatorError}</div>
             ) : !headlessCanChat && !(taskThread && (passcodeRequired || showTokenRow)) ? (
@@ -2816,11 +2805,7 @@ export function OrchestratorPanel({
                       }))}
                     />
                   </div>}
-                  {(!taskThread || modelSelection.selectionUnavailable) && <KanbanModelMenu selection={modelSelection} disabled={headlessSubmitting}
-                    catalogSupported={operatorBackend === "codex-headless"} unlocked={canUseAction("chat-orchestrator")}
-                    onReauthorize={hasToken ? () => onSaveToken("") : undefined}
-                    onSwitchToCodex={headlessBackendOptions.some((item) => item.id === "codex-headless" && item.available !== false)
-                      ? () => selectOperatorBackend("codex-headless") : undefined} />}
+                  {!taskThread && modelMenu}
                   {activeDurableTurn ? (
                     <DuringRunComposerActions
                       waitingForInput={activeDurableTurn.state === "waiting_input"}

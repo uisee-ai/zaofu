@@ -173,10 +173,8 @@ def _run_impl(args: argparse.Namespace) -> int:
         pass
     owner_delivery_warnings = _owner_visible_delivery_warnings(owner_env)
     if owner_delivery_warnings:
-        # P0-7(审计 D5 unattended 硬门):配置已授权自主动作
-        # (autoresearch continuous / source_repair 开启)而 owner 通道
-        # 未配 → escalate 无人可达 = 结构性 dead-end,validate FAIL。
-        # 纯人工值守(未授权自主)维持 WARN。
+        # Supervised candidate review can use the Web inbox. Unattended
+        # execution still needs a reachable out-of-band owner.
         if _unattended_autonomy_enabled(config):
             print("Unattended autonomy without owner channel:", file=sys.stderr)
             for warning in owner_delivery_warnings:
@@ -352,21 +350,15 @@ def _dead_letter_channel_warnings(config) -> list[str]:
 
 
 def _unattended_autonomy_enabled(config) -> bool:
-    """已授权自主动作的判定(P0-7):autoresearch continuous 或
-    run_manager source_repair 开启,即 run 期望在无人值守下自我修复——
-    此时 escalate 的唯一出口是 owner 通道,通道缺配即 dead-end。"""
-    try:
-        trigger = getattr(getattr(config, "autoresearch", None), "trigger_policy", None)
-        if str(getattr(trigger, "mode", "") or "") == "continuous":
-            return True
-        source_repair = getattr(
-            getattr(getattr(config, "runtime", None), "run_manager", None),
-            "source_repair",
-            None,
-        )
-        return bool(getattr(source_repair, "enabled", False))
-    except Exception:
-        return False
+    """Identify automation requiring an out-of-band owner delivery channel."""
+    from zf.runtime.repair_authorization import supervised_repair_candidates
+
+    trigger = getattr(getattr(config, "autoresearch", None), "trigger_policy", None)
+    if getattr(trigger, "mode", "") == "continuous":
+        return True
+    manager = getattr(getattr(config, "runtime", None), "run_manager", None)
+    source_repair = getattr(manager, "source_repair", None)
+    return bool(getattr(source_repair, "enabled", False)) and not supervised_repair_candidates(config)
 
 
 def _owner_visible_delivery_warnings(env: dict[str, str]) -> list[str]:
@@ -485,6 +477,7 @@ def _run_cold_start(config_path: Path) -> int:
 
     provider_results = run_preflight_checks(
         config,
+        state_dir=config_path.parent / config.project.state_dir,
         check_provider_auth=True,
         check_environment_readiness=True,
     )

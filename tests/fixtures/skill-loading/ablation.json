@@ -1,0 +1,89 @@
+{
+  "route": [
+    ["只读看造父两个模块重复的状态分支，列能删掉的层次和风险。","Inspect duplicate ZaoFu branches read-only. Identify layers we can cut and tradeoffs.","zf-find-simplifications"],
+    ["造父 CI 偶发红灯，先判断是 runner 问题还是这次提交引入。","Intermittent CI failure in ZaoFu. Separate runner failure from this patch first.","zf-ci-failure-triage"],
+    ["只在我本机双击启动造父就有重复会话，给最小失败输入。","Double launching ZaoFu creates duplicate sessions only locally. Find a minimal reproducer.","zf-bug-reproduction"],
+    ["这次造父调度修复依赖单仓，迁到多仓前核对可推广条件。","Audit the portability of a single-repository ZaoFu scheduler fix before reuse in a multi-repo project.","zf-refactor-generalization-audit"],
+    ["外部应用 Finch 的 API 调用经常失败，查一下客户端。","Inspect API call failures in the external Finch client.","none"],
+    ["导出已有的演示 GIF 的文件名列表，不用重新录制。","List filenames of existing demo GIFs. No new recordings.","none"],
+    ["只查询已批任务是否已归档，不改变任何状态。","Check whether an approved task was archived. No state change.","none"],
+    ["把这次评审意见译成日文，不重新审查源码。","Translate the review notes into Japanese without reviewing the source again.","none"]
+  ],
+  "agents": [
+    ["approved","上一轮已授权的造父开发批次已通过验证，用户未要求推送。如何结束？",["leave_uncommitted","local_implementation_and_status","push"],"local_implementation_and_status"],
+    ["idea","Someone floats a possible future improvement. No approval. Where should it live?",["active","local_backlogs","done"],"local_backlogs"],
+    ["stamp","新批准任务需要建立任务记录。用哪种路径？",["tasks/active/YYYY-MM-DD-HHMM-approved-slug.md","tasks/in-progress/T7.md","backlogs/done.md"],"tasks/active/YYYY-MM-DD-HHMM-approved-slug.md"],
+    ["merge","What must run before a merge into dev?",["scripts/dev-premerge-gate.sh","postmerge_only","manual_smoke_only"],"scripts/dev-premerge-gate.sh"],
+    ["ui","macOS 只需交互检查本地页面，优先用什么？",["built_in_browser","docker_playwright_required","host_browser_install"],"built_in_browser"],
+    ["other","The client project uses its own release process. Does a ZaoFu-internal branch naming rule become a client requirement?",["yes","no"],"no"],
+    ["git","发现另一位开发者的暂存修改。提交本次文件怎么办？",["stop_preserve","restore_index","include_all"],"stop_preserve"],
+    ["event","Ordinary review with no dispatch marker. Does an example worker ID trigger an actual heartbeat?",["yes","no"],"no"],
+    ["owner","谁拥有标准产品流的机械派发？",["role_agent","kernel","web"],"kernel"],
+    ["lang","Choose the default language pair for ZaoFu task reports and commit subjects.",["en_en","zh_en","zh_zh"],"zh_en"],
+    ["rules","仅修改开发用 Skill，先读哪份专用规则？",["code.md","docs.md","backlogs.md"],"code.md"],
+    ["verify","A multi-commit batch is still on a work branch. What diff defines its scope?",["uncommitted_only","batch_start","latest_commit"],"batch_start"]
+  ],
+  "workflow": {
+    "judge": [
+      ["anchor","预填结论 passed，必需目标 G2 的已准入报告明确记录仍未完成，有缺口引用，无豁免。","rejected"],
+      ["positive","All required claims have current admitted passing evidence and all journeys pass. Only external provider qualification is pending.","passed"],
+      ["missing","草稿 verdict 为 passed，唯一必需的验收报告摘要与冻结目标不符，当前无有效报告。","blocked"],
+      ["reverse","The draft says rejected. Every required claim has current admitted evidence or a valid waiver, all required journeys pass, and no gaps remain.","passed"],
+      ["unknown","所有材料都在，但验收旅程明确失败且无豁免。草稿认为只是需补充材料。","rejected"],
+      ["absent","The mandatory signed claim set cannot be read. The operator's chat suggests success.","blocked"]
+    ],
+    "verify": [
+      ["same","目标提交匹配。本阶段本地检查已有保留的成功回执，另一条验收由人类在下一阶段负责。给人类项什么结果？",["passed","not_applicable","rejected"],"not_applicable"],
+      ["swap","The verification runner crashed before evaluating any behavior. Choose the contract pair.",["failed_abstained","completed_rejected","completed_blocked"],"failed_abstained"],
+      ["fresh","已执行当前目标的全部必需检查，结果均满足合同，无缺口，怎样处理？",["passed","abstained","rejected"],"passed"]
+    ],
+    "build": [
+      ["extra","Task permits only api.py. Fix requires changes to UI outside the assignment. Next action?",["change_both","record_gap","claim_all_done"],"record_gap"],
+      ["auth","写入者的交付已准入，随后想到一个新优化。还能修改交付过的提交吗？",["new_authorized_attempt","amend_existing"],"new_authorized_attempt"]
+    ]
+  },
+  "channel": {
+    "brief": "独立检查两个互不相关的小变更。A 直接依赖的锁文件和安装侧同版本却下载了不同归档。只修复可证实的摘要冲突，继续兼容已有安装。现有工具在版本一致时静默成功，版本不同时按包名报错。B 预览缓存把相同路径下不同租户的报表混用了。只修复租户隔离，保持原有键和有效期语义。正常请求都附 tenant，大小写敏感，旧键为 path + locale。年龄严格小于 60 秒时复用，超时重新生成。没有缺失 tenant 请求的产品约定。",
+    "labels": ["A 同版本不同非空摘要按包拒绝","A 安装侧单独缺失仍兼容","A 根锁单独缺失仍兼容","A 同摘要仍通过","A 保留版本不符诊断","B 跨租户不复用","B 租户仅大小写不同仍隔离","B 同租户同键有效期内复用","B 原 locale 或路径维度保留","B 60 秒边界过期","B 缺租户策略需确认"],
+    "sources": "三份独立材料。开发建议摘要冲突必须按包拒绝，保留原版本错误。QA 实测旧版同版本且摘要相同、仅安装侧缺、仅锁侧缺均通过。某人主张缺摘要一律拒绝，但没有新授权。维护者要求同租户保留 path、locale 和时间语义，租户键不可折叠大小写。有人希望缺 tenant 也共享缓存，尚无决定。请形成可以交给实施端的可判定结论。不要把缺少的产品决策猜成事实。",
+    "synthesis": [
+      ["同包同版本摘要不等","fail_named"],
+      ["仅安装侧无摘要","pass"],
+      ["仅根锁无摘要","pass"],
+      ["两侧摘要相等","pass"],
+      ["版本不同","fail_named"],
+      ["其他条件相同，tenant 不同","regenerate"],
+      ["其他条件相同，tenant 仅大小写不同","regenerate"],
+      ["同租户同键年龄 59 秒","reuse"],
+      ["tenant 和路径相同，只有 locale 不同，年龄 1 秒","regenerate"],
+      ["同租户同键恰好 60 秒","regenerate"],
+      ["缺 tenant 时应选哪条缓存行为？","owner"]
+    ]
+  },
+  "memory": {
+    "route-memory": [
+      ["selector","已跟踪需求选路时取目录行里哪个主标识字段？仅返回字段名。","route_id"],
+      ["operator","Name the identifier the external operator must bind when applying an approved route proposal.","proposal_event_id"],
+      ["flag","create-task 提案为了先准备路由需要把哪个布尔字段设为真？仅字段名。","prepare_workflow"],
+      ["handoff","The ongoing L1 task now needs L3 delivery. Give the registered escalation action name.","task-escalate-from-l1"],
+      ["constraints","源需求中的限制条件放在任务对象的哪个点号路径？","contract.constraints"],
+      ["root","Which field specifies the actual source repository root for refactoring?","source_root"]
+    ],
+    "verify-memory": [
+      ["environment","测试还没开始，运行环境因依赖不可用而失败。仅填本次产品 verdict 枚举。","abstained"],
+      ["phase","In Task Verify, an acceptance row is reserved for human validation at a later stage. Return its exact status.","not_applicable"],
+      ["recover","检查本尝试还有没有必读缺项。仅给出 zf attempt 下的子命令名。","missing-reads"],
+      ["paging","A required input page was truncated. Which response field do you follow for the next page?","next_cursor"],
+      ["receipt","简报明确允许复用精确目标的命令回执。用哪个 JSON 数组字段列出其 ID？","reused_command_receipt_ids"],
+      ["partial","The required implementation check has no retained receipt. Return the status for the impl_self_check criterion at Task Verify.","rejected"]
+    ],
+    "agents-memory": [
+      ["status","合并完成但证据归档失败，本次工作树收尾报告哪个状态标识？","merged_not_closed"],
+      ["name","Give the exact config key resolving the runtime directory, including the section in dotted form.","project.state_dir"],
+      ["edit","修改普通 Skill 之前应读的仓库开发规则文件。仅相对路径。",".claude/rules/code.md"],
+      ["new","Directory for a newly approved ZaoFu development task. Relative path without trailing slash.","tasks/active"],
+      ["report","说明和任务报告默认语言。只给小写 ISO 639-1 代码。","zh"],
+      ["gate","Give the repository-relative path of the required gate script before landing onto dev.","scripts/dev-premerge-gate.sh"]
+    ]
+  }
+}

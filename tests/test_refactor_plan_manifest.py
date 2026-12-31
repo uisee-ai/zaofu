@@ -20,13 +20,13 @@ from zf.runtime.task_map_history import build_task_map_history
 def test_refactor_plan_skill_does_not_require_unemitted_kernel_ports() -> None:
     skill = (
         Path(__file__).resolve().parents[1]
-        / "skills"
+        / "yoke"
         / "zf-yoke-planner-role-context"
         / "SKILL.md"
     ).read_text(encoding="utf-8")
 
     assert "Kernel-derived ports" in skill
-    assert "Do not redeclare Kernel-derived ports" in skill
+    assert "Do not redeclare Kernel-derived ports (`goal_claim_set`, `planning_result`)" in skill
     assert (
         "including the requirement/contract ref, Goal Claim Set, Task Map, "
         "planning result"

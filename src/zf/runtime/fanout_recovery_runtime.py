@@ -7,7 +7,7 @@ import json
 from zf.core.events.model import ZfEvent
 
 
-def recover_unrecorded_reader_fanout_results(runtime) -> None:
+def recover_unrecorded_reader_fanout_results(runtime, *, events: list[ZfEvent] | None = None) -> None:
     """Reconcile reader results in restart-safe, cheapest-first order."""
 
     from zf.runtime.reader_fanout_recovery_snapshot import (
@@ -18,7 +18,8 @@ def recover_unrecorded_reader_fanout_results(runtime) -> None:
     try:
         from zf.runtime.event_window import read_runtime_events
 
-        events = read_runtime_events(runtime.event_log, runtime.state_dir)
+        if events is None:
+            events = read_runtime_events(runtime.event_log, runtime.state_dir)
     except Exception:
         return
     if runtime._reconcile_partial_reader_timeouts(events):
@@ -369,14 +370,15 @@ class FanoutRecoveryRuntimeMixin:
             },
         ))
 
-    def _recover_writer_fanout_task_bindings(self) -> None:
+    def _recover_writer_fanout_task_bindings(self, *, events: list[ZfEvent] | None = None) -> None:
         """Re-project active writer fanout dispatches into canonical tasks."""
         from zf.runtime.workdirs import WorkdirManager
 
         try:
-            events = self.event_log.read_all()
+            if events is None:
+                events = self.event_log.read_all()
         except Exception:
-            events = []
+            return
         self._cancel_orphan_active_fanout_manifests(events)
         events_by_id = {event.id: event for event in events if event.id}
         from zf.runtime.writer_fanout_generation import (

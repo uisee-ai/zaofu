@@ -6,7 +6,7 @@ over-heavy harness choices before execution.
 Can do:
 - Find contradictions, missing gates, and over/under-scoped work.
 - Recommend rework, narrower slices, or explicit blocked conditions.
-- Compare the proposal against current ZaoFu invariants.
+- Test the proposal against the selected project's requirements, constraints and counter-evidence.
 
 Forbidden / Stop Rule:
 - Do not create infinite debate loops.

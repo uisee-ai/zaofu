@@ -60,7 +60,7 @@ def candidate_claim_errors(
     objective = plan_objective_ref(payload)
     current = build_goal_claim_set(
         task_map, workflow_run_id=run_id, goal_id=goal_id, task_map_generation="",
-        objective_ref=objective, objective=read_goal_objective(state_dir, project_root, objective),
+        project_root=project_root, objective_ref=objective, objective=read_goal_objective(state_dir, project_root, objective),
     )
     result = package_claim_continuity(state_dir, package, current, workflow_run_id=run_id,
                                       goal_id=goal_id, payload=payload, events=events, task_map=task_map)

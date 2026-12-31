@@ -89,3 +89,20 @@ test("Task Board toolbar has exclusive, reversible mouse selection", async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: testInfo.outputPath("kanban-toolbar-mobile.png"), fullPage: true });
 });
+
+test("Whitespace does not create a phantom search chip", async ({ page }) => {
+  await installUiFixture(page);
+  await page.goto("/?page=board");
+  const search = page.getByRole("textbox", { name: "Search tasks" });
+  const chips = page.locator(".workbench-filter-chips");
+  await search.fill("  \u3000 ");
+  await expect(search).toHaveValue("  \u3000 ");
+  await expect(chips).toHaveCount(0);
+  await search.fill("  index  ");
+  const term = chips.getByRole("button", { name: "index", exact: true });
+  await expect(term).toHaveText("index");
+  await expect(search).toHaveValue("  index  ");
+  await term.click();
+  await expect(search).toHaveValue("");
+  await expect(chips).toHaveCount(0);
+});

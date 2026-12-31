@@ -1,4 +1,8 @@
+import { getUiPreferences, resolvedLanguage } from "../../lib/uiPreferences.js";
+
 export type MainBotSurfaceTab =
+  | "team"
+  | "operations"
   | "diff"
   | "files"
   | "checkpoints"
@@ -8,7 +12,11 @@ export type MainBotSurfaceTab =
   | "prd"
   | "workflow";
 
+export type ReviewBinding = { revision: string; digest: string; requestId?: string };
 export interface MainBotWorkflowPreviewTarget {
+  proposalKey?: string;
+  planKey?: string;
+  optionId?: string;
   requestId?: string;
   routeId?: string;
   taskId?: string;
@@ -25,7 +33,12 @@ export type MainBotProviderId =
   | "qoder-headless"
   | "antigravity-headless";
 
-export type PermissionTier = "plan" | "ask" | "full";
+export function chatTitle(title: string | undefined, threadId: string, projectId: string, t: (label: string) => string) {
+  if (!title || title === "New chat" || (title === "Main Bot" && threadId === `kanban:${projectId}`)) return t("New chat");
+  return title;
+}
+
+export type PermissionTier = "plan" | "ask" | "full" | "text";
 
 export interface ProviderDescriptor {
   id: MainBotProviderId;
@@ -51,13 +64,23 @@ export interface PermissionTierDescriptor {
   tone: "ok" | "warn" | "err";
 }
 
+export function hasDirectoryGrants(provider: MainBotProviderId): boolean {
+  return provider === "codex-headless" || provider === "claude-headless";
+}
+
+export function permissionDescription(tier: PermissionTierDescriptor, provider: MainBotProviderId): string {
+  return tier.id === "full" && hasDirectoryGrants(provider)
+    ? "Run commands and edit this project without asking. Other directories require separate approval."
+    : tier.description;
+}
+
 export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
   {
     id: "plan",
     label: "Plan",
     shortLabel: "Plan",
     profile: "read_only",
-    description: "Plan / Read-only — inspect code & propose plans without editing files",
+    description: "Read project files and propose changes.",
     tone: "ok",
   },
   {
@@ -65,7 +88,7 @@ export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
     label: "Ask",
     shortLabel: "Ask",
     profile: "project_writer",
-    description: "Ask / Isolated — prompt before sensitive commands or mutations",
+    description: "Write to designated project paths, subject to project gates.",
     tone: "warn",
   },
   {
@@ -73,8 +96,16 @@ export const PERMISSION_TIERS: readonly PermissionTierDescriptor[] = [
     label: "Full Access",
     shortLabel: "Full",
     profile: "workspace_writer",
-    description: "Autonomous workspace edits & commands without approval prompts",
+    description: "Use only in a trusted workspace. The agent can run commands and change files without asking.",
     tone: "err",
+  },
+  {
+    id: "text",
+    label: "Text only",
+    shortLabel: "Text only",
+    profile: "read_only",
+    description: "Send just this message without tools, project files or chat history.",
+    tone: "ok",
   },
 ] as const;
 
@@ -87,10 +118,24 @@ export interface ComposerChip {
   dataUrl?: string;
   mimeType?: string;
   artifactRef?: string;
+  attachmentScope?: string;
+  fileScope?: string;
+  reviewBinding?: ReviewBinding;
   lineCount?: number;
+  reviewNotes?: ReviewNote[];
+  pageAnnotation?: { key: string; service_id: string; projectId: string; threadId: string; checkoutId: string };
 }
 
 export interface ReviewNote {
+  projectId: string;
+  threadId: string;
+  checkoutId: string;
+  checkpointId: string;
+  checkId: string;
+  head: string;
+  baseTree: string;
+  targetTree: string;
+  side: "old" | "new";
   id: string;
   file: string;
   lineNumber: number;
@@ -141,10 +186,14 @@ export interface MainBotRenderedTurn {
   model?: string;
   parts: MainBotTurnPart[];
   usage?: Record<string, unknown>;
+  handoff?: { sources: string[]; target: string };
   dividerKind?: "compact" | "clear" | "rewind";
   messageId?: string;
   checkpointId?: string;
-  touchedFiles?: string[];
+  startedAt?: string;
+  endedAt?: string;
+  waitingApproval?: boolean;
+  stoppedByUser?: boolean;
   errorMessage?: string;
 }
 
@@ -179,8 +228,9 @@ export function relativeTimeShort(iso: string | undefined): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return "";
   const diff = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diff < 45) return "just now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
-  return `${Math.floor(diff / 86400)}d`;
+  const zh = resolvedLanguage(getUiPreferences()) === "zh-CN";
+  if (diff < 45) return zh ? "刚刚" : "just now";
+  if (diff < 3600) return `${Math.max(1, Math.floor(diff / 60))}${zh ? " 分钟" : "m"}`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}${zh ? " 小时" : "h"}`;
+  return `${Math.floor(diff / 86400)}${zh ? " 天" : "d"}`;
 }

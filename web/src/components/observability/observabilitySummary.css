@@ -1,0 +1,146 @@
+/* Keep wide evidence tables inside their own scroll area. */
+.observability-page {
+  --obs-placeholder: color-mix(in srgb, var(--muted-foreground) 14%, var(--panel));
+  container: observability / inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.observability-page > * { min-width: 0; }
+.observability-page > .projection-page-heading {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+}
+.observability-page .obs-stream,
+.observability-page .obs-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.observability-page .obs-stream {
+  font-size: var(--text-12);
+  color: var(--muted-foreground);
+}
+.observability-page .obs-stream::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+.observability-page .obs-stream.tone-ok::before { background: var(--ok); }
+.observability-page .obs-stream.tone-err::before { background: var(--err); }
+.observability-page .observability-strip {
+  gap: 8px 22px;
+  padding: 0 0 2px;
+  border: 0;
+  background: transparent;
+}
+.observability-page .observability-strip span,
+.observability-page .observability-state-notice {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-size: var(--text-12);
+}
+.observability-page .observability-strip em {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.observability-page .observability-strip .obs-pending {
+  color: color-mix(in srgb, var(--brand) 76%, var(--text));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .observability-page .obs-pending svg { animation: obs-snapshot-spin 1.4s linear infinite; }
+}
+@keyframes obs-snapshot-spin { to { transform: rotate(1turn); } }
+.observability-page .observability-state-notice { margin-inline-start: auto; }
+.observability-page .observability-state-notice.is-degraded span { color: var(--err); }
+
+.observability-page .long-run-truth,
+.observability-page .projection-summary-grid,
+.observability-page .observability-tabs { font-variant-numeric: tabular-nums; }
+.observability-page .projection-summary-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 0;
+  border: 0;
+}
+.observability-page .projection-summary-card {
+  border-color: var(--line);
+  background: var(--panel);
+}
+.observability-page .projection-summary-label { font-size: var(--text-12); }
+.observability-page .projection-summary-card.tone-info svg { color: var(--brand); }
+.observability-page .projection-summary-card.tone-ok svg { color: var(--ok); }
+.observability-page .projection-summary-card.tone-warn svg { color: var(--warn); }
+.observability-page .projection-summary-card.tone-err svg { color: var(--err); }
+
+/* Reserve the same line box as measured values without displaying false data. */
+.observability-page :is(.projection-summary-grid, .long-run-truth[data-state="loading"]) strong:empty {
+  display: flex;
+  align-items: center;
+  height: 1lh;
+  width: min(64%, 4em);
+}
+.observability-page :is(.projection-summary-grid, .long-run-truth[data-state="loading"]) strong:empty::before,
+.observability-page .obs-record-placeholder i {
+  content: "";
+  width: 100%;
+  height: .65em;
+  border-radius: 3px;
+  background: var(--obs-placeholder);
+}
+.observability-page .long-run-truth[data-state="loading"] .long-run-truth-milestones i {
+  background: var(--obs-placeholder);
+  border-color: transparent;
+}
+.observability-page .observability-tabs .tab-button {
+  white-space: nowrap;
+  flex: none;
+}
+.observability-page .obs-tab-count {
+  display: inline-block;
+  min-width: 2.5ch;
+  font-size: var(--text-12);
+  text-align: center;
+  color: var(--muted-foreground);
+}
+.observability-page .tab-button.active .obs-tab-count { color: var(--brand); }
+.observability-page .obs-record-placeholder {
+  display: grid;
+  grid-template-columns: 1.2fr .5fr 1fr .9fr 1.4fr;
+  gap: 20px;
+  align-items: center;
+  min-height: 35px;
+  padding-inline: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.observability-page .obs-record-placeholder:first-child i { width: 42%; }
+.observability-page .obs-record-placeholder:nth-child(even) i:nth-child(odd) { width: 72%; }
+.observability-page .obs-record-placeholder:nth-child(odd):not(:first-child) i:nth-child(even) { width: 64%; }
+
+@container observability (max-width: 940px) {
+  .observability-page .projection-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .observability-page .long-run-truth { grid-template-columns: minmax(150px, .45fr) minmax(0, 1.5fr); }
+  .observability-page .long-run-truth-milestones {
+    grid-column: 1 / -1;
+    padding: 10px 8px 0;
+    border: 0;
+    border-top: 1px solid var(--line-soft);
+  }
+  .observability-page .observability-state-notice { margin-inline-start: 0; }
+}
+@container observability (max-width: 600px) {
+  .observability-page > .projection-page-heading { flex-wrap: wrap; gap: 6px; }
+  .observability-page .observability-strip { gap: 6px 14px; }
+  .observability-page .long-run-truth { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .observability-page .long-run-truth-heading { padding: 0 10px; border: 0; }
+  .observability-page .long-run-truth-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-inline: 10px; }
+  .observability-page .long-run-truth-milestones small { font-size: .58rem; }
+  .observability-page .projection-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .observability-page .projection-summary-card { gap: 2px; padding: 8px; }
+  .observability-page .obs-record-placeholder { grid-template-columns: 1.3fr .5fr 1fr; gap: 12px; }
+  .observability-page .obs-record-placeholder i:nth-child(n+4) { display: none; }
+}

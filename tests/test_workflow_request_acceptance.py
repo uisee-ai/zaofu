@@ -130,3 +130,58 @@ def test_source_constraints_roundtrip_and_missing_coverage_is_rejected(tmp_path)
     assert_task_workflow_input_coverage(**args, constraints=params["constraints"])
     with pytest.raises(TaskWorkflowInputCoverageError, match="constraints coverage"):
         assert_task_workflow_input_coverage(**args, constraints=["不接入网络"])
+
+
+def test_controller_uses_only_confirmed_task_bound_chat_events_as_requirement(tmp_path):
+    import json
+
+    import pytest
+
+    from zf.core.config.schema import ProjectConfig, ZfConfig
+    from zf.core.events import EventLog, EventWriter
+    from zf.runtime.workflow_registered_controller import requirement_source
+    from zf.runtime.workflow_request_acceptance import task_workflow_input_contract_digest
+
+    state = tmp_path / "isolated"
+    state.mkdir()
+    config = ZfConfig(project=ProjectConfig(name="chat", state_dir="isolated"))
+    writer = EventWriter(EventLog(state / "events.jsonl"))
+    message = writer.emit("user.message", actor="web", payload={"message": "confirmed input"})
+    other = writer.emit("kanban.agent.reply", actor="assistant", payload={"text": "draft"})
+
+    def prepare(ref, **changes):
+        task = Task(id="T-CHAT", title="Export", contract=TaskContract(
+            source_ref=ref, acceptance_criteria=["15 days inclusive"],
+        ))
+        params, binding, contract, _ = bind_task_workflow_inputs({}, task, task_contract_digest="sha")
+        (state / "input.json").write_text(json.dumps(contract))
+        requirement = dict(params, schema_version="requirement-spec.v1", confirmed=True,
+                           task_input_binding=binding, task_input_contract_ref="isolated/input.json",
+                           task_input_contract_digest=task_workflow_input_contract_digest(contract))
+        requirement.update(changes)
+        return requirement_source(tmp_path, requirement, config=config)
+
+    from zf.runtime.artifact_read_ledger import materialize_attempt_source_ref
+    from zf.runtime.plan_declared_inputs import declared_plan_inputs
+
+    reader = prepare(message.id)
+    full = json.loads((tmp_path / reader).read_text())
+    pinned = materialize_attempt_source_ref(
+        state_dir=state, project_root=tmp_path, ref=reader, source_id="confirmed", kind="requirement_spec",
+    )
+    args = dict(state_dir=state, project_root=tmp_path, payload={}, trigger={}, existing=[pinned])
+    assert declared_plan_inputs(**args, source_refs={"task_source_ref": message.id}) == []
+    for invalid in (other.id, "missing.md"):
+        with pytest.raises(ValueError, match="declared Plan source"):
+            declared_plan_inputs(**args, source_refs={"task_source_ref": invalid})
+    with pytest.raises(ValueError, match="declared Plan source"):
+        declared_plan_inputs(**args, source_refs={"task_spec_ref": message.id})
+    assert full["source_ref"] == message.id
+    assert full["acceptance"] == ["15 days inclusive"]
+    for invalid in (other.id, "evt-000000000000", "missing.md"):
+        with pytest.raises(ValueError, match="source_ref"):
+            prepare(invalid)
+    with pytest.raises(ValueError, match="confirmed"):
+        prepare(message.id, confirmed=False)
+    with pytest.raises(ValueError, match="digest mismatch"):
+        prepare(message.id, task_input_contract_digest="changed")

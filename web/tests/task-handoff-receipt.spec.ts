@@ -21,7 +21,7 @@ for (const [status, label] of [
     await page.getByText(/查看任务运行详情 ·/).click();
     await expect(page.getByTestId("task-handoff-receipt")).toHaveText(label);
     await expect(page.locator(".handoff-summary-panel")).toContainText("in_progress");
-    await expect(page.locator(".handoff-summary-panel")).toContainText("已派发到目标执行");
+    await expect(page.locator(".handoff-summary-panel")).toContainText("Dispatched to target");
     await page.reload();
     await page.getByText(/查看任务运行详情 ·/).click();
     await expect(page.getByTestId("task-handoff-receipt")).toHaveText(label);

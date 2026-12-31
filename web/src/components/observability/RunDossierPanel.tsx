@@ -129,13 +129,15 @@ export function RunDossierPanel({
       ) : null}
       {section === "claims" ? (
         <DossierTable
-          columns={["Claim", "Tasks", "Verification", "Verdict"]}
+          columns={["Claim", "Tasks", "Task verification", "Goal verdict"]}
           rows={claims.map((claim) => {
             const row = asRecord(claim);
             return [
               textValue(row.goal_claim_id) || textValue(row.claim),
               asStringArray(row.task_ids).join(", ") || "-",
-              textValue(row.task_verification) || "unverified",
+              row.task_verification === "not_applicable"
+                ? textValue(row.verification_owner) || "not_applicable"
+                : textValue(row.task_verification) || "unverified",
               textValue(row.verdict) || "unknown",
             ];
           })}

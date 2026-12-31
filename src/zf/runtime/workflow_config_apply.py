@@ -188,8 +188,12 @@ class WorkflowConfigApplyService:
             target = self._target_config(payload)
             from zf.runtime.workflow_config_consumer import consumer_policy_digest
             from zf.runtime.workflow_config_handoff import current_handoff_blockers
-            if consumer_policy_digest(load_config(target)) != consumer_policy_digest(candidate_config):
-                blockers = current_handoff_blockers(self.state_dir)
+            previous = load_config(target)
+            if consumer_policy_digest(previous) != consumer_policy_digest(candidate_config):
+                from zf.runtime.full_prd_review import reviewed_replacement
+
+                replacement = reviewed_replacement(self.state_dir, previous, candidate_config, proposal)
+                blockers = current_handoff_blockers(self.state_dir, replacement=replacement)
                 if blockers:
                     raise WorkflowConfigApplyError("runtime_config_in_use",
                         "现有工作仍绑定原执行策略；等待结束后再应用配置：" + "; ".join(blockers[:8]))

@@ -146,8 +146,9 @@ def test_role_materialization_includes_current_judge_citation_guidance(tmp_path,
     entry, = output.skills
     assert entry.status == "resolved"
     actual = Path(entry.materialized_to)/"SKILL.md"
-    assert actual.read_bytes() == (root/"skills"/name/"SKILL.md").read_bytes()
+    assert actual.read_bytes() == (root/"yoke"/name/"SKILL.md").read_bytes()
     assert "closure-fact.task_verify_evidence" in actual.read_text()
+    assert "post_delivery_claims" in actual.read_text() and "evidence_stage" in actual.read_text()
 
 
 def test_validate_entrypoint_applies_judge_citation_rules_before_first_seal(case, monkeypatch):

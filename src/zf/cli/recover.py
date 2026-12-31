@@ -52,6 +52,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     register_recover_host(nested)
     from zf.cli.recover_host_assist import register as register_host_assist
     register_host_assist(nested)
+    from zf.cli.recover_browser import register as register_browser
+    register_browser(nested)
 
     workflow = nested.add_parser(
         "workflow",

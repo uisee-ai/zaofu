@@ -18,7 +18,7 @@ from zf.core.skills.provenance import build_skill_lock_entries, read_skill_metad
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "skills/zf-record-browser-demo/scripts/encode_gif.py"
+SCRIPT = ROOT / "yoke/zf-record-browser-demo/scripts/encode_gif.py"
 
 
 @pytest.fixture
@@ -101,8 +101,8 @@ def test_encoder_mock_backend_produces_verified_summary(
 
 
 def test_new_skills_are_on_demand_and_keep_evidence_boundaries():
-    simplify_path = ROOT / "skills/zf-find-simplifications/SKILL.md"
-    browser_path = ROOT / "skills/zf-record-browser-demo/SKILL.md"
+    simplify_path = ROOT / "yoke/zf-find-simplifications/SKILL.md"
+    browser_path = ROOT / "yoke/zf-record-browser-demo/SKILL.md"
     simplify = simplify_path.read_text(encoding="utf-8")
     browser = browser_path.read_text(encoding="utf-8")
     simplify_metadata = read_skill_metadata(
@@ -158,7 +158,7 @@ def test_new_skill_materializes_with_dependencies_for_external_app(
         skill_sources=[
             SkillSourceConfig(
                 name="zaofu",
-                path=str(ROOT / "skills"),
+                path=str(ROOT / "yoke"),
                 mode="readonly",
             )
         ],
@@ -200,7 +200,7 @@ def test_simplifier_is_available_on_demand_from_runtime_entry_skills(
         skill_sources=[
             SkillSourceConfig(
                 name="zaofu",
-                path=str(ROOT / "skills"),
+                path=str(ROOT / "yoke"),
                 mode="readonly",
             )
         ],
@@ -234,6 +234,6 @@ def test_provider_skill_distributions_match_canonical_resources():
             ],
         }.items():
             for relative_path in relative_paths:
-                canonical = ROOT / "skills" / skill / relative_path
+                canonical = ROOT / "yoke" / skill / relative_path
                 distributed = provider_root / skill / relative_path
                 assert distributed.read_bytes() == canonical.read_bytes()

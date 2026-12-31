@@ -148,6 +148,20 @@ def run(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    if not workspace_shell and not getattr(args, "read_only", False) and context.config:
+        # A persistent chat provider can hold the project cwd even after its
+        # turn ends. Declare dependencies before serving the first turn.
+        workdirs = context.config.runtime.workdirs
+        if workdirs.enabled:
+            from zf.runtime.environment_resources import register_environment_resources, source_resource_paths
+
+            try:
+                register_environment_resources(context.project_root, source_resource_paths(workdirs))
+            except (OSError, ValueError) as exc:
+                # The runtime still enforces this fence at launch. Keep the
+                # dashboard available to diagnose existing holders.
+                print(f"warning: cannot declare environment resources: {exc}", file=sys.stderr)
+
     app = create_app(
         state_dir,
         config=context.config,
@@ -158,7 +172,7 @@ def run(args: argparse.Namespace) -> int:
     )
     mode = "workspace" if workspace_shell else "project"
     print(
-        f"zaofu dashboard -> {dashboard_launch_url(args.host, args.port)}"
+        f"zaofu dashboard -> {dashboard_launch_url(args.host, args.port, include_token=sys.stdout.isatty())}"
         f"  (mode={mode}, state_dir={state_dir})", flush=True,
     )
     uvicorn.run(

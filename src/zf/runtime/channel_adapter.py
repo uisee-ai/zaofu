@@ -39,6 +39,7 @@ from zf.runtime.channel_provider_prompt import (
     channel_context_pack_by_id,
 )
 from zf.runtime.channel_reply_remediation import emit_channel_reply_failed
+from zf.runtime.channel_synthesis_currentness import retired_synthesis_input
 from zf.runtime.channel_reply_stream import ChannelVisibleMessageEmitter
 from zf.runtime.channel_contracts import (
     normalize_permission_profile,
@@ -72,7 +73,7 @@ from zf.runtime.provider_permissions import (
 
 
 FAKE_BACKENDS = {"fake", "mock", "deterministic"}
-REMOTE_BACKENDS = {"codex", "claude-code", "hermes", "openclaw"}
+REMOTE_BACKENDS = {"codex", "claude-code", "antigravity", "hermes", "openclaw"}
 HEADLESS_BACKENDS = {
     "codex": "codex-headless",
     "codex-headless": "codex-headless",
@@ -83,6 +84,13 @@ HEADLESS_BACKENDS = {
     "claude-headless": "claude-headless",
     "claude-code-headless": "claude-headless",
     "claude_headless": "claude-headless",
+    "antigravity": "antigravity-headless",
+    "antigravity-headless": "antigravity-headless",
+    "antigravity-acp": "antigravity-headless",
+    "antigravity_headless": "antigravity-headless",
+    "agy": "antigravity-headless",
+    "agy-headless": "antigravity-headless",
+    "agy-acp": "antigravity-headless",
 }
 DISPATCHABLE_STATUSES = {"pending", "queued"}
 DEFAULT_CHANNEL_PROVIDER_HEADLESS_TIMEOUT_S = 30 * 60.0
@@ -125,6 +133,14 @@ def dispatch_reply_request(
 
         member = _member_by_id(channel, str(request.get("target_member_id") or ""))
         message = _message_by_id(channel, str(request.get("message_id") or ""))
+        if ((message.get("refs") or {}).get("synthesis_request_id")
+                and retired_synthesis_input(writer.event_log.read_all(), channel, channel_id, message)):
+            emit_channel_reply_failed(
+                writer=writer, channel_id=channel_id, request=request, request_id=request_id,
+                actor=actor, source=source, started_event_id=str(request.get("event_id") or ""),
+                reason="superseded by newer synthesis state", provider_session_id="",
+            )
+            return ChannelDispatchResult(failed=[request_id])
         target_member_id = str(request.get("target_member_id") or "")
         inactive = reject_inactive_channel_member(
             writer=writer,
@@ -143,11 +159,14 @@ def dispatch_reply_request(
                 "request_id": request_id,
                 "reason": "parallel_limit",
             }])
+        backend = str(member.get("backend") or request.get("backend") or "").strip().lower()
+        headless = backend in HEADLESS_BACKENDS and not (_worker_session(member) or request.get("worker_session_id"))
         if target_member_id:
             active_reply = active_reply_for_target(
                 channel,
                 target_member_id,
                 exclude_request_id=request_id,
+                new_request=request if headless else None,
             )
             if active_reply:
                 return ChannelDispatchResult(skipped=[{
@@ -155,8 +174,7 @@ def dispatch_reply_request(
                     "reason": "target_busy",
                     "active_request_id": str(active_reply.get("request_id") or ""),
                 }])
-        backend = str(member.get("backend") or request.get("backend") or "").strip().lower()
-        if backend in HEADLESS_BACKENDS and not (_worker_session(member) or request.get("worker_session_id")) and deterministic_reply is None:
+        if headless and deterministic_reply is None:
             request = {**request, "provider_timeout_seconds": _channel_provider_headless_timeout_s(config),
                        "codex_context_window_tokens": config.channel.codex_context_window_tokens if config else 0,
                        "codex_model": str(member.get("model") or (config.channel.codex_model if config else "")),
@@ -683,17 +701,24 @@ def _run_headless_reply(
 ) -> Any:
     # Lazy import avoids making the deterministic channel projection import the
     # optional headless provider runtime unless a real provider is requested.
+    from zf.web.chat_environment import declare_chat_environment
     from zf.web.headless_agent import (
         ClaudeHeadlessBackend,
         HeadlessTurnResult,
         HeadlessThreadStore,
     )
 
+    from zf.web.acp_headless import AcpHeadlessBackend
     from zf.runtime.channel_provider_config import channel_codex_backend
+    from zf.integrations.controller.model_catalog import configured_client
+    client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(backend)
+    if client and configured_client(project_root, client):
+        request = {**request, "codex_model": member.get("model") or ""}
     adapters = backends or {
         "claude-headless": ClaudeHeadlessBackend(),
         "codex-headless": channel_codex_backend(int(request.get("codex_context_window_tokens") or 0),
             model=str(request.get("codex_model") or ""), reasoning_effort=str(request.get("codex_reasoning_effort") or "")),
+        "antigravity-headless": AcpHeadlessBackend("antigravity"),
     }
     adapter = adapters.get(backend)
     if adapter is None:
@@ -701,6 +726,7 @@ def _run_headless_reply(
     if not adapter.available():
         raise RuntimeError(f"{backend} command is unavailable")
 
+    declare_chat_environment(project_root, state_dir)
     store = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
     channel_id = str(channel.get("channel_id") or request.get("channel_id") or "")
     frozen = channel_context_pack_by_id(channel, str(request.get("context_pack_id") or ""), state_dir=state_dir)
@@ -845,9 +871,10 @@ def _run_headless_reply(
                     provider_session_id=session_id, reply="", messages=[], usage={},
                     resumed=bool(session_id), error="channel provider execution budget exhausted",
                 )
+            model = request.get("codex_model") if backend == "codex-headless" else member.get("model")
             return adapter.run_turn(
                 **({"image_inputs": image_inputs} if image_inputs else {}),
-                **({"model": request["codex_model"]} if backend == "codex-headless" and request.get("codex_model") else {}),
+                **({"model": model} if model else {}),
                 prompt=turn_prompt,
                 cwd=project_root,
                 system_prompt=system_prompt,

@@ -12,6 +12,15 @@ from typing import Any, Mapping
 from zf.core.state.atomic_io import atomic_write_text
 
 
+BOOLEAN_AUTHORIZATION_GUIDANCE = (
+    "For a Boolean authorization gate, check the caller and the declared trust boundary. "
+    "Require explicit true before accessing protected data. Cover false, missing values, "
+    "truthy numbers and strings with tests that detect any premature read. "
+    "Preserve explicit alternate contract semantics. Record unspecified input risks separately "
+    "from mandatory acceptance results."
+)
+
+
 _CONTEXT_KEYS = (
     "workflow_run_id",
     "goal_id",
@@ -144,6 +153,13 @@ _IMMUTABLE_RESULT_FIELDS = frozenset({
 })
 
 
+PRE_DELIVERY_REVIEW = (
+    "At pre-delivery review, verify all candidate behavior and policy now. Defer future "
+    "ship.completed, target and push receipts to delivery. Never fail or replan solely "
+    "for those, infer shipment, ship or sign for a human."
+)
+
+
 def render_review_subject_lines(
     *,
     candidate_ref: str,
@@ -176,11 +192,9 @@ def render_review_subject_lines(
             f"- candidate_ref: `{candidate_ref}`",
             f"- candidate_head_commit: `{candidate_head}`",
             "",
-            "EVALUATE THE CANDIDATE: judge/inspect `candidate_ref` at "
-            "`candidate_head_commit` — this is the deliverable under review. "
-            "`target_ref` is only the merge DESTINATION after ship; it may be "
-            "unresolved or stale at review time and its state MUST NOT be a "
-            "rejection reason.",
+            "EVALUATE THE CANDIDATE at `candidate_head_commit`. "
+            "A stale or missing merge destination `target_ref` is no rejection reason.",
+            PRE_DELIVERY_REVIEW,
             "",
         ]
     if artifact_delivery:
@@ -197,6 +211,7 @@ def render_review_subject_lines(
         f"{example}), evaluate THAT branch at its head. `target_ref` is only "
         "the merge DESTINATION after ship; it may be unresolved or empty at "
         "review time and its state MUST NOT be a rejection reason.",
+        PRE_DELIVERY_REVIEW,
         "",
     ]
 
@@ -245,6 +260,7 @@ def prepare_result_file_command(
     cli_command: str,
     semantic_template: Mapping[str, Any],
     attempt_id: str = "",
+    bound_attempt: str = "",
 ) -> tuple[str, Path]:
     state_root = Path(state_dir).expanduser().resolve()
     scratch_ref = str(result_scratch_ref or "").strip()
@@ -270,17 +286,22 @@ def prepare_result_file_command(
                 sort_keys=True,
             ) + "\n",
         )
-    return render_result_scratch_command(state_root, operation_id, cli_command), scratch
+    return render_result_scratch_command(state_root, operation_id, cli_command, bound_attempt=bound_attempt), scratch
 
 
-def render_result_scratch_command(state_dir: Path, operation_id: str, cli_command: str) -> str:
+def render_result_scratch_command(
+    state_dir: Path, operation_id: str, cli_command: str, *, bound_attempt: str = "",
+) -> str:
     """Render submission for the signed scratch without creating or editing a draft."""
+    from zf.runtime.result_scratch_attempt import dispatch_binding
+
     cli = " ".join(shlex.quote(part) for part in shlex.split(cli_command) or ["zf"])
+    identity = (["--binding", dispatch_binding(operation_id, bound_attempt)] if bound_attempt
+                else ["--operation", shlex.quote(operation_id)])
     return " ".join([
         cli,
         "result submit",
-        "--operation",
-        shlex.quote(operation_id),
+        *identity,
         "--state-dir",
         shlex.quote(str(state_dir.resolve())),
         "--scratch",
@@ -312,6 +333,8 @@ def prepare_fanout_result_guidance(
         f"the enum value, and put rationale in `{result_prefix}summary` or "
         f"`{result_prefix}findings`.",
     ]
+    if child_payload.get("output_profile_id") in {"task-verify", "candidate-verify"}:
+        guidance.append(BOOLEAN_AUTHORIZATION_GUIDANCE)
     if semantic_submit and str(child_payload.get("output_profile_id") or "") == "plan-synth":
         guidance.extend([
             "Plan Synth status fields are intentionally distinct: top-level "
@@ -415,7 +438,7 @@ def _render_plan_candidate_policy(
     candidate = candidate if isinstance(candidate, Mapping) else {}
 
     policy_rows: list[str] = []
-    from zf.runtime.plan_candidate_owner_review import bound_candidate_diagnosis
+    from zf.runtime.plan_candidate_owner_review import DIAGNOSIS_FEEDBACK_GUIDANCE, bound_candidate_diagnosis
     from zf.runtime.plan_artifact_package import required_plan_ports
 
     manifest = validation.get("manifest")
@@ -424,11 +447,16 @@ def _render_plan_candidate_policy(
                            "Retain findings and source refs. Only a genuine blocking Owner decision warrants an "
                            "owner_review draft for independent Critic review. With no remaining Owner question submit "
                            "candidate_kind=diagnosis_review, execution_status=completed, result_semantics=artifact_production, "
-                           "recommendation=abstain, summary, owner_decision_items=[], plan_artifact_ref + plan_artifact_sha256, "
-                           "source_index_ref + source_index_sha256, exact signed operator_feedback, and one finding_results "
+                           "recommendation=abstain, summary, owner_decision_items=[]. "
+                           f"{DIAGNOSIS_FEEDBACK_GUIDANCE} Include one finding_results "
                            "row per signed candidate_obligations finding_id: outcome (supported/refuted/unknown), explanation, "
                            "evidence_refs=[control_result_ref.ref]. Clear executable task_map_ref, backlog_ref and plan_ports "
-                           "from the draft; use this operation's result validate and result submit commands below.")
+                           "from the draft. For either draft kind use review_draft={markdown: nonempty Markdown text, "
+                           "source_index: source-index.v1 object with tasks carrying task_id, source_key, source_ref "
+                           "and source_excerpt} in the signed result when files are unavailable. "
+                           "Do not write any extra files. Otherwise bind existing plan_artifact_ref + plan_artifact_sha256 "
+                           "and source_index_ref + source_index_sha256 instead. Use this operation's result validate "
+                           "and result submit commands below.")
         return policy_rows
 
     ports = required_plan_ports(flow_kind=str(metadata.get("flow_kind") or ""), metadata=metadata)
@@ -530,6 +558,11 @@ def prepare_profiled_stage_result(
                     candidate_ref=str(child_payload.get("candidate_ref") or ""),
                     target_commit=str(child_payload.get("target_commit") or ""),
                 ))
+                from zf.core.config.product_acceptance_agent import PRODUCT_AGENT
+                if child_payload.get("role_instance") == PRODUCT_AGENT:
+                    from zf.runtime.product_acceptance_agent import check_template
+                    semantic_body["product_acceptance_report"]["independent_checks"] = check_template(
+                        binding["spec"], child_payload["operation_id"], child_payload.get("attempt_id", ""))
     output_names = [
         str(port.get("name") or "").strip()
         for port in child_payload.get("workflow_output_ports") or []
@@ -557,6 +590,7 @@ def prepare_profiled_stage_result(
         attempt_id=str(child_payload.get("attempt_id") or ""),
         cli_command=cli_command,
         semantic_template=semantic_body,
+        bound_attempt=str(child_payload.get("attempt_id") or "") if profile_id == "thin-judge-goal-closure" else "",
     )
     plan_failure_bound = _plan_failure_submission_bound(child_payload)
     failure_guidance = (
@@ -575,11 +609,11 @@ def prepare_profiled_stage_result(
         f"- profile: `{profile_id}` revision `{profile_revision}`",
         f"- schema: `{profile.schema_version}`",
         *result_workspace_guidance(scratch),
-        f"- Edit `{scratch}`. Its JSON root is the complete "
+        "- The authorized template JSON root is the complete "
         f"`{profile.semantic_field}` body; author fields for the actual outcome at the root. "
         f"Do not wrap it under `{profile.semantic_field}` or add identity fields. "
         "The Kernel supplies immutable identity and selects the canonical event.",
-        "- Update the prefilled scratch file in place. With apply_patch use "
+        "- For file-based submission only, update the prefilled scratch in place. With apply_patch use "
         "`*** Update File`; never delete, add, move, or recreate the scratch path.",
         failure_guidance,
         "- Complete authoring contract: this briefing, prefilled result, and skills. "
@@ -597,6 +631,14 @@ def prepare_profiled_stage_result(
             tier=str(semantic_body.get("verification_tier") or "runtime"),
             submit_command=render_result_validate_command(command) + " --submit",
         ))
+        lines.append(
+            "- Read-only Verify: prefer the Success command below with only `--scratch` "
+            "replaced by `--stdin`. Read the signed template, then supply the complete "
+            "verification JSON for the observed outcome via a quoted heredoc. This replaces "
+            "the scratch editing step, including when file edits are unavailable. Keep all "
+            "required evidence and use the same input mode for preflight corrections. "
+            "Do not switch transports after admission or a denial of submission authority."
+        )
         lines[7:7] = [
             "- Verification command IDs are a closed set. Use `command_id` only "
             "for an exact command in the frozen verification contract; "
@@ -609,9 +651,15 @@ def prepare_profiled_stage_result(
             "verify every mandatory product journey/assertion on this target, even "
             "when task rows carry `verification_owner=task_verify`. Do not defer "
             "mandatory product coverage to siblings or synth.",
-            "- Product report evidence is an object with exact ref and sha256, "
-            "not an event string or a placeholder. Reuse the current tool-output "
-            "sidecar descriptor. Task-row not_applicable does not waive product coverage.",
+            "- Product report evidence requires an object with exact ref and sha256. "
+            "Use the current tool-output sidecar descriptor. Task-row not_applicable does not waive product coverage.",
+            "- A tool chunk ID alone has no digest. When this contract permits observed evidence, "
+            "follow the evaluator's evidence collection guidance. Check the current attempt's "
+            "`artifact recover` output for `work_record_publish`. Use its command to persist actual "
+            "observations on this operation (target, assertion IDs, commands, exit codes, outputs and tool IDs, "
+            "with `evidence_files: []` for read-only work). Cite the returned `work_record_ref` with its "
+            "exact ref and sha256 only for supported assertions. Preserve all required raw bytes, native "
+            "receipts and independent probe obligations. Abstain if required evidence is still unavailable.",
             "",
         ])
         if is_discovery:
@@ -760,7 +808,7 @@ def prepare_writer_execution_card(
         "",
         "- profile: `implementation` revision `1`",
         *result_workspace_guidance(scratch),
-        f"- Edit the complete semantic result at `{scratch}`.",
+        f"- For manual submission edit the complete semantic result at `{scratch}`.",
         "- Update the prefilled scratch file in place. With apply_patch use "
         "`*** Update File`; never delete, add, move, or recreate the scratch path.",
         "- Blocked: execution_status=failed/verdict=blocked; target_commit=observed HEAD, "
@@ -780,10 +828,12 @@ def prepare_writer_execution_card(
         "- Self-check command IDs are a closed set. Include a command receipt "
         "only for an exact command already present in the prefilled template; "
         "record extra checks as evidence instead of inventing a `command_id`.",
-        "- Evidence: read done-contract's full lookup method. Hooks use --actor, not --task; "
+        "- Manual evidence recovery only: read done-contract's lookup method. Hooks use --actor, not --task; "
         "`event:<id>` can cite short output. Read truncated command previews in full.",
         "",
     ]
+    if not is_task_impl:
+        lines.append(BOOLEAN_AUTHORIZATION_GUIDANCE)
     return command, command, display, lines
 
 

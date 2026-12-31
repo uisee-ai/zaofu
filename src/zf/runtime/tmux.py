@@ -202,13 +202,28 @@ class TmuxSession:
         if self.dry_run:
             return subprocess.CompletedProcess(exec_args, 0, stdout="", stderr="")
 
+        from zf.runtime.tmux_launch_environment import credential_pane_command, pane_credential_key
+
         env = tmux_env()
+        script = None
+        if args[1] in {"new-window", "split-window"} and (key := pane_credential_key.get()):
+            script = credential_pane_command(args, key, env.get(key, ""))
+            exec_args = [*self.tmux_prefix(), "source-file", "-"]
+        if "new-session" in args:
+            from zf.runtime.provider_credentials import credential_variable, operator_homes, selected_provider
+
+            # A server's first session would otherwise retain the initial custom secret.
+            for home in operator_homes():
+                key = credential_variable(selected_provider(home)[1])
+                if key and key not in _PROVIDER_UPDATE_ENV_KEYS:
+                    env.pop(key, None)
         attempts = len(_TRANSIENT_RETRY_DELAYS) + 1
         for attempt in range(attempts):
             try:
                 return subprocess.run(
                     exec_args,
-                    capture_output=capture,
+                    capture_output=capture or script is not None,
+                    **({"input": script} if script is not None else {}),
                     text=True,
                     timeout=10,
                     check=check,
@@ -216,6 +231,9 @@ class TmuxSession:
                 )
             except subprocess.CalledProcessError as e:
                 detail = e.stderr or ""
+                if script is not None:
+                    error = TmuxTargetGoneError if is_tmux_target_gone(detail) else TmuxError
+                    raise error(f"tmux credential-bound pane creation failed: {cmd_str}") from None
                 if is_tmux_target_gone(detail):
                     raise TmuxTargetGoneError(
                         f"tmux command failed: {cmd_str}\n{detail}"
@@ -293,6 +311,20 @@ class TmuxSession:
         return True
 
     def kill_session(self) -> None:
+        if not self.dry_run:
+            panes = self._run(
+                ["tmux", "list-panes", "-s", "-t", f"={self.session_name}", "-F", "#{pane_pid}"],
+                check=False,
+                capture=True,
+            )
+            if panes.returncode == 0 and panes.stdout.strip():
+                pane_pids = [
+                    line.strip()
+                    for line in panes.stdout.splitlines()
+                    if line.strip().isdigit() and int(line.strip()) > 1
+                ]
+                if pane_pids:
+                    self._terminate_pane_pids(pane_pids)
         self._run(["tmux", "kill-session", "-t", f"={self.session_name}"], check=False)
         if self.socket_path is not None and not self.dry_run:
             # With `exit-empty off` (remain-on-exit mode), killing the last
@@ -304,6 +336,70 @@ class TmuxSession:
             )
             if remaining.returncode != 0 or not remaining.stdout.strip():
                 self.kill_server()
+
+    def _signal_owned_processes(self, processes: list[object], sig: signal.Signals) -> bool:
+        """Signal verified descendant/foreground processes by group (when leader) and pid."""
+        sent = False
+        signalled_groups: set[int] = set()
+        for proc in processes:
+            pid = int(getattr(proc, "pid", 0) or 0)
+            group = int(getattr(proc, "group", 0) or 0)
+            if pid <= 1:
+                continue
+            if group > 1 and group == pid and group not in signalled_groups:
+                signalled_groups.add(group)
+                sent = self._send_signal(group, sig, process_group=True) or sent
+            sent = self._send_signal(pid, sig, process_group=False) or sent
+        return sent
+
+    def _terminate_pane_pids(
+        self,
+        pane_pids: list[str],
+        *,
+        grace_seconds: float = 1.5,
+        poll_interval: float = 0.1,
+    ) -> None:
+        """Gracefully terminate foreground & descendant processes before destroying a session.
+
+        Provider CLIs such as `agy` ignore SIGHUP from `tmux kill-session` and
+        would otherwise survive reparented to PID 1.
+        """
+        from zf.runtime.tmux_foreground import (
+            descendant_processes,
+            foreground_process,
+            process_alive,
+        )
+
+        tracked: dict[int, object] = {}
+        for pane_pid in pane_pids:
+            fg = foreground_process(pane_pid)
+            if fg is not None:
+                tracked[fg.pid] = fg
+            for desc in descendant_processes(pane_pid):
+                tracked.setdefault(desc.pid, desc)
+
+        ordered = list(tracked.values())
+        self._signal_owned_processes(ordered, signal.SIGTERM)
+        for pane_pid in pane_pids:
+            self._signal_pane_process_group(pane_pid, "TERM")
+
+        if ordered and grace_seconds > 0:
+            deadline = time.monotonic() + grace_seconds
+            while time.monotonic() < deadline:
+                if not any(process_alive(proc) for proc in ordered):
+                    break
+                time.sleep(max(poll_interval, 0.02))
+
+        survivors = [proc for proc in ordered if process_alive(proc)]
+        if survivors:
+            self._signal_owned_processes(survivors, signal.SIGKILL)
+            for pane_pid in pane_pids:
+                self._signal_pane_process_group(pane_pid, "KILL")
+            kill_deadline = time.monotonic() + 0.5
+            while time.monotonic() < kill_deadline:
+                if not any(process_alive(proc) for proc in survivors):
+                    break
+                time.sleep(0.05)
 
     def kill_server(self) -> None:
         """Stop this session's private tmux server and clean up its socket."""
@@ -376,43 +472,54 @@ class TmuxSession:
                 f"{target.address()!r} does not prove role ownership"
             )
         pane_pid = self._pane_pid_for_target(target)
-        from zf.runtime.tmux_foreground import foreground_process, same_process_group
+        from zf.runtime.tmux_foreground import (
+            descendant_processes,
+            foreground_process,
+            process_alive,
+            same_process_group,
+        )
 
         foreground = None if self.dry_run else foreground_process(pane_pid)
+        descendants = [] if self.dry_run else descendant_processes(pane_pid)
 
         def foreground_alive() -> bool:
             return foreground is not None and same_process_group(foreground)
 
+        def descendants_alive() -> list[object]:
+            return [proc for proc in descendants if process_alive(proc)]
+
         foreground_term = foreground_alive() and self._send_signal(
             foreground.pid, signal.SIGTERM, process_group=True,
         )
+        desc_term = self._signal_owned_processes(descendants_alive(), signal.SIGTERM)
         term_sent = self._signal_pane_process_group(pane_pid, "TERM")
         alive_after_term = not self._wait_until_target_gone(
             target,
             timeout_seconds=grace_seconds,
             poll_interval=poll_interval,
         )
-        alive_after_term = alive_after_term or foreground_alive()
+        alive_after_term = alive_after_term or foreground_alive() or bool(descendants_alive())
         kill_sent = False
         alive_after_kill = alive_after_term
         if alive_after_term:
             foreground_kill = foreground_alive() and self._send_signal(
                 foreground.pid, signal.SIGKILL, process_group=True,
             )
+            desc_kill = self._signal_owned_processes(descendants_alive(), signal.SIGKILL)
             kill_sent = self._signal_pane_process_group(pane_pid, "KILL")
-            kill_sent = kill_sent or foreground_kill
+            kill_sent = kill_sent or foreground_kill or desc_kill
             alive_after_kill = not self._wait_until_target_gone(
                 target,
                 timeout_seconds=min(max(poll_interval, 0.0), 0.5),
                 poll_interval=poll_interval,
             )
-            alive_after_kill = alive_after_kill or foreground_alive()
+            alive_after_kill = alive_after_kill or foreground_alive() or bool(descendants_alive())
 
         self._hard_kill_target(target, instance_id=name)
         return TmuxTerminationResult(
             target=target.address(),
             pane_pid=pane_pid,
-            term_sent=term_sent or foreground_term,
+            term_sent=term_sent or foreground_term or desc_term,
             kill_sent=kill_sent,
             hard_killed=True,
             alive_after_term=alive_after_term,

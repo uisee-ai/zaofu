@@ -74,6 +74,74 @@ def same_process_group(process: Process, *, proc_root: Path = Path("/proc")) -> 
         return False
 
 
+def process_alive(process: Process, *, proc_root: Path = Path("/proc")) -> bool:
+    """Return True only if the exact process identity (pid + start time) is still live."""
+    try:
+        current = _read(process.pid, proc_root)
+        return current.started == process.started
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def descendant_processes(
+    root_pid: str,
+    *,
+    proc_root: Path = Path("/proc"),
+) -> list[Process]:
+    """Return live descendant processes of ``root_pid`` ordered deepest-first.
+
+    Reads only ``/proc/<pid>/stat`` (no argv, env, or credentials) and verifies
+    ``root_pid`` identity stability across the snapshot to avoid PID reuse.
+    """
+    try:
+        pid = int(root_pid)
+        if pid <= 1 or not proc_root.is_dir():
+            return []
+        root_before = _read(pid, proc_root)
+    except (OSError, ValueError, IndexError, TypeError):
+        return []
+
+    children_by_parent: dict[int, list[Process]] = {}
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        child_pid = int(entry.name)
+        if child_pid <= 1 or child_pid == pid:
+            continue
+        try:
+            proc = _read(child_pid, proc_root)
+        except (OSError, ValueError, IndexError):
+            continue
+        children_by_parent.setdefault(proc.parent, []).append(proc)
+
+    try:
+        if _read(pid, proc_root) != root_before:
+            return []
+    except (OSError, ValueError, IndexError):
+        return []
+
+    ordered: list[tuple[int, Process]] = []
+    seen = {pid}
+    stack: list[tuple[int, int]] = [(pid, 0)]
+    while stack:
+        current_pid, depth = stack.pop()
+        if depth >= 32:
+            continue
+        for child in children_by_parent.get(current_pid, ()):
+            if child.pid in seen:
+                continue
+            seen.add(child.pid)
+            ordered.append((depth + 1, child))
+            stack.append((child.pid, depth + 1))
+
+    ordered.sort(key=lambda item: (-item[0], item[1].pid))
+    return [proc for _, proc in ordered]
+
+
 def process_cwd(pane_pid: str, *, proc_root: Path = Path('/proc')) -> str:
     """Read cwd of an owned pane PID only while its process identity is stable."""
     try:

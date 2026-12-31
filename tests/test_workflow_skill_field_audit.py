@@ -103,7 +103,7 @@ def test_unavailable_config_and_different_body_are_explicit():
 
 
 def test_split_keeps_all_source_sections_and_resolves_original_links():
-    root = SCRIPTS.parent / "skills" / "zf-yoke-planner-role-context"
+    root = SCRIPTS.parent / "yoke" / "zf-yoke-planner-role-context"
     refs = sorted(p.name for p in (root / "references").iterdir() if p.is_file())
     lines = ["line\n"] * 1200
     for idx, start in enumerate(PROBE["CHAPTERS"].values()):

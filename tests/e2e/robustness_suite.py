@@ -35,7 +35,7 @@ from typing import Iterable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = REPO_ROOT / "src"
-LEGACY_EXAMPLES = REPO_ROOT / "examples" / "tmp"
+LEGACY_EXAMPLES = REPO_ROOT / "tests/fixtures/legacy" / "tmp"
 
 CODEX_CONFIG = LEGACY_EXAMPLES / "dev-codex-backends.yaml"
 MIXED_CONFIG = LEGACY_EXAMPLES / "dev-mixed-backends.yaml"

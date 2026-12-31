@@ -9,6 +9,16 @@ from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_handoff import attach_task_handoff
 
 
+def test_shared_repair_only_forwards_unambiguous_successor_instructions():
+    from zf.runtime.candidate_repair_feedback import _successor_actions
+
+    actions = ["FIX-1: restore cancellation", "FIX-10 (AC-12): retain the archive",
+               "FIX-1 and FIX-10: run tests", "unscoped", "FIX-1 (AC-11): check leases"]
+    assert _successor_actions(actions, "FIX-1") == [actions[0], actions[4]]
+    assert _successor_actions(actions, "FIX-10") == [actions[1]]
+    assert not _successor_actions(actions, "FIX")
+
+
 @pytest.fixture
 def repair_call(tmp_path, monkeypatch):
     runtime, request, repair = incident(tmp_path, monkeypatch, canonical=True, peer=True)

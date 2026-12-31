@@ -1,67 +1,106 @@
+import { ChatToolsMenu } from "./ChatToolsMenu";
+import "./threadUnread.css";
+import type { MainBotSurfaceTab } from "./types";
+import { chatTitle } from "./types";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useState } from "react";
 import {
   Check,
   Edit3,
-  FileText,
-  GitBranch,
+  FileDiff,
   PanelLeft,
+  Minimize2,
   PanelRight,
   Sparkles,
-  Terminal,
+  Users,
 } from "lucide-react";
 import type { MainBotDiffResponse, MainBotThreadSummary } from "../../api/mainBotClient";
 
 interface MainBotHeaderProps {
+  workspaceTools?: React.ReactNode;
   sidebarOpen: boolean;
+  hasUnread: boolean;
+  needsCount: number;
+  teamCount: number;
+  newChatActions?: React.ReactNode;
   rightOpen: boolean;
   activeThread: MainBotThreadSummary | null;
   effectiveThreadId: string;
   statusBanner: string;
   diff: MainBotDiffResponse | null;
+  compact: boolean;
+  focused: boolean;
+  onToggleFocus: () => void;
   onToggleSidebar: () => void;
   onToggleRight: () => void;
   onRenameThread: (threadId: string, title: string) => Promise<void>;
   onPromoteScratch: (thread: MainBotThreadSummary) => Promise<void>;
   onOpenDiff: () => void;
-  onOpenPrd?: () => void;
+  activity?: { label: string; tone: "active" | "attention"; open: () => void };
+  onSelectTool: (tab: MainBotSurfaceTab) => void;
+  canResume: boolean;
   onOpenTerminal: () => void;
 }
 
 export function MainBotHeader({
+  workspaceTools,
   sidebarOpen,
+  hasUnread,
+  needsCount, teamCount,
+  newChatActions,
   rightOpen,
   activeThread,
   effectiveThreadId,
   statusBanner,
   diff,
-  onToggleSidebar,
+  onToggleSidebar, compact, focused, onToggleFocus,
   onToggleRight,
   onRenameThread,
   onPromoteScratch,
   onOpenDiff,
-  onOpenPrd,
+  activity,
+  onSelectTool,
+  canResume,
   onOpenTerminal,
 }: MainBotHeaderProps) {
+  const { t, text } = useUiPreferences();
+  const title = chatTitle(activeThread?.title, effectiveThreadId, activeThread?.project_id || "", t);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
 
+  const sidebarLabel = t(sidebarOpen ? "Hide thread sidebar" : "Show thread sidebar");
+  const unreadHint = !sidebarOpen && hasUnread ? t("Unread updates") : "";
+  const needsHint = !sidebarOpen && needsCount > 0 ? `${t("Needs You")} · ${needsCount}` : "";
+  const hint = [unreadHint, needsHint].filter(Boolean).join(" · ");
   const diffAdded = diff?.additions ?? diff?.insertions ?? 0;
   const diffRemoved = diff?.deletions ?? 0;
-  const hasDiff = diffAdded > 0 || diffRemoved > 0;
+  const known = diff && diff.available !== false && Array.isArray(diff.files);
+  const hasDiff = known && (diffAdded > 0 || diffRemoved > 0 || diff.files.length > 0);
+  const summary = !known ? t("Diff") : hasDiff ? `+${diffAdded} −${diffRemoved}` : t("clean");
 
   return (
     <>
     <header className="mb-thread-header" data-testid="mb-thread-header">
-      <div className="mb-header-left">
+      <div className="mb-thread-actions">
         <button
           type="button"
-          className="mb-icon-btn"
-          aria-label={sidebarOpen ? "Hide thread sidebar" : "Show thread sidebar"}
-          title={sidebarOpen ? "Hide threads" : "Show threads"}
+          className="mb-icon-btn mb-thread-toggle"
+          aria-label={sidebarLabel}
+          aria-description={hint || undefined}
+          aria-expanded={sidebarOpen}
+          data-testid="mb-thread-toggle"
+          data-unread={!!unreadHint}
+          title={hint ? `${sidebarLabel} · ${hint}` : sidebarLabel}
           onClick={onToggleSidebar}
         >
           <PanelLeft size={16} />
+          {needsHint && <span className="mb-thread-needs-count" data-testid="mb-thread-needs-count" aria-hidden="true">
+            {needsCount > 99 ? "99+" : needsCount}
+          </span>}
         </button>
+        {newChatActions}
+      </div>
+      <div className="mb-header-left">
 
         {editingTitle ? (
           <div className="mb-header-title-edit">
@@ -86,23 +125,25 @@ export function MainBotHeader({
                 }
               }}
             />
-            <button type="button" className="mb-icon-btn" aria-label="Confirm title">
+            <button type="button" className="mb-icon-btn" aria-label={t("Confirm title")}>
               <Check size={14} />
             </button>
           </div>
         ) : (
-          <button
-            type="button"
-            className="mb-header-title-btn"
-            title="Click to rename thread"
-            onClick={() => {
-              setTitleDraft(activeThread?.title || "Agent");
-              setEditingTitle(true);
-            }}
-          >
-            <h2 className="mb-header-title">{activeThread?.title || "Agent"}</h2>
-            <Edit3 size={12} className="mb-title-edit-cue" />
-          </button>
+          <h1 className="mb-thread-heading">
+            <button
+              type="button"
+              className="mb-header-title-btn"
+              title={t("Click to rename thread")}
+              onClick={() => {
+                setTitleDraft(title);
+                setEditingTitle(true);
+              }}
+            >
+              <span className="mb-header-title">{title}</span>
+              <Edit3 size={12} className="mb-title-edit-cue" />
+            </button>
+          </h1>
         )}
 
         <span
@@ -110,10 +151,10 @@ export function MainBotHeader({
           data-testid="mb-header-scope-badge"
         >
           {activeThread?.scope_kind === "scratch"
-            ? "Scratch"
+            ? t("Scratch")
             : activeThread?.scope_kind === "task"
-              ? "Task"
-              : "Project"}
+              ? t("Task")
+              : t("Project")}
         </span>
 
         {activeThread?.scope_kind === "scratch" && (
@@ -123,22 +164,24 @@ export function MainBotHeader({
             data-testid="mb-header-promote-btn"
             onClick={() => void onPromoteScratch(activeThread)}
           >
-            <Sparkles size={12} /> Promote
+            <Sparkles size={12} /> {t("Promote")}
           </button>
         )}
       </div>
 
       <div className="mb-header-right">
-        {onOpenPrd && (
-          <button
-            type="button"
-            className="mb-btn-ghost mb-btn-sm"
-            data-testid="mb-header-prd-btn"
-            title="Open PRD Preview & Approve"
-            onClick={onOpenPrd}
-          >
-            <FileText size={13} />
-            <span>PRD</span>
+        {!focused && workspaceTools}
+        {focused && <button type="button" className="mb-icon-btn is-active" data-testid="mb-exit-focus"
+          title={text("chat.exitFocus")} aria-label={text("chat.exitFocus")} onClick={onToggleFocus}>
+          <Minimize2 size={16} />
+        </button>}
+        <button type="button" className="mb-icon-btn zt-trigger" data-testid="team-open" title="Team" aria-label="Team"
+          onClick={() => onSelectTool("team")}><Users size={16}/>{!compact && "Team"}{teamCount > 0 && <b>{teamCount}</b>}</button>
+        {activity && (
+          <button type="button" data-testid="mb-thread-activity"
+            className={`mb-header-status is-${activity.tone}`}
+            title={t(activity.label)} onClick={activity.open}>
+            {t(activity.label)}
           </button>
         )}
 
@@ -146,43 +189,33 @@ export function MainBotHeader({
           type="button"
           className={`mb-diff-pill ${hasDiff ? "has-changes" : ""}`}
           data-testid="mb-header-diff-pill"
-          title={`Open Workspace Diff (${diff?.branch || "workspace"})`}
+          aria-label={t("Open Workspace Diff") + (known ? " · " + summary : "")}
+          title={`${t("Open Workspace Diff")} (${diff?.branch || t("Workspace")})`}
           onClick={onOpenDiff}
         >
-          <GitBranch size={13} />
-          <span className="mono mb-diff-branch-label">{diff?.branch || "workspace"}</span>
+          <FileDiff size={15} aria-hidden />
           {hasDiff ? (
             <>
               <span className="mb-stat-add">+{diffAdded}</span>
               <span className="mb-stat-del">-{diffRemoved}</span>
             </>
           ) : (
-            <span className="mb-muted">clean</span>
+            <span className="mb-muted">{summary}</span>
           )}
         </button>
 
         <button
           type="button"
-          className="mb-btn-ghost mb-btn-sm mb-terminal-launch-btn"
-          data-testid="mb-continue-terminal-btn"
-          title="Continue in Terminal"
-          aria-label="Continue in Terminal"
-          onClick={onOpenTerminal}
-        >
-          <Terminal size={13} />
-          <span className="mb-terminal-label">Continue in Terminal</span>
-        </button>
-
-        <button
-          type="button"
           className={`mb-icon-btn ${rightOpen ? "is-active" : ""}`}
-          aria-label={rightOpen ? "Close context panel" : "Open context panel"}
+          aria-label={t(rightOpen ? "Close context panel" : "Open context panel")}
           data-testid="mb-toggle-right-btn"
-          title={rightOpen ? "Hide context panel" : "Show Diff, Files, Checkpoints & Memory"}
+          title={t(rightOpen ? "Close context panel" : "Open context panel")}
           onClick={onToggleRight}
         >
           <PanelRight size={16} />
         </button>
+        <ChatToolsMenu key={effectiveThreadId} onSelect={onSelectTool} focus={{ active: focused, toggle: onToggleFocus }}
+          terminal={{ resume: canResume, open: onOpenTerminal }} />
       </div>
     </header>
     {statusBanner && (

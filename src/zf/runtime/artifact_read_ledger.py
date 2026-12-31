@@ -846,6 +846,23 @@ def _manifest_ref_path(state_dir: Path, ref: str) -> Path:
     return sidecar_path(state_dir, safe_sidecar_ref(raw))
 
 
+def require_manifest_bindings(manifest: Mapping[str, Any], required: Iterable[Mapping[str, Any]]) -> None:
+    """Bind the final policy to readable occurrences without recording a read."""
+    for row in required:
+        source = _find_source(
+            manifest,
+            source_id=str(row.get("source_id") or ""),
+            artifact_id=str(row.get("artifact_id") or ""),
+            artifact_sha256=str(row.get("artifact_sha256") or row.get("sha256") or ""),
+        )
+        path = str(row.get("json_path") or "$")
+        allowed = _strings(source.get("allowed_paths")) or ["$"]
+        if "$" not in allowed and path not in allowed:
+            raise ArtifactReadError(
+                f"json_path {path!r} is not allowed for {source['source_id']}/{source['artifact_id']}"
+            )
+
+
 class ArtifactSourceNotFound(ArtifactReadError):
     """No occurrence matches the supplied source and artifact identity."""
 
@@ -931,6 +948,7 @@ __all__ = [
     "READ_POLICY_SCHEMA",
     "SOURCE_MANIFEST_SCHEMA",
     "ArtifactReadError",
+    "require_manifest_bindings",
     "ArtifactSourceNotFound",
     "active_ledger_attempt_id",
     "active_read_ledger_path",

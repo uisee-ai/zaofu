@@ -1,11 +1,19 @@
-import { configureDashboardSession, localWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
+import { WorkspaceConnection, WorkspaceTools, useCompactRail } from "../components/workspace/WorkspaceToolbar";
+import { connectionStatusView } from "../components/workspace/workspaceToolbarModel";
+import { CloudCheckFailed, CloudStart, canStartCloudProject } from "../components/workspace/CloudStart";
+import { configureDashboardSession, localWebActionToken, normalizeWebActionToken, watchDashboardLogin } from "../api/dashboardLaunch.js";
+import { useInboxPendingCount } from "./useInboxPendingCount";
 import { useOverviewPulse } from "./useOverviewPulse";
 import { useDashboardProjectionRefresh } from "./useDashboardProjectionRefresh";
 import { useBoardBootstrap } from "./useBoardBootstrap";
 import { ReadProjectionNotice } from "../components/shared/ReadProjectionNotice";
+import { ProjectInitOnboarding } from "../components/workspace/ProjectInitOnboarding";
+import { projectEntryText } from "../components/workspace/projectEntryText";
+import { loopKeys, traceOriginKeys } from "../lib/monitoringLinks";
 import { useUiPreferences } from "./UiPreferences";
+import { NavigationReads, useNavigationReads } from "./navigationReads";
 import type { CSSProperties, PointerEvent, ReactNode, UIEvent as ReactUIEvent } from "react";
-import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Archive,
@@ -42,7 +50,6 @@ import {
   Plus,
   Quote,
   Radio,
-  RefreshCw,
   Search,
   Send,
   Smile,
@@ -51,7 +58,6 @@ import {
   SkipForward,
   SquareCode,
   Strikethrough,
-  Terminal,
   Trash2,
   Route,
   Type,
@@ -61,8 +67,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  getChannelConversation,
-  getChannelDetail,
   getChannels,
   getCandidateDetail,
   getDeliveryFeatures,
@@ -71,7 +75,6 @@ import {
   getAgentCockpit,
   getAgentLive,
   getAgents,
-  getOperatorInbox,
   getRecentEvents,
   getRecentEventsPage,
   getProjectHealth,
@@ -103,7 +106,6 @@ import type { AgentConversation, AgentProviderCapability, AgentSessionActionProp
 import { BOARD_COLUMNS, isBoardColumnId, activeWorkflowColumn, taskColumn } from "../components/kanban/board";
 import { LogsPanel } from "../components/observability/LogsPanel";
 import { MetricsStrip, sparkline } from "../components/overview/MetricsStrip";
-import { OverviewDashboard } from "../components/overview/OverviewDashboard";
 import { PulseBand } from "../components/overview/PulseBand";
 import { TaskFlowBand } from "../components/overview/TaskFlowBand";
 import type { BoardColumnId } from "../components/kanban/board";
@@ -115,16 +117,18 @@ import { BoardColumn } from "../components/kanban/BoardColumn";
 import { buildObservabilityEventWindow } from "./observabilityModel";
 import { buildProjectCostPresentation } from "./costPrecision";
 import { useProjectCost } from "./useProjectCost";
+import { notifyPageEvent, onPageChange } from "./pageChanges";
+import { notifyStreamResume, onStreamResume, RECENT_EVENT_LIMIT } from "./projectStreamResume";
 import { ProjectEventBus } from "./projectEventBus";
 import { pageTitle } from "./pageMetadata";
-import { LatestRequestGate } from "./latestRequestGate";
-import {
-  mergeChannelConversationPages,
-  mergeChannelConversationRefresh,
-} from "./channelConversationState";
 import { useProjectRequestScope } from "./useProjectRequestScope";
-import { resolveWorkspaceProjectId } from "./workspaceProjectSelection";
-import { ChannelRoute, MainBotRoute, ProjectionRoute, TaskReaderRoute, TracesRoute } from "./lazyRoutes";
+import { resolveWorkspaceProjectId, resolveWorkspaceProjectPath } from "./workspaceProjectSelection";
+import { agentReviewLink, focusKeys } from "../components/main-bot/DecisionFocus";
+import type { SwarmTarget } from "../components/main-bot/useAgentTeam";
+import {
+  ChannelRoute, MainBotRoute, OverviewDashboard, PlanApprovalPanel, ProjectionRoute, SettingsRoute,
+  TaskReaderRoute, TerminalDrawer, TracesRoute, WelcomeWizard,
+} from "./lazyRoutes";
 import { CommandPaletteMainBotSection } from "../components/main-bot/CommandPaletteMainBotSection";
 import type { TerminalHandoffRequest } from "../components/terminal/TerminalDrawer";
 import {
@@ -134,7 +138,7 @@ import {
   resolvePageCompatibility,
 } from "./pageCompatibility";
 import { dashboardActionAccess } from "./dashboardActionAccess";
-import { isRefreshNoiseEventType, isTaskBusinessEvent } from "./refreshEventPolicy";
+import { isTaskBusinessEvent, shouldRefreshForEvent } from "./refreshEventPolicy";
 import { createChannelActionAdapter } from "./channelActionAdapter";
 import { useChannelDiagnostics } from "./useChannelDiagnostics";
 import { useChannelLiveConvergence } from "./useChannelLiveConvergence";
@@ -198,7 +202,6 @@ import {
 } from "./pageLoadPolicy";
 import { loadPageSnapshot } from "./pageSnapshot";
 // P1 frontend split: pages/shared extracted from this file.
-import { PlanApprovalPanel } from "../components/delivery-trace/PlanApprovalPanel";
 import { BoardWorkbench } from "../components/kanban/BoardWorkbench";
 import { TaskConversation } from "../components/kanban/TaskConversation";
 import {
@@ -208,71 +211,37 @@ import {
 import { WorkspaceRail } from "../components/workspace/WorkspaceRail";
 import { AccountControls } from "../components/workspace/AccountControls";
 
-import { WelcomeWizard } from "../components/workspace/WelcomeWizard";
+import { initialAssistants } from "../components/workspace/assistantSelection";
 import { AddAgentModal } from "../components/modals/AddAgentModal";
-import type { AddAgentDraft, ChannelPermissionProfile, LiveState, OrchestratorContext, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
+import type { OverviewControls } from "../components/overview/OverviewDashboard";
+import type { AddAgentDraft, ChannelPermissionProfile, LiveState, OrchestratorContext, OverviewTab, PageId, ProjectionKind, UiTone, ViewMode, OperatorBackend } from "./sharedTypes";
 import { KeyValuePanel, PreBlock, actionFailed, actionFailureReason, allBoardTasks, asRecord, asRecordArray, asStringArray, automationShortRunId, automationStatusTone, channelIdOf, channelNameOf, csvList, emptyAddAgentDraft, formatAge, isObservabilityPage, projectLabelFromId, recordString, recordValue, stringify, textValue } from "./shared";
 
-const REFRESH_EVENT_TYPES = new Set(["stream.gap"]);
-const LOCAL_AGENT_STREAM_EVENTS = new Set([
-  "agent.session.part.delta",
-  "kanban.agent.turn.delta",
-  "kanban.agent.message.delta",
-  "channel.message.stream.delta",
-]);
-const BEHAVIOR_LOOP_QUERY_KEYS = new Set(["layout", "lens", "loop_id", "stage", "node_id", "v", "request", "expected_run", "workflow_node"]);
+const BEHAVIOR_LOOP_QUERY_KEYS = new Set(["layout", "lens", "loop_id", "stage", "node_id", "v", ...loopKeys]);
 const PAGE_QUERY_KEYS: Partial<Record<PageId, ReadonlySet<string>>> = {
   project: new Set(["agent", "agent_thread", "agent_request"]),
-  channels: new Set(["thread", "question", "preview", "reader"]),
-  workflows: new Set(["request", "graph", "node", "expected_run"]),
+  chat: new Set(focusKeys),
+  channels: new Set(["member", "thread", "question", "preview", "reader", "review", "swarm"]),
+  workflows: new Set(["request", "graph", "node", "expected_run", "section"]),
   inbox: new Set(["plan"]),
+  automations: new Set(["occurrence"]),
   settings: new Set(["settings"]),
+  issues: new Set(["work"]),
+  features: new Set(["work"]),
   delivery: new Set(["feature"]),
   "delivery-trace": new Set(["feature"]),
   "delivery-graph": new Set(["feature"]),
-  traces: new Set(["trace_id", "span_id", "obs_q", "obs_status", "obs_duration", "obs_role", "obs_backend"]),
+  traces: new Set([...traceOriginKeys, "obs_category", "focus_event", "trace_id", "span_id", "obs_task", "obs_q", "obs_status", "obs_duration", "obs_role", "obs_backend"]),
   events: new Set(["task"]),
   runs: new Set(["run_id"]),
   fanouts: new Set(["fanout_id"]),
   candidates: new Set(["pdd_id"]),
 };
-const REFRESH_EVENT_PREFIXES = [
-  "task.",
-  "feature.",
-  "dev.",
-  "review.",
-  "test.",
-  "judge.",
-  "worker.",
-  "kanban.",
-  "operator.",
-  "candidate.",
-  "fanout.",
-  "channel.",
-  "workflow.invoke.",
-  "run.",
-  "ship.",
-  "runtime.action.",
-  "web.action.",
-  "skills.",
-  "workdir.",
-  "reader.",
-  "user.",
-  "autopilot.",
-  "automation.",
-  "assignment.",
-  "agent.session.",
-  "spine_review.",
-];
-
 
 interface NewChannelDraft {
   name: string;
   channelId: string;
 }
-
-const SettingsRoute = lazy(() => import("../components/settings/SettingsPage").then(m => ({ default: m.SettingsPage })));
-const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 
 interface HeadlessActionProposal {
   action: string;
@@ -303,8 +272,10 @@ function readInitialQuery() {
     window.history.replaceState(null, "", `?${params.toString()}`);
   }
   const view = params.get("view");
+  const overview = params.get("overview");
   const mobileDefaultList = window.matchMedia?.("(max-width: 680px)").matches ?? false;
   return {
+    overviewTab: (overview === "agents" || overview === "usage" ? overview : "home") as OverviewTab,
     page: params.get("agent") === "open"
       ? ("chat" as PageId)
       : (PAGES.includes(resolved.page as PageId) ? (resolved.page as PageId) : "chat"),
@@ -314,6 +285,7 @@ function readInitialQuery() {
     channel: params.get("channel") ?? "",
     project: params.get("project") ?? "",
     plan: params.get("plan"),
+    focus: resolved.page==="chat" ? params.get("focusThread") || "" : "",
   };
 }
 
@@ -332,69 +304,7 @@ function snapshotAgeLabel(value?: string): string {
 }
 
 function prependEvent(events: RecentEvent[], event: RecentEvent): RecentEvent[] {
-  return [event, ...events].slice(0, 120);
-}
-
-// Control-loop churn events fire ~1/second on live projects (observed:
-// task.requeue.skipped at 1 Hz on r10). Each one matches a refresh prefix and
-// used to trigger a slice reload per event — a request storm that resonated
-// with the server-side rebuild storm. These carry no operator-visible state.
-function shouldRefreshForEvent(eventType: string): boolean {
-  if (isRefreshNoiseEventType(eventType)) return false;
-  if (LOCAL_AGENT_STREAM_EVENTS.has(eventType)) return false;
-  return (
-    REFRESH_EVENT_TYPES.has(eventType)
-    || REFRESH_EVENT_PREFIXES.some((prefix) => eventType.startsWith(prefix))
-  );
-}
-
-function connectionStatusView({
-  activeProjectId,
-  error,
-  liveState,
-  snapshot,
-  snapshotRequired,
-}: {
-  activeProjectId: string;
-  error: string | null;
-  liveState: LiveState;
-  snapshot: Snapshot | null;
-  snapshotRequired: boolean;
-}): { className: string; label: string; title: string } {
-  if (!activeProjectId) {
-    return { className: "status-idle", label: "no project", title: "No active workspace project." };
-  }
-  if (error) {
-    return { className: "status-degraded", label: "degraded", title: error };
-  }
-  if (!snapshot) {
-    if (!snapshotRequired) {
-      if (liveState === "live") {
-        return { className: "status-live", label: "synced", title: "Project slice and event stream are connected." };
-      }
-      if (liveState === "reconnecting") {
-        return { className: "status-reconnecting", label: "stream reconnecting", title: "Project slice is loaded; event stream is reconnecting." };
-      }
-      if (liveState === "degraded") {
-        return { className: "status-degraded", label: "stream degraded", title: "Project slice is loaded; event stream needs recovery." };
-      }
-      return { className: "status-loading", label: "stream pending", title: "Project slice is rendered; waiting for event stream connection." };
-    }
-    return { className: "status-loading", label: "snapshot pending", title: "Project shell is rendered; waiting for the snapshot projection." };
-  }
-  if ((snapshot.runtime as { runtime_state?: string }).runtime_state === "archived") {
-    return { className: "status-idle", label: "archived", title: "Archived project: data is a historical record, no live runtime." };
-  }
-  if (liveState === "live") {
-    return { className: "status-live", label: "synced", title: "Snapshot and project event stream are connected." };
-  }
-  if (liveState === "reconnecting") {
-    return { className: "status-reconnecting", label: "stream reconnecting", title: "Snapshot is loaded; event stream is reconnecting." };
-  }
-  if (liveState === "degraded") {
-    return { className: "status-degraded", label: "stream degraded", title: "Snapshot is loaded; event stream needs recovery." };
-  }
-  return { className: "status-loading", label: "stream pending", title: "Snapshot is loaded; waiting for event stream connection." };
+  return [event, ...events].slice(0, RECENT_EVENT_LIMIT);
 }
 
 function emptyNewChannelDraft(): NewChannelDraft {
@@ -412,10 +322,7 @@ function emptyProjectWizardDraft(
     name: "",
     description: "",
     stack: "",
-    backend: onboarding?.primary_backend || onboarding?.backend || "codex",
-    mixedEnabled: Boolean(
-      onboarding?.mixed_available && onboarding?.mixed_enabled,
-    ),
+    ...initialAssistants(onboarding),
   };
 }
 
@@ -432,27 +339,6 @@ function skillRefOptions(summary: SkillsSummary | null | undefined): string[] {
     if (skill.name) values.add(`skills/${skill.name}/SKILL.md`);
   });
   return Array.from(values).sort();
-}
-
-function normalizeWebActionToken(value: string): string {
-  let base = value.trim();
-  if (
-    base.length >= 2
-    && ((base.startsWith('"') && base.endsWith('"'))
-      || (base.startsWith("'") && base.endsWith("'"))
-      || (base.startsWith("`") && base.endsWith("`")))
-  ) {
-    base = base.slice(1, -1).trim();
-  }
-  // Header values must be latin1 (ByteString). A token pasted from the masked
-  // password field (• = U+2022) or carrying stray unicode would otherwise
-  // crash fetch ("character ... greater than 255"). Keep only printable ASCII.
-  let out = "";
-  for (const ch of base) {
-    const code = ch.charCodeAt(0);
-    if (code >= 0x21 && code <= 0x7e) out += ch;
-  }
-  return out;
 }
 
 function storedWebActionToken(): string {
@@ -473,14 +359,6 @@ function projectCanOpenBoard(project: WorkspaceProject | null | undefined): bool
   if (project.can_open_board === true) return true;
   if (project.lifecycle) return project.lifecycle.can_open_board === true;
   return true;
-}
-
-function projectLifecycleReason(project: WorkspaceProject | null | undefined): string {
-  if (!project) return "No Project selected.";
-  return project.lifecycle?.reason
-    || (project.lifecycle?.has_config === false ? "zf.yaml is missing." : "")
-    || (project.lifecycle?.initialized === false ? "Project runtime state is not initialized." : "")
-    || "Project is not ready to open.";
 }
 
 function headlessActionProposal(payload: Record<string, unknown>): HeadlessActionProposal | null {
@@ -575,7 +453,8 @@ function canonicalChatBackend(backend: OperatorBackend): OperatorBackend {
 
 export function App() {
   const initial = useMemo(() => readInitialQuery(), []);
-  const [workspaceProjects, setWorkspaceProjects] = useState<WorkspaceProject[]>([]);
+  const [loadedProjects, setWorkspaceProjects] = useState<WorkspaceProject[] | null>(null);
+  const workspaceProjects = loadedProjects ?? [];
   // The project `zf web` was started with. It is re-injected into every
   // /api/workspace/projects response, so deleting it from the registry is a
   // silent no-op — disable its delete affordance instead of faking success.
@@ -598,9 +477,6 @@ export function App() {
   // still-pending proposals once they aged past the event window, silently
   // removing the operator's Accept entry point. Fetch the durable projection.
   const [kanbanPendingProposals, setKanbanPendingProposals] = useState<PendingKanbanProposal[]>([]);
-  const [inboxPendingCount, setInboxPendingCount] = useState<number | null>(null);
-  const [mainBotNeedsYouCount, setMainBotNeedsYouCount] = useState<number>(0);
-  const inboxCountEpoch = useRef(0);
   const [selectedChannelId, setSelectedChannelId] = useState(initial.channel);
   const [channelDetail, setChannelDetail] = useState<ChannelDetail | null>(null);
   const [channelLoadError, setChannelLoadError] = useState<string | null>(null);
@@ -608,6 +484,7 @@ export function App() {
   const [taskDetail, setTaskDetail] = useState<TaskDetailModel | null>(null);
   const [taskLoadError, setTaskLoadError] = useState<string | null>(null);
   const [page, setPage] = useState<PageId>(initial.page);
+  const [overviewTab, setOverviewTab] = useState(initial.overviewTab);
   useDashboardProjectionRefresh(activeProjectId, page, snapshot, setSnapshot);
   const boardBootstrap = useBoardBootstrap(activeProjectId, page === "board", snapshot);
   const boardSource = snapshot?.project.project_id === activeProjectId ? snapshot : boardBootstrap;
@@ -623,12 +500,14 @@ export function App() {
   const [quickFilter, setQuickFilter] = useState("all");
   const [textFilter, setTextFilter] = useState("");
   const [eventFilter, setEventFilter] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
+  const compactRail = useCompactRail();
+  const [reconnect, setReconnect] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null);
   const [projectionDetail, setProjectionDetail] = useState<Record<string, unknown> | null>(null);
   const projectionNavigationRef = useRef("");
   const [actionResult, setActionResult] = useState<ActionResponse | null>(null);
-  const [webActionTokenPresent, setWebActionTokenPresent] = useState(false);
+  const [webActionTokenPresent, setWebActionTokenPresent] = useState<boolean | null>(null);
   const [webSessionStatus, setWebSessionStatus] = useState<NonNullable<RuntimeSummary["web_session"]> | null>(null);
   // The server can switch a running legacy tab to password login. Its first
   // challenge can also arrive from the session bootstrap request itself.
@@ -637,6 +516,8 @@ export function App() {
   const { preferences, t } = useUiPreferences();
   const themeMode = preferences.theme;
   const [commandOpen, setCommandOpen] = useState(false);
+  const pendingWorkItem = useRef<{ project: string; text: string } | null>(null);
+  useEffect(() => { if (page !== "chat") pendingWorkItem.current = null; }, [page]);
   const pendingTerminalQuote = useRef<{ project: string; target: string; text: string } | null>(null);
   const consumeTerminalQuote = useCallback((project: string, target: string) => {
     const pending = pendingTerminalQuote.current;
@@ -646,7 +527,9 @@ export function App() {
   }, []);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalHandoff, setTerminalHandoff] = useState<TerminalHandoffRequest | null>(null);
-  const [mainBotTargetThread, setMainBotTargetThread] = useState<{ threadId: string; nonce: number }>({ threadId: "", nonce: 0 });
+  const [mainBotTargetThread, setMainBotTargetThread] = useState<{ threadId: string; nonce: number }>({ threadId: initial.focus, nonce: initial.focus ? 1 : 0 });
+  const [stashProject, setStashProject] = useState("");
+  const [swarmTarget, setSwarmTarget] = useState<SwarmTarget>();
   const [mainBotNewChatNonce, setMainBotNewChatNonce] = useState(0);
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newChannelDraft, setNewChannelDraft] = useState<NewChannelDraft>(() => emptyNewChannelDraft());
@@ -654,11 +537,14 @@ export function App() {
   const [addAgentDraft, setAddAgentDraft] = useState<AddAgentDraft>(() => emptyAddAgentDraft());
   const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
   const [projectWizardOpen, setProjectWizardOpen] = useState(false);
+  const projectWizardInstance = useRef(0);
   const [projectWizardDraft, setProjectWizardDraft] = useState<ProjectAdmissionDraft>(() => emptyProjectWizardDraft());
   const [projectWizardInspection, setProjectWizardInspection] = useState<WorkspaceProjectPathInspection | null>(null);
   const [projectWizardBusy, setProjectWizardBusy] = useState(false);
   const [projectWizardError, setProjectWizardError] = useState("");
-  const [projectSetupNotice, setProjectSetupNotice] = useState<{ projectId: string; message: string } | null>(null);
+  const [projectSetupNotice, setProjectSetupNotice] = useState<{ projectId: string; result: Record<string, unknown> } | null>(null);
+  const [reviewProviders, setReviewProviders] = useState(() =>
+    new URLSearchParams(window.location.search).get("setup") === "providers");
   const [showWelcome, setShowWelcome] = useState<boolean | null>(null);
   const [welcomeAttempt, retryWelcome] = useState(0);
   const [welcomeError, setWelcomeError] = useState(false);
@@ -667,12 +553,15 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     setSessionError(false);
-    getWebSession()
-      .then((session) => {
-        if (cancelled) return;
-        setWebSessionStatus(session);
-      })
-      .catch(() => { if (!cancelled) setSessionError(true); });
+    queueMicrotask(async () => {
+      if (cancelled) return;
+      try {
+        const session = await getWebSession();
+        if (!cancelled) setWebSessionStatus(session);
+      } catch {
+        if (!cancelled) setSessionError(true);
+      }
+    });
     return () => { cancelled = true; };
   }, [sessionAttempt]);
   const sessionMode = webSessionStatus?.mode;
@@ -684,17 +573,18 @@ export function App() {
       .then((o) => {
         if (!cancelled) {
           setOnboardingStatus(o);
-          setShowWelcome(o.show_welcome);
+          setShowWelcome(o.show_welcome && !canStartCloudProject(sessionMode, o));
         }
       })
       .catch(() => { if (!cancelled) setWelcomeError(true); });
     return () => { cancelled = true; };
   }, [sessionMode, welcomeAttempt]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!sessionMode) return;
-    configureDashboardSession(window.localStorage, sessionMode);
+    configureDashboardSession(window.localStorage, sessionMode, webSessionStatus?.local_account);
+    window.dispatchEvent(new Event("zf:dashboard-session-ready"));
     setWebActionTokenPresent(Boolean(storedWebActionToken()));
-  }, [sessionMode]);
+  }, [sessionMode, webSessionStatus?.local_account]);
   const [orchestratorFocusSignal, setOrchestratorFocusSignal] = useState(0);
   const [liveState, setLiveState] = useState<LiveState>("connecting");
   const [error, setError] = useState<string | null>(null);
@@ -704,8 +594,10 @@ export function App() {
   const liveRefreshRef = useRef<((event: RecentEvent, reason: "event" | "gap" | "error") => void) | null>(null);
   const lastSeqRef = useRef(0);
   const selectedChannelIdRef = useRef(selectedChannelId);
-  const channelDetailRequestGateRef = useRef(new LatestRequestGate());
-  const channelHistoryRequestGateRef = useRef(new LatestRequestGate());
+  const channelFeed = useChannelLiveConvergence({
+    projectId: activeProjectId, channelId: page === "channels" ? selectedChannelId : "",
+    detail: channelDetail, setDetail: setChannelDetail, setError: setChannelLoadError,
+  });
   const { channelDiagnosticsDetail, channelDiagnosticsLoading, channelDiagnosticsError,
     loadChannelDiagnostics, invalidateChannelDiagnostics } = useChannelDiagnostics({
     activeProjectId, selectedChannelId, selectedChannelIdRef, conversationSeq: Number(channelDetail?.seq || 0),
@@ -713,10 +605,7 @@ export function App() {
   const recoverStreamGap = useProjectStreamGapRecovery({
     activeProjectId, page, selectedChannelId, lastSeqRef, setEvents, setSnapshot, setDeliveryFeaturesPage,
     setChannelsPage, setChannelLoadError, setSelectedChannelId,
-    setChannelDetail: (fresh) => setChannelDetail((current) => (
-      mergeChannelConversationRefresh(current, fresh)
-    )),
-    channelDetailRequestGate: channelDetailRequestGateRef.current,
+    refreshChannel: channelFeed.refresh,
     setKanbanPendingProposals, setError,
   });
 
@@ -726,13 +615,12 @@ export function App() {
       const fromBoard = allBoardTasks(boardSource, { includeArchived: true, includeHidden: true }).find((task) => task.id === selectedTaskId);
       if (fromBoard) return fromBoard;
     }
-    // Fall back to the independently-fetched task detail so the task page renders
-    // its header without waiting for the (shell) light snapshot to load/resolve.
+    // Standalone task pages own their record and do not load the whole board.
     if (taskDetail?.task && taskDetail.task.id === selectedTaskId) return taskDetail.task;
     return null;
   }, [selectedTaskId, boardSource, taskDetail]);
   const actionGate = useMemo(
-    () => dashboardActionAccess(webSessionStatus, webActionTokenPresent),
+    () => dashboardActionAccess(webSessionStatus, Boolean(webActionTokenPresent)),
     [webActionTokenPresent, webSessionStatus],
   );
   const activeProject = useMemo(
@@ -745,10 +633,6 @@ export function App() {
   useEffect(() => {
     selectedChannelIdRef.current = selectedChannelId;
   }, [selectedChannelId]);
-
-  useEffect(() => {
-    channelHistoryRequestGateRef.current.invalidate();
-  }, [activeProjectId, selectedChannelId]);
 
   useEffect(() => {
     if (activeProjectId) {
@@ -812,7 +696,7 @@ export function App() {
     setSelectedChannelId((current) => (
       current && next.channels.some((item) => channelIdOf(item) === current)
         ? current
-        : channelIdOf(next.channels[0]) || "ch-zaofu"
+        : channelIdOf(next.channels[0])
     ));
     if (projectionNeedsFresh(next)) {
       const timers = sliceRefreshTimersRef.current;
@@ -828,7 +712,7 @@ export function App() {
           setSelectedChannelId((current) => (
             current && fresh.channels.some((item) => channelIdOf(item) === current)
               ? current
-              : channelIdOf(fresh.channels[0]) || "ch-zaofu"
+              : channelIdOf(fresh.channels[0])
           ));
         }).catch(() => undefined);
       }, 2500));
@@ -846,25 +730,10 @@ export function App() {
     if (terminalOpen && projectToolsAvailable && !snapshot) void loadSnapshot("light").catch(() => undefined);
   }, [terminalOpen, projectToolsAvailable, snapshot, loadSnapshot]);
 
-  useEffect(() => { pendingTerminalQuote.current = null; }, [activeProjectId]);
-
-  const loadEarlierChannelMessages = useCallback(async () => {
-    const channelId = selectedChannelId || "ch-zaofu";
-    const cursor = channelDetail?.next_before || channelDetail?.page?.next_before || "";
-    if (!cursor || !channelDetail?.has_more) return;
-    const projectId = activeProjectId || undefined;
-    const ticket = channelHistoryRequestGateRef.current.issue();
-    const earlier = await getChannelConversation(channelId, projectId, {
-      before: cursor,
-      limit: 50,
-      requireFresh: true,
-    });
-    if (!channelHistoryRequestGateRef.current.isCurrent(ticket)) return;
-    if (selectedChannelIdRef.current !== channelId) return;
-    setChannelDetail((current) => (
-      current ? mergeChannelConversationPages(current, earlier) : earlier
-    ));
-  }, [activeProjectId, channelDetail, selectedChannelId]);
+  useEffect(() => { pendingTerminalQuote.current = null; pendingWorkItem.current = null; }, [activeProjectId]);
+  useEffect(() => {
+    if (!terminalOpen || terminalHandoff?.projectId !== activeProjectId) setTerminalHandoff(null);
+  }, [activeProjectId, terminalHandoff, terminalOpen]);
 
   const loadKanbanProposals = useCallback(async () => {
     const requestedProjectId = activeProjectId || "";
@@ -937,13 +806,18 @@ export function App() {
   }, [refresh]);
 
   useEffect(() => {
+    const board = snapshotLoadKindForPage(page) === "board";
+    const unsubscribe = board ? onPageChange(activeProjectId, "board", async () => {
+      const ticket = projectRequestScope.capture(activeProjectId);
+      try { await loadSnapshot(); }
+      catch (reason) { if (projectRequestScope.isCurrent(ticket)) setError(String(reason)); }
+    }) : undefined;
     liveRefreshRef.current = (event, reason) => {
-      // Trailing debounce: coalesce event bursts into one slice reload.
-      // A single real event still refreshes within ~1.5s.
+      // Preserve a deadline during continuous bursts, including on long runs.
       const scheduleSlice = (key: string, fn: () => void) => {
         const timers = sliceRefreshTimersRef.current;
         const existing = timers.get(key);
-        if (existing !== undefined) window.clearTimeout(existing);
+        if (existing !== undefined) return;
         timers.set(key, window.setTimeout(() => {
           timers.delete(key);
           fn();
@@ -971,26 +845,8 @@ export function App() {
           if (channelRefresh.summary) {
             scheduleSlice("channels", () => void loadChannels());
           }
-          const channelId = textValue(payload.channel_id) || selectedChannelIdRef.current;
-          if (!channelId || channelId === selectedChannelIdRef.current) {
-            scheduleSlice(`channel-conversation:${channelId || "selected"}`, () => {
-              const ticket = projectRequestScope.capture(activeProjectId);
-              const detailTicket = channelDetailRequestGateRef.current.issue();
-              void getChannelConversation(
-                selectedChannelIdRef.current || "ch-zaofu",
-                activeProjectId || undefined,
-                { requireFresh: true },
-              )
-                .then((detail) => {
-                  if (!projectRequestScope.isCurrent(ticket)) return;
-                  if (!channelDetailRequestGateRef.current.isCurrent(detailTicket)) return;
-                  if (selectedChannelIdRef.current === channelId || !channelId) {
-                    setChannelDetail((current) => mergeChannelConversationRefresh(current, detail));
-                  }
-                })
-                .catch(() => undefined);
-            });
-          }
+          const channelId = textValue(payload.channel_id);
+          if (!channelId || channelId === selectedChannelIdRef.current) channelFeed.schedule();
         }
         return;
       }
@@ -999,10 +855,11 @@ export function App() {
         || eventType.startsWith("feature.")
         || eventType.startsWith("dev.")
         || eventType.startsWith("review.")
+        || eventType.startsWith("verify.")
         || eventType.startsWith("test.")
         || eventType.startsWith("judge.")
       ) {
-        if (BOARD_REFRESH_PAGES.has(page)) scheduleSlice("snapshot", () => void loadSnapshot());
+        if (!board && BOARD_REFRESH_PAGES.has(page)) scheduleSlice("snapshot", () => void loadSnapshot());
         if (MEASURE_REFRESH_PAGES.has(page)) scheduleSlice("delivery", () => void loadDeliveryFeatures());
         return;
       }
@@ -1014,7 +871,9 @@ export function App() {
         || eventType.startsWith("ship.")
       ) {
         if (MEASURE_REFRESH_PAGES.has(page)) scheduleSlice("delivery", () => void loadDeliveryFeatures());
-        if (isObservabilityPage(page)) scheduleSlice("snapshot", () => void loadSnapshot());
+        if (isObservabilityPage(page)) {
+          scheduleSlice("snapshot", () => void loadSnapshot());
+        }
         return;
       }
       if (
@@ -1026,11 +885,9 @@ export function App() {
         if (page === "runtime") scheduleSlice("snapshot", () => void loadSnapshot());
         return;
       }
-      if (eventType.startsWith("operator.") && page === "inbox") {
-        scheduleSlice("snapshot", () => void loadSnapshot());
-      }
     };
-  }, [activeProjectId, loadChannels, loadDeliveryFeatures, loadKanbanProposals, loadSnapshot, page]);
+    return unsubscribe;
+  }, [activeProjectId, channelFeed, loadChannels, loadDeliveryFeatures, loadKanbanProposals, loadSnapshot, page]);
 
   // Unified header source (doc116 §5/§11.1): cheap canonical health, never
   // the snapshot bundle — pages that skip the snapshot still get a truthful
@@ -1058,31 +915,30 @@ export function App() {
     };
   }, [activeProjectId]);
 
-  // The navigation badge follows unread decisions on every project page.
+  const [credentialRevision, setCredentialRevision] = useState(0);
   useEffect(() => {
-    inboxCountEpoch.current += 1;
-    if (!activeProjectId) {
-      setInboxPendingCount(null);
-      return undefined;
+    function changed(event: StorageEvent) {
+      if (event.key && event.key !== "zf.webActionToken") return;
+      setCredentialRevision(value => value + 1);
+      setWebActionTokenPresent(Boolean(storedWebActionToken()));
     }
-    setInboxPendingCount(null);
-    let cancelled = false;
-    const pull = async () => {
-      const ticket = ++inboxCountEpoch.current;
-      try {
-        const inbox = await getOperatorInbox(activeProjectId || undefined);
-        if (!cancelled && ticket === inboxCountEpoch.current) setInboxPendingCount(inbox.summary.unread ?? 0);
-      } catch {
-        if (!cancelled && ticket === inboxCountEpoch.current) setInboxPendingCount(null);
-      }
-    };
-    void pull();
-    const timer = window.setInterval(() => void pull(), 15000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activeProjectId]);
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
+  // Wait for configureDashboardSession to reconcile any launch token before the first read.
+  const access = sessionMode && webActionTokenPresent !== null
+    ? JSON.stringify([sessionMode, webSessionStatus?.username, actionGate.actionReady, credentialRevision])
+    : "";
+  const reads = useNavigationReads(activeProjectId, access, page, actionGate.actionReady);
+  const [loadedChat, setLoadedChat] = useState("");
+  useEffect(() => { setLoadedChat(""); }, [activeProjectId, page]);
+  const { inboxPendingCount, onInboxUpdate } = useInboxPendingCount(
+    activeProjectId, reads.inbox, reads.count, Boolean(access && activeProjectId), page === "inbox", actionResult,
+    (page === "chat" && loadedChat !== activeProjectId) || (page === "channels" && !channelDetail)
+      || (page === "task" && !taskDetail && !taskLoadError)
+      || page === "workflows" || snapshotLoadKindForPage(page) === "board",
+  );
+
 
   useEffect(() => {
     const current = new URLSearchParams(window.location.search);
@@ -1090,7 +946,7 @@ export function App() {
     for (const [key, value] of current.entries()) {
       if (
         (page === "observability" && key.startsWith("obs_"))
-        || (page === "behavior-loop" && BEHAVIOR_LOOP_QUERY_KEYS.has(key))
+        || (page === "behavior-loop" && current.get("page") === page && BEHAVIOR_LOOP_QUERY_KEYS.has(key))
         || PAGE_QUERY_KEYS[page]?.has(key)
       ) {
         params.set(key, value);
@@ -1098,15 +954,19 @@ export function App() {
     }
     if (activeProjectId) params.set("project", activeProjectId);
     params.set("page", page);
+    if (page === "project" && overviewTab !== "home") params.set("overview", overviewTab);
     if (page === "board") {
       params.set("view", viewMode);
       if (statusFilter !== "all") params.set("status", statusFilter);
     }
-    if (page === "channels") params.set("channel", selectedChannelId);
-    if (selectedTaskId && (page !== "board" || boardTaskOpen)) params.set("task", selectedTaskId);
+    if (page === "channels" && selectedChannelId) params.set("channel", selectedChannelId);
+    // The reader and event filters use the selection. Other destinations
+    // only inherit a task from an explicit link to that same page.
+    const explicitTask = page !== "board" && current.get("page") === page && current.get("task") === selectedTaskId;
+    if (selectedTaskId && (readingTask || isObservabilityPage(page) || explicitTask)) params.set("task", selectedTaskId);
     const planLocation = page === "inbox" && params.has("plan") ? window.location.hash : "";
     window.history.replaceState(page === "board" && boardTaskOpen ? window.history.state : null, "", `?${params.toString()}${planLocation}`);
-  }, [activeProjectId, page, selectedChannelId, selectedTaskId, statusFilter, boardTaskOpen, viewMode]);
+  }, [activeProjectId, page, overviewTab, selectedChannelId, selectedTaskId, statusFilter, boardTaskOpen, readingTask, viewMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1172,7 +1032,7 @@ export function App() {
             setChannelsPage(initialChannels);
             setChannelLoadError(null);
             if (!selectedChannelId || !initialChannels.channels.some((item) => channelIdOf(item) === selectedChannelId)) {
-              setSelectedChannelId(channelIdOf(initialChannels.channels[0]) || "ch-zaofu");
+              setSelectedChannelId(channelIdOf(initialChannels.channels[0]));
             }
             if (projectionNeedsFresh(initialChannels)) {
               const timers = sliceRefreshTimersRef.current;
@@ -1187,7 +1047,7 @@ export function App() {
                   setSelectedChannelId((current) => (
                     current && freshChannels.channels.some((item) => channelIdOf(item) === current)
                       ? current
-                      : channelIdOf(freshChannels.channels[0]) || "ch-zaofu"
+                      : channelIdOf(freshChannels.channels[0])
                   ));
                 }).catch(() => undefined);
               }, 2500));
@@ -1256,6 +1116,8 @@ export function App() {
     function connectStream(cursor: number, projectId: string) {
       eventBusRef.current?.close();
       const ticket = projectRequestScope.capture(projectId);
+      let opened = false;
+      let recoveredGap = false;
       const bus = new ProjectEventBus({
         cursor,
         projectId,
@@ -1263,14 +1125,25 @@ export function App() {
         onRefresh: (event, reason) => {
           liveRefreshRef.current?.(event, reason);
         },
-        onRecoverGap: (_event, recoveryProjectId) => recoverStreamGap(recoveryProjectId),
+        onRecoverGap: async (_event, recoveryProjectId) => {
+          const seq = await recoverStreamGap(recoveryProjectId);
+          recoveredGap = true;
+          return seq;
+        },
         onStatusChange: (state) => {
-          if (projectRequestScope.isCurrent(ticket)) setLiveState(state);
+          if (!projectRequestScope.isCurrent(ticket)) return;
+          if (state === "live") {
+            if (opened || recoveredGap) notifyStreamResume(projectId, recoveredGap);
+            opened = true;
+            recoveredGap = false;
+          }
+          setLiveState(state);
         },
       });
       bus.subscribe(({ event, seq }) => {
         if (!projectRequestScope.isCurrent(ticket)) return;
         if (seq) lastSeqRef.current = Math.max(lastSeqRef.current, seq);
+        notifyPageEvent(projectId, event.type);
         setEvents((current) => prependEvent(current, event));
         const reader = taskRefresh.current;
         if (!reader || !event.task_id || !isTaskBusinessEvent(event.type)) return;
@@ -1279,7 +1152,7 @@ export function App() {
           || ["task.created", "task.updated", "task.contract.update"].includes(event.type)) reader.schedule();
       });
       eventBusRef.current = bus;
-      bus.connect();
+      bus.connectForPage(window);
     }
 
     void bootstrap();
@@ -1292,7 +1165,7 @@ export function App() {
       }
       sliceRefreshTimersRef.current.clear();
     };
-  }, [activeProjectId, page]);
+  }, [activeProjectId, page, reconnect]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1339,8 +1212,10 @@ export function App() {
       if (!cancelled && pending) schedule();
     }
     if (readingTask) taskRefresh.current = { taskId, related: new Set(), schedule };
+    const unsubscribe = readingTask ? onStreamResume(activeProjectId, schedule) : undefined;
     void reload();
     return () => {
+      unsubscribe?.();
       cancelled = true;
       window.clearTimeout(timer);
       taskRefresh.current = null;
@@ -1386,44 +1261,12 @@ export function App() {
     return () => { cancelled = true; };
   }, [activeProjectId, page, projectRequestScope]);
 
-  useEffect(() => {
-    if (page !== "channels") return;
-    let cancelled = false;
-    setChannelLoadError(null);
-    if (!selectedChannelId) {
-      setChannelDetail(null);
-      return;
-    }
-    const detailTicket = channelDetailRequestGateRef.current.issue();
-    void getChannelConversation(
-      selectedChannelId,
-      activeProjectId || undefined,
-      { requireFresh: true },
-    ).then((detail) => {
-      if (!cancelled && channelDetailRequestGateRef.current.isCurrent(detailTicket)) {
-        setChannelDetail((current) => mergeChannelConversationRefresh(current, detail));
-      }
-    }).catch((err) => {
-      if (cancelled || !channelDetailRequestGateRef.current.isCurrent(detailTicket)) return;
-      const message = err instanceof Error ? err.message : String(err);
-      setChannelLoadError(message);
-      setChannelDetail(null);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProjectId, page, selectedChannelId]);
-
-  useChannelLiveConvergence({
-    activeProjectId, channelDetail, channelDetailRequestGateRef, page, projectRequestScope,
-    selectedChannelId, selectedChannelIdRef, setChannelDetail,
-  });
-
   useEffect(() => { if (page !== "board") setBoardTaskOpen(false); }, [page]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !event.isComposing
+        && !event.defaultPrevented && !document.querySelector('dialog[open], [aria-modal="true"]')) {
         event.preventDefault();
         setCommandOpen(true);
       }
@@ -1492,15 +1335,6 @@ export function App() {
     };
   }, [page, projectionDetail, selectedTask, selectedTaskId, taskDetail]);
 
-  async function runSearch() {
-    const requestedProjectId = activeProjectId || "";
-    const ticket = projectRequestScope.capture(requestedProjectId);
-    const result = await search(searchQuery, 80, requestedProjectId || undefined);
-    if (!projectRequestScope.isCurrent(ticket)) return;
-    setSearchResult(result);
-    setPage("events");
-  }
-
   async function submitAction(action: string, payload: Record<string, unknown>) {
     const requestedProjectId = activeProjectId || "";
     const ticket = projectRequestScope.capture(requestedProjectId);
@@ -1558,12 +1392,16 @@ export function App() {
   }
 
   async function validateProjectWizardPath() {
+    const instance = projectWizardInstance.current;
     const root = projectWizardDraft.root.trim();
     if (!root) return;
     setProjectWizardBusy(true);
+    setProjectWizardInspection(null);
     setProjectWizardError("");
     try {
-      const result = await validateWorkspaceProjectPath(root);
+      const path = resolveWorkspaceProjectPath(root, onboardingStatus?.private_project_root);
+      const result = await validateWorkspaceProjectPath(path);
+      if (instance !== projectWizardInstance.current) return;
       setProjectWizardInspection(result);
       if (result.admission.action === "initialize_project") {
         setProjectWizardDraft((current) => (
@@ -1573,20 +1411,22 @@ export function App() {
         ));
       }
     } catch (err) {
+      if (instance !== projectWizardInstance.current) return;
       const reason = err instanceof Error ? err.message : String(err);
       if (reason.includes("missing or invalid web action token/session")) {
         window.localStorage.removeItem("zf.webActionToken");
         setWebActionTokenPresent(false);
       }
-      setProjectWizardInspection(null);
       setProjectWizardError(reason);
     } finally {
-      setProjectWizardBusy(false);
+      if (instance === projectWizardInstance.current) setProjectWizardBusy(false);
     }
   }
 
   async function submitProjectWizard() {
-    const root = projectWizardDraft.root.trim();
+    const root = onboardingStatus?.private_project_root
+      ? projectWizardInspection?.root_resolved
+      : projectWizardDraft.root.trim();
     const action = projectWizardInspection?.admission.action;
     if (!root || !action || action === "blocked") return;
     setProjectWizardBusy(true);
@@ -1611,6 +1451,7 @@ export function App() {
             stack: projectWizardDraft.stack || undefined,
             backend: projectWizardDraft.backend,
             mixed_enabled: projectWizardDraft.mixedEnabled,
+            verify_backend: projectWizardDraft.verifyBackend || undefined,
           } : {}),
         });
       if (actionFailed(result)) {
@@ -1628,15 +1469,18 @@ export function App() {
       if (!projectId) throw new Error("project action did not return a project id");
       await loadWorkspaceProjects();
       switchProject(projectId);
-      if (recordValue(result.git_readiness)?.ready === false) {
-        setProjectSetupNotice({ projectId, message: "Project created. Workflow preparation needs a Git baseline: review an explicit source file list and exclusions with zaofu agent, then approve initialization and retry preparation." });
-      }
+      showInitResult(projectId, result);
       setProjectWizardOpen(false);
     } catch (err) {
       setProjectWizardError(err instanceof Error ? err.message : String(err));
     } finally {
       setProjectWizardBusy(false);
     }
+  }
+
+  function showInitResult(projectId: string, result: Record<string, unknown>) {
+    const hasNotice = result.git_hook || result.setup_suggestion || recordValue(result.git_readiness)?.ready === false;
+    setProjectSetupNotice(hasNotice && !actionFailed(result) ? { projectId, result } : null);
   }
 
   async function initializeActiveProject() {
@@ -1646,6 +1490,7 @@ export function App() {
       workspace: "default",
     });
     setActionResult(result as unknown as ActionResponse);
+    showInitResult(activeProject.project_id, result);
     await loadWorkspaceProjects();
     await refresh();
   }
@@ -1665,16 +1510,8 @@ export function App() {
     let refreshTimer: ReturnType<typeof window.setInterval> | null = null;
     let refreshBusy = false;
     async function refreshChannelProjection() {
-      const detailTicket = channelDetailRequestGateRef.current.issue();
-      const [detail, recent] = await Promise.all([
-        getChannelConversation(channelId, projectId, { requireFresh: true }),
-        getRecentEvents(60, projectId),
-      ]);
-      if (!projectRequestScope.isCurrent(ticket)) return;
-      if (selectedChannelIdRef.current === channelId
-        && channelDetailRequestGateRef.current.isCurrent(detailTicket)) {
-        setChannelDetail((current) => mergeChannelConversationRefresh(current, detail));
-      }
+      const [, recent] = await Promise.all([channelFeed.refresh(), getRecentEvents(60, projectId)]);
+      if (!projectRequestScope.isCurrent(ticket) || selectedChannelIdRef.current !== channelId) return;
       setEvents(recent.slice().reverse());
     }
     function refreshWhilePosting() {
@@ -1721,7 +1558,13 @@ export function App() {
   const channelActions = createChannelActionAdapter({
     activeProjectId,
     channelDetail: channelDetail ? { ...channelDiagnosticsDetail, ...channelDetail } : null,
-    prepareTaskAgent: (taskId) => {
+    prepareTaskAgent: (taskId, agentThread, topic) => {
+      if (topic && agentThread) {
+        window.location.assign(agentReviewLink(activeProjectId, agentThread, selectedChannelId, topic,
+          String(channelDetail?.consensus?.[topic]?.proposed_event_id || "")));
+        return;
+      }
+      if (agentThread) setMainBotTargetThread(cur => ({ threadId: agentThread, nonce: cur.nonce + 1 }));
       if (taskId) setSelectedTaskId(taskId);
       openTaskAgent();
     },
@@ -1730,19 +1573,7 @@ export function App() {
         ? ""
         : window.localStorage.getItem("zf.operatorBackend") ?? ""
     ),
-    refreshChannelDetail: async () => {
-      const channelId = selectedChannelId || "ch-zaofu";
-      const projectId = activeProjectId || undefined;
-      const projectTicket = projectRequestScope.capture(projectId || "");
-      const detailTicket = channelDetailRequestGateRef.current.issue();
-      const detail = await getChannelConversation(channelId, projectId, {
-        requireFresh: true,
-      });
-      if (!projectRequestScope.isCurrent(projectTicket)) return;
-      if (selectedChannelIdRef.current !== channelId) return;
-      if (!channelDetailRequestGateRef.current.isCurrent(detailTicket)) return;
-      setChannelDetail((current) => mergeChannelConversationRefresh(current, detail));
-    },
+    refreshChannelDetail: channelFeed.refresh,
     selectedChannelId,
     snapshot,
     submitAction,
@@ -1806,7 +1637,7 @@ export function App() {
     });
     const fallback = (channelsPage?.channels ?? [])
       .map((channel) => channelIdOf(channel))
-      .find((id) => id && id !== channelId) || "ch-zaofu";
+      .find((id) => id && id !== channelId) || "";
     setSelectedChannelId(fallback);
   }
 
@@ -1927,8 +1758,9 @@ export function App() {
     return () => window.removeEventListener("keydown", dismiss);
   }, [boardTaskOpen]);
 
-  function saveWebActionToken(token: string) {
+  const saveWebActionToken = useCallback((token: string) => {
     const trimmed = normalizeWebActionToken(token);
+    setCredentialRevision(value => value + 1);
     if (trimmed) {
       window.localStorage.setItem("zf.webActionToken", trimmed);
       setWebActionTokenPresent(true);
@@ -1936,9 +1768,10 @@ export function App() {
     }
     window.localStorage.removeItem("zf.webActionToken");
     setWebActionTokenPresent(false);
-  }
+  }, []);
 
   function openProjectWizard() {
+    projectWizardInstance.current++;
     setProjectWizardDraft(emptyProjectWizardDraft(onboardingStatus));
     setProjectWizardInspection(null);
     setProjectWizardError("");
@@ -2086,18 +1919,36 @@ export function App() {
     }
   }
 
-  const topbarStatus = connectionStatusView({
+  const connectionStatus = connectionStatusView({
     activeProjectId,
     error,
     liveState,
     snapshot,
     snapshotRequired: pageLoadsSnapshot(page),
+    archived: projectHealth?.runtime_state === "archived",
+    setupRequired: Boolean(activeProject && !activeProjectReady),
   });
-  if (projectHealth?.runtime_state === "archived") {
-    topbarStatus.className = "status-idle";
-    topbarStatus.label = "archived";
-    topbarStatus.title = "Archived project: historical record, no live runtime.";
+  const chatHeader = page === "chat" && projectToolsAvailable;
+  const retryConnection = liveState === "degraded" || liveState === "reconnecting" || Boolean(error);
+  async function refreshWorkspace() {
+    if (refreshing || !projectToolsAvailable) return;
+    if (retryConnection) {
+      // Rebuild the subscription as well as the page data after a failed bootstrap.
+      invalidateProjectReadCache(activeProjectId);
+      setError(null);
+      setLiveState("connecting");
+      setReconnect(value => value + 1);
+      notifyStreamResume(activeProjectId);
+      return;
+    }
+    setRefreshing(true);
+    try { await refresh(); } finally { setRefreshing(false); }
   }
+  const workspaceTools = <WorkspaceTools
+    onSearch={() => setCommandOpen(true)}
+    terminalOpen={terminalOpen} onTerminal={() => {
+      if (selectProjectForTool()) setTerminalOpen(value => !value);
+    }} />;
   const topbarProjectName = snapshot?.project.name || activeProject?.name || projectLabelFromId(activeProjectId) || "ZaoFu Project";
 
   const taskDetailView = (
@@ -2115,12 +1966,13 @@ export function App() {
       onOpenTask={page === "board" ? openBoardTask : openTask}
       selectedTaskId={selectedTaskId}
       conversation={projectToolsAvailable && selectedTaskId && <TaskConversation
+        defer={!taskLoadError && taskDetail?.task?.id !== selectedTaskId}
         key={JSON.stringify([activeProjectId, selectedTaskId])}
         consumeTerminalQuote={consumeTerminalQuote}
         activeProjectId={activeProjectId} context={orchestratorContext} events={events} focusSignal={orchestratorFocusSignal}
         onAction={submitAction} onLockSession={() => void lockSession()} onOpenChannelThread={openChannelThread}
         onOpenTask={openTask} onSaveToken={saveWebActionToken} onUnlockSession={unlockSession}
-        snapshot={snapshot} access={actionGate} actionResult={actionResult}
+        snapshot={snapshot} access={actionGate} accessKey={access} actionResult={actionResult}
       />}
       task={selectedTask}
     />
@@ -2132,102 +1984,70 @@ export function App() {
   const accountControls = localAccount || cloudSession
     ? <AccountControls username={webSessionStatus?.username} local={localAccount} />
     : null;
-  if (sessionError && !sessionMode) return <main role="alert">登录状态加载失败。
-    <button type="button" onClick={() => retrySession(n => n + 1)}>重试</button></main>;
-  if (!localSettings && welcomeError) return <main role="alert">首次设置状态加载失败。
-    <button type="button" onClick={() => retryWelcome(n => n + 1)}>重试</button>{accountControls}</main>;
+  if (sessionError && !sessionMode) return <main role="alert">{t("Could not load sign-in status.")}
+    <button type="button" onClick={() => retrySession(n => n + 1)}>{t("Retry")}</button></main>;
+  if (!localSettings && welcomeError) return <main role="alert">{t("Could not load setup status.")}
+    <button type="button" onClick={() => retryWelcome(n => n + 1)}>{t("Retry")}</button>{accountControls}</main>;
   if (!localSettings && showWelcome === null && (sessionMode === "local_account" || sessionMode === "controller_session")) {
-    return <main role="status">正在读取工作台设置…</main>;
+    return <main role="status">{t("Loading workspace settings…")}</main>;
   }
-  if (!localSettings && showWelcome && onboardingStatus && sessionMode && sessionMode !== "read_only") {
+  if (sessionMode === "controller_session" && showWelcome && !reviewProviders &&
+      onboardingStatus?.cloud_start?.assistant && onboardingStatus.private_project_root &&
+      onboardingStatus.preflight.some(check => !check.ok && !check.optional)) {
+    return <main>{accountControls}<CloudCheckFailed status={onboardingStatus} retry={result => {
+      setOnboardingStatus(result);
+      setShowWelcome(result.show_welcome && !canStartCloudProject(sessionMode, result));
+    }} /></main>;
+  }
+  if ((reviewProviders || (!localSettings && showWelcome)) && onboardingStatus && sessionMode && sessionMode !== "read_only") {
     return (
-      <WelcomeWizard
-        initialStatus={onboardingStatus}
-        accessReady={actionGate.actionReady}
-        sessionAuthorized={sessionMode === "controller_session" || sessionMode === "local_account"}
-        accountControls={accountControls}
-        tokenPresent={webActionTokenPresent}
-        onSaveToken={saveWebActionToken}
-        onDone={() => {
-          setShowWelcome(false);
-          void getOnboarding().then(setOnboardingStatus).catch(() => undefined);
-          void loadWorkspaceProjects();
-        }}
-      />
+      <Suspense fallback={<main role="status">{t("Loading workspace settings…")}</main>}>
+        <WelcomeWizard
+          initialStatus={onboardingStatus}
+          review={reviewProviders && !showWelcome}
+          accessReady={actionGate.actionReady}
+          sessionAuthorized={sessionMode === "controller_session" || sessionMode === "local_account"}
+          accountControls={accountControls}
+          passcodeMode={sessionMode === "remote_passcode"}
+          onUnlock={unlockSession}
+          tokenPresent={Boolean(webActionTokenPresent)}
+          onSaveToken={saveWebActionToken}
+          onDone={() => {
+            setReviewProviders(false);
+            setShowWelcome(false);
+            void getOnboarding().then(setOnboardingStatus).catch(() => undefined);
+            void loadWorkspaceProjects();
+          }}
+        />
+      </Suspense>
     );
   }
 
   return (
     <div className={`app-shell ${page === "channels" ? "app-shell-channel" : ""} ${page === "chat" ? "app-shell-main-bot" : ""}`.trim()}>
-      <header className="topbar">
+      {!chatHeader && <header className="topbar">
         <div className="brand-block">
           <h1>{page === "board" ? t("Projects") : t(pageTitle(page))}</h1>
           {page === "board" && <><span className="breadcrumb-separator">/</span><span className="breadcrumb-current">{topbarProjectName}</span></>}
         </div>
-        <div className="status-row">
-          <div className="topbar-search-control">
-            <input
-              className="search-input"
-              aria-label="Search workspace"
-              placeholder={t("Search workspace…")}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void runSearch();
-              }}
-            />
-            <button
-              className="topbar-search-button"
-              type="button"
-              aria-label="Search"
-              title="Search workspace"
-              onClick={() => void runSearch()}
-            >
-              <Search size={15} strokeWidth={1.9} aria-hidden="true" />
-            </button>
-          </div>
-          <div className="topbar-runtime-cluster">
-            <div className="topbar-runtime-summary" aria-label="Dashboard data status">
-              <span className={`status-pill ${topbarStatus.className}`} title={topbarStatus.title}>{topbarStatus.label}</span>
-              {projectHealth ? (
-                <span className="topbar-activity mono" title={`snap #${projectHealth.seq} · projection ${projectHealth.projection?.state ?? "-"}`}>
-                  {projectHealth.active} active{projectHealth.queued > 0 ? ` · ${projectHealth.queued} queued` : ""} · {projectHealth.blocked} blocked
-                </span>
-              ) : null}
-            </div>
-            <button
-              className="topbar-tool-button topbar-refresh-button"
-              type="button"
-              aria-label="Refresh"
-              title="Refresh dashboard"
-              onClick={() => void refresh()}
-            >
-              <RefreshCw size={16} strokeWidth={1.9} aria-hidden="true" />
-            </button>
-          </div>
-          <span className="topbar-tool-separator" aria-hidden="true" />
-          <button
-            className="topbar-tool-button topbar-terminal-button topbar-terminal-launch"
-            type="button"
-            aria-label="Toggle Terminal"
-            aria-pressed={terminalOpen}
-            title={terminalOpen ? "Close terminal" : "Open terminal"}
-            onClick={() => { if (selectProjectForTool()) setTerminalOpen(value => !value); }}
-          >
-            <Terminal size={16} strokeWidth={1.9} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
+        {workspaceTools}
+      </header>}
 
       {error ? <div className="error-strip">{error}</div> : null}
-      {projectSetupNotice?.projectId === activeProjectId ? <div className="error-strip" role="status">
-        {projectSetupNotice.message}
-        <button type="button" onClick={() => setProjectSetupNotice(null)}>Dismiss</button>
+      {projectSetupNotice?.projectId === activeProjectId ? <div className="project-setup-notice" role="status">
+        <div>
+          {recordValue(projectSetupNotice.result.git_readiness)?.ready === false && (
+            <p>{t("Project created. To prepare a Git baseline, review the files and exclusions with the ZaoFu agent, approve initialization, then retry.")}</p>
+          )}
+          <ProjectInitOnboarding result={projectSetupNotice.result} />
+        </div>
+        <button type="button" className="icon-button" onClick={() => setProjectSetupNotice(null)}>{t("Dismiss")}</button>
       </div> : null}
       <ReadProjectionNotice snapshot={snapshot} />
 
       <main className={`workspace ${terminalOpen && projectToolsAvailable ? "has-web-terminal" : ""}`.trim()}>
         <WorkspaceRail
+          actionReady={actionGate.actionReady}
           accountControls={accountControls}
           actionResult={actionResult}
           activePage={page}
@@ -2235,11 +2055,16 @@ export function App() {
           channels={channelsPage?.channels ?? []}
           channelsLoaded={channelsPage !== null}
           inboxPendingCount={projectHealth?.runtime_state === "archived" ? 0 : inboxPendingCount}
-          mainBotNeedsYouCount={mainBotNeedsYouCount}
-          liveState={liveState}
+          mobileTools={chatHeader && compactRail ? workspaceTools : null}
+          connection={<WorkspaceConnection key={activeProjectId} status={connectionStatus} health={projectHealth}
+            updatedAt={snapshot?.generated_at} refreshing={refreshing}
+            onRefresh={projectToolsAvailable ? refreshWorkspace : undefined} />}
           onAddProject={() => openProjectWizard()}
           onOpenChannel={openChannel}
-          onOpenPage={(nextPage) => setPage(nextPage)}
+          onOpenPage={(nextPage) => {
+            if (nextPage === "project") setOverviewTab("home");
+            setPage(nextPage);
+          }}
           onNewChannel={() => setNewChannelOpen(true)}
           onRemoveProject={() => void removeSelectedProject()}
           onSelectProject={switchProject}
@@ -2249,14 +2074,25 @@ export function App() {
           snapshot={snapshot}
         />
 
+        <NavigationReads.Provider value={reads}>
         <section className="board-panel" data-page={page}>
           {page === "settings" ? (
             <Suspense fallback={<div role="status">{t("Settings")}</div>}>
-              <SettingsRoute snapshot={snapshot} localAccount={localAccount}
+              <SettingsRoute workspaceProject={activeProject} projectId={activeProjectId} writable={actionGate.actionReady} snapshot={snapshot} localAccount={localAccount}
                 canChangePassword={Boolean(webSessionStatus?.actions_enabled)} />
             </Suspense>
           ) : !activeProjectId ? (
-            <WorkspaceEmptyPanel onAddProject={() => openProjectWizard()} />
+            loadedProjects?.length === 0 && onboardingStatus && actionGate.actionReady
+              && canStartCloudProject(sessionMode, onboardingStatus) ? (
+              <CloudStart status={onboardingStatus} onAdvanced={openProjectWizard}
+                onSettings={() => setReviewProviders(true)}
+                onCreated={(id, result) => {
+                  switchProject(id);
+                  setPage("chat");
+                  showInitResult(id, result);
+                  void loadWorkspaceProjects();
+                }} />
+            ) : <WorkspaceEmptyPanel empty={loadedProjects?.length === 0} onAddProject={openProjectWizard} />
           ) : activeProject && !activeProjectReady ? (
             <ProjectInitPanel
               actionReady={actionGate.actionReady}
@@ -2266,16 +2102,28 @@ export function App() {
             />
           ) : page === "chat" ? (
             <MainBotRoute
+              key={activeProjectId}
+              onHistoryLoaded={setLoadedChat}
+              workspaceTools={!compactRail && workspaceTools}
               projectId={activeProjectId}
               projectName={topbarProjectName}
-              snapshot={snapshot}
+              defaultBackend={onboardingStatus?.primary_backend || onboardingStatus?.backend}
               events={events}
               consumeTerminalQuote={consumeTerminalQuote}
-              onNeedsYouCountChange={setMainBotNeedsYouCount}
+              consumeWorkItem={() => {
+                const pending = pendingWorkItem.current;
+                pendingWorkItem.current = null;
+                return pending?.project === activeProjectId ? pending.text : "";
+              }}
+              swarmTarget={swarmTarget?.project===activeProjectId
+                ? {...swarmTarget, consumed:()=>setSwarmTarget(undefined)} : undefined}
               externalThreadId={mainBotTargetThread.threadId}
               externalThreadNonce={mainBotTargetThread.nonce}
               externalNewChatNonce={mainBotNewChatNonce}
+              openStash={stashProject === activeProjectId}
+              onStashOpened={() => setStashProject("")}
               onOpenPage={(target) => setPage(target as PageId)}
+              onOpenTask={openTask}
               onOpenTerminal={(handoff) => {
                 if (selectProjectForTool()) {
                   if (handoff) setTerminalHandoff(handoff);
@@ -2285,20 +2133,44 @@ export function App() {
             />
           ) : page === "project" ? (
             <ProjectHomePage
+              overview={{
+                view: overviewTab, setView: setOverviewTab, actionReady: actionGate.actionReady, onAction: submitAction,
+                onAddAgentToChannel: (agent) => {
+                  setAddAgentDraft({
+                    ...emptyAddAgentDraft(),
+                    memberId: agent.instance_id,
+                    memberType: "provider_agent",
+                    provider: agent.backend.includes("codex")
+                      ? "codex"
+                      : agent.backend === "claude" || agent.backend === "claude-code"
+                        ? "claude-code"
+                        : "runtime-role",
+                    channelRole: agent.role_kind === "reviewer" ? "dev_reviewer" : "tech_leader",
+                    visibilityProfile: agent.role_kind === "reviewer" ? "reviewer" : "planner",
+                    backend: agent.backend || "",
+                    reason: "added from agent roster",
+                  });
+                  openAddAgentModal();
+                },
+              }}
               recentEvents={events}
               onOpenPage={setPage}
               projectId={activeProjectId}
               snapshot={snapshot}
               onOpenTask={openTask}
-              onOpenProjection={(kind, id) => void openProjection(kind, id)}
+              liveState={liveState}
             />
-          ) : page === "inbox" ? (
-            <PlanApprovalPanel readOnly={sessionMode === "read_only"} projectId={activeProjectId} liveState={liveState} autoOpenPlanId={initial.plan} onInboxUpdate={(inbox) => {
-              inboxCountEpoch.current += 1;
-              setInboxPendingCount(inbox?.summary.unread ?? null);
-            }} />
+          ) : !access && (page === "automations" || page === "issues" || page === "features") ? null
+          : page === "inbox" ? (
+            access ? (
+              <Suspense key={access} fallback={null}>
+                <PlanApprovalPanel readOnly={sessionMode === "read_only"} projectId={activeProjectId}
+                  liveState={liveState} autoOpenPlanId={initial.plan} onInboxUpdate={onInboxUpdate} />
+              </Suspense>
+            ) : null
           ) : page === "channels" ? (
               <ChannelRoute
+                channelsLoaded={channelsPage !== null}
                 consumeTerminalQuote={consumeTerminalQuote}
                 actionReady={actionGate.actionReady}
                 actionResult={actionResult}
@@ -2312,6 +2184,16 @@ export function App() {
                 onAddAgent={openAddAgentModal}
                 onNewChannel={() => setNewChannelOpen(true)}
                 onOpenChannel={openChannel}
+                onOpenTeam={target=>{
+                  const back=new URLSearchParams(window.location.search);
+                  const next=new URLSearchParams({project:activeProjectId,page:"chat",focusThread:target.parent,
+                    fromChannel:selectedChannelId,fromTopic:back.get("thread")||"main",fromMember:target.member,
+                    fromSwarm:back.get("swarm")||""});
+                  window.history.replaceState(null,"","?"+next);
+                  setSwarmTarget(target);
+                  setMainBotTargetThread(cur=>({threadId:target.parent,nonce:cur.nonce+1}));
+                  setPage("chat");
+                }}
                 onPostMessage={(text, refs, ingress) => submitChannelMessage(text, refs, ingress)}
                 onDrainReplies={() => drainChannelReplies()}
                 onGenerateOwnerReport={(threadId) => channelActions.generateOwnerReport(threadId)}
@@ -2321,7 +2203,7 @@ export function App() {
                 onDeleteChannel={() => deleteChannel()}
                 onMarkRead={(threadId) => markChannelRead(threadId)}
                 onLoadDiagnostics={loadChannelDiagnostics}
-                onLoadEarlier={loadEarlierChannelMessages}
+                onLoadEarlier={channelFeed.earlier}
                 onPinMessage={(messageId, threadId, pinned) => (
                   pinChannelMessage(messageId, threadId, pinned)
                 )}
@@ -2334,12 +2216,18 @@ export function App() {
                 onRemoveMember={(memberId) => removeChannelMember(memberId)}
                 onResearchAdopt={channelActions.adoptResearchResult}
                 onCancelProviderRun={channelActions.cancelProviderRun}
+                onSetMemberModel={channelActions.setMemberModel}
                 onSetMemberPermission={(memberId, permissionProfile) => setChannelMemberPermission(memberId, permissionProfile)}
                 onWorkflowRequest={channelActions.submitWorkflowRequest}
                 onRequestProjectProfile={channelActions.requestProjectProfile}
                 selectedChannelId={selectedChannelId}
                 projectId={activeProjectId}
-                onReviewPlans={() => openTaskAgent()}
+                onReviewPlans={(plan,topic) => {
+                  if (!plan.event_id) return;
+                  window.location.assign(agentReviewLink(activeProjectId,plan.agent_thread || "kanban:"+activeProjectId,
+                    selectedChannelId,topic,String(channelDetail?.consensus?.[topic]?.proposed_event_id || ""),
+                    plan.event_id,plan.revision));
+                }}
               />
           ) : page === "triage" ? (
             <TriagePage
@@ -2362,11 +2250,11 @@ export function App() {
               {boardBootstrap && <p className="muted" role="status" data-testid="board-tasks-loading-details">
                 {boardBootstrap.source === "projection"
                   ? boardBootstrap.read_projection.state === "error"
-                    ? "任务状态更新失败，当前显示上次结果。"
+                    ? t("Task update failed. Showing the previous result.")
                     : boardBootstrap.read_projection.state === "refreshing"
-                      ? "显示上次任务状态，正在更新任务与其他信息…"
-                      : "已显示任务状态，正在更新其他信息…"
-                  : "已显示任务记录，正在更新执行状态与详情…"}
+                      ? t("Showing the previous task status while updating…")
+                      : t("Task status loaded. Updating other data…")
+                  : t("Task history loaded. Updating status and details…")}
               </p>}
               <BoardWorkbench
                 projectId={activeProjectId || undefined}
@@ -2419,6 +2307,7 @@ export function App() {
           ) : (
             <section className="projection-scroll">
                 <ProjectionRoute
+                  key={page === "automations" || page === "issues" || page === "features" ? access : undefined}
                   activeProjectId={activeProjectId}
                   eventsPage={eventsPage}
                   eventFilter={eventFilter}
@@ -2429,30 +2318,16 @@ export function App() {
                   searchResult={searchResult}
                   selectedTaskId={selectedTaskId}
                   setEventFilter={setEventFilter}
-                  channels={channelsPage?.channels ?? []}
                   snapshot={snapshot}
                   deliveryFeaturesPage={deliveryFeaturesPage}
                   actionReady={actionGate.actionReady}
                   actionState={actionGate.actionState}
                   onOpenChannel={openChannel}
-                  onAddAgentToChannel={(agent) => {
-                    setAddAgentDraft({
-                      ...emptyAddAgentDraft(),
-                      memberId: agent.instance_id,
-                      memberType: "provider_agent",
-                      provider: agent.backend.includes("codex")
-                        ? "codex"
-                        : agent.backend === "claude" || agent.backend === "claude-code"
-                          ? "claude-code"
-                          : "runtime-role",
-                      channelRole: agent.role_kind === "reviewer" ? "dev_reviewer" : "tech_leader",
-                      visibilityProfile: agent.role_kind === "reviewer" ? "reviewer" : "planner",
-                      backend: agent.backend || "",
-                      reason: "added from agent roster",
-                    });
-                    openAddAgentModal();
-                  }}
                   onOpenPage={(nextPage) => setPage(nextPage)}
+                  onDiscussWork={(text) => {
+                    pendingWorkItem.current = { project: activeProjectId, text };
+                    openTaskAgent();
+                  }}
                   onOpenProjection={(kind, id) => void openProjection(kind, id)}
                   onAction={submitAction}
                   onClearTaskScope={() => {
@@ -2464,11 +2339,16 @@ export function App() {
             </section>
           )}
         </section>
+        </NavigationReads.Provider>
         {terminalOpen && projectToolsAvailable && activeProjectId ? (
           <Suspense fallback={<div className="web-terminal-loading">Loading terminal UI…</div>}>
             <TerminalDrawer
+              access={actionGate}
+              onSession={setWebSessionStatus}
+              onSaveToken={saveWebActionToken}
+              onUnlockSession={unlockSession}
               quoteTargets={actionGate.actionReady ? [
-                { kind: "main_bot" as const, id: "default", title: "Agent" },
+                { kind: "main_bot" as const, id: "default", title: t("Chat") },
                 ...(snapshot?.runtime.actions?.allowed?.includes("channel-post-message") ? channelsPage?.channels ?? [] : []).map(c => ({kind: "channel" as const, id: c.channel_id, title: c.name || c.channel_id})),
                 ...(snapshot?.runtime.actions?.allowed?.includes("chat-orchestrator") ? allBoardTasks(snapshot) : []).map(t => ({kind: "task" as const, id: t.id, title: t.title || t.id})),
               ] : []}
@@ -2482,7 +2362,7 @@ export function App() {
               key={activeProjectId}
               projectId={activeProjectId}
               themeMode={themeMode}
-              handoff={terminalHandoff}
+              handoff={terminalHandoff?.projectId === activeProjectId ? terminalHandoff : null}
               onHandoffConsumed={() => setTerminalHandoff(null)}
               onClose={() => setTerminalOpen(false)}
             />
@@ -2512,7 +2392,7 @@ export function App() {
         />
       ) : null}
       {projectWizardOpen ? (
-        <ProjectAdmissionModal
+        <ProjectAdmissionModal projectId={activeProjectId}
           accessMode={
             actionGate.passcodeRequired
               ? "passcode"
@@ -2522,11 +2402,12 @@ export function App() {
           }
           actionReady={actionGate.actionReady}
           availableBackends={onboardingStatus?.backends ?? []}
+          privateProjectRoot={onboardingStatus?.private_project_root}
           busy={projectWizardBusy}
           draft={projectWizardDraft}
           error={projectWizardError}
           inspection={projectWizardInspection}
-          mixedAvailable={Boolean(onboardingStatus?.mixed_available)}
+          onRefresh={setOnboardingStatus}
           onClose={() => setProjectWizardOpen(false)}
           onAuthorize={async (credential) => {
             if (actionGate.passcodeRequired) {
@@ -2548,6 +2429,8 @@ export function App() {
       ) : null}
       {commandOpen ? (
         <CommandPalette
+          key={activeProjectId}
+          onTaskChat={readingTask ? () => { setCommandOpen(false); openTaskAgent(); } : undefined}
           actionReady={actionGate.actionReady}
           events={events}
           projectId={activeProjectId}
@@ -2556,6 +2439,12 @@ export function App() {
           onOpenAgent={() => {
             setCommandOpen(false);
             setPage("chat");
+          }}
+          onOpenStash={() => {
+            setCommandOpen(false);
+            setPage("chat");
+            setMainBotNewChatNonce(0);
+            setStashProject(activeProjectId);
           }}
           onSelectMainBotThread={(threadId) => {
             setCommandOpen(false);
@@ -2571,7 +2460,8 @@ export function App() {
             setCommandOpen(false);
             setPage(nextPage);
           }}
-          onOpenProjection={(kind, id) => {
+          onOpenProjection={(kind, id, matches) => {
+            if (kind === "trace" && matches) setSearchResult(matches);
             setCommandOpen(false);
             void openProjection(kind, id);
           }}
@@ -2586,21 +2476,22 @@ export function App() {
   );
 }
 
-function WorkspaceEmptyPanel({ onAddProject }: { onAddProject: () => void }) {
+function WorkspaceEmptyPanel({ empty, onAddProject }: { empty: boolean; onAddProject: () => void }) {
+  const { t } = useUiPreferences();
   return (
     <section className="panel project-init-panel">
       <div className="section-heading">
         <div>
-          <h2>Workspace</h2>
-          <span className="muted">no active project</span>
+          <h2>{t("Workspace")}</h2>
+          <span className="muted">{t(empty ? "No projects added yet" : "no project")}</span>
         </div>
       </div>
       <p className="empty-text">
-        Add or initialize a Project to open its board, agents, channels, and runtime projection.
+        {t("Add or initialize a project to view its board, use agents and channels, and check runtime status.")}
       </p>
       <button className="primary-action" type="button" onClick={onAddProject}>
         <Plus aria-hidden="true" size={16} strokeWidth={1.8} />
-        Add Project
+        {t("Add Project")}
       </button>
     </section>
   );
@@ -2617,40 +2508,47 @@ function ProjectInitPanel({
   onInit: () => void;
   project: WorkspaceProject;
 }) {
-  const reason = projectLifecycleReason(project);
+  const { t } = useUiPreferences();
+  const raw = project.lifecycle?.reason ?? "";
+  const reason = raw.startsWith("config not found: ") || (!raw && project.lifecycle?.has_config === false)
+    ? t("zf.yaml is missing.")
+    : raw.startsWith("state dir not found: ") || (!raw && project.lifecycle?.initialized === false)
+      ? t("Project runtime state is not initialized.")
+      : raw.startsWith("missing runtime truth files: ") ? t("The project state is incomplete.")
+        : projectEntryText(raw, t) || t("Project is not ready to open.");
   return (
     <section className="panel project-init-panel">
       <div className="section-heading">
         <div>
           <h2>{project.name || project.project_id}</h2>
-          <span className="muted">Project needs initialization</span>
+          <span className="muted">{t("Project needs initialization")}</span>
         </div>
       </div>
       <dl className="compact-definition-list">
         <div>
-          <dt>root</dt>
+          <dt>{t("Project folder")}</dt>
           <dd>{project.root}</dd>
         </div>
         <div>
-          <dt>state</dt>
+          <dt>{t("State directory")}</dt>
           <dd>{project.state_dir_resolved || project.state_dir_hint}</dd>
         </div>
         <div>
-          <dt>reason</dt>
-          <dd>{reason}</dd>
+          <dt>{t("Reason")}</dt>
+          <dd>{reason}{raw && raw !== reason && <details><summary>{t("Technical details")}</summary>{raw}</details>}</dd>
         </div>
       </dl>
       <div className="action-row">
         <button className="primary-action" disabled={!actionReady} type="button" onClick={onInit}>
-          Initialize Project
+          {t("Initialize Project")}
         </button>
         <button className="icon-button" type="button" onClick={onAddProject}>
-          Open Wizard
+          {t("Open Wizard")}
         </button>
       </div>
       {!actionReady ? (
         <p className="empty-text compact-error">
-          Project initialization requires a writable Dashboard session.
+          {t("Project initialization requires a writable Dashboard session.")}
         </p>
       ) : null}
     </section>
@@ -2665,35 +2563,45 @@ type ProjectFocusItem = {
   title: string;
 };
 
-function deliveryCardDetail(taskFlowStats: TaskFlowStats, metrics: MetricsSnapshotProjection | null | undefined): string {
-  const parts = [`${taskFlowStats.throughput_per_hour_24h.toFixed(1)}/h throughput`];
+function deliveryCardDetail(taskFlowStats: TaskFlowStats, metrics: MetricsSnapshotProjection | null | undefined, t: (message: string) => string): string {
+  const parts = [t("{count}/h throughput").replace("{count}", taskFlowStats.throughput_per_hour_24h.toFixed(1))];
   if (typeof metrics?.rework_ratio === "number" && Number.isFinite(metrics.rework_ratio)) {
-    parts.push(`${Math.round(metrics.rework_ratio * 100)}% rework`);
+    parts.push(t("{percent}% rework").replace("{percent}", String(Math.round(metrics.rework_ratio * 100))));
   }
   const buckets = Array.isArray(taskFlowStats.done_7d) ? taskFlowStats.done_7d : [];
   if (buckets.some((count) => count > 0)) {
-    parts.push(`${sparkline(buckets)} 7d`);
+    parts.push(`${sparkline(buckets)} ${t("{days} days").replace("{days}", "7")}`);
   } else {
-    parts.push("7d quiet");
+    parts.push(t("No activity in 7 days"));
   }
   return parts.join(" · ");
 }
 
 function ProjectHomePage({
+  overview,
   recentEvents,
   onOpenPage,
   projectId,
   snapshot,
-  onOpenProjection,
+  liveState,
   onOpenTask,
 }: {
+  overview: OverviewControls;
   recentEvents: RecentEvent[];
   onOpenPage: (page: PageId) => void;
   projectId: string;
   snapshot: Snapshot | null;
-  onOpenProjection: (kind: ProjectionKind, id: string) => void;
+  liveState: string;
   onOpenTask: (taskId: string) => void;
 }) {
+  const { t, text } = useUiPreferences();
+  function openAttention(domain?: string) {
+    if (domain === "runtime") onOpenPage("observability");
+    else if (domain === "delivery") onOpenPage("workflows");
+    else overview.setView("agents");
+  }
+  const doneSummary = (done: number, total: number) => t("{done} done / {total} total")
+    .replace("{done}", String(done)).replace("{total}", String(total));
   const pulse = useOverviewPulse(projectId.trim(), snapshot?.project.project_id === projectId ? snapshot.seq : undefined);
   const tasks = snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [];
   const activeTasks = tasks.filter((task) => task.status !== "done" && task.status !== "cancelled");
@@ -2725,32 +2633,32 @@ function ProjectHomePage({
   const activeFeatureCount = allFeatures.filter((feature) => feature.status !== "done" && feature.status !== "cancelled").length;
   const doneFeatureCount = allFeatures.filter((feature) => feature.status === "done").length;
   const deliveryDetail = taskFlowStats
-    ? deliveryCardDetail(taskFlowStats, kernelMetrics)
-    : `${doneCount} done / ${totalTasks} total`;
+    ? deliveryCardDetail(taskFlowStats, kernelMetrics, t)
+    : doneSummary(doneCount, totalTasks);
   const projectCards = [
     {
       label: "Work Queue",
       value: String(activeTasks.length),
-      detail: `${todoCount} todo · ${blockedCount} blocked`,
+      detail: t("{count} to do · {blocked} blocked").replace("{count}", String(todoCount)).replace("{blocked}", String(blockedCount)),
       tone: blockedCount ? "warn" : "info",
       zero: activeTasks.length === 0,
       meter: totalTasks ? activeTasks.length / totalTasks : 0,
       onClick: () => onOpenPage("board"),
     },
     {
-      label: "Delivery",
-      value: taskFlowStats ? `${taskFlowStats.done_24h} done · 24h` : `${Math.round(completionRate * 100)}%`,
+      label: text("overview.done"),
+      value: taskFlowStats ? t("{count} done in 24h").replace("{count}", String(taskFlowStats.done_24h)) : `${Math.round(completionRate * 100)}%`,
       detail: deliveryDetail,
       tone: taskFlowStats && taskFlowStats.done_24h === 0 && inProgressCount > 0 ? "warn" : "info",
       zero: (taskFlowStats?.done_24h ?? doneCount) === 0,
       meter: completionRate,
-      onClick: () => onOpenPage("delivery"),
+      onClick: () => onOpenPage("workflows"),
     },
     {
       label: "Features",
       value: String(activeFeatureCount),
-      detail: `${doneFeatureCount} done / ${allFeatures.length} total · ship flow`,
-      onClick: () => onOpenPage("delivery"),
+      detail: doneSummary(doneFeatureCount, allFeatures.length),
+      onClick: () => onOpenPage("features"),
     },
     {
       label: "Cost",
@@ -2759,7 +2667,7 @@ function ProjectHomePage({
         : costTokens > 0 ? `${fmtTok(costTokens)} tok` : "—",
       detail: costTokens > 0
         ? `${topCostRole ? `top ${topCostRole[0]} $${(topCostRole[1].usd ?? 0).toFixed(2)} · ` : ""}${fmtTok(costTokens)} tok${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`
-        : "no usage recorded",
+        : t("No usage recorded"),
       tone: projectCost.precisionTone,
       zero: !projectCost.hasUsage,
       onClick: () => onOpenPage("runtime"),
@@ -2767,9 +2675,9 @@ function ProjectHomePage({
     {
       label: "Attention",
       value: String(actionableAttention.length),
-      detail: `${topAttention ? `${topAttention.target} · ${topAttention.reason}` : "clean"}${typeof pulse?.attention?.oldest_unacked_escalation_seconds === "number" ? ` · oldest ${formatAge(pulse.attention.oldest_unacked_escalation_seconds)}` : ""}`,
+      detail: `${topAttention ? `${topAttention.target} · ${topAttention.reason}` : t("No issues")}${typeof pulse?.attention?.oldest_unacked_escalation_seconds === "number" ? ` · oldest ${formatAge(pulse.attention.oldest_unacked_escalation_seconds)}` : ""}`,
       tone: actionableAttention.length ? attentionTone(actionableAttention) : "info",
-      onClick: () => onOpenPage(topAttention?.domain === "runtime" ? "observability" : topAttention?.domain === "delivery" ? "delivery" : "agents"),
+      onClick: () => openAttention(topAttention?.domain),
     },
   ];
   const blockedTask = tasks.find((task) => taskColumn(task) === "blocked");
@@ -2782,57 +2690,58 @@ function ProjectHomePage({
     focusItems.push({
       action: row.recommended_action,
       body: `${row.target}: ${row.reason}. Evidence ${row.evidence}.`,
-      onClick: () => onOpenPage(row.domain === "runtime" ? "observability" : row.domain === "delivery" ? "delivery" : "agents"),
+      onClick: () => openAttention(row.domain),
       tone: row.severity,
       title: `${row.domain} attention`,
     });
   }
   if (spineStatus === "ready" && spineVerdict && spineVerdict !== "continue") {
     focusItems.push({
-      action: "Review spine insight",
+      action: t("Review spine insight"),
       body: spineBetterSolution || `Spine review verdict: ${spineVerdict}.`,
       tone: spineVerdict === "pause_and_repair_harness" ? "warn" : "info",
-      title: "Spine review",
+      title: t("Spine review"),
     });
   }
   if (blockedCount) {
     focusItems.push({
-      action: "Open blocked task",
-      body: `${blockedCount} blocked task(s) need unblock, defer, or reassignment.`,
+      action: t("Open blocked task"),
+      body: t("{count} blocked tasks need attention.").replace("{count}", String(blockedCount)),
       onClick: blockedTask ? () => onOpenTask(blockedTask.id) : undefined,
       tone: "warn",
-      title: "Blocked work",
+      title: t("Blocked work"),
     });
   }
   if (snapshot && !snapshot.runtime.live) {
     focusItems.push({
-      action: "Check Runtime",
+      action: t("Check Runtime"),
       onClick: () => onOpenPage("runtime"),
-      body: "Runtime is not live; project projections may be stale.",
+      body: t("The runtime is offline. Project data may be out of date."),
       tone: "warn",
-      title: "Runtime offline",
+      title: t("Runtime offline"),
     });
   }
   return (
-<>
+    <Suspense fallback={<PulseBand pulse={pulse?.run_pulse ?? null} />}>
       <ReadProjectionNotice status={pulse?.read_projection} />
-    <OverviewDashboard
-      key={projectId}
-      projectId={projectId}
-      snapshot={snapshot}
-      metrics={projectCards}
-      events={recentEvents}
-      counts={taskCounts}
-      onOpenPage={onOpenPage}
-      focus={<ProjectFocusPanel items={focusItems} />}
-      pulse={<PulseBand pulse={pulse?.run_pulse ?? null} />}
-      flow={<TaskFlowBand fallbackCounts={taskCounts} fallbackFlowStats={taskFlowStats ?? null}
-        flow={pulse?.task_flow ?? null} onOpenPage={onOpenPage} onOpenTask={onOpenTask}
-        tasks={tasks} whyNot={pulse?.why_not ?? null} />}
-      insight={Boolean(spineStatus === "ready" && spineVerdict && spineVerdict !== "continue")
-        ? <SpineReviewInsightCard insight={spineReview} /> : null}
-    />
-    </>
+      <OverviewDashboard
+        overview={overview}
+        key={projectId}
+        projectId={projectId}
+        snapshot={snapshot}
+        metrics={projectCards}
+        events={recentEvents} liveState={liveState} onOpenTask={onOpenTask} tasks={tasks}
+        counts={taskCounts}
+        onOpenPage={onOpenPage}
+        focus={<ProjectFocusPanel items={focusItems} />}
+        pulse={<PulseBand pulse={pulse?.run_pulse ?? null} />}
+        flow={<TaskFlowBand fallbackCounts={taskCounts} fallbackFlowStats={taskFlowStats ?? null}
+          flow={pulse?.task_flow ?? null} onOpenPage={onOpenPage} onOpenTask={onOpenTask}
+          tasks={tasks} whyNot={pulse?.why_not ?? null} />}
+        insight={Boolean(spineStatus === "ready" && spineVerdict && spineVerdict !== "continue")
+          ? <SpineReviewInsightCard insight={spineReview} /> : null}
+      />
+    </Suspense>
   );
 }
 
@@ -2904,11 +2813,11 @@ function ProjectFocusPanel({ items }: { items: ProjectFocusItem[] }) {
   return (
     <section className="project-focus-section overview-card">
       <div className="inline-heading">
-        <h3 className="section-title">Needs attention</h3>
-        <span className="muted">{visibleItems.length}/{items.length} signal(s)</span>
+        <h3 className="section-title">{t("Needs attention")}</h3>
+        <span className="muted">{t("{shown} of {total} signals").replace("{shown}", String(visibleItems.length)).replace("{total}", String(items.length))}</span>
       </div>
       {items.length === 0 ? (
-        <p className="project-empty-state">No project-level attention signal.</p>
+        <p className="project-empty-state">{t("No project-level attention signal.")}</p>
       ) : (
         <div className="compact-list">
           {visibleItems.map((item) => {
@@ -2933,9 +2842,9 @@ function ProjectFocusPanel({ items }: { items: ProjectFocusItem[] }) {
           {hiddenCount ? (
             <div className="inline-row project-focus-more">
               <span className="badge badge-info">+{hiddenCount}</span>
-              <strong>More signals</strong>
+              <strong>{t("More signals")}</strong>
               <span className="project-focus-body">{t("Open Agent Monitor, Delivery, or Observability for the full attention queue.")}</span>
-              <span className="muted">triage later</span>
+              <span className="muted">{t("Review later")}</span>
             </div>
           ) : null}
         </div>
@@ -3257,12 +3166,14 @@ function TriageList({
 }
 
 function CommandPalette({
+  onTaskChat,
   actionReady,
   events,
   projectId,
   onAction,
   onClose,
   onOpenAgent,
+  onOpenStash,
   onSelectMainBotThread,
   onNewMainBotChat,
   onOpenPage,
@@ -3276,16 +3187,34 @@ function CommandPalette({
   onAction: (action: string, payload: Record<string, unknown>) => void;
   onClose: () => void;
   onOpenAgent: () => void;
+  onTaskChat?: () => void;
+  onOpenStash: () => void;
   onSelectMainBotThread: (threadId: string) => void;
   onNewMainBotChat: () => void;
   onOpenPage: (page: PageId) => void;
-  onOpenProjection: (kind: ProjectionKind, id: string) => void;
+  onOpenProjection: (kind: ProjectionKind, id: string, matches?: SearchResult) => void;
   onOpenTask: (taskId: string) => void;
   snapshot: Snapshot | null;
 }) {
+  const { t } = useUiPreferences();
   const [query, setQuery] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const [matches, setMatches] = useState<SearchResult>();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState("");
+  useLayoutEffect(() => {
+    const panel = dialog.current!;
+    const previous = document.activeElement;
+    panel.showModal();
+    searchField.current?.focus();
+    return () => {
+      panel.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
   const needle = query.trim().toLowerCase();
-  const tasks = (snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [])
+  const tasks = matches?.tasks ?? (snapshot ? allBoardTasks(snapshot, { includeArchived: true }) : [])
     .filter((task) => {
       if (!needle) return true;
       return `${task.id} ${task.title} ${task.status} ${task.assigned_to}`.toLowerCase().includes(needle);
@@ -3298,34 +3227,63 @@ function CommandPalette({
   const fanoutRows = (snapshot?.fanouts ?? [])
     .filter((row) => !needle || stringify(row).toLowerCase().includes(needle))
     .slice(0, 5);
-  const eventRows = events
+  const eventRows = matches?.events ?? events
     .filter((event) => !needle || stringify(event).toLowerCase().includes(needle))
     .slice(0, 5);
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="modal-panel command-palette" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <dialog className="command-layer" ref={dialog} onCancel={onClose} aria-label="Command Palette">
+      <section className="modal-panel command-palette">
         <div className="section-heading">
           <div>
-            <h2>Command Palette</h2>
-            <span className="muted">workspace actions and search</span>
+            <h2>{t("Search workspace")}</h2>
           </div>
-          <button className="icon-button" type="button" onClick={onClose}>Close</button>
+          <button className="icon-button" type="button" onClick={onClose}>{t("Close")}</button>
         </div>
         <div className="modal-body">
-          <input
-            autoFocus
-            className="filter-input command-input"
-            data-testid="cmd-palette-input"
-            placeholder="chat message, thread, task, event, run"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+          <form className="workspace-query" aria-busy={pending} onSubmit={async event => {
+            event.preventDefault();
+            if (!query.trim() || pending) return;
+            setPending(true);
+            setProblem("");
+            // Results belong to this dialog, keyed by project. Closing it never navigates on a late response.
+            try { setMatches(await search(query.trim(), 80, projectId || undefined)); }
+            catch (err) { setProblem(err instanceof Error ? err.message : String(err)); }
+            finally { setPending(false); }
+          }}>
+            <input
+              ref={searchField}
+              aria-label={t("Search workspace")}
+              className="filter-input command-input"
+              data-testid="cmd-palette-input"
+              placeholder={t("Search workspace…")}
+              readOnly={pending}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setMatches(undefined);
+                setProblem("");
+              }}
+            />
+            <button type="submit" disabled={!query.trim() || pending}>
+              <Search size={15} aria-hidden />{t("Search all")}
+            </button>
+          </form>
+          {problem && <div role="alert">{problem}</div>}
+          {matches && <div className="workspace-match-summary" role="status">
+            {matches.tasks.length || matches.events.length || matches.traces.length
+              ? t("Tasks · {tasks} / Events · {events} / Traces · {traces}")
+                .replace("{tasks}", String(matches.tasks.length)).replace("{events}", String(matches.events.length))
+                .replace("{traces}", String(matches.traces.length))
+              : t("No matching tasks, events or traces.")}
+          </div>}
           <div className="command-actions">
-            <button className="icon-button" type="button" onClick={onOpenAgent}>Agent</button>
-            <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ New chat</button>
-            <button className="icon-button" type="button" onClick={() => onOpenPage("triage")}>Triage</button>
-            <button className="icon-button" type="button" onClick={() => onOpenPage("board")}>Board</button>
+            {onTaskChat && <button className="icon-button" type="button" onClick={onTaskChat}>{t("Task conversation")}</button>}
+            <button className="icon-button" type="button" onClick={onOpenAgent}>{t("Chat")}</button>
+            {projectId && <button className="icon-button" type="button" onClick={onOpenStash}>{t("Prompt stash")}</button>}
+            {!projectId && <button className="icon-button" type="button" onClick={onNewMainBotChat}>+ {t("New chat")}</button>}
+            <button className="icon-button" type="button" onClick={() => onOpenPage("triage")}>{t("Triage")}</button>
+            <button className="icon-button" type="button" onClick={() => onOpenPage("board")}>{t("Board")}</button>
           </div>
           <div className="command-grid">
             {projectId ? (
@@ -3337,7 +3295,7 @@ function CommandPalette({
               />
             ) : null}
             <div className="subsection command-section">
-              <h3>Tasks</h3>
+              <h3>{t("Tasks")}</h3>
               {tasks.length ? tasks.map((task) => (
                 <div className="command-item" key={task.id}>
                   <button className="link-button" type="button" onClick={() => onOpenTask(task.id)}>
@@ -3345,14 +3303,14 @@ function CommandPalette({
                   </button>
                   <div className="button-row">
                     <span className="badge">P{taskPriority(task)}</span>
-                    <button className="icon-button" type="button" onClick={() => onOpenTask(task.id)}>Open</button>
+                    <button className="icon-button" type="button" onClick={() => onOpenTask(task.id)}>{t("Open")}</button>
                     <button
                       className="icon-button"
                       disabled={!actionReady}
                       type="button"
                       onClick={() => onAction("update-task", { task_id: task.id, status: "blocked", blocked_reason: "blocked from command palette" })}
                     >
-                      Block
+                      {t("Block")}
                     </button>
                     <button
                       className="icon-button"
@@ -3360,14 +3318,20 @@ function CommandPalette({
                       type="button"
                       onClick={() => onAction("request-review", { task_id: task.id })}
                     >
-                      Review
+                      {t("Review")}
                     </button>
                   </div>
                 </div>
-              )) : <p className="empty-text compact-error">No tasks.</p>}
+              )) : <p className="empty-text compact-error">{t("No tasks.")}</p>}
             </div>
             <div className="subsection command-section">
-              <h3>Execution</h3>
+              <h3>{t("Execution")}</h3>
+              {matches?.traces.map(trace => (
+                <button key={trace.trace_id} className="inline-row" type="button"
+                  onClick={() => onOpenProjection("trace", trace.trace_id, matches)}>
+                  <span>{t("Trace")}</span><span className="mono">{trace.trace_id}</span>
+                </button>
+              ))}
               {runRows.map((row) => (
                 <button className="inline-row" key={`run:${textValue(row.run_id)}`} type="button" onClick={() => onOpenProjection("run", textValue(row.run_id))}>
                   <span>run</span>
@@ -3382,22 +3346,22 @@ function CommandPalette({
                   <span>{textValue(row.status)}</span>
                 </button>
               ))}
-              {!runRows.length && !fanoutRows.length ? <p className="empty-text compact-error">No execution rows.</p> : null}
+              {!runRows.length && !fanoutRows.length && !matches?.traces.length ? <p className="empty-text compact-error">{t("No execution rows.")}</p> : null}
             </div>
             <div className="subsection command-section">
-              <h3>Events</h3>
+              <h3>{t("Events")}</h3>
               {eventRows.length ? eventRows.map((event) => (
                 <button className="inline-row" key={String(event.id ?? event.seq)} type="button" onClick={() => onOpenPage("events")}>
                   <span className="mono">{event.seq ?? "-"}</span>
                   <span>{event.type}</span>
                   <span>{formatTime(event.ts)}</span>
                 </button>
-              )) : <p className="empty-text compact-error">No events.</p>}
+              )) : <p className="empty-text compact-error">{t("No events.")}</p>}
             </div>
           </div>
         </div>
       </section>
-    </div>
+    </dialog>
   );
 }
 

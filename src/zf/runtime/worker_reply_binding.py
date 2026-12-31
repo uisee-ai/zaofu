@@ -99,10 +99,23 @@ def notification_authority(runtime, request_id, instance_id, payload, events):
                 or cause.payload["message_key"] != payload.get("message_key")):
             raise ValueError("notification audience changed")
     else:
-        if not cause or cause.type != "workflow.schedule.claimed" or not any(
+        if not cause or cause.type != "workflow.schedule.claimed":
+            raise ValueError("missing wait claim")
+        if payload.get("evidence_event_id"):
+            from zf.runtime.schedule_follow import definitions as registered, valid_trigger
+
+            wait = registered(runtime.state_dir, runtime.config, events).get(cause.payload["definition_id"])
+            if (not valid_trigger(wait, cause, events) or wait["follow_mode"] != "resume"
+                    or cause.payload["trigger_ref"] != payload["evidence_event_id"]
+                    or wait["operation_id"] != op["operation_id"]):
+                raise ValueError("follow-up is no longer authorized")
+            authorized = [wait]
+        else:
+            authorized = definitions(runtime.config)
+        if not any(
             d.get("enabled") and d["id"] == cause.payload["definition_id"] and
             canonical_json_sha256({k: v for k, v in d.items() if k != "enabled"}) == cause.payload["definition_digest"]
-            for d in definitions(runtime.config)):
+            for d in authorized):
             raise ValueError("wait was disabled or superseded")
     return original, op
 

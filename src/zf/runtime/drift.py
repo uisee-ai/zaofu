@@ -8,13 +8,26 @@ from dataclasses import dataclass
 
 _OBSERVATION_EVENT_TYPES = {
     "agent.usage",
+    "artifact.input.observed",
     "orchestrator.dispatch_skipped",
     "orchestrator.round.complete",
+    "role.lifecycle.activation.started",
+    "role.lifecycle.dormant",
+    "role.lifecycle.ready",
     "role.lifecycle.suspend.rejected",
+    "role.lifecycle.suspended",
     "skills.materialized",
+    "task.attempt.delivery_claimed",
     "task.attempt.heartbeat",
+    "task.attempt.sent",
+    "task.attempt.shadow.compared",
+    "task.attempt.started",
+    "task.attempt.succeeded",
+    "task.pipeline.stage.waiting",
     "worker.context.warning",
     "worker.drift.detected",
+    "worker.evidence.recorded",
+    "worker.heartbeat",
     "worker.refresh.triggered",
     "worker.state.changed",
     "worker.runtime.observed",  # Process telemetry is not an agent decision.
@@ -53,6 +66,7 @@ _INFRA_ACTORS = {
     "zf-autoresearch",
     "zf-stall-redispatch",
     "operator",
+    "web",
 }
 
 
@@ -101,6 +115,7 @@ class DriftDetector:
             (str(e.get("type", "")), str(e.get("actor", "")))
             for e in events[-20:]
             if not str(e.get("type", "")).startswith("agent.")
+            and e.get("origin") != "kernel"
             and e.get("type") not in _OBSERVATION_EVENT_TYPES
             and str(e.get("actor", "")) not in _INFRA_ACTORS
             # B-NEW-5 (2026-05-16): events with empty/None actor are

@@ -128,3 +128,49 @@ def test_relocated_record_rejects_stale_or_unattested_placement(tmp_path, fault)
     with pytest.raises(ValueError, match="placement|dispatch identity"):
         publish(state, log, record, token)
     assert not any(e.type == "worker.work_record.published" for e in log.read_all())
+
+
+@pytest.mark.parametrize("fault", [
+    "", "forged", "wrong_task", "wrong_lease", "wrong_attempt", "wrong_hash", "wrong_dispatch",
+    "conflicting", "stale", "relative", "foreign_request", "redirect", "missing_sent", "closed",
+])
+def test_writer_placement_binds_task_transport_and_operation(tmp_path, fault):
+    from zf.runtime.work_record import _operation_workdir
+
+    common = dict(workflow_run_id="run", task_id="task", operation_id="op",
+                  dispatch_id="dispatch", role_instance="dev")
+    op = dict(common, request_hash="hash", active_attempt_id="attempt", lease_id="op-lease",
+              operation_type="fanout_writer_child")
+    identity = dict(attempt_id="transport-attempt", lease_id="transport-lease")
+    child = dict(fanout_id="f", stage_id="impl", child_id="child", task_map_generation="map")
+    request = dict(child, active_attempt_id="attempt", lease_id="op-lease")
+    sent = ZfEvent(type="task.attempt.sent", task_id="task", origin="kernel", payload=dict(common, **identity))
+    payload = dict(common, **child, request_hash="hash", attempt_id="attempt", run_id="dispatch",
+                   lease_id="transport-lease", workdir=str(tmp_path))
+    event = ZfEvent(type="fanout.child.dispatched", origin="kernel", payload=payload)
+    events = [ZfEvent(type="fanout.started", origin="kernel", payload=child), sent, event]
+    changes = dict(wrong_task="task_id", wrong_lease="lease_id", wrong_attempt="attempt_id",
+                   wrong_hash="request_hash", wrong_dispatch="dispatch_id")
+    if fault in changes:
+        event.payload[changes[fault]] = "mismatch"
+    elif fault == "forged":
+        events[2] = ZfEvent(type=event.type, origin="agent", payload=payload)
+    elif fault == "missing_sent":
+        events.pop(1)
+    elif fault == "relative":
+        event.payload["workdir"] = "."
+    elif fault == "foreign_request":
+        request["workdir"] = str(tmp_path.parent)
+    elif fault == "redirect":
+        (tmp_path / "link").symlink_to(tmp_path.parent, target_is_directory=True)
+        event.payload["workdir"] = str(tmp_path / "link")
+    elif fault == "conflicting":
+        events.append(ZfEvent(type=event.type, origin="kernel", payload=dict(payload, workdir=str(tmp_path.parent))))
+    elif fault in {"stale", "closed"}:
+        events.append(ZfEvent(type="fanout.child.failed" if fault == "stale" else "fanout.cancelled",
+                              origin="kernel", payload=child))
+    if fault:
+        with pytest.raises(ValueError, match="fanout"):
+            _operation_workdir(events, op, request, identity=identity)
+    else:
+        assert _operation_workdir(events, op, request, identity=identity) == tmp_path

@@ -482,6 +482,10 @@ def prepare_plan_artifact_package(
         project_root=project_root,
         task_map_ref=task_map_ref,
     )
+    # Never pin a generation that Writer cannot instantiate, even in shadow mode.
+    from zf.runtime.verification_commands import task_map_command_registry
+
+    task_map_command_registry(task_map)
     required_ports = required_plan_ports(
         flow_kind=flow_kind,
         metadata=metadata,
@@ -622,8 +626,8 @@ def prepare_plan_artifact_package(
     from zf.runtime.plan_gap_task_owners import rebind_gap_task_owners
     from zf.runtime.plan_package_matrix_admission import validate_package_matrix_closure
 
-    copied_task_owners = rebind_gap_task_owners(
-        state_dir=state_dir, payload=payload, task_map=task_map, prior=prior_body,
+    replacement_owners = rebind_gap_task_owners(
+        state_dir=state_dir, payload=payload, task_map=task_map, prior=prior_body, events=event_list,
         flow_kind=flow_kind, run_contract_digest=run_contract["contract_digest"],
         explicit=explicit_ports, inherited=inherited, source_event_id=source_event_id,
     )
@@ -697,8 +701,8 @@ def prepare_plan_artifact_package(
                 "product_acceptance_spec must contain a JSON object"
             )
         product_acceptance_spec = dict(acceptance_body)
-        if acceptance_inherited and copied_task_owners:
-            rebind_copied_acceptance_owners(product_acceptance_spec, copied_task_owners)
+        if acceptance_inherited and replacement_owners:
+            rebind_copied_acceptance_owners(product_acceptance_spec, replacement_owners)
         candidate_team = ((metadata or {}).get("stage_teams") or {}).get("candidate_verify") or {}
         if "product_acceptance_spec" in explicit_ports:
             from zf.runtime.plan_artifact_package_ports import bind_product_acceptance_identity
@@ -726,6 +730,11 @@ def prepare_plan_artifact_package(
             return hydrate_sidecar_ref(state_dir, port).payload if port else None
 
         try:
+            policy = (metadata or {}).get("product_acceptance") or {}
+            if policy.get("independent_role"):
+                from zf.runtime.product_acceptance_agent import check_plan_policy
+                check_plan_policy(product_acceptance_spec, state_dir, workflow_run_id, events=event_list,
+                                  boundary_task_map=task_map if policy.get("boundary_cases_required") else None)
             product_acceptance_spec = bind_reader_obligations(product_acceptance_spec, candidate_team,
                 frozen="product_acceptance_spec" not in explicit_ports)
             validate_candidate_reader_inputs(product_acceptance_spec, metadata or {}, candidate_port_body)

@@ -13,6 +13,7 @@ from pathlib import Path
 from threading import Thread
 from typing import Any, Callable
 
+from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
 from zf.core.state.locks import FileLock, locked_path
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
@@ -54,9 +55,10 @@ def reconcile_reflections(
     *, state_dir: Path, writer: EventWriter, invoke: Callable[[str], dict[str, Any]],
     now: datetime | None = None,
     dispatch_enabled: bool = True,
+    events: list[ZfEvent] | None = None,
 ) -> None:
     current = now or datetime.now(timezone.utc)
-    events = writer.event_log.read_all()
+    events = writer.event_log.read_all() if events is None else events
     completed = {e.payload.get("request_id") for e in events if e.type == COMPLETED}
     requested = {e.payload.get("request_id"): e for e in events if e.type == REQUESTED}
     service = WorkflowOperationService(

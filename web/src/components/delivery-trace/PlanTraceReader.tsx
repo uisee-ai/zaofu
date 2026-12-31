@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PlanPreview } from "../../api/types";
 import { buildPlanTrace, comparePlanTrace, dispositionLabel, taskTraceRows, traceSearch } from "./planTraceModel";
-import { object, planArtifactUrl, text } from "./planReviewModel";
+import { groupedSourceIndex, object, planArtifactUrl, text } from "./planReviewModel";
 import type { ReviewArtifacts, ReviewPort } from "./planReviewModel";
 import { SourceRefs } from "./PlanReviewDetails";
 
@@ -73,7 +73,9 @@ export default function PlanTraceReader({ artifacts, preview, projectId, onTask,
     <h2>来源覆盖审查</h2>
     {taskId && <p>当前任务：{taskId} <button type="button" className="delivery-action-button" onClick={onClearTask}>查看全部来源</button></p>}
     <p>已分配表示计划去向；结构引用齐全不代表语义正确或测试通过。证据状态来自本版工件，实时执行结果请到任务查看。</p>
-    <p>{trace.length} 条来源记录 · {trace.filter(r => r.disposition === "unmapped").length} 条未分配 · {trace.filter(r => r.disposition === "pending_decision").length} 条待决定 · {trace.filter(r => r.issues.length).length} 条需核对引用</p>
+    <p>{groupedSourceIndex(artifacts.source_index)
+      ? <>{trace.length} 个来源组 · {new Set(trace.flatMap(r => r.acceptanceIds)).size} 个关联验收 ID</>
+      : <>{trace.length} 条来源记录</>} · {trace.filter(r => r.disposition === "unmapped").length} 条未分配 · {trace.filter(r => r.disposition === "pending_decision").length} 条待决定 · {trace.filter(r => r.issues.length).length} 条需核对引用</p>
     {!artifacts.source_index && <p role="alert">未绑定或未读取独立来源索引，不能判断范围完整性。</p>}
     <div className="plan-review-filters">
       <label>搜索条款、任务或验收项<input type="search" value={query} onChange={e => { setQuery(e.target.value); setPage(0); }} /></label>
@@ -93,7 +95,12 @@ export default function PlanTraceReader({ artifacts, preview, projectId, onTask,
         {row.criteria.map((ac, i) => <p key={i}><strong>{text(ac.id)}</strong> {text(ac.statement)}</p>)}
         <p>AC：{row.acceptanceIds.join("、") || "未绑定"}</p>
         <p>命令：{row.commandIds.join("、") || "未绑定"}</p>
-        {row.commands.map((command, i) => <p key={i}><code>{text(command.command)}</code> · {text(command.owner)} / {text(command.tier)}</p>)}
+        {row.commands.map((command, i) => <p key={i}>
+          <code>{text(command.command)}</code> · {text(command.owner)} / {text(command.tier)}
+          {text(command.stage) && <> · {text(command.stage)}</>}
+          {text(command.expected) && <><br />{text(command.expected)}</>}
+          {command.owner === "human" && <><br />需人工核验，命令退出成功不能单独证明验收通过。</>}
+        </p>)}
         <p>工件声明的证据状态：{row.evidenceStatus}（此阅读器不裁决通过）</p>
         <p>以下位置来自计划声明，不证明文件已生成或通过独立验证。</p>
         <SourceRefs label="证据位置" refs={row.evidence} preview={preview} projectId={projectId} />

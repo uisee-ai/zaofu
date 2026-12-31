@@ -21,6 +21,8 @@ def run_grant_fields(config: ZfConfig | None) -> dict:
     authority = {
         "grant": asdict(grant),
         "host": asdict(config.runtime.host_verification),
+        **({"reader_browser": asdict(config.runtime.reader_browser)} if config.runtime.reader_browser.enabled else {}),
+        **({"browser_recovery": asdict(config.runtime.browser_recovery)} if config.runtime.browser_recovery.enabled else {}),
         "repair": asdict(manager.source_repair),
         "publication": asdict(config.runtime.task_publication),
         "project": asdict(config.project),
@@ -37,6 +39,9 @@ def run_grant_fields(config: ZfConfig | None) -> dict:
         "budget_fail_closed": config.budget_fail_closed,
         "global_budget_usd": config.global_budget_usd,
     }
+    # An upgrade must not invalidate existing Reader-only admission digests.
+    if "reader_browser" in authority and not authority["reader_browser"]["impl_preflight"]:
+        authority["reader_browser"].pop("impl_preflight")
     return {"recovery_authorization": {**asdict(grant), "policy_digest": digest(authority)}}
 
 
@@ -140,12 +145,23 @@ def dispatch_with_reader_reservation(
     rerun: Callable[[str, str], WorkflowRuntimeDecision], fanout_id: str, child_id: str,
 ) -> tuple[WorkflowRuntimeDecision | None, str]:
     """Retain an unknown provider send as a charged attempt until an outcome is observed."""
+    browser_role = ""
+    if request.payload.get("browser_probe_id"):
+        from zf.runtime.browser_recovery import browser_rebuild_role
+        browser_role = browser_rebuild_role(state, writer.event_log.read_all(), config, request)
+        if not browser_role:
+            return None, "browser recovery evidence, authority or reader changed"
     reservation = None
     if config is not None and request.actor == "run-manager" and request.payload.get("recovery_action") == "child-rebuild":
         reservation, error = reserve_reader_rebuild(config, state, writer, request)
         if error:
             return None, error
-    decision = rerun(fanout_id, child_id)
+    if browser_role:
+        from zf.runtime.browser_runner import browser_dispatch
+        with browser_dispatch(browser_role, request.id):
+            decision = rerun(fanout_id, child_id)
+    else:
+        decision = rerun(fanout_id, child_id)
     if reservation:
         event_type = ("runtime.action.attempt.completed" if decision.action == "rerun_fanout_child"
                       else "runtime.action.attempt.failed")
@@ -154,12 +170,38 @@ def dispatch_with_reader_reservation(
     return decision, ""
 
 
+def _has_once_source_repair_approval(events: list[ZfEvent], action: dict) -> bool:
+    """Return True when an explicit operator single-use approval matches this repair."""
+    target_fp = str(action.get("fingerprint") or "").strip()
+    target_cp = str(
+        action.get("checkpoint_id") or action.get("continuation_checkpoint_id") or ""
+    ).strip()
+    for event in reversed(events):
+        if event.type != "run.manager.repair.accepted" or event.actor != "run-manager":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if payload.get("approval_scope") != "once" or not payload.get("approved_decision_token"):
+            continue
+        ev_fp = str(payload.get("fingerprint") or "").strip()
+        ev_cp = str(payload.get("checkpoint_id") or "").strip()
+        if (target_fp and ev_fp == target_fp) or (target_cp and ev_cp == target_cp):
+            return True
+    return False
+
+
 def checkpoint_grant_error(config: ZfConfig | None, events: list[ZfEvent], action: dict) -> str:
     continuation = action.get("continuation") or {}
     run_id = continuation.get("workflow_run_id") or continuation.get("run_id") or ""
     grant, error = current_run_grant(config, events, run_id)
-    if error or not grant:
+    if error:
         return error
+    if not grant:
+        repair_cfg = getattr(getattr(getattr(config, "runtime", None), "run_manager", None), "source_repair", None)
+        if bool(getattr(repair_cfg, "require_recovery_authorization", False)):
+            if _has_once_source_repair_approval(events, action):
+                return ""
+            return "missing_required_run_recovery_authorization"
+        return ""
     from zf.runtime.run_admission import build_run_admission_projection
     from zf.runtime.run_continuation import blocking_decisions_for_action
     from zf.runtime.run_manager import _pending_human_decisions, _repair_continuation_stale_reason

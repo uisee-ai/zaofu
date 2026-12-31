@@ -18,6 +18,9 @@ def collect_terminal(context, collector) -> None:
     cloud, outbox = collector.cloud, collector.outbox
     registry_path = context.state_dir / REGISTRY_FILENAME
     identities = {}
+    if collector.turns:
+        from zf.web.terminal_usage import TerminalUsageService
+        turn_reader = TerminalUsageService(state_dir=context.state_dir)
     if registry_path.exists():
         header = json.loads(registry_path.read_text())
         registry = TerminalRegistry(context.state_dir, project_id=header['project_id'], project_root=context.project_root)
@@ -27,6 +30,14 @@ def collect_terminal(context, collector) -> None:
                 continue
             instance = f"terminal:{header['project_id']}:{session}:g{row['generation']}"
             identities[instance] = row
+            if collector.turns and row.get("provider") == "codex" and row.get("usage_binding_status") == "bound":
+                from zf.integrations.controller.turns import terminal_turns
+                from zf.web.terminal_backend import TerminalSessionRecord
+                try:
+                    terminal_turns(collector, turn_reader, TerminalSessionRecord.from_mapping(row), context.project_root)
+                except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                    # Incomplete historical metadata cannot replace a terminal's independent cost receipt.
+                    pass
             lifecycle = [(row.get('created_at'), 'started')]
             if row.get('state') in {'stopped', 'missing'}:
                 lifecycle.append((row.get('stopped_at') or row.get('updated_at'), 'stopped'))

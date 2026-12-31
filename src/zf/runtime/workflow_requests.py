@@ -17,6 +17,7 @@ from zf.core.events.writer import EventWriter
 from zf.core.safety.path_guard import PathGuard, PathGuardError
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.workflow.request_policy import missing_fields_for_kind, normalize_workflow_kind
+from zf.runtime.workflow_clarification import InputConfirmation, continue_input_review, review_questions
 from zf.runtime.workflow_inputs import bind_adopted_research_inputs, hydrate_request_workflow_input_manifest
 from zf.runtime.workflow_origin import (
     WorkflowOriginError,
@@ -373,6 +374,8 @@ def revise_workflow_request(
     constraints: list[str] | None = None,
     open_questions: list[str] | None = None,
     clarification_answers: list[dict[str, str]] | None = None,
+    input_confirmation: InputConfirmation | None = None,
+    clarification_root: Path | None = None,
     confirm: bool = False,
     expected_revision: int | None = None,
     expected_requirement_digest: str = "",
@@ -424,11 +427,29 @@ def revise_workflow_request(
     for key, value in updates.items():
         if value is not None:
             spec[key] = value
+    if input_confirmation is not None:
+        if (not confirm or not expected_revision or not expected_requirement_digest
+                or open_questions != [] or clarification_answers):
+            raise WorkflowRequestError("Confirm the current workflow inputs explicitly.")
+        source, target = input_confirmation.resolve(state_dir, prior, target_root or "")
+        spec.update(source_ref=source, target_root=target)
+        clarification_answers = [{"question": review_questions(prior)[0],
+                                  "answer": f"source_ref={source}, target_root={target}"}]
     if clarification_answers is not None:
         spec["clarification_answers"] = merge_clarification_answers(
             spec.get("clarification_answers"),
             clarification_answers,
         )
+        # Only canonical missing-field prompts can fill an unset path. A typed field wins.
+        for row in normalize_clarification_answers(clarification_answers):
+            question = row["question"]
+            for field in ("target_root", "source_root"):
+                if (updates[field] is None and not spec.get(field)
+                        and question in {f"Please provide {field} for {kind}."
+                                         for kind in ("prd", "issue", "refactor", "workflow")}
+                        and (row["answer"] == "." or Path(row["answer"]).is_absolute())
+                        and not any(c in row["answer"] for c in ("\0", "\n", "\r"))):
+                    spec[field] = row["answer"]
     if confirm:
         spec["confirmed"] = True
         spec["confirmed_at"] = _now_iso()
@@ -449,6 +470,8 @@ def revise_workflow_request(
         projection=projection,
         spec=spec,
     )
+    if clarification_root and clarification_answers is not None and input_confirmation is None:
+        continue_input_review(state_dir, clarification_root, prior, projection, clarification_answers)
     _write_projection(state_dir, projection)
     _emit(
         writer,
@@ -837,6 +860,7 @@ def _bind_effective_manifest(
     manifest = dict(source_manifest)
     manifest.update({
         "objective": str(spec.get("objective") or ""),
+        "source_ref": str(spec.get("source_ref") or ""),
         "source_root": str(spec.get("source_root") or ""),
         "target_root": str(spec.get("target_root") or ""),
         "scope": _strings(spec.get("scope")),

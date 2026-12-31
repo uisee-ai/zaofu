@@ -5,9 +5,31 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.workspace.project_admission import inspect_project_admission
 from zf.core.workspace.registry import WorkspaceRegistry
 from zf.web.project_init_policy import ProjectInitConfigDraft
 from zf.web.projections.workspace import _workspace_project_payload
+
+
+def inspect_workspace_project_path(payload: Mapping[str, Any]) -> tuple[dict[str, Any], int]:
+    """Check the same installation boundaries as Create and Register before offering actions."""
+    from zf.integrations.controller.binding import ManagedDenied, project_directory
+
+    root = str(payload.get("root") or "").strip()
+    if not root:
+        return {"ok": False, "status": "invalid", "reason": "root is required"}, 422
+    workspace = str(payload.get("workspace") or "default")
+    state_dir = str(payload.get("state_dir") or "").strip()
+    try:
+        workspace = project_directory(root, workspace, state_dir)
+        inspection = inspect_project_admission(root, workspace=workspace, requested_state_dir=state_dir)
+        if inspection["config_loadable"]:
+            project_directory(root, workspace, inspection["state_dir_resolved"])
+    except ManagedDenied as exc:
+        return {"ok": False, "status": "invalid", "reason": str(exc)}, 422
+    except (OSError, RuntimeError, ValueError):
+        return {"ok": False, "status": "invalid", "reason": "Unable to inspect this project path"}, 422
+    return inspection, 200
 
 
 def apply_project_profile_overlay(
@@ -63,6 +85,20 @@ def apply_project_profile_overlay(
     return result
 
 
+def managed_greenfield(root: Path, payload: Mapping[str, Any], kind: str) -> bool:
+    """Use the shared Git bootstrap only for a new ordinary cloud project."""
+    from zf.integrations.controller.binding import managed_config
+
+    if kind not in {"issue", "prd", "multi"} or any(
+        payload.get(k) for k in ("preset", "source_ref", "source_root", "target_root",
+                                 "apply_profile", "scaffold", "force")
+    ):
+        return False
+    binding = managed_config()
+    return bool(binding and binding.hosting == "cloud"
+                and (not root.exists() or _directory_is_empty(root)))
+
+
 def initialize_admitted_project(
     *,
     payload: Mapping[str, Any],
@@ -70,7 +106,7 @@ def initialize_admitted_project(
     generated_config: ProjectInitConfigDraft,
     admission_inspection: Mapping[str, Any],
 ) -> tuple[dict[str, Any], int]:
-    """Initialize an implicit Project through the canonical Python entrypoint."""
+    """Initialize a new Project through the canonical Python entrypoint."""
 
     workspace = str(payload.get("workspace") or "default")
     root_exists = bool(admission_inspection.get("root_exists"))
@@ -81,6 +117,13 @@ def initialize_admitted_project(
         workspace = project_directory(root, workspace, generated_config.state_dir)
         from zf.cli.project import init_flow_project
 
+        if payload.get("create_only") is True:
+            if root_exists or root.is_symlink():
+                return {"ok": False, "status": "path_taken", "reason": "Project directory already exists."}, 409
+            try:
+                root.mkdir(parents=True, exist_ok=False)
+            except FileExistsError:
+                return {"ok": False, "status": "path_taken", "reason": "Project directory already exists."}, 409
         initialized = init_flow_project(
             kind=generated_config.flow_kind,
             controller_id=generated_config.controller_id,
@@ -129,7 +172,7 @@ def initialize_admitted_project(
         "project_metadata": initialized["project_metadata"],
         "provider_policy": initialized["provider_policy"],
         "git_readiness": initialized["git_readiness"],
-        "config_generated": "registered_controller" if generated_config.controller_id else "typed_flow_spec",
+        "config_generated": generated_config.config_generated,
         "controller_id": generated_config.controller_id,
         "project": (
             _workspace_project_payload(registered_project)
@@ -148,4 +191,4 @@ def _directory_is_empty(root: Path) -> bool:
         return False
 
 
-__all__ = ["apply_project_profile_overlay", "initialize_admitted_project"]
+__all__ = ["apply_project_profile_overlay", "initialize_admitted_project", "inspect_workspace_project_path"]

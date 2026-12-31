@@ -1,0 +1,4 @@
+interface:
+  display_name: "Project Review"
+  short_description: "Evaluate ideas against the target project"
+  default_prompt: "Use $zf-project-suggest to compare supplied evidence with the selected project."

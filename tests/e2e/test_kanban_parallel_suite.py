@@ -38,10 +38,10 @@ def _manifest(tmp_path: Path) -> dict:
     commit = _git(implementation, "rev-parse", "HEAD")
     cases = []
     configs = {
-        "general": ROOT / "examples/prod/controller/general-workflow-v3.yaml",
-        "issue": ROOT / "examples/prod/controller/issue-task-pipeline-v4-canary.yaml",
-        "prd": ROOT / "examples/prod/controller/prd-task-pipeline-v4-canary.yaml",
-        "refactor": ROOT / "examples/prod/controller/refactor-task-pipeline-v4-canary.yaml",
+        "general": ROOT / "tests/fixtures/legacy/prod/controller/general-workflow-v3.yaml",
+        "issue": ROOT / "tests/fixtures/legacy/prod/controller/issue-task-pipeline-v4-canary.yaml",
+        "prd": ROOT / "tests/fixtures/legacy/prod/controller/prd-task-pipeline-v4-canary.yaml",
+        "refactor": ROOT / "tests/fixtures/legacy/prod/controller/refactor-task-pipeline-v4-canary.yaml",
     }
     profiles = {
         "general": "general-workflow-v3",

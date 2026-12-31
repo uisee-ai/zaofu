@@ -74,6 +74,7 @@ test("creates and applies a registered General Workflow without starting it", as
   await page.goto(
     `/?page=workflows&project=${encodeURIComponent(id)}`,
   );
+  await page.locator(".wfi-link").filter({ hasText: requestId }).click({ timeout: 30_000 });
   await expect(page.getByTestId("workflow-proposal-page")).toBeVisible({
     timeout: 30_000,
   });

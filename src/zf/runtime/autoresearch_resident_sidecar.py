@@ -19,6 +19,7 @@ from typing import Any
 
 from zf.core.events import ZfEvent
 from zf.runtime.cli_command import zf_cli_cmd
+from zf.runtime.owned_processes import cleanup_owned_processes, owned_process_env
 
 
 @dataclass
@@ -149,6 +150,7 @@ def start_autoresearch_resident_sidecar(
     env = os.environ.copy()
     env["ZF_AUTORESEARCH_RESIDENT"] = "authorized"
     env["ZF_AUTORESEARCH_LAUNCHER_PID"] = str(os.getpid())
+    env.update(owned_process_env(state_dir.resolve(), tag="autoresearch-resident"))
     env.setdefault("PYTHONUNBUFFERED", "1")
     try:
         process = subprocess.Popen(
@@ -251,6 +253,11 @@ def stop_autoresearch_resident_sidecar(
     except Exception:
         pass
     _release_resident_lock(sidecar.lock_handle)
+    orphan_cleanup = cleanup_owned_processes(
+        sidecar.pid_path.parent.parent.resolve(),
+        tag="autoresearch-resident",
+        timeout=min(timeout, 5.0),
+    )
     _remove_resident_lock_if_free(sidecar.pid_path.parent)
     try:
         sidecar.pid_path.unlink(missing_ok=True)
@@ -260,6 +267,7 @@ def stop_autoresearch_resident_sidecar(
         "pid": process.pid,
         "exit_code": process.returncode,
         "log_path": str(sidecar.log_path),
+        "orphan_cleanup": orphan_cleanup,
     })
 
 
@@ -340,17 +348,47 @@ def stop_autoresearch_resident_sidecar_by_pidfile(
     sidecar's whole process group (loop subprocess + inner runners included —
     spawned with start_new_session), and clears the pid file. Returns True
     when a live sidecar was terminated."""
-    pid_path = Path(state_dir) / "processes" / "autoresearch-resident.pid.json"
+    resolved_state = Path(state_dir).resolve()
+    pid_path = resolved_state / "processes" / "autoresearch-resident.pid.json"
+    record: dict[str, Any] = {}
     try:
         record = json.loads(pid_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
+        orphan_cleanup = cleanup_owned_processes(
+            resolved_state,
+            tag="autoresearch-resident",
+            timeout=min(timeout, 5.0),
+        )
+        if orphan_cleanup["matched_pids"]:
+            _remove_resident_lock_if_free(pid_path.parent)
+            _append_event(event_log, "autoresearch.resident_sidecar.stopped", {
+                "pid": 0,
+                "stopped_by": "env_tag_orphan_scan",
+                "orphan_cleanup": orphan_cleanup,
+            })
+            return True
         return False
     pid = int(record.get("pid") or 0)
     command = [str(part) for part in (record.get("command") or [])]
     if pid <= 0 or not _pidfile_process_matches(pid, command):
-        # Stale record (process gone or pid reused by something else): only
-        # clear the file, never signal a stranger.
+        # Stale record (process gone or pid reused by something else): clear the
+        # pidfile, never signal an unrelated pid, and reap any env-tagged orphans
+        # still owned by this state_dir.
         pid_path.unlink(missing_ok=True)
+        orphan_cleanup = cleanup_owned_processes(
+            resolved_state,
+            tag="autoresearch-resident",
+            timeout=min(timeout, 5.0),
+        )
+        if orphan_cleanup["matched_pids"]:
+            _remove_resident_lock_if_free(pid_path.parent)
+            _append_event(event_log, "autoresearch.resident_sidecar.stopped", {
+                "pid": 0,
+                "stopped_by": "env_tag_orphan_scan",
+                "log_path": str(record.get("log_path") or ""),
+                "orphan_cleanup": orphan_cleanup,
+            })
+            return True
         return False
     pgid = _dedicated_sidecar_process_group(pid)
     if pgid is not None:
@@ -380,11 +418,17 @@ def stop_autoresearch_resident_sidecar_by_pidfile(
             except (OSError, ProcessLookupError):
                 pass
     pid_path.unlink(missing_ok=True)
+    orphan_cleanup = cleanup_owned_processes(
+        resolved_state,
+        tag="autoresearch-resident",
+        timeout=min(timeout, 5.0),
+    )
     _remove_resident_lock_if_free(pid_path.parent)
     _append_event(event_log, "autoresearch.resident_sidecar.stopped", {
         "pid": pid,
         "stopped_by": "pidfile",
         "log_path": str(record.get("log_path") or ""),
+        "orphan_cleanup": orphan_cleanup,
     })
     return True
 

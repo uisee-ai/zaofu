@@ -48,7 +48,7 @@ def test_legacy_safe_team_explicitly_enables_layer2_decision_maker() -> None:
 
 
 def test_product_controller_profiles_declare_explicit_layer2_authority() -> None:
-    controller_dir = ROOT / "examples" / "prod" / "controller"
+    controller_dir = ROOT / "tests/fixtures/legacy" / "prod" / "controller"
 
     for path in sorted(controller_dir.glob("*-v3*.yaml")):
         config = load_config(path)
@@ -110,7 +110,7 @@ def test_product_controller_profiles_declare_explicit_layer2_authority() -> None
 
 
 def test_all_product_controller_variants_declare_orchestrator_agent() -> None:
-    controller_dir = ROOT / "examples" / "prod" / "controller"
+    controller_dir = ROOT / "tests/fixtures/legacy" / "prod" / "controller"
 
     for path in sorted(controller_dir.glob("*-v3*.yaml")):
         config = load_config(path)

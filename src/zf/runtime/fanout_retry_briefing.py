@@ -175,12 +175,14 @@ def write_fanout_retry_briefing(
     )
     retry_contract_lines: list[str] = []
     if is_plan_artifact_stage:
+        from zf.runtime.task_map_mechanical_gate import TASK_MAP_REF_PREFILL
+
         plan_ref = (
             f"docs/plans/{manifest.get('stage_id', '')}-"
             f"{child_id}-plan.md"
         )
         task_map_ref = (
-            "artifacts/plan/task_map.json"
+            TASK_MAP_REF_PREFILL
             if success_event == "task_map.ready"
             else ""
         )
@@ -199,13 +201,16 @@ def write_fanout_retry_briefing(
             "evidence_refs": [],
             "plan_ports": [],
         })
-        from zf.runtime.plan_port_briefing import software_plan_options
+        from zf.runtime.plan_port_briefing import (
+            configure_inline_plan, inline_plan_contract_lines, software_plan_options,
+        )
 
+        inline_plan = configure_inline_plan(runtime, child_payload, current_trigger, success_event, success_payload)
         retry_contract_lines = [
             "",
             "## Planning Retry Contract",
             "",
-            *runtime._plan_artifact_contract_lines(),
+            *(inline_plan_contract_lines() if inline_plan else runtime._plan_artifact_contract_lines()),
             *runtime._plan_port_contract_lines(
                 flow_kind=str(
                     child_payload.get("flow_kind")
@@ -215,7 +220,7 @@ def write_fanout_retry_briefing(
                 **software_plan_options(runtime, child_payload.get("workflow_run_id") or manifest.get("trace_id")),
             ),
         ]
-        if task_map_ref:
+        if task_map_ref and not inline_plan:
             retry_contract_lines.extend([
                 "Write the machine-readable task map to the workdir-relative "
                 f"path `{task_map_ref}` and report that same ref; the kernel "

@@ -263,3 +263,198 @@ def test_controlled_retry_distinguishes_obsolete_fanouts_from_current_or_unbound
     else:
         with pytest.raises(ValueError, match=SUPERSEDED_FANOUT_REASON):
             repaired_reader_stage_trigger(mixed.state_dir,mixed.config,rows,payload,requested)
+
+
+def test_controlled_retry_with_standalone_writer_retains_kernel_identity(mixed):
+    native, _, failure = recover(mixed)
+    from zf.runtime.reader_stage_recovery import repaired_reader_stage_trigger
+    events = mixed.event_log.read_all()
+    rows = events[:events.index(failure) + 1]
+    payload = {"repaired_failure_event_id": failure.id, "approval_ref": "review", "reason": "evidence repaired"}
+    requested = ZfEvent(type="web.action.requested", actor="web", payload=payload)
+    trigger = repaired_reader_stage_trigger(mixed.state_dir, mixed.config, rows, payload, requested)
+    assert trigger.origin == "kernel"
+    assert trigger.payload["candidate_snapshot_event_id"] == native.id
+    assert "schema_version" not in trigger.payload
+
+
+@pytest.mark.parametrize("fault", ["", "wrong_origin", "later", "different_commit", "untrusted", "new_run", "broken"])
+def test_unsigned_retry_can_only_request_new_verification_of_the_original_freeze(mixed, fault):
+    from zf.runtime.reader_stage_recovery import repaired_reader_stage_trigger
+    native, previous, failure = recover(mixed)
+    rows = mixed.event_log.read_all()
+    retry = next(e for e in rows if e.id == previous.id)
+    retry.origin = ""
+
+    def append(kind, parent, **extra):
+        event = ZfEvent(type=kind, origin="kernel", causation_id=parent.id, correlation_id="run-1",
+                        payload={"workflow_run_id": "run-1", "fanout_id": "retry",
+                                 "stage_id": "candidate-verify", **extra})
+        rows.append(event)
+        return event
+
+    start = append("fanout.started", retry, trigger_event_id=retry.id)
+    pins = ("stage_replan_generation", "candidate_snapshot_event_id", "candidate_head_commit", "candidate_ref",
+            "task_map_generation", "plan_artifact_package_digest")
+    for event in (retry, next(e for e in rows if e.id == native.id)):
+        event.payload["plan_artifact_package_digest"] = "b" * 64
+    passed = append("test.passed", start, **{k: retry.payload[k] for k in pins})
+    invalid = append("goal.closure.identity.invalid", passed, source_event_id=passed.id, source_event_type=passed.type,
+                     reason="current Candidate Reader batch is incomplete or ambiguous")
+    if fault == "wrong_origin":
+        retry.origin = "worker"
+    if fault == "later":
+        append("candidate.ready", invalid)
+    if fault == "different_commit":
+        retry.payload["candidate_head_commit"] = "0" * 40
+    if fault == "untrusted":
+        passed.origin = "worker"
+    if fault == "new_run":
+        invalid.payload["workflow_run_id"] = "other"
+    if fault == "broken":
+        start.payload["trigger_event_id"] = "other"
+    payload = {"repaired_failure_event_id": invalid.id, "approval_ref": "review", "reason": "fresh verification"}
+    request = ZfEvent(type="web.action.requested", actor="web", payload=payload)
+    args = mixed.state_dir, mixed.config, rows, payload, request
+    if fault:
+        with pytest.raises(ValueError):
+            repaired_reader_stage_trigger(*args)
+        return
+    fresh = repaired_reader_stage_trigger(*args)
+    assert fresh.type == "candidate.ready" and fresh.origin == "kernel" and not retry.origin
+    assert fresh.payload["candidate_snapshot_event_id"] == native.id
+    assert fresh.payload["repaired_failure_event_id"] == invalid.id
+    with pytest.raises(ValueError):
+        repaired_reader_stage_trigger(mixed.state_dir, mixed.config, [*rows, fresh], payload, request)
+
+
+def test_fixed_input_retry_does_not_close_from_an_earlier_success_at_the_same_sha():
+    from zf.runtime.flow_verification_identity import latest_flow_verification_for_candidate
+
+    body = {"workflow_run_id": "run", "candidate_ref": "candidate/prd", "candidate_head_commit": "a" * 40,
+            "task_map_generation": "g1"}
+    passed = ZfEvent(type="test.passed", origin="kernel", payload=body)
+    materialized = ZfEvent(type="candidate.ready", origin="kernel", payload=body)
+    retry = ZfEvent(type="candidate.ready", origin="kernel", payload={**body, "repaired_failure_event_id": "old"})
+    assert latest_flow_verification_for_candidate([passed], candidate_event=materialized) == passed
+    assert latest_flow_verification_for_candidate([passed], candidate_event=retry) is None
+
+
+def second_failure(runtime):
+    native, prior, _ = recover(runtime)
+    rows = runtime.event_log.read_all()
+    native = next(e for e in rows if e.id == native.id)
+    prior = next(e for e in rows if e.id == prior.id)
+    for event in (native, prior):
+        event.payload["plan_artifact_package_digest"] = "e" * 64
+    scope = {"workflow_run_id": "run-1", "stage_id": "candidate-verify", "fanout_id": "verify-again"}
+    rows.append(ZfEvent(type="fanout.started", origin="kernel", correlation_id="run-1", causation_id=prior.id,
+                        payload={**scope, "trigger_event_id": prior.id}))
+    failure = ZfEvent(type="test.failed", origin="kernel", correlation_id="run-1",
+                      payload={**scope, "failure_kind": "infra", "candidate_event_id": native.id,
+                               "stage_replan_generation": prior.payload["stage_replan_generation"]})
+    rows.append(failure)
+    return rows, native, prior, failure
+
+
+@pytest.mark.parametrize("fault", ["", "cross_run", "plan", "untrusted", "wrong_freeze", "old_generation"])
+def test_second_web_retry_checks_the_owning_kernel_dispatch(mixed, fault):
+    from zf.runtime.reader_stage_recovery import repaired_reader_stage_trigger
+
+    events, native, prior, failure = second_failure(mixed)
+    if fault == "cross_run":
+        prior.payload["workflow_run_id"] = "other"
+    if fault == "plan":
+        prior.payload["plan_artifact_package_digest"] = "0" * 64
+    if fault == "untrusted":
+        prior.origin = "worker"
+    if fault == "wrong_freeze":
+        prior.payload["candidate_snapshot_event_id"] = "missing"
+    if fault == "old_generation":
+        failure.payload["stage_replan_generation"] = "other"
+    payload = {"repaired_failure_event_id": failure.id, "approval_ref": "approved", "reason": "receipts ready"}
+    requested = ZfEvent(type="web.action.requested", actor="web", payload=payload)
+    args = mixed.state_dir, mixed.config, events, payload, requested
+    if fault:
+        with pytest.raises(ValueError):
+            repaired_reader_stage_trigger(*args)
+        return
+    retry = repaired_reader_stage_trigger(*args)
+    assert retry.origin == "kernel"
+    assert retry.payload["candidate_snapshot_event_id"] == native.id
+    assert retry.payload["repaired_failure_event_id"] == failure.id
+
+
+@pytest.mark.parametrize("fault", ["", "foreign", "later", "different_sha", "untrusted", "stale", "quality",
+                                   "not_web", "wrong_retry", "missing_source", "signed"])
+def test_discovery_can_request_fresh_readers_for_an_unsigned_web_retry(mixed, fault):
+    from zf.runtime.reader_stage_recovery import repaired_reader_stage_trigger
+
+    rows, native, _, failed = second_failure(mixed)
+    payload = {"repaired_failure_event_id": failed.id, "approval_ref": "review", "reason": "receipts ready"}
+    request = ZfEvent(type="web.action.requested", actor="web", payload=payload)
+    retry = repaired_reader_stage_trigger(mixed.state_dir, mixed.config, rows, payload, request)
+    retry.origin = ""
+    rows += [request, retry]
+
+    def append(kind, parent, **extra):
+        event = ZfEvent(type=kind, origin="kernel", causation_id=parent.id, correlation_id="run-1",
+                        payload={"workflow_run_id": "run-1", **extra})
+        rows.append(event)
+        return event
+
+    verify = {"stage_id": "candidate-verify", "fanout_id": "unsigned-batch"}
+    start = append("fanout.started", retry, trigger_event_id=retry.id, **verify)
+    pins = ("stage_replan_generation", "candidate_snapshot_event_id", "candidate_head_commit", "candidate_ref",
+            "task_map_generation", "plan_artifact_package_digest")
+    passed = append("test.passed", start, **verify, **{k: retry.payload[k] for k in pins})
+    head = native.payload["candidate_head_commit"]
+    discovery = append("flow.discovery.requested", passed, source_event_id=passed.id, candidate_head_commit=head)
+    stage = {"stage_id": "discovery", "fanout_id": "scan"}
+    scan = append("fanout.started", discovery, trigger_event_id=discovery.id, **stage)
+    agg = append("fanout.aggregate.completed", scan, status="failed", candidate_head_commit=head, **stage)
+    error = append("flow.discovery.failed", agg, failure_kind="infra", candidate_head_commit=head, **stage)
+    if fault == "foreign":
+        scan.payload["workflow_run_id"] = "foreign"
+    if fault == "later":
+        append("flow.discovery.requested", error)
+    if fault == "different_sha":
+        discovery.payload["candidate_head_commit"] = "f" * 40
+    if fault == "untrusted":
+        agg.origin = "worker"
+    if fault == "stale":
+        append("candidate.ready", error, candidate_head_commit=head)
+    if fault == "quality":
+        error.payload["failure_kind"] = "quality"
+    payload = {"repaired_failure_event_id": error.id, "unsigned_candidate_event_id": retry.id,
+               "approval_ref": "operator-review", "reason": "repeat all readers"}
+    if fault == "wrong_retry":
+        payload["unsigned_candidate_event_id"] = native.id
+    if fault == "missing_source":
+        discovery.payload.pop("source_event_id")
+    if fault == "signed":
+        retry.origin = "kernel"
+    request = ZfEvent(type="web.action.requested", actor="web", payload=payload)
+    if fault == "not_web":
+        request.actor = "run-manager"
+    args = mixed.state_dir, mixed.config, rows, payload, request
+    if fault:
+        with pytest.raises(ValueError):
+            repaired_reader_stage_trigger(*args)
+        return
+    # Exercise the controlled-action caller with no writer default to supply the missing origin.
+    from zf.core.events import EventLog, EventWriter
+    writer = EventWriter(EventLog(mixed.state_dir / "standalone.jsonl"))
+    for event in [*rows, request]:
+        writer.append(event)
+    service = ControlledActionService(mixed.state_dir, writer, config=mixed.config,
+                                      project_root=mixed.project_root, actor="operator")
+    result = service.execute(action="stage-replan-new-generation", requested_action="stage-replan-new-generation",
+                             requested=request, payload=payload)
+    assert result["ok"], result
+    fresh = writer.event_log.query(type="candidate.ready")[-1]
+    assert fresh.type == "candidate.ready" and fresh.origin == "kernel" and not retry.origin
+    assert fresh.payload["candidate_snapshot_event_id"] == native.id
+    assert fresh.payload["repaired_failure_event_id"] == error.id
+    with pytest.raises(ValueError):
+        repaired_reader_stage_trigger(mixed.state_dir, mixed.config, [*rows, fresh], payload, request)

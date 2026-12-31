@@ -25,6 +25,10 @@ def resident_decision_question(payload: dict[str, Any]) -> str:
 
 
 def review_only_escalation(payload: dict[str, Any]) -> bool:
+    if (payload.get("action") == "diagnose-attention"
+            and payload.get("failure_class") == "semantic_replan_route_unavailable"
+            and payload.get("safe_resume_action") == "blocked_external_gate"):
+        return True
     return (payload.get("action") == "agent-recommendation"
             and payload.get("safe_resume_action") == "agent_recommendation")
 

@@ -24,6 +24,15 @@ _FAKE_ACP_SCRIPT = r'''
 import json, os, sys
 
 mode = os.environ.get("FAKE_ACP_MODE", "normal")
+if os.environ.get("CHECK_AGY_ASK"):
+    from pathlib import Path
+    name = sys.argv[sys.argv.index("--cli_dir_name") + 1]
+    assert name.startswith("zf-ask-")
+    settings = Path.home() / ".gemini" / "antigravity-cli" / name / "settings.json"
+    assert settings.stat().st_mode & 0o077 == 0
+    rules = json.loads(settings.read_text())["permissions"]
+    assert rules["deny"] == ["write_file(/protected)"]
+    assert rules["ask"] == ["read_url(*)", "write_file(*)", "command(*)"]
 loaded = False
 req_seq = 100
 
@@ -62,6 +71,10 @@ for raw in sys.stdin:
                 "agentCapabilities": {"loadSession": True},
             },
         })
+    elif method == "session/new" and mode == "settings":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "sessionId": "acp-settings", "configOptions": [{"id": "thought_level"}],
+        }})
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "acp-sess-opaque-1"}})
     elif method == "session/load":
@@ -79,23 +92,38 @@ for raw in sys.stdin:
             },
         })
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
+    elif method == "session/set_model" and mode == "reject_model":
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unsupported model"}})
+    elif method == "session/set_config_option":
+        received_effort = params.get("value")
+        send({"jsonrpc": "2.0", "id": rid, "result": {"ok": True}})
     elif method == "session/set_model":
+        received_model = params.get("modelId")
         send({"jsonrpc": "2.0", "id": rid, "result": {"ok": True}})
     elif method == "session/prompt":
         sid = params.get("sessionId")
+        if mode == "settings":
+            assert received_model == "chosen" and received_effort == "medium"
+            assert params["prompt"][0]["text"] == "policy\n\nhello"
         if mode == "dsh_submit_error":
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "transport glitch after submit"}})
             continue
-        if mode == "permission_and_write":
+        if mode in {"permission_and_write", "denied_empty"}:
             perm = call_client("session/request_permission", {
                 "sessionId": sid,
-                "toolCall": {"toolCallId": "tc-1", "title": "edit file"},
+                "toolCall": {"toolCallId": "tc-1", "title": "edit file", "rawInput": {"path": "inside.txt"}},
                 "options": [
+                    {"optionId": "persist-allow", "kind": "allow_always"},
+                    {"optionId": "persist-deny", "kind": "reject_always"},
                     {"optionId": "opt-allow", "kind": "allow_once"},
                     {"optionId": "opt-deny", "kind": "reject_once"},
                 ],
             })
             outcome = ((perm or {}).get("result") or {}).get("outcome") or {}
+            if mode == "denied_empty":
+                assert outcome["optionId"] == "opt-deny"
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+                continue
             # Try writing inside workspace AND test traversal rejection.
             traversal = call_client("fs/write_text_file", {"path": "../escaped.txt", "content": "nope"})
             write_res = call_client("fs/write_text_file", {"path": "inside.txt", "content": "ok"})
@@ -134,6 +162,18 @@ def _write_fake_acp(tmp_path: Path) -> str:
     script = tmp_path / "fake_acp.py"
     script.write_text(_FAKE_ACP_SCRIPT, encoding="utf-8")
     return f"{sys.executable} {script}"
+
+
+def test_empty_acp_turn_after_permission_denial_is_not_success(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_ACP_MODE", "denied_empty")
+    result = AcpHeadlessBackend("dsh", command=_write_fake_acp(tmp_path)).run_turn(
+        prompt="edit", cwd=tmp_path, system_prompt="", thread_id="t1",
+        provider_session_id="", on_session_id=lambda _: None, on_message=None,
+        timeout_s=10, permission_profile="read_only",
+    )
+    assert not result.ok and result.status == "failed"
+    assert "permission" in result.error.lower()
+    assert not (tmp_path / "inside.txt").exists()
 
 
 def test_acp_headless_workspace_writer_auto_approves_and_jails_paths(
@@ -491,3 +531,144 @@ for raw in sys.stdin:
     assert res.usage["input_tokens"] == 10
     assert res.usage["cached_input_tokens"] == 20
     assert res.usage["total_tokens"] == 35
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_claude_sdk_preserves_real_options(tmp_path, monkeypatch, strict):
+    import claude_agent_sdk as sdk
+
+    seen = []
+
+    async def capture(*, prompt, options):
+        seen.append(options)
+        assert isinstance(await options.can_use_tool("Read", {}, None), sdk.PermissionResultAllow)
+        assert isinstance(await options.can_use_tool("Edit", {}, None), sdk.PermissionResultDeny)
+        yield {"session_id": "test", "content": [{"type": "text", "text": "ok"}]}
+
+    monkeypatch.setattr(sdk, "query", capture)
+    monkeypatch.delenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", raising=False)
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "sdk")
+    backend = ClaudeSdkHeadlessBackend(sdk_module=sdk)
+    result = backend.run_turn(
+        prompt="explain", cwd=tmp_path, system_prompt="policy", thread_id="t1", provider_session_id="prev",
+        on_session_id=lambda _: None, on_message=None, timeout_s=10, model="model-a", thinking_level="medium",
+        permission_profile="read_only", strict_read_only=strict,
+    )
+    assert result.ok, result.error
+    options, = seen
+    assert options.cli_path is None and "ZF_CPA_RESERVATION_ID" not in options.env
+    assert (options.model, options.effort, options.resume) == ("model-a", "medium", "prev")
+    assert options.system_prompt == {"type": "preset", "preset": "claude_code", "append": "policy"}
+    if strict:
+        assert options.permission_mode == "plan" and options.tools == ["Read", "Glob", "Grep"]
+
+
+def test_claude_cli_fallback_keeps_model_and_effort(tmp_path, monkeypatch):
+    from zf.web.headless_agent import ClaudeHeadlessBackend, HeadlessTurnResult
+
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "cli")
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_MODEL", "default-model")
+    cli = ClaudeHeadlessBackend()
+    args = []
+
+    def capture(**kwargs):
+        args.extend(cli.build_args(**{key: kwargs[key] for key in (
+            "thread_id", "system_prompt", "model", "thinking_level", "strict_read_only",
+        )}))
+        return HeadlessTurnResult(ok=True, status="completed", backend="claude-headless", thread_id="t",
+                                  provider_session_id="sid", reply="ok", messages=[], usage={})
+
+    monkeypatch.setattr(cli, "run_turn", capture)
+    backend = ClaudeSdkHeadlessBackend(cli_fallback=cli)
+    backend.run_turn(prompt="hi", cwd=tmp_path, system_prompt="policy", thread_id="t", provider_session_id="",
+                     on_session_id=lambda _: None, on_message=None, timeout_s=10, model="chosen",
+                     thinking_level="high", strict_read_only=True)
+    for key, value in {"--model": "chosen", "--effort": "high", "--append-system-prompt": "policy",
+                       "--tools": "Read,Glob,Grep"}.items():
+        assert args[args.index(key) + 1] == value
+    assert "default-model" in cli.build_args(thread_id="t")
+
+
+@pytest.mark.parametrize(("mode", "error"), [("reject_model", "unsupported model"), ("normal", "thought_level")])
+def test_acp_rejected_settings_fail_before_prompt(tmp_path, monkeypatch, mode, error):
+    monkeypatch.setenv("FAKE_ACP_MODE", mode)
+    result = AcpHeadlessBackend("dsh", command=_write_fake_acp(tmp_path)).run_turn(
+        prompt="hello", cwd=tmp_path, system_prompt="policy", thread_id="t", provider_session_id="prev",
+        on_session_id=lambda _: None, on_message=None, timeout_s=10, model="chosen", thinking_level="high",
+    )
+    assert not result.ok and error in result.error
+    assert result.telemetry["input_delivery"] == "not_sent"
+
+def test_acp_applies_advertised_effort_and_antigravity_embedded_level(tmp_path, monkeypatch):
+    for provider, model, mode in [("dsh", "chosen", "settings"), ("antigravity", "test-medium", "normal")]:
+        monkeypatch.setenv("FAKE_ACP_MODE", mode)
+        result = AcpHeadlessBackend(provider, command=_write_fake_acp(tmp_path)).run_turn(
+            prompt="hello", cwd=tmp_path, system_prompt="policy", thread_id="t", provider_session_id="",
+            on_session_id=lambda _: None, on_message=None, timeout_s=10, model=model, thinking_level="medium",
+        )
+        assert result.ok and "hello from acp" in result.reply, result.error
+
+
+def test_unsupported_sdk_settings_are_not_silently_filtered(tmp_path, monkeypatch):
+    monkeypatch.delenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", raising=False)
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_DRIVER", "sdk")
+    sdk = SimpleNamespace(ClaudeAgentOptions=lambda cwd, permission_mode, can_use_tool: None)
+    result = ClaudeSdkHeadlessBackend(sdk_module=sdk).run_turn(
+        prompt="hello", cwd=tmp_path, system_prompt="policy", thread_id="t", provider_session_id="",
+        on_session_id=lambda _: None, on_message=None, timeout_s=10, model="chosen", thinking_level="high",
+    )
+    assert not result.ok and "system_prompt" in result.error
+    assert result.telemetry["input_delivery"] == "not_sent"
+
+
+@pytest.mark.parametrize("decision,native", [
+    ("allow_once", "opt-allow"), ("allow_session", "opt-allow"), ("decline", "opt-deny"),
+])
+def test_antigravity_stdio_receives_one_shot_decision(tmp_path, monkeypatch, decision, native):
+    """Send through the Main Agent, durable broker and simulated ACP subprocess."""
+    from zf.web.agent_turn_store import AgentTurnStore
+    from zf.web.main_bot_runtime import TOOL_APPROVAL_BROKER
+
+    monkeypatch.setenv("FAKE_ACP_MODE", "permission_and_write")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CHECK_AGY_ASK", "1")
+    settings = tmp_path / ".gemini" / "antigravity-cli" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    original = '{"permissions":{"deny":["write_file(/protected)"],"ask":["read_url(*)","write_file(*)"]}}'
+    settings.write_text(original)
+    backend = AcpHeadlessBackend("antigravity", command=_write_fake_acp(tmp_path))
+    root = tmp_path / "ws"
+    root.mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+    store = AgentTurnStore(state)
+    turn, _ = store.submit(
+        project_id="p", conversation_id="chat", thread_id="t", backend=backend.backend_id,
+        permission_profile="project_writer", idempotency_key="request",
+    )
+    claim = store.claim(turn["turn_id"], owner="test")
+    store.mark_running(claim)
+    wait = TOOL_APPROVAL_BROKER.request_and_wait
+
+    def answer(item):
+        iid = item["interaction_id"]
+        response = {"decision": decision}
+        store.answer_interaction(iid, revision=1, response=response)
+        TOOL_APPROVAL_BROKER.resolve(iid, response)
+
+    monkeypatch.setattr(TOOL_APPROVAL_BROKER, "request_and_wait", lambda **kw: wait(on_created=answer, **kw))
+    agent = KanbanHeadlessAgent(
+        project_root=root, state_dir=state, backends={backend.backend_id: backend}, timeout_s=5,
+    )
+    result = agent.run_turn(
+        backend=backend.backend_id, thread_key="t", message="Check approval",
+        context={"turn_id": claim.turn_id, "process_run_id": claim.attempt_id, "project_id": "p"},
+        permission_profile="project_writer",
+    )
+    assert result.ok, result.error
+    assert f"perm={native}|" in result.reply
+    assert settings.read_text() == original
+    assert list(settings.parent.iterdir()) == [settings]
+    assert not (root / "inside.txt").exists()  # ACP client file writes stay disabled in this profile.
+    [item] = store.list_interactions(turn_id=claim.turn_id)
+    assert item["request"]["session_allowed"] is True
+    assert item["status"] == "answered" and item["response"] == {"decision": decision}

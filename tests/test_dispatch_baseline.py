@@ -240,3 +240,22 @@ def test_manifest_requires_exact_signed_bytes_and_attempt_path(tmp_path):
     wrong.parent.mkdir(parents=True)
     original.rename(wrong)
     assert check(rows)["status"] == "unproven"
+
+
+def test_doctor_rejects_untracked_yoke_source_before_inspection(tmp_path, monkeypatch, capsys):
+    import argparse
+    import subprocess
+    from zf.cli import doctor
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "fixture")
+    method = tmp_path / "yoke/local/SKILL.md"
+    method.parent.mkdir(parents=True)
+    method.write_text("Unreviewed source")
+    monkeypatch.setattr(doctor, "__file__", str(tmp_path / "src/zf/cli/doctor.py"))
+    args = argparse.Namespace(release=git("rev-parse", "HEAD"), skill=[])
+    assert doctor._run_dispatch_baseline(args) == 1
+    assert "clean runtime and skill sources" in capsys.readouterr().out

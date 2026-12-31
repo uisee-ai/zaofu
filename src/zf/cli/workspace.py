@@ -19,6 +19,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--workspace", default="default", help="Workspace id")
     sub = parser.add_subparsers(dest="workspace_cmd")
 
+    restore = sub.add_parser("restore-chat", help="Preview visible chat transcripts in a relocated local backup")
+    restore.add_argument("--from-root", required=True, help="Original absolute project root (identity only)")
+    restore.add_argument("--apply", action="store_true", help="Copy transcript text into separate local threads")
+    restore.set_defaults(func=_restore_chat)
+
     providers = sub.add_parser("providers", help="Manage workspace provider bindings")
     providers_sub = providers.add_subparsers(dest="providers_cmd")
 
@@ -155,3 +160,28 @@ def _binding_dict(binding: OpenClawRemoteBindingConfig) -> dict[str, object]:
         for key, value in data.items()
         if key != "id"
     }
+
+
+def _restore_chat(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from zf.core.config.project_context import resolve_project_context
+    from zf.core.workspace.registry import stable_project_id
+    from zf.integrations.controller.binding import managed_config
+    from zf.web.agent_conversation_store import ConversationConflict, ConversationNotFound
+    from zf.web.main_bot_threads import restore_local_transcripts
+
+    try:
+        root = Path(args.from_root).expanduser()
+        if not root.is_absolute() or managed_config() is not None:
+            raise ValueError("Local restore requires the absolute original root and an unmanaged workspace")
+        ctx = resolve_project_context(require_config=True)
+        result = restore_local_transcripts(
+            ctx.state_dir, source=stable_project_id(name=root.name, root=root),
+            target=stable_project_id(name=ctx.project_root.name, root=ctx.project_root), apply=args.apply,
+        )
+    except (ValueError, ConversationConflict, ConversationNotFound, OSError) as exc:
+        print(f"Chat restore failed: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result))
+    return 0

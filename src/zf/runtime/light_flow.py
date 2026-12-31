@@ -81,6 +81,11 @@ def synthesize_light_task_map(
     )
     path_prefix = "" if scope_root == "." else f"{scope_root}/"
     flow_label = _flow_label(flow_kind)
+    ownership = (
+        "you own the fix and local test evidence. Candidate identity, independent Verify results, "
+        "the Judge verdict and the final delivery report come from later stages. Follow"
+        if flow_kind == "issue" else "you own the entire deliverable; follow"
+    )
     acceptance_criteria = [
         f"All acceptance criteria in {requirement_ref} are met on the current tree.",
         "Slice tests pass; runtime evidence regenerated and committed.",
@@ -103,8 +108,7 @@ def synthesize_light_task_map(
         "title": objective_text[:120],
         "description": (
             f"{objective_text}\n\nSource requirement: {requirement_ref}. "
-            "Single-lane light flow: you own the entire deliverable; "
-            f"follow the {flow_label} acceptance criteria as the contract."
+            f"Single-lane light flow: {ownership} the {flow_label} acceptance criteria as the contract."
         ),
         "wave": 1,
         "allowed_paths": [f"{path_prefix}**", "README.md"],
@@ -151,6 +155,75 @@ def synthesize_light_task_map(
         },
         "tasks": [task],
     }
+
+
+def _bound_light_task_map(
+    *, config: Any, metadata: dict[str, Any], state_dir: Path, flow_kind: str, pdd_id: str,
+    payload: dict[str, Any], workflow_refs: dict[str, Any], task_store: Any, task_id: str,
+) -> dict[str, Any]:
+    """Use identical matrix, command and Task inheritance rules at preview and entry."""
+    flow_kind = str(metadata.get("flow_kind") or flow_kind)
+    ready_plan_ports = _ready_matrix_plan_ports(
+        workflow_refs,
+        state_dir=state_dir,
+    )
+    objective_ref = str(
+        payload.get("requirement_spec_ref")
+        or payload.get("objective_ref")
+        or payload.get("prd_ref")
+        or payload.get("issue_ref")
+        or metadata.get("objective_ref")
+        or metadata.get("prd_ref")
+        or metadata.get("issue_ref")
+        or ""
+    )
+    task_map = synthesize_light_task_map(
+        pdd_id=pdd_id,
+        objective=str(payload.get("objective") or payload.get("reason") or ""),
+        prd_ref=str(
+            payload.get("prd_ref") or metadata.get("prd_ref") or ""
+        ),
+        objective_ref=objective_ref,
+        target_root=str(
+            payload.get("target_root") or metadata.get("target_root") or ""
+        ),
+        workflow_refs=workflow_refs,
+        verification_commands=_slice_checks(config, workflow_refs, state_dir, task_store, task_id.strip()),
+        flow_kind=flow_kind,
+        ready_plan_ports=ready_plan_ports,
+    )
+    from zf.runtime.light_flow_contract import inherit_integration_requirement, inherit_light_task_contract
+
+    source_refs = workflow_refs.get("source_refs") or {}
+    if source_refs.get("integration_review") and not source_refs.get("task_contract_digest"):
+        inherit_integration_requirement(task_map, state_dir=state_dir, payload=payload)
+        if task_map.get("feature_id"):
+            workflow_refs["feature_id"] = task_map["feature_id"]
+    else:
+        inherit_light_task_contract(
+            task_map, task_store=task_store, flow_kind=flow_kind,
+            task_id=task_id,
+            source_refs=source_refs,
+            request_id=str(payload.get("request_id") or workflow_refs.get("workflow_run_id") or ""),
+        )
+    _check_issue_writer_limits(config, flow_kind, task_map)
+    return task_map
+
+
+def _check_issue_writer_limits(config: Any, flow_kind: str, task_map: dict[str, Any]) -> None:
+    """Apply the writer's normalization and blocking split policy before approving a single slice."""
+    if flow_kind != "issue":
+        return
+    from zf.runtime.writer_fanout_admission import writer_task_items, writer_task_map_policy_errors
+
+    errors = writer_task_map_policy_errors(
+        writer_task_items(task_map), work_units_config=getattr(config.workflow, "work_units", None),
+    )
+    if errors:
+        raise ValueError(
+            ". ".join(errors) + ". Revise the bound Task and prepare again. Preserve all required "
+            "cases when grouping related checks or choose a workflow that can split the work."
+        )
 
 
 def maybe_synthesize_light_task_map(
@@ -226,53 +299,11 @@ def maybe_synthesize_light_task_map(
     objective = str(payload.get("objective") or payload.get("reason") or "")
     workflow_refs = _workflow_refs_from_payload(payload, state_dir=state_dir)
     workflow_refs.setdefault("workflow_run_id", workflow_run_id)
-    ready_plan_ports = _ready_matrix_plan_ports(
-        workflow_refs,
-        state_dir=state_dir,
-    )
-    objective_ref = str(
-        payload.get("requirement_spec_ref")
-        or payload.get("objective_ref")
-        or payload.get("prd_ref")
-        or payload.get("issue_ref")
-        or metadata.get("objective_ref")
-        or metadata.get("prd_ref")
-        or metadata.get("issue_ref")
-        or ""
-    )
-    task_map = synthesize_light_task_map(
-        pdd_id=pdd_id,
-        objective=objective,
-        prd_ref=str(
-            payload.get("prd_ref") or metadata.get("prd_ref") or ""
-        ),
-        objective_ref=objective_ref,
-        target_root=str(
-            payload.get("target_root") or metadata.get("target_root") or ""
-        ),
-        workflow_refs=workflow_refs,
-        verification_commands=_dedupe_strings([
-            *_workflow_task_verification_commands(
-                event=event,
-                payload=payload,
-                task_store=task_store,
-            ),
-            *_light_verification_commands(
-                config=config,
-                workflow_refs=workflow_refs,
-                state_dir=state_dir,
-            ),
-        ]),
-        flow_kind=flow_kind,
-        ready_plan_ports=ready_plan_ports,
-    )
-    from zf.runtime.light_flow_contract import inherit_light_task_contract
-
     try:
-        inherit_light_task_contract(
-            task_map, task_store=task_store,
+        task_map = _bound_light_task_map(
+            config=config, metadata=metadata, state_dir=state_dir, flow_kind=flow_kind, pdd_id=pdd_id,
+            payload=payload, workflow_refs=workflow_refs, task_store=task_store,
             task_id=str(event.task_id or payload.get("task_id") or ""),
-            source_refs=workflow_refs.get("source_refs") or {},
         )
     except ValueError as exc:
         prior = next((item for item in events if item.type == "run.goal.blocked"
@@ -477,23 +508,94 @@ def _light_verification_commands(
     if commands:
         return commands
 
-    for gate in getattr(config, "quality_gates", {}).values():
+    return configured_light_checks(config)
+
+
+def light_preview_scope_blockers(
+    config: Any, *, requirement: dict[str, Any], flow_kind: str, state_dir: Path,
+) -> list[dict[str, str]]:
+    """Preflight only the single slice whose scope is already fixed by intake."""
+    from zf.core.task.store import TaskStore
+    from zf.runtime.light_flow_contract import inherit_light_task_contract
+    from zf.runtime.task_map import verification_scope_errors
+
+    sources = requirement.get("source_refs") or {}
+    scope = requirement.get("scope")
+    metadata = light_flow_metadata(config, flow_kind=flow_kind)
+    if not (metadata and isinstance(sources, dict)
+            and (sources.get("task_contract_digest") or sources.get("integration_review"))):
+        return []
+    flow_kind = str(metadata.get("flow_kind") or flow_kind)
+    if not (isinstance(scope, list) and scope) and flow_kind != "issue":
+        return []
+    refs = _workflow_refs_from_payload(requirement, state_dir=state_dir)
+    task_id = str((requirement.get("task_input_binding") or {}).get("task_id") or "")
+    store = TaskStore(state_dir / "kanban.json") if task_id else None
+    checks = _slice_checks(config, refs, state_dir, store, task_id)
+    task_map = synthesize_light_task_map(
+        pdd_id=requirement["request_id"], objective=str(requirement.get("objective") or ""),
+        prd_ref="", target_root=str(requirement.get("target_root") or ""), flow_kind=flow_kind,
+        verification_commands=checks,
+    )
+    task = task_map["tasks"][0]
+    if isinstance(scope, list) and scope:
+        task["allowed_paths"] = scope
+    try:
+        if task_id and sources.get("task_contract_digest"):
+            inherit_light_task_contract(
+                task_map, task_store=store, task_id=task_id, source_refs=sources,
+                request_id=requirement["request_id"], flow_kind=flow_kind,
+            )
+        elif sources.get("integration_review") and requirement.get("acceptance"):
+            task["acceptance_criteria"] = list(requirement["acceptance"])
+        _check_issue_writer_limits(config, flow_kind, task_map)
+    except ValueError as exc:
+        return [{"kind": "light_task_contract_invalid", "severity": "STOP", "message": str(exc)}]
+    blockers = []
+    for check in task.get("validation", {}).get("commands", []):
+        for error in verification_scope_errors(task, check["command"], payload=task_map):
+            blockers.append({
+                "kind": "verification_path_out_of_scope",
+                "severity": "STOP",
+                "message": f"{check['id']} {error}. Revise the check or confirm its read scope before approval.",
+            })
+    if blockers and store and metadata.get("flow_kind") == "issue":
+        root = store.get(task_id)
+        if root and root.contract.work_item_kind == "feat":
+            blockers[0]["fix_it"] = (
+                "该 Feat 当前使用 Issue Light。可调整检查后重新预览，"
+                "或在项目提供标准 PRD 路线时选择该路线并重新审批。"
+            )
+    return blockers
+
+
+def configured_light_checks(config: Any) -> list[str]:
+    """Share enabled project checks across Issue and PRD entry points."""
+    commands: list[str] = []
+    for gate in (getattr(config, "quality_gates", None) or {}).values():
         if not getattr(gate, "enabled", True):
             continue
-        commands.extend(getattr(gate, "required_checks", []) or [])
+        commands.extend(getattr(gate, "required_checks", None) or [])
     return _dedupe_strings(commands)
 
 
-def _workflow_task_verification_commands(
-    *,
-    event: ZfEvent,
-    payload: dict[str, Any],
-    task_store: Any | None,
+def light_anchor_verification(config: Any) -> str:
+    """Use the CLI fallback only for a Light anchor with no configured check."""
+    checks = configured_light_checks(config)
+    return checks[0] if checks else "python3 -m pytest -q"
+
+
+def _slice_checks(
+    config: Any, refs: dict[str, Any], state_dir: Path, task_store: Any | None, task_id: str,
 ) -> list[str]:
-    if task_store is None:
-        return []
-    task_id = str(event.task_id or payload.get("task_id") or "").strip()
-    if not task_id:
+    return _dedupe_strings([
+        *_workflow_task_verification_commands(task_store, task_id),
+        *_light_verification_commands(config=config, workflow_refs=refs, state_dir=state_dir),
+    ])
+
+
+def _workflow_task_verification_commands(task_store: Any | None, task_id: str) -> list[str]:
+    if task_store is None or not task_id:
         return []
     try:
         task = task_store.get(task_id)
@@ -511,6 +613,49 @@ def _workflow_task_verification_commands(
         ]
     except Exception:
         return []
+
+
+def light_verification_blockers(
+    *, config: Any, flow_kind: str, state_dir: Path, manifest_ref: str,
+) -> list[dict[str, Any]]:
+    """Check the bound Task before approving commands for a single Light slice."""
+    from zf.core.task.store import TaskStore
+    from zf.runtime.task_map import verification_scope_errors
+    from zf.runtime.verification_commands import command_digest, task_map_verification_commands
+
+    if not manifest_ref:
+        return []
+    metadata = light_flow_metadata(config, flow_kind=flow_kind)
+    if not metadata:
+        return []
+    manifest = _load_manifest_ref(manifest_ref, state_dir=state_dir)
+    binding = manifest.get("task_input_binding") or {}
+    task_id = binding.get("task_id") if isinstance(binding, dict) else None
+    if not isinstance(task_id, str) or not task_id:
+        return []
+    try:
+        task_map = _bound_light_task_map(
+            config=config, metadata=metadata, state_dir=state_dir, flow_kind=flow_kind,
+            pdd_id=manifest.get("request_id") or task_id, payload=manifest,
+            workflow_refs=_workflow_refs_from_payload(manifest, state_dir=state_dir),
+            task_store=TaskStore(state_dir / "kanban.json"), task_id=task_id,
+        )
+        task = task_map["tasks"][0]
+        commands = task_map_verification_commands(task)
+    except ValueError as exc:
+        return [{"severity": "STOP", "kind": "light_task_contract_invalid",
+                 "message": str(exc), "safe_auto_fix": False}]
+    # Light has one slice, so all plan paths already belong to this task.
+    return [
+        {
+            "severity": "STOP", "kind": "light_verification_scope", "safe_auto_fix": False,
+            "message": f"Light verification command {item['id']} {error}",
+            "fix_it": "Ask Agent to remove the added check in Preview, or review the bound Task scope and prepare again.",
+            "command_digest": command_digest(item["command"]),
+        }
+        for item in commands
+        for error in verification_scope_errors(task, item["command"], payload=task_map)
+    ]
 
 
 def _matrix_body_ready(body: dict[str, Any]) -> bool:

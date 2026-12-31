@@ -318,6 +318,18 @@ def compare_repeated_trials(
             attempt=attempt,
         )
     if treatment_count:
+        for arm, expected, rows in (
+            ("control", "raw", control_rows),
+            ("baseline", "current" if control_rows else "raw", baseline_rows),
+            ("candidate", "candidate", candidate_rows),
+        ):
+            if any(row["arm"] != arm or row["treatment"]["identity"]["arm"] != expected for row in rows):
+                return _comparison(
+                    attempt_id, evaluator, status="incomparable",
+                    reason=f"Skill treatment does not match {arm} arm",
+                    baseline=baseline_rows, candidate=candidate_rows, control=control_rows,
+                    attempt=attempt,
+                )
         identities = [
             row["treatment"]["identity"]
             for row in treatment_rows
@@ -353,18 +365,27 @@ def compare_repeated_trials(
                 control=control_rows,
                 attempt=attempt,
             )
+    status, reason = _compare_arms(evaluator, baseline_rows, candidate_rows)
+    return _comparison(
+        attempt_id,
+        evaluator,
+        status=status,
+        reason=reason,
+        baseline=baseline_rows,
+        candidate=candidate_rows,
+        control=control_rows,
+        attempt=attempt,
+    )
+
+
+def _compare_arms(
+    evaluator: Mapping[str, Any],
+    baseline_rows: Sequence[Mapping[str, Any]],
+    candidate_rows: Sequence[Mapping[str, Any]],
+) -> tuple[str, str]:
     minimum = int(evaluator["min_trials"])
-    if len(baseline_rows) < minimum or len(candidate_rows) < minimum:
-        return _comparison(
-            attempt_id,
-            evaluator,
-            status="inconclusive",
-            reason=f"minimum repeated trials not met ({minimum})",
-            baseline=baseline_rows,
-            candidate=candidate_rows,
-            control=control_rows,
-            attempt=attempt,
-        )
+    if min(len(baseline_rows), len(candidate_rows)) < minimum:
+        return "inconclusive", f"minimum repeated trials not met ({minimum})"
 
     baseline_gate = all(bool(row["gate_passed"]) for row in baseline_rows)
     candidate_gate = all(bool(row["gate_passed"]) for row in candidate_rows)
@@ -405,16 +426,7 @@ def compare_repeated_trials(
         else:
             status = "tie"
             reason = "median delta is within min_delta"
-    return _comparison(
-        attempt_id,
-        evaluator,
-        status=status,
-        reason=reason,
-        baseline=baseline_rows,
-        candidate=candidate_rows,
-        control=control_rows,
-        attempt=attempt,
-    )
+    return status, reason
 
 
 def incomparable_comparison(
@@ -494,10 +506,14 @@ def _comparison(
     delta = None
     if isinstance(baseline_score, float) and isinstance(candidate_score, float):
         delta = round(candidate_score - baseline_score, 6)
+    lifts = paired_skill_lifts(baseline=baseline, candidate=candidate, control=control)
+    # A win over the incumbent can still lose to removing the Skill entirely.
+    raw_status = status
+    if control and status != "incomparable":
+        raw_status, _ = _compare_arms(evaluator, control, candidate)
     claim = skill_comparison_claim(
-        [*control, *baseline, *candidate],
-        status=status,
-        attempt=attempt,
+        [*control, *baseline, *candidate], status=status, attempt=attempt,
+        raw_status=raw_status, paired_lifts=lifts,
     )
     body = {
         "schema_version": EVOLUTION_COMPARISON_SCHEMA,
@@ -524,12 +540,22 @@ def _comparison(
         ),
         "arms": summaries,
         "score_delta": delta,
-        "paired_lifts": paired_skill_lifts(
-            baseline=baseline,
-            candidate=candidate,
-            control=control,
-        ),
+        "paired_lifts": lifts,
     }
+    if claim["object_kind"] == "skill_prompt":
+        from zf.runtime.evolution_skill_measurement import summarize_usage
+
+        for key, rows in (("control", control), ("baseline", baseline), ("candidate", candidate)):
+            if key in summaries:
+                summaries[key]["usage"] = summarize_usage(rows)
+        body["skill_verdicts"] = {"candidate_vs_raw": raw_status}
+        if control:
+            current_status = "incomparable"
+            if status != "incomparable":
+                current_status, _ = _compare_arms(evaluator, control, baseline)
+            body["skill_verdicts"].update(
+                current_vs_raw=current_status, candidate_vs_current=status,
+            )
     if claim.get("evidence_summary"):
         body["skill_evidence_summary"] = deepcopy(claim["evidence_summary"])
     body["comparison_digest"] = stable_digest(body)

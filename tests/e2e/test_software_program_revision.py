@@ -6,8 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.e2e.generic_workflow_complex_support import _RecordingTransport
-from tests.e2e.test_product_milestone_handoff import evidence, product_spec, put, submit
+from tests.e2e.test_product_milestone_handoff import (
+    evidence, milestone_runtime, product_spec, put, submit,
+)
 from tests.e2e.test_software_program_wait_handoff import (
     bind_software_plan,
     submitted_software_program,
@@ -16,8 +17,6 @@ from tests.test_software_program_pipeline import SOURCE
 from tests.test_workflow_registered_controller import assembly
 from zf.core.workflow.run_program_schema import RunProgramError
 from zf.core.workflow.software_run_program import compile_software_program
-from zf.runtime.orchestrator import Orchestrator
-from zf.runtime.result_submit import provision_role_submit_credential
 from zf.runtime.software_program_wait import reconcile
 from zf.runtime.workflow_program_revision_request import revise
 
@@ -54,17 +53,9 @@ def test_frozen_software_revision_never_dispatches_an_author(assembly, monkeypat
 def test_bounded_software_revision_preserves_program_and_awaits_new_receipt(
     assembly, monkeypatch
 ):
-    monkeypatch.setattr(
-        _RecordingTransport, "spawn", lambda self, role, argv, cwd: None, raising=False
-    )
-    monkeypatch.setattr(Orchestrator, "_wait_role_ready", lambda *_: True)
     state, run, source, runtime, base = submitted_software_program(
-        assembly, monkeypatch, allow_revision=True
+        assembly, monkeypatch, allow_revision=True, runtime_factory=milestone_runtime
     )
-    for role in ("verify-lane-0", "verify-lane-1"):
-        from zf.runtime.artifact_read_capability import provision_role_artifact_read_credential
-        provision_role_artifact_read_credential(state, role, role_name=role, provider="mock", rotate=False)
-        provision_role_submit_credential(state, role, rotate=False)
     spec = product_spec(run)
     port = {
         **put(state, spec, "product_acceptance_spec"),

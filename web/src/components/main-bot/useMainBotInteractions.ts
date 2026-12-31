@@ -1,3 +1,7 @@
+import { useUiPreferences } from "../../app/UiPreferences";
+import { matchesDelivery, type Delivery } from "./useThreadDelivery";
+import { preparationRequestId } from "./mainBotWorkflowModel";
+import { decisionChange } from "./mainBotRecovery";
 import { useCallback, useMemo, useState } from "react";
 import {
   answerWebChatInteraction,
@@ -24,6 +28,8 @@ export interface MainBotActionProposalCardItem {
   validationError: string;
   proposalId: string;
   proposalEventId: string;
+  revision?: number;
+  digest?: string;
   turnId: string;
   threadKey: string;
   linkedInteraction?: WebChatInteraction;
@@ -33,12 +39,13 @@ export interface MainBotActionReceipt {
   id: string;
   action: string;
   summary: string;
+  warning?: boolean;
   routeId?: string;
   taskId?: string;
   requestId?: string;
   runId?: string;
   channelId?: string;
-  targetPage?: "workflows" | "delivery" | "board" | "channels";
+  targetPage?: "workflows" | "board" | "channels";
   ts: string;
 }
 
@@ -59,9 +66,10 @@ export interface MainBotInteractionController {
     item: MainBotAskUserCardItem,
     response: Record<string, unknown>,
   ) => Promise<void>;
-  onApproveProposal: (item: MainBotActionProposalCardItem) => Promise<void>;
+  onApproveProposal: (item: MainBotActionProposalCardItem, reviewEvent?: string) => Promise<void>;
   onRejectProposal: (item: MainBotActionProposalCardItem) => Promise<void>;
   onOpenPage?: (page: string) => void;
+  onOpenTask?: (taskId: string) => void;
   onPreviewWorkflow?: (target: MainBotWorkflowPreviewTarget) => void;
 }
 
@@ -101,6 +109,7 @@ function findMatchingOption(
 }
 
 interface UseMainBotInteractionsParams {
+  deliveries: Delivery[];
   projectId: string;
   conversationId: string;
   effectiveThreadId: string;
@@ -111,10 +120,12 @@ interface UseMainBotInteractionsParams {
   onRefreshAll: () => Promise<void>;
   onFlashStatus: (msg: string) => void;
   onOpenPage?: (page: string) => void;
+  onOpenTask?: (taskId: string) => void;
   onPreviewWorkflow?: (target: MainBotWorkflowPreviewTarget) => void;
 }
 
 export function useMainBotInteractions({
+  deliveries,
   projectId,
   conversationId,
   effectiveThreadId,
@@ -125,12 +136,16 @@ export function useMainBotInteractions({
   onRefreshAll,
   onFlashStatus,
   onOpenPage,
+  onOpenTask,
   onPreviewWorkflow,
 }: UseMainBotInteractionsParams) {
+  const { t } = useUiPreferences();
   const [pendingProposals, setPendingProposals] = useState<PendingKanbanProposal[]>([]);
   const [busyKey, setBusyKey] = useState("");
   const [errorsByKey, setErrorsByKey] = useState<Record<string, string>>({});
-  const [lastReceipt, setLastReceipt] = useState<MainBotActionReceipt | null>(null);
+  const receiptScope = JSON.stringify([projectId, conversationId, effectiveThreadId]);
+  const [receipt, saveReceipt] = useState<{ scope: string; value: MainBotActionReceipt } | null>(null);
+  const lastReceipt = receipt?.scope === receiptScope ? receipt.value : null;
 
   const loadPendingProposals = useCallback(async () => {
     if (!projectId) return;
@@ -206,8 +221,12 @@ export function useMainBotInteractions({
         },
       });
     }
-    return out;
-  }, [pendingInteractions, overviewPendingPlans, threadMatches, projectId, conversationId, effectiveThreadId]);
+    return out.filter(({ interaction }) => {
+      const req = asRecord(interaction.request);
+      return req.subject_type !== "task_workflow" ||
+        !matchesDelivery(deliveries, req.workflow_request_id, req.task_id, interaction.created_at);
+    });
+  }, [deliveries, pendingInteractions, overviewPendingPlans, threadMatches, projectId, conversationId, effectiveThreadId]);
 
   // 3. Action proposals (unified durable action_approval + Kernel pending-proposals, deduped)
   const proposalItems = useMemo<MainBotActionProposalCardItem[]>(() => {
@@ -241,6 +260,8 @@ export function useMainBotInteractions({
         validationError: text(prop.validation_error),
         proposalId: text(prop.proposal_id),
         proposalEventId: text(prop.proposal_event_id),
+        revision: prop.revision || 1,
+        digest: prop.proposal_digest || "",
         turnId: text(prop.turn_id),
         threadKey: text(prop.thread_key) || effectiveThreadId,
         linkedInteraction: linked,
@@ -268,8 +289,9 @@ export function useMainBotInteractions({
         linkedInteraction: inter,
       });
     }
-    return items;
-  }, [pendingInteractions, pendingProposals, threadMatches, effectiveThreadId]);
+    return items.filter(item => !isWorkflowAction(item.action)
+      || !matchesDelivery(deliveries, item.payload.request_id, item.payload.task_id, item.linkedInteraction?.created_at));
+  }, [deliveries, pendingInteractions, pendingProposals, threadMatches, effectiveThreadId]);
 
   const setKeyError = (key: string, message: string) => {
     setErrorsByKey((prev) => ({ ...prev, [key]: message }));
@@ -285,7 +307,8 @@ export function useMainBotInteractions({
       setBusyKey(key);
       setKeyError(key, "");
       try {
-        await answerWebChatInteraction(projectId, interaction.interaction_id, {
+        const result = await answerWebChatInteraction(projectId, interaction.interaction_id, {
+          request_digest: interaction.request_digest,
           revision: interaction.revision,
           response: {
             decision,
@@ -296,24 +319,27 @@ export function useMainBotInteractions({
           currentness: interaction.currentness || {},
         });
         onFlashStatus(
-          decision === "decline"
+          result.consumed === false ? t("Already answered")
+            : asRecord(result.resume).status === "resolved_recorded" ? t("Decision recorded. Provider delivery unconfirmed.")
+            : decision === "decline"
             ? declineWords
-              ? "Declined with instructions"
-              : "Declined action"
+              ? t("Declined with instructions")
+              : t("Declined action")
             : decision === "allow_session"
-              ? "Approved for session"
-              : "Approved once",
+              ? t("Approved for session")
+              : t("Approved once"),
         );
+        window.dispatchEvent(new Event(decisionChange));
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Failed to answer approval";
+        const msg = err instanceof Error ? err.message : t("Failed to answer approval");
         setKeyError(key, msg);
         onFlashStatus(msg);
       } finally {
         setBusyKey("");
       }
     },
-    [projectId, onFlashStatus, onRefreshAll, loadPendingProposals],
+    [projectId, onFlashStatus, onRefreshAll, loadPendingProposals, t],
   );
 
   const onAnswerAskUser = useCallback(
@@ -333,7 +359,7 @@ export function useMainBotInteractions({
         const isSkipped = response.skipped === true;
         const isCustomOther =
           optionId === "other"
-          || rawAnswers.some((a) => text(asRecord(a).option_id) === "other");
+          || rawAnswers.some(a => a.option_id === "other" || (Array.isArray(a.option_ids) && a.option_ids.includes("other")));
 
         const matchedOpt = findMatchingOption(req, optionId);
         const effect = asRecord(matchedOpt?.effect);
@@ -387,6 +413,7 @@ export function useMainBotInteractions({
           }
           if (isDurable) {
             await answerWebChatInteraction(projectId, interaction.interaction_id, {
+              request_digest: interaction.request_digest,
               revision: interaction.revision,
               response: {
                 answer: answerText,
@@ -407,12 +434,14 @@ export function useMainBotInteractions({
                 ? `Proposal ready for ${submitAction} — review & approve below`
                 : `Applied ${submitAction}`,
           );
+          window.dispatchEvent(new Event(decisionChange));
           await Promise.all([onRefreshAll(), loadPendingProposals()]);
           return;
         }
 
         if (isDurable) {
-          await answerWebChatInteraction(projectId, interaction.interaction_id, {
+          const result = await answerWebChatInteraction(projectId, interaction.interaction_id, {
+            request_digest: interaction.request_digest,
             revision: interaction.revision,
             response: {
               ...response,
@@ -420,7 +449,11 @@ export function useMainBotInteractions({
             },
             currentness: interaction.currentness || {},
           });
-          onFlashStatus(isSkipped ? "Skipped question — resuming agent" : "Answer submitted — resuming agent");
+          onFlashStatus(result.consumed === false ? "Already answered"
+            : ["queued", "accepted"].includes(text(asRecord(result.resume).status))
+              ? isSkipped ? "Skipped question — resuming agent" : "Answer submitted — resuming agent"
+              : "Answer recorded. Check the turn for its outcome.");
+          window.dispatchEvent(new Event(decisionChange));
           await Promise.all([onRefreshAll(), loadPendingProposals()]);
           return;
         }
@@ -437,9 +470,10 @@ export function useMainBotInteractions({
             plan_response: planResponse,
             async_run: true,
           },
-          projectId,
+          projectId, effectiveThreadId,
         );
         onFlashStatus("Sent answer to Agent");
+        window.dispatchEvent(new Event(decisionChange));
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to submit answer";
@@ -453,8 +487,9 @@ export function useMainBotInteractions({
   );
 
   const onApproveProposal = useCallback(
-    async (item: MainBotActionProposalCardItem) => {
+    async (item: MainBotActionProposalCardItem, reviewEvent?: string) => {
       if (!item.valid) return;
+      const setLastReceipt = (value: MainBotActionReceipt) => saveReceipt({ scope: receiptScope, value });
       setBusyKey(item.key);
       setKeyError(item.key, "");
       try {
@@ -466,14 +501,33 @@ export function useMainBotInteractions({
           run_id: text(item.payload.run_id) || item.turnId || undefined,
           proposal_event_id: item.proposalEventId || undefined,
           source: text(item.payload.source) || "main-bot-proposal",
+          ...(item.action === "create-task" && item.proposalEventId && {
+            idempotency_key: "chat-create-" + encodeURIComponent(JSON.stringify([receiptScope, item.proposalEventId])),
+          }),
+          ...(isWorkflowAction(item.action) && {
+            prd_review_event_id: reviewEvent || undefined,
+            idempotency_key: "chat-launch-" + encodeURIComponent(JSON.stringify([
+              receiptScope, item.action, item.proposalEventId || item.proposalId || item.key,
+              ...(reviewEvent ? [reviewEvent] : []),
+            ])),
+          }),
         };
-        const res = await postAction(item.action, actionPayload, projectId);
-        if (res.ok === false) {
+        const res = await postAction(item.action, actionPayload, projectId, effectiveThreadId);
+        if (res.ok === false || res.status === "duplicate_pending") {
           throw new Error(res.reason || res.status || `Action ${item.action} failed`);
         }
 
+        const preparationId = preparationRequestId(item.action, res);
+        if (preparationId) {
+          setLastReceipt({
+            id: item.proposalEventId || preparationId, action: item.action,
+            summary: t("Workflow requested. Review the plan before starting."),
+            requestId: preparationId, targetPage: "workflows", ts: new Date().toISOString(),
+          });
+        }
         if (item.linkedInteraction) {
           await answerWebChatInteraction(projectId, item.linkedInteraction.interaction_id, {
+            request_digest: item.linkedInteraction.request_digest,
             revision: item.linkedInteraction.revision,
             response: {
               decision: "approved",
@@ -490,7 +544,7 @@ export function useMainBotInteractions({
         const resRec = res as unknown as Record<string, unknown>;
         const wfReq = asRecord(resRec.workflow_request);
         const routeId = text(resRec.route_id) || text(item.payload.route_id);
-        const taskId = text(resRec.task_id) || text(item.payload.task_id);
+        const taskId = text(resRec.task_id) || (item.action === "create-task" ? "" : text(item.payload.task_id));
         const requestId = text(resRec.request_id) || text(wfReq.request_id);
         const runId = text(resRec.workflow_run_id) || text(resRec.run_id) || text(resRec.research_id);
         const channelId = text(resRec.channel_id);
@@ -500,25 +554,36 @@ export function useMainBotInteractions({
           setLastReceipt({
             id: `rcpt-${Date.now()}`,
             action: item.action,
-            summary: refLabel ? `Workflow launched (${refLabel})` : "Workflow launched",
+            summary: refLabel ? `Workflow start requested (${refLabel})` : "Workflow start requested",
             routeId,
             taskId,
             requestId,
             runId,
-            targetPage: requestId ? "workflows" : "delivery",
+            targetPage: "workflows",
             ts: new Date().toISOString(),
           });
-          onFlashStatus(refLabel ? `Workflow launched · ${refLabel}` : "Workflow launched");
+          onFlashStatus(refLabel ? `Workflow start requested · ${refLabel}` : "Workflow start requested");
         } else if (item.action === "create-task") {
+          const preparation = asRecord(resRec.workflow_preparation);
+          const expected = item.payload.prepare_workflow === true || Object.keys(preparation).length > 0;
+          const preparedId = text(preparation.request_id);
+          const failed = preparation.ok === false || ["preparation_failed", "preparation_blocked"].includes(text(preparation.status));
+          const warning = expected && (failed || !preparedId);
+          const step = !expected ? "" : !warning ? t("Workflow requested. Review the plan before starting.")
+            : text(preparation.reason).includes("does not match the approved task and origin")
+              ? t("Workflow request failed. Return to the original PRD approval and bind this task before retrying.")
+              : failed ? t("Workflow request failed. Check the task before retrying.") + " " + text(preparation.reason)
+              : t("Workflow request unconfirmed. Check this task before retrying.");
+          const summary = [t("Task created") + " (" + (taskId || item.title) + ")", step].filter(Boolean).join(" · ");
           setLastReceipt({
             id: `rcpt-${Date.now()}`,
             action: item.action,
-            summary: taskId ? `Task created (${taskId})` : `Task created: ${item.title}`,
-            taskId,
+            summary, warning, taskId,
+            requestId: preparedId,
             targetPage: "board",
             ts: new Date().toISOString(),
           });
-          onFlashStatus(taskId ? `Task created · ${taskId}` : "Task created");
+          onFlashStatus(summary);
         } else if (channelId || item.action.startsWith("channel-")) {
           setLastReceipt({
             id: `rcpt-${Date.now()}`,
@@ -529,10 +594,11 @@ export function useMainBotInteractions({
             ts: new Date().toISOString(),
           });
           onFlashStatus(channelId ? `Channel ready · ${channelId}` : `Applied ${item.action}`);
-        } else {
+        } else if (!preparationId) {
           onFlashStatus(`Executed ${item.action}`);
         }
 
+        window.dispatchEvent(new Event(decisionChange));
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : `Failed to run ${item.action}`;
@@ -542,7 +608,7 @@ export function useMainBotInteractions({
         setBusyKey("");
       }
     },
-    [projectId, conversationId, effectiveThreadId, onFlashStatus, onRefreshAll, loadPendingProposals],
+    [projectId, conversationId, effectiveThreadId, receiptScope, t, onFlashStatus, onRefreshAll, loadPendingProposals],
   );
 
   const onRejectProposal = useCallback(
@@ -566,6 +632,7 @@ export function useMainBotInteractions({
         }
         if (item.linkedInteraction) {
           await answerWebChatInteraction(projectId, item.linkedInteraction.interaction_id, {
+            request_digest: item.linkedInteraction.request_digest,
             revision: item.linkedInteraction.revision,
             response: {
               decision: "rejected",
@@ -579,6 +646,7 @@ export function useMainBotInteractions({
           });
         }
         onFlashStatus(`Dismissed ${item.action} proposal`);
+        window.dispatchEvent(new Event(decisionChange));
         await Promise.all([onRefreshAll(), loadPendingProposals()]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to dismiss proposal";
@@ -599,12 +667,13 @@ export function useMainBotInteractions({
       busyKey,
       errorsByKey,
       lastReceipt,
-      dismissReceipt: () => setLastReceipt(null),
+      dismissReceipt: () => saveReceipt(null),
       onAnswerToolApproval,
       onAnswerAskUser,
       onApproveProposal,
       onRejectProposal,
       onOpenPage,
+      onOpenTask,
       onPreviewWorkflow,
     }),
     [
@@ -619,6 +688,7 @@ export function useMainBotInteractions({
       onApproveProposal,
       onRejectProposal,
       onOpenPage,
+      onOpenTask,
       onPreviewWorkflow,
     ],
   );

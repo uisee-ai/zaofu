@@ -12,11 +12,13 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import runpy
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/spec_handoff_eval'
-METHOD = 'skills/zf-yoke-planner-role-context/references/task-spec-slices.md'
+METHOD = 'zf-yoke-planner-role-context/references/task-spec-slices.md'
+catalog_at = runpy.run_path(str(ROOT / 'scripts/developer_skill_trials.py'))['catalog_at']
 AUTHOR = '''你是规格作者。读取 requirement.md 和 method.md。只生成 Plan/Shared Spec/Task Spec，
 不执行工作流，不修改文件，不访问外部资料，不进行方法评测或读取评估协议。
 只读当前目录指定文件，不查找父目录、其他仓库、历史会话或隐藏测试。
@@ -129,7 +131,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--baseline', default='fe39e0f8')
-    parser.add_argument('--candidate-method', type=Path, default=ROOT / METHOD)
+    parser.add_argument('--candidate-method', type=Path, default=ROOT / 'yoke' / METHOD)
     parser.add_argument('--model', required=True)
     parser.add_argument('--docker-image', default='mcp/playwright:latest')
     parser.add_argument('--transport', choices=['docker', 'host-read-only', 'host-text'], default='docker')
@@ -146,7 +148,14 @@ def main() -> int:
     if not args.prepare_only and not args.auth_file.is_file():
         parser.error('local provider auth required')
     baseline = subprocess.check_output(['git', 'rev-parse', '--verify', args.baseline + '^{commit}'], cwd=ROOT, text=True).strip()
-    methods = {'baseline': subprocess.check_output(['git', 'show', f'{baseline}:{METHOD}'], cwd=ROOT).decode(),
+    catalog = catalog_at(baseline)
+    frozen = f'{catalog}/{METHOD}'
+    if catalog == 'skills' and not subprocess.check_output(
+        ['git', 'ls-tree', '--name-only', baseline, '--', frozen], cwd=ROOT,
+    ):
+        # Before the role consolidation the same reference belonged to the readiness method.
+        frozen = 'skills/zf-plan-execution-readiness/references/task-spec-slices.md'
+    methods = {'baseline': subprocess.check_output(['git', 'show', f'{baseline}:{frozen}'], cwd=ROOT).decode(),
                'candidate': args.candidate_method.read_text()}
     cases = json.loads((FIXTURES / 'cases.json').read_text())
     if len(cases) != 6 or len({c['id'] for c in cases}) != 6:
@@ -171,6 +180,7 @@ def main() -> int:
     for name, method in methods.items():
         (args.output / f'{name}-method.md').write_text(method)
     manifest = {'schema_version': 'spec-handoff-eval.v1', 'baseline': baseline,
+                'baseline_method_path': frozen,
                 'model': args.model, 'reasoning_effort': 'provider_default_same_for_both_arms',
                 'docker_image': args.docker_image, 'max_provider_calls': len(selected) * len(arms) * 2,
                 'selected_cases': [c['id'] for c in selected], 'arms': arms,

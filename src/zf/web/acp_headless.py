@@ -6,6 +6,7 @@ qodercli), and Antigravity CLI (agy). Uses Python standard library only.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 import os
@@ -75,6 +76,7 @@ class AcpJsonRpcClient:
         self.cwd = Path(cwd).resolve()
         self.permission_profile = permission_profile
         self.on_permission_request = on_permission_request
+        self.permission_declined = False
         self.on_notification = on_notification
         self._next_id = 1
         self._id_lock = threading.Lock()
@@ -244,20 +246,24 @@ class AcpJsonRpcClient:
 
     def _handle_permission_request(self, params: dict[str, Any]) -> dict[str, Any]:
         options = params.get("options") if isinstance(params.get("options"), list) else []
-        if self.permission_profile in _FULL_ACCESS_PROFILES:
-            selected = _pick_option(options, preferred_kinds=("allow_once", "allow_always"))
-            if selected:
-                return {"outcome": {"outcome": "selected", "optionId": selected}}
-            return {"outcome": {"outcome": "selected", "optionId": "allow"}}
-        if self.on_permission_request is not None:
+        allow = _once_option(options, "allow_once")
+        deny = _once_option(options, "reject_once")
+        selected = deny
+        if allow and self.permission_profile in _FULL_ACCESS_PROFILES:
+            selected = allow
+        elif allow and self.on_permission_request is not None:
             decision = self.on_permission_request(params)
-            if isinstance(decision, dict) and "outcome" in decision:
-                return decision
-        # Fail-closed under restricted permission profiles without an approval callback.
-        denied = _pick_option(options, preferred_kinds=("reject_once", "reject_always"))
-        if denied:
-            return {"outcome": {"outcome": "selected", "optionId": denied}}
-        return {"outcome": {"outcome": "cancelled"}}
+            if isinstance(decision, dict):
+                outcome = decision.get("outcome", {})
+                if decision.get("behavior") == "allow" and not outcome:
+                    selected = allow
+                elif "behavior" not in decision and outcome == {"outcome": "selected", "optionId": allow}:
+                    selected = allow
+        if not selected or selected != allow:
+            self.permission_declined = True
+        if not selected:
+            return {"outcome": {"outcome": "cancelled"}}
+        return {"outcome": {"outcome": "selected", "optionId": selected}}
 
     def _resolve_workspace_path(self, raw_path: str) -> Path:
         candidate = Path(raw_path)
@@ -290,13 +296,14 @@ class AcpJsonRpcClient:
         return {}
 
 
-def _pick_option(options: list[Any], *, preferred_kinds: tuple[str, ...]) -> str:
-    for kind in preferred_kinds:
-        for opt in options:
-            if isinstance(opt, dict) and str(opt.get("kind") or "") == kind:
-                opt_id = str(opt.get("optionId") or opt.get("id") or "").strip()
-                if opt_id:
-                    return opt_id
+def _once_option(options: list[Any], kind: str) -> str:
+    """A remembered grant is never a substitute for an unavailable one-shot option."""
+    ids = [opt.get("optionId") or opt.get("id") for opt in options if isinstance(opt, dict)]
+    for opt in options:
+        if isinstance(opt, dict) and opt.get("kind") == kind:
+            value = opt.get("optionId") or opt.get("id")
+            if isinstance(value, str) and value.strip() and ids.count(value) == 1:
+                return value
     return ""
 
 
@@ -429,6 +436,8 @@ class AcpHeadlessBackend:
         conversation_id: str = "",
         permission_profile: str = "workspace_writer",
         on_permission_request: PermissionCallback | None = None,
+        team_member: bool = False,
+        on_fresh_prompt: Callable[[], str] | None = None,
         **_extra: Any,
     ) -> HeadlessTurnResult:
         argv = self._build_argv(permission_profile=permission_profile)
@@ -509,7 +518,7 @@ class AcpHeadlessBackend:
                         raw=raw_payload,
                     )
                 )
-            elif kind == "usage_update":
+            elif kind == "usage_update" and origin == "live":
                 u = update.get("usage") if isinstance(update.get("usage"), dict) else update
                 _merge_acp_usage(usage, u)
 
@@ -524,17 +533,26 @@ class AcpHeadlessBackend:
                 return max(0.5, min(cap, execution_deadline - time.monotonic()))
             return max(0.5, cap)
 
+        resources = ExitStack()
         try:
+            if self.descriptor.workflow_id == "antigravity" and (permission_profile == "project_writer" or team_member):
+                from zf.web.provider_approvals import antigravity_ask_argv
+
+                argv = antigravity_ask_argv(argv, Path(env.get("HOME") or Path.home()), resources)
+            # Team edits must pass the native permission exchange. No direct ACP file writes.
+            transport_profile = "project_writer" if team_member and permission_profile == "isolated_writer" else permission_profile
+            if team_member and permission_profile == "read_only":
+                permission_cb = None
             client = AcpJsonRpcClient(
                 argv,
                 cwd=cwd,
                 env=env,
-                permission_profile=permission_profile,
+                permission_profile=transport_profile,
                 on_permission_request=permission_cb,
                 on_notification=handle_notification,
             )
+            resources.callback(client.close)
             if register_agent_session_process(key, provider=self.backend_id, process=client.process):
-                client.close()
                 return HeadlessTurnResult(
                     ok=False,
                     status="cancelled",
@@ -552,7 +570,7 @@ class AcpHeadlessBackend:
                 {
                     "protocolVersion": _ACP_PROTOCOL_VERSION,
                     "clientInfo": {"name": "zaofu", "version": "0.0.7"},
-                    "clientCapabilities": acp_client_capabilities_for_profile(permission_profile),
+                    "clientCapabilities": acp_client_capabilities_for_profile(transport_profile),
                 },
                 timeout=min(30.0, remaining_timeout()),
             )
@@ -583,6 +601,8 @@ class AcpHeadlessBackend:
                 active_session_id = ""
 
             if not active_session_id:
+                if provider_session_id and on_fresh_prompt:
+                    prompt = on_fresh_prompt()
                 new_res = client.request(
                     "session/new",
                     {"cwd": str(cwd.resolve()), "mcpServers": []},
@@ -599,6 +619,8 @@ class AcpHeadlessBackend:
             if active_session_id:
                 on_session_id(active_session_id)
 
+            if team_member and permission_profile == "read_only" and not resumed and "plan" not in session_modes:
+                raise ValueError("Cannot confirm read-only review mode.")
             if active_session_id and permission_profile == "read_only" and (
                 "plan" in session_modes or (resumed and self.descriptor.workflow_id == "antigravity")
             ):
@@ -609,31 +631,29 @@ class AcpHeadlessBackend:
                         timeout=min(10.0, remaining_timeout()),
                     )
                 except Exception:
-                    pass
+                    if team_member:
+                        raise
 
-            if model and active_session_id:
-                try:
-                    client.request(
-                        "session/set_model",
-                        {"sessionId": active_session_id, "modelId": model},
-                        timeout=min(10.0, remaining_timeout()),
-                    )
-                except Exception:
-                    pass
+            if not active_session_id:
+                raise ValueError("ACP did not return a session ID")
+            if model:
+                client.request(
+                    "session/set_model",
+                    {"sessionId": active_session_id, "modelId": model},
+                    timeout=min(10.0, remaining_timeout()),
+                )
 
-            if thinking_level and active_session_id and "thought_level" in session_config_ids:
-                try:
-                    client.request(
-                        "session/set_config_option",
-                        {
-                            "sessionId": active_session_id,
-                            "configId": "thought_level",
-                            "value": str(thinking_level).strip().lower(),
-                        },
-                        timeout=min(10.0, remaining_timeout()),
-                    )
-                except Exception:
-                    pass
+            effort = thinking_level.strip().lower()
+            if effort and "thought_level" in session_config_ids:
+                client.request(
+                    "session/set_config_option",
+                    {"sessionId": active_session_id, "configId": "thought_level", "value": effort},
+                    timeout=min(10.0, remaining_timeout()),
+                )
+            elif effort and not (
+                self.descriptor.workflow_id == "antigravity" and model.endswith(f"-{effort}")
+            ):
+                raise ValueError(f"ACP session does not support requested thought_level={effort}")
 
             # Watch for async cancellation and send protocol-level session/cancel first.
             def watch_cancel() -> None:
@@ -648,7 +668,7 @@ class AcpHeadlessBackend:
             watcher.start()
 
             prompt_blocks: list[dict[str, Any]] = []
-            composed = f"{system_prompt.strip()}\n\n{prompt}" if (system_prompt.strip() and not resumed) else prompt
+            composed = f"{system_prompt.strip()}\n\n{prompt}" if system_prompt.strip() else prompt
             prompt_blocks.append({"type": "text", "text": composed})
             for img in image_inputs or []:
                 b64 = str(img.get("data") or img.get("base64") or "").strip()
@@ -681,6 +701,14 @@ class AcpHeadlessBackend:
                     fallback_reason=fallback_reason,
                     completion_reason=stop_reason,
                     telemetry={"protocol": "acp", "input_delivery": "settled", "stop_confirmed": True},
+                )
+            if client.permission_declined and not "".join(reply_chunks).strip():
+                return HeadlessTurnResult(
+                    ok=False, status="failed", backend=self.backend_id, thread_id=thread_id,
+                    provider_session_id=active_session_id, reply="", messages=messages, usage=usage,
+                    resumed=resumed, fallback_reason=fallback_reason, completion_reason=stop_reason,
+                    error="Tool permission declined. The provider returned no reply.",
+                    telemetry={"protocol": "acp", "input_delivery": "settled"},
                 )
             return HeadlessTurnResult(
                 ok=True,
@@ -723,8 +751,7 @@ class AcpHeadlessBackend:
             )
         finally:
             stop_watcher.set()
-            if client is not None:
-                client.close()
+            resources.close()
 
 
 def _merge_acp_usage(target: dict[str, Any], raw: dict[str, Any]) -> None:

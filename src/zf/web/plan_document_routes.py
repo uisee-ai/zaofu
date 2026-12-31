@@ -15,7 +15,7 @@ def build_plan_document_router(resolve_ctx):
         from zf.core.events.factory import event_log_from_project
 
         try:
-            events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all())
+            events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
             path = document_source(ctx.state_dir, events, plan_id=plan_id, name=name,
                                    sha256=sha256, project_root=ctx.project_root)
             return JSONResponse(operation(ctx.state_dir, path, sha256, **kwargs),

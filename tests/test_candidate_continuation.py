@@ -7,6 +7,8 @@ import pytest
 
 from zf.core.events.model import ZfEvent
 from zf.runtime.control_actions import ControlledActionService
+from zf.runtime.thread_pipeline_retry import thread_runs
+from zf.runtime.workflow_origin import build_workflow_origin_binding
 
 
 @pytest.fixture
@@ -47,8 +49,12 @@ def source(tmp_path, monkeypatch):
                   {**sidecar(spec), "logical_name": "product_acceptance_spec"}],
         required_ports=["task_map", "goal_claim_set", "product_acceptance_spec"])
     pkg = write_plan_artifact_package(runtime.state_dir, package)
-    emit("workflow.invoke.requested", {"task_id": "FLOW-ANCHOR", "pattern_id": "plan", "flow_kind": "issue"},
-         task_id="FLOW-ANCHOR")
+    binding = build_workflow_origin_binding(
+        source="workflow-submit", project_id="default", conversation_id="kanban-agent:default", thread_key="orders",
+    )
+    invoke = emit("workflow.invoke.requested", {"task_id": "FLOW-ANCHOR", "pattern_id": "plan", "flow_kind": "issue",
+                                              "origin_binding": binding}, task_id="FLOW-ANCHOR")
+    emit("workflow.invoke.accepted", {"source_event_id": invoke.id, "origin_binding": binding}, task_id="FLOW-ANCHOR")
     emit("run.goal.started", {"objective": "pulse is filterable", "task_id": "FLOW-ANCHOR"}, task_id="FLOW-ANCHOR")
     emit("goal.claim_set.pinned", {"goal_claim_set_ref": claims["ref"], "goal_claim_set_digest": claims["sha256"]})
     emit("plan.artifact_package.admitted", {"package_ref": pkg["ref"], "package_digest": pkg["sha256"],
@@ -99,6 +105,30 @@ def test_preview_binds_facts_without_reopening_or_dispatching(source):
     assert len([e for e in runtime.event_log.read_all() if e.type == "workflow.invoke.requested"]) == 1
 
 
+def test_continuation_cannot_override_the_accepted_origin(source):
+    runtime, service, run_id, candidate = source
+    forged = build_workflow_origin_binding(
+        source="workflow-submit", project_id="default", conversation_id="kanban-agent:default", thread_key="cart",
+    )
+    before = len(runtime.event_log.read_all())
+    result = _action(service, run_id, candidate, dry_run=True, origin_binding=forged)
+    assert result["ok"] is False
+    assert not any(e.type == "workflow.invoke.requested" for e in runtime.event_log.read_all()[before:])
+
+
+def test_continuation_rechecks_conflicting_acceptance_when_applying(source):
+    runtime, service, run_id, candidate = source
+    reviewed = _action(service, run_id, candidate, dry_run=True)["manifest"]
+    accepted = next(e for e in runtime.event_log.read_all() if e.type == "workflow.invoke.accepted")
+    runtime.event_writer.append(ZfEvent(type=accepted.type, origin="kernel", payload={
+        **accepted.payload, "origin_binding": {**accepted.payload["origin_binding"], "thread_key": "cart"},
+    }))
+    result = _action(service, run_id, candidate, reviewed_digest=reviewed["manifest_digest"],
+                     approval_ref="owner:continue")
+    assert not result["ok"] and "original accepted chat origin" in result["reason"]
+    assert len(runtime.event_log.query(type="workflow.invoke.requested")) == 1
+
+
 @pytest.mark.parametrize("fault", ["unfinished", "wrong_digest", "no_approval", "moved_target", "tampered_plan"])
 def test_continuation_apply_fails_closed(source, monkeypatch, fault):
     from zf.runtime import candidate_continuation
@@ -145,6 +175,8 @@ def test_successor_runtime_reuses_old_task_authority_and_replays_without_duplica
     runtime._on_workflow_invoke_requested(invoke)
     events = runtime.event_log.read_all()
     assert build_run_admission_projection(events).runs[run_id].status == "cancelled"
+    assert successor in thread_runs(events, "default", "orders")
+    assert not thread_runs(events, "default", "cart")
     candidates = [e for e in events if e.type == "candidate.ready" and e.payload.get("workflow_run_id") == successor]
     assert len(candidates) == 1
     assert seeded.task_store.get("TASK-1") == task_before

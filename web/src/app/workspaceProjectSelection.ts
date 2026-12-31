@@ -1,5 +1,12 @@
 import type { WorkspaceProject } from "../api/types";
 
+/** Expand only relative cloud folders. The server checks every path against the binding. */
+export function resolveWorkspaceProjectPath(input: string, privateRoot?: string | null): string {
+  const path = input.trim();
+  if (!privateRoot || !path || path.startsWith("/") || path.startsWith("~")) return path;
+  return `${privateRoot.replace(/\/+$/, "")}/${path}`;
+}
+
 export function resolveWorkspaceProjectId(
   currentProjectId: string,
   serverActiveProjectId: string,

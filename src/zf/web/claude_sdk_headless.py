@@ -14,9 +14,12 @@ import asyncio
 from dataclasses import replace
 import importlib
 import os
+import shutil
+import time
 from pathlib import Path
 from typing import Any, Callable
 
+from zf.integrations.controller.execution import managed_turn
 from zf.web.agent_session_runtime import (
     agent_session_run_cancelled as is_agent_session_run_cancelled,
     run_key,
@@ -46,6 +49,32 @@ def _load_claude_agent_sdk() -> Any | None:
 
 def sdk_available() -> bool:
     return _load_claude_agent_sdk() is not None
+
+
+def claude_channel_model_catalog(project_root: Path) -> dict[str, Any]:
+    """Read Claude Code's advertised aliases and exact IDs without starting a query."""
+    sdk = _load_claude_agent_sdk()
+    if sdk is None:
+        raise RuntimeError("Claude SDK unavailable")
+
+    async def read_models() -> dict[str, Any]:
+        options = sdk.ClaudeAgentOptions(
+            cwd=str(project_root), cli_path=shutil.which("claude"), tools=[], setting_sources=[],
+            extra_args={"strict-mcp-config": None, "no-session-persistence": None},
+        )
+        async with asyncio.timeout(10), sdk.ClaudeSDKClient(options=options) as client:
+            info = await client.get_server_info()
+        rows = []
+        for option in (info or {}).get("models", []):
+            alias = option.get("value")
+            if alias:
+                rows.append({"model": alias, "default": alias == "default"})
+            name = option.get("displayName")
+            if isinstance(name, str) and name.startswith("claude-") and " " not in name:
+                rows.append({"model": name})
+        return {"models": rows}
+
+    return asyncio.run(read_models())
 
 
 class ClaudeSdkHeadlessBackend:
@@ -103,9 +132,20 @@ class ClaudeSdkHeadlessBackend:
         conversation_id: str = "",
         permission_profile: str = "workspace_writer",
         on_permission_request: PermissionCallback | None = None,
+        strict_read_only: bool = False,
         **extra: Any,
     ) -> HeadlessTurnResult:
         if not self._should_use_sdk():
+            from zf.web.project_command_tools import ProjectCommandTools
+
+            tools = getattr(on_permission_request, "project_tools", None)
+            custom = os.environ.get("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", "").strip()
+            if tools is not None and not (custom and isinstance(tools, ProjectCommandTools)):
+                return HeadlessTurnResult(
+                    ok=False, status="failed", backend=self.backend_id, thread_id=thread_id,
+                    provider_session_id="", reply="", messages=[], usage={}, resumed=False,
+                    error="Isolated project tools require the Claude Agent SDK. Unsafe CLI fallback refused.",
+                )
             self._cli_fallback._telemetry_env = dict(self._telemetry_env)
             res = self._cli_fallback.run_turn(
                 prompt=prompt,
@@ -119,11 +159,14 @@ class ClaudeSdkHeadlessBackend:
                 execution_deadline=execution_deadline,
                 image_inputs=image_inputs,
                 thinking_level=thinking_level,
+                model=model,
                 run_id=run_id,
                 run_thread_id=run_thread_id,
                 project_id=project_id,
                 conversation_id=conversation_id,
                 permission_profile=permission_profile,
+                strict_read_only=strict_read_only,
+                **({"isolated_tools": tools} if tools is not None else {}),
             )
             tel = dict(res.telemetry or {})
             tel.setdefault("effective_driver", "cli_stream_json")
@@ -135,31 +178,41 @@ class ClaudeSdkHeadlessBackend:
 
         sdk = self._sdk_module or _load_claude_agent_sdk()
         assert sdk is not None
-        return asyncio.run(
-            self._run_sdk_turn(
-                sdk=sdk,
-                prompt=prompt,
-                cwd=cwd,
-                system_prompt=system_prompt,
-                thread_id=thread_id,
-                provider_session_id=provider_session_id,
-                on_session_id=on_session_id,
-                on_message=on_message,
-                timeout_s=timeout_s,
-                model=model,
-                run_id=run_id,
-                run_thread_id=run_thread_id,
-                project_id=project_id,
-                conversation_id=conversation_id,
-                permission_profile=permission_profile,
-                on_permission_request=on_permission_request or self._on_permission_request,
-            )
+        return self._admitted_sdk_turn(
+            sdk=sdk, prompt=prompt, cwd=cwd, system_prompt=system_prompt,
+            thread_id=thread_id, provider_session_id=provider_session_id,
+            on_session_id=on_session_id, on_message=on_message, timeout_s=timeout_s,
+            model=model, thinking_level=thinking_level, run_id=run_id, run_thread_id=run_thread_id,
+            project_id=project_id, conversation_id=conversation_id, permission_profile=permission_profile,
+            on_permission_request=on_permission_request or self._on_permission_request,
+            strict_read_only=strict_read_only, execution_deadline=execution_deadline,
         )
+
+    @managed_turn
+    def _admitted_sdk_turn(self, *, execution_deadline: float | None, **kwargs: Any) -> HeadlessTurnResult:
+        """Admit only the SDK branch. The CLI fallback has its own managed turn."""
+        from zf.integrations.controller.model_catalog import configured_client
+        from zf.runtime.provider_credentials import workspace_credential
+        from zf.runtime.provider_usage import ProviderCallNotStarted
+
+        workspace_cli = configured_client(kwargs["cwd"], "claude-code")
+        if workspace_cli:
+            credential = workspace_credential("claude")
+            if not credential or not credential[0]:
+                raise ProviderCallNotStarted("workspace_credential_unavailable")
+
+        async def run() -> HeadlessTurnResult:
+            timeout = None if execution_deadline is None else max(0, execution_deadline - time.monotonic())
+            async with asyncio.timeout(timeout):
+                return await self._run_sdk_turn(workspace_cli=workspace_cli, **kwargs)
+
+        return asyncio.run(run())
 
     async def _run_sdk_turn(
         self,
         *,
         sdk: Any,
+        workspace_cli: bool,
         prompt: str,
         cwd: Path,
         system_prompt: str,
@@ -169,12 +222,14 @@ class ClaudeSdkHeadlessBackend:
         on_message: MessageCallback | None,
         timeout_s: float,
         model: str,
+        thinking_level: str,
         run_id: str,
         run_thread_id: str,
         project_id: str,
         conversation_id: str,
         permission_profile: str,
         on_permission_request: PermissionCallback | None,
+        strict_read_only: bool,
     ) -> HeadlessTurnResult:
         key = run_key(
             run_id=run_id,
@@ -193,11 +248,25 @@ class ClaudeSdkHeadlessBackend:
             if on_message is not None:
                 on_message(msg)
 
-        async def can_use_tool(tool_name: str, tool_input: dict[str, Any], _ctx: Any = None) -> dict[str, Any]:
+        def allow(tool_input: dict[str, Any]) -> Any:
+            cls = getattr(sdk, "PermissionResultAllow", None)
+            return cls(updated_input=tool_input) if cls else {"behavior": "allow", "updatedInput": tool_input}
+
+        def deny(message: str) -> Any:
+            cls = getattr(sdk, "PermissionResultDeny", None)
+            return cls(message=message) if cls else {"behavior": "deny", "message": message}
+
+        tools = getattr(on_permission_request, "project_tools", None)
+
+        async def can_use_tool(tool_name: str, tool_input: dict[str, Any], _ctx: Any = None) -> Any:
+            if tools is not None:
+                return allow(tool_input) if tool_name in option_kwargs["allowed_tools"] else deny("Managed files only.")
+            if strict_read_only and tool_name not in {"Read", "Glob", "Grep"}:
+                return deny("Read-only worker investigation.")
             if permission_profile in _FULL_ACCESS_PROFILES:
-                return {"behavior": "allow", "updatedInput": tool_input}
+                return allow(tool_input)
             if permission_profile == "read_only" and tool_name in _READ_ONLY_TOOLS:
-                return {"behavior": "allow", "updatedInput": tool_input}
+                return allow(tool_input)
             if on_permission_request is not None:
                 decision = on_permission_request({
                     "provider": self.backend_id,
@@ -207,9 +276,9 @@ class ClaudeSdkHeadlessBackend:
                     "permission_profile": permission_profile,
                 })
                 if bool(decision.get("approved") or str(decision.get("behavior") or "") == "allow"):
-                    return {"behavior": "allow", "updatedInput": decision.get("updatedInput", tool_input)}
-                return {"behavior": "deny", "message": str(decision.get("message") or "denied by operator")}
-            return {"behavior": "deny", "message": f"tool {tool_name!r} denied under {permission_profile!r}"}
+                    return allow(decision.get("updatedInput", tool_input))
+                return deny(str(decision.get("message") or "denied by operator"))
+            return deny(f"tool {tool_name!r} denied under {permission_profile!r}")
 
         options_cls = getattr(sdk, "ClaudeAgentOptions", None) or getattr(sdk, "ClaudeCodeOptions", None)
         option_kwargs: dict[str, Any] = {
@@ -217,16 +286,32 @@ class ClaudeSdkHeadlessBackend:
             "permission_mode": "bypassPermissions" if permission_profile in _FULL_ACCESS_PROFILES else "default",
             "can_use_tool": can_use_tool,
         }
+        if tools is not None:
+            option_kwargs.update(tools.claude_options(sdk), permission_mode="default")
+        if workspace_cli:
+            from zf.integrations.controller.cpa_client import ACTIVE_GRANT, GRANT_ENV, WRAPPER_BIN
+
+            # The SDK otherwise prefers its bundled executable over the workspace wrapper.
+            option_kwargs["cli_path"] = str(WRAPPER_BIN / "claude")
+            if grant := ACTIVE_GRANT.get():
+                option_kwargs["env"] = {GRANT_ENV: grant}
+        if strict_read_only and tools is None:
+            option_kwargs.update(permission_mode="plan", tools=["Read", "Glob", "Grep"])
         if system_prompt.strip():
-            option_kwargs["append_system_prompt"] = system_prompt.strip()
+            option_kwargs["system_prompt"] = {"type": "preset", "preset": "claude_code", "append": system_prompt.strip()}
+        if thinking_level:
+            option_kwargs["effort"] = thinking_level
         if provider_session_id:
             option_kwargs["resume"] = provider_session_id
         if model:
             option_kwargs["model"] = model
-        options = _construct_options(options_cls, option_kwargs) if options_cls is not None else option_kwargs
-
+        submitted = False
         try:
+            # Never retry with permission, prompt or model settings silently removed.
+            options = options_cls(**option_kwargs) if options_cls is not None else option_kwargs
+            submitted = True
             stream = sdk.query(prompt=prompt, options=options)
+            effective_model = model
             async for item in stream:
                 if is_agent_session_run_cancelled(key):
                     if hasattr(stream, "aclose"):
@@ -247,10 +332,12 @@ class ClaudeSdkHeadlessBackend:
                 if sid and sid != active_session_id:
                     active_session_id = str(sid)
                     on_session_id(active_session_id)
+                effective_model = effective_model or str(_attr_or_key(item, "model") or "").strip()
                 _consume_sdk_item(item, active_session_id, reply_chunks, usage, emit_msg)
             return HeadlessTurnResult(
                 ok=True,
                 status="completed",
+                effective_model=effective_model,
                 backend=self.backend_id,
                 thread_id=thread_id,
                 provider_session_id=active_session_id,
@@ -272,19 +359,8 @@ class ClaudeSdkHeadlessBackend:
                 usage=usage,
                 resumed=resumed,
                 error=str(exc),
-                telemetry={"protocol": "claude_agent_sdk", "input_delivery": "unknown"},
+                telemetry={"protocol": "claude_agent_sdk", "input_delivery": "unknown" if submitted else "not_sent"},
             )
-
-
-def _construct_options(cls: Any, kwargs: dict[str, Any]) -> Any:
-    try:
-        return cls(**kwargs)
-    except TypeError:
-        import inspect
-
-        sig = inspect.signature(cls)
-        filtered = {k: v for k, v in kwargs.items() if k in sig.parameters}
-        return cls(**filtered)
 
 
 def _attr_or_key(obj: Any, name: str) -> Any:

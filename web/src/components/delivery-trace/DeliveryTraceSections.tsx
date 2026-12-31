@@ -174,6 +174,15 @@ function ExecutionGraphSection({
   return (
     <section className="delivery-trace-section">
       <h3 className="section-title">Task Runtime</h3>
+      {trace.flow_metrics?.final_reviews?.map((review, index) => (
+        <div className="dt-flow-legend muted" key={index} data-testid="final-review-waits">
+          <strong>{review.task_id} · {review.role}</strong>
+          <span>等待派发 {review.dispatch_seconds == null ? "—" : formatSeconds(review.dispatch_seconds)}</span>
+          <span>延期 {review.deferred} 次</span>
+          <span>派发到会话启动 {review.session_seconds == null ? "—" : formatSeconds(review.session_seconds)}</span>
+          <span>派发到首次响应 {review.first_action_seconds == null ? "—" : formatSeconds(review.first_action_seconds)}</span>
+        </div>
+      ))}
       {/* S-C 顺修: legend + 列头常显 — 无 flow_metrics 时行值显灰 "—",不再隐藏整列 */}
       <div className="dt-flow-legend muted" data-testid="dt-flow-legend">
         <span className="seg-chip seg-chip-wait" /> wait

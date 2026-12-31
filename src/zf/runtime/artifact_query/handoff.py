@@ -113,6 +113,7 @@ class CanonicalHandoffResolver:
                     "allowed_paths": ["$"],
                 },
             ]
+        reader_scope = mutable.get("candidate_reader_scope") if profile == "candidate-verify" else None
         plan_port_sources = (
             self._current_plan_port_sources(
                 workflow_run_id=workflow_run_id,
@@ -122,6 +123,7 @@ class CanonicalHandoffResolver:
                 # Discovery evaluates the admitted generation, whose parent
                 # is not an implementation partition in the task map.
                 candidate=profile == "candidate-verify" or discovery,
+                candidate_reads=(reader_scope or {}).get("plan_reads"),
                 profile=profile,
             )
             if profile in {"implementation", "task-verify", "candidate-verify"} or discovery
@@ -237,11 +239,11 @@ class CanonicalHandoffResolver:
                 for source in route_sources
             ],
         }
-        if profile == "candidate-verify" and mutable.get("candidate_reader_scope"):
+        if reader_scope:
             from zf.runtime.candidate_reader_assignments import scope_plan_reads
 
             metadata["candidate_plan_read_selections"] = scope_plan_reads(
-                plan_port_sources, mutable["candidate_reader_scope"], self.state_dir)
+                plan_port_sources, reader_scope, self.state_dir)
         manifest, descriptor = source_manifest_from_payload(
             state_dir=self.state_dir,
             project_root=self.project_root,
@@ -775,6 +777,7 @@ class CanonicalHandoffResolver:
         self, *, workflow_run_id: str, task_id: str,
         currentness: Mapping[str, Any], allow_without_task: bool = False,
         candidate: bool = False, profile: str = "",
+        candidate_reads: Mapping[str, list[str]] | None = None,
     ) -> list[dict[str, Any]]:
         from zf.runtime.task_scoped_plan_inputs import current_plan_port_sources
 
@@ -782,6 +785,7 @@ class CanonicalHandoffResolver:
             state_dir=self.state_dir, workflow_run_id=workflow_run_id,
             task_id=task_id, currentness=currentness,
             allow_without_task=allow_without_task, candidate=candidate, profile=profile,
+            candidate_reads=candidate_reads,
         )
 
     def _validate_task_snapshots(

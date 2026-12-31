@@ -47,6 +47,32 @@ def login(client, password="zaofu"):
                        headers=ORIGIN)
 
 
+def test_login_page_serves_public_art_but_keeps_other_resources_private(launch):
+    with TestClient(launch(), follow_redirects=False) as client:
+        page = client.get("/", headers={"accept": "text/html"})
+        assert 'href="/favicon.ico"' in page.text
+        assert f'name="username" value="{LocalAccount.username}"' in page.text
+        assert 'name="password" type="password" autocomplete="current-password" required>' in page.text
+        assert "img-src 'self'" in page.headers["content-security-policy"]
+        icon = client.get("/favicon.ico")
+        assert icon.status_code == 200
+        assert icon.headers["content-type"] == "image/x-icon"
+        assert icon.content.startswith(b"\x00\x00\x01\x00")
+        assert client.head("/favicon.ico").status_code == 200
+        assert client.post("/favicon.ico", headers=ORIGIN).status_code == 401
+        art = "/auth/steed-dusk.webp"
+        assert art in page.text
+        image = client.get(art)
+        assert image.status_code == 200 and image.headers["content-type"] == "image/webp"
+        assert image.content[8:12] == b"WEBP"
+        assert client.head(art).status_code == 200
+        assert client.post(art, headers=ORIGIN).status_code == 401
+        assert client.get("/auth/private.webp").status_code == 401
+        assert client.get("/static/index.html").status_code == 401
+        assert client.get("/assets/private.png").status_code == 401
+        assert client.get("/api/state").status_code == 401
+
+
 @pytest.mark.parametrize("host,read_only", [("127.0.0.1", False), ("0.0.0.0", False), ("127.0.0.1", True)])
 def test_cli_launch_access_controls_real_task_creation(launch, tmp_path, capsys, host, read_only):
     from zf.core.task.store import TaskStore
@@ -55,7 +81,7 @@ def test_cli_launch_access_controls_real_task_creation(launch, tmp_path, capsys,
         assert client.get("/readyz").json() == {"ok": True}
         assert client.get("/api/workspace/onboarding").status_code == 401
         assert client.get("/health").status_code == 401
-        assert "登录本地工作区" in client.get("/?page=project", headers={"accept": "text/html"}).text
+        assert "登录工作区" in client.get("/?page=project", headers={"accept": "text/html"}).text
         font = client.get("/auth/local/geist-latin.woff2")
         assert font.headers["content-type"] == "font/woff2" and font.content.startswith(b"wOF2")
         assert client.get("/auth/local/other.woff2").status_code == 401
@@ -241,3 +267,12 @@ def test_local_login_does_not_replace_privileged_action_token(launch, action):
         response = client.post(f"/api/actions/{action}", json={"payload": {}}, headers=ORIGIN)
         assert response.status_code == 403
         assert response.json()["reason"] == f"{action} requires the explicit operator action token"
+
+
+def test_redirected_launch_never_exports_the_action_link(launch, monkeypatch, capsys):
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "local-test-link-only")
+    launch()
+    out, err = capsys.readouterr()
+    assert "http://127.0.0.1:8002/" in out
+    assert "local-test-link-only" not in out + err
+    assert "zf-action-token=" not in out + err

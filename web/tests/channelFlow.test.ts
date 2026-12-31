@@ -6,6 +6,14 @@ import type { AgentConversation, AgentSessionRun, AgentSessionTurn } from "../sr
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const empty = { channel_id: "ch-test", name: "test", members: [], workflow_requests: [] } as ChannelDetail;
 assert(channelFlow(empty, "main").current === "requirement", "empty channel is not a completed discussion");
+const replied = { ...empty, discussion_attention: {
+  main: { state: "done", reason: "discussion_idle", kernel_phase: "active" },
+  other: { state: "done", reason: "discussion_idle", kernel_phase: "idle" },
+} } as unknown as ChannelDetail;
+const answered = channelFlow(replied, "main");
+assert(answered.statuses.discussion === "Answered" && !answered.complete.discussion, "a reply does not establish consensus");
+assert(channelFlow(replied, "other").statuses.discussion !== "Answered", "idle threads cannot inherit another thread's reply");
+assert(channelFlow({ ...replied, open_questions: [{ thread_id: "main", status: "open" }] }, "main").statuses.discussion === "Awaiting input", "open questions take priority over replies");
 const prd = { thread_id: "main", artifact_ref: "prd.md", artifact_digest: "sha256:current", prd_revision: 2,
   readiness_verdict: "ready", event_id: "synthesis", summary: "Accepted PRD", open_questions: [] };
 const detail = { ...empty, syntheses: [prd], consensus: { main: { ...prd, reached_event_id: "consensus" } },
@@ -46,7 +54,12 @@ for (const [state, label] of Object.entries({ running: "Running", queued: "Queue
   assert(workflowEvidenceStatus([{ status: state }]) === label, `truthful workflow state: ${state}`);
 }
 assert(workflowEvidenceStatus([{ status: "completed" }, { status: "requested" }]) === "Unknown", "partial results cannot complete all workflows");
-assert(channelFlow(empty, "main").statuses.workflow === "Unknown", "no execution evidence is not Not started");
+const informal = channelFlow({ ...empty, messages: [{ thread_id: "main", role: "user", text: "Hi" }] } as ChannelDetail, "main");
+assert(informal.statuses.requirement === "Empty" && informal.inputs.length === 1, "ordinary posts stay outside the formal brief");
+assert(informal.statuses.workflow === "Not started", "an empty topic without a task has no workflow to start");
+assert(channelFlow(null, "main").statuses.workflow === "Unknown", "an unloaded topic cannot prove workflow state");
+const unverified = { ...detail, workflow_requests: [], result_receipts: detail.result_receipts?.slice(0, 1) };
+assert(channelFlow(unverified, "main").statuses.workflow === "Unknown", "a task without run evidence has unverified execution");
 const delivery = { revision: 2, artifact_digest: "current", runs: [{ task_id: "T2", workflow_run_id: "run2", status: "paused", event_id: "pause", reason: "" }], plans: [], planning: {} };
 assert(channelFlow(detail, "main", delivery).statuses.workflow === "Paused", "live run state is used");
 assert(channelFlow(detail, "main", { ...delivery, runs: [{ ...delivery.runs[0], status: "completed" }] }).statuses.workflow === "Unknown", "one live completed run cannot hide another Task's unverified execution");
@@ -89,4 +102,15 @@ assert(channelFlow({ ...reviewing, synthesis_requests: [...reviewing.synthesis_r
   assert(channelFlow(detail, "other").generationError === "", "rejection stays in its source thread");
   detail.synthesis_requests!.push({ thread_id: "main", request_id: "retry", status: "requested" });
   assert(channelFlow(detail, "main").generationError === "", "explicit retry retires the prior error");
+}
+
+{
+  const detail = { discussions: { main: { state: "phase3_synthesis" } },
+    synthesis_requests: [{ thread_id: "main", request_id: "s", repair_id: "r", status: "repair_requested",
+      repair_revision: 1, max_repair_attempts: 2, contract_error: "invalid revision" }] } as unknown as ChannelDetail;
+  const flow = channelFlow(detail, "main");
+  assert(flow.repairProgress?.attempt === 1 && flow.repairProgress.limit === 2, "show bounded repair progress");
+  assert(flow.statuses.prd === "Generating" && !flow.ready, "wait for the admitted PRD");
+  detail.synthesis_requests!.push({ thread_id: "main", request_id: "s", status: "blocked" });
+  assert(!channelFlow(detail, "main").repairProgress, "terminal requests retire repair progress");
 }

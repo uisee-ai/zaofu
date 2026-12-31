@@ -303,6 +303,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     # hook → worker.context.precompact (observed) →
     # worker.context.snapshot_requested (kernel-internal trigger).
     "worker.context.precompact",
+    "worker.context.postcompact",
     "worker.context.snapshot_requested",
     "worker.drift.detected",
     # Operator reliability recovery catalog (read-only projection consumers;
@@ -443,6 +444,12 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "workflow.schedule.session.started",
     "workflow.schedule.session.reported",
     "workflow.schedule.finished",
+    "schedule.definition.changed", "schedule.execution.claimed",
+    "schedule.checkpoint.accepted", "scheduler.action.completed", "scheduler.action.failed",
+    "schedule.execution.started", "schedule.execution.finished",
+    "schedule.execution.submitting", "schedule.execution.receipted", "schedule.execution.reviewed",
+    "schedule.follow.registered", "schedule.follow.cancelled",
+    "schedule.execution.retry", "schedule.delivery.requested", "schedule.delivery.finished",
     "automation.run.started", "automation.run.completed",
     "automation.run.failed", "automation.run.skipped",
     "automation.alert.raised", "automation.alert.resolved",
@@ -472,7 +479,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "channel.member.invitation.proposed", "channel.member.invitation.decided",
     "channel.member.removed", "channel.member.resumed",
     "channel.member.suspended",
-    "channel.member.permissions.updated", "channel.member.permission_profile.audit",
+    "channel.member.permissions.updated", "channel.member.permission_profile.audit", "channel.member.model.updated",
     "channel.member.visibility.updated",
     "channel.mention.detected", "channel.route.defaulted",
     "channel.spine_review.requested",
@@ -602,7 +609,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "run.goal.completion.claimed", "run.goal.completion.blocked",
     "run.goal.completion.rejected",
     "run.delivery.requested", "run.delivery.settled",
-    "run.delivery.failed", "run.delivery.blocked",
+    "run.delivery.failed", "run.delivery.blocked", "run.delivery.reviewed", "run.delivery.approved",
     "goal.claim_set.pinned", "goal.claim_set.pin.failed",
     "plan.artifact_package.proposed",
     "plan.artifact_package.admitted",
@@ -712,6 +719,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "autoresearch.review_gate.failed",
     "autoresearch.review_gate.skipped",
     "autoresearch.bug_candidate.created",
+    "autoresearch.bug_candidate.triaged",
     "autoresearch.bug_candidate.confirmed",
     "autoresearch.bug_candidate.dismissed",
     "autoresearch.bug_candidate.diagnosis_failed",
@@ -798,6 +806,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     "run.manager.explanation.requested",
     "run.manager.explanation.generated",
     "run.manager.inbound.handoff.requested",
+    "candidate.recovery.decided",
+    "candidate.recovery.rejected",
     "run.manager.human_decision.applied",
     "run.manager.human_decision.rejected",
     "run.manager.resident.spawned",
@@ -868,6 +878,11 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset({
     # ZF-PWF-STOP-GUARD-001 (doc 41 §4.5, candidate I64): worker
     # provider Stop hook check — recorded for audit; hook exit code
     # 2 blocks the stop when gates are missing.
+    "provider.failure.detected",
+    "provider.failure.recheck_requested",
+    "provider.failure.retry_started",
+    "provider.failure.retry_failed",
+    "provider.failure.resolved",
     "provider.stop.check",
     # ZF-LH-SPEC-PROMOTE-001 (doc 26 §4.1, doc 40 §6 I56): after
     # judge.passed, kernel records whether the verified behavior was

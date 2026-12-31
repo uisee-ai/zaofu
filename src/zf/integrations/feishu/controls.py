@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from zf.core.events import EventWriter
-from zf.core.events.log import EventLog
+from zf.core.events.factory import event_log_from_project
 from zf.core.events.model import ZfEvent
 from zf.integrations.feishu.gateway import FeishuCommandEnvelope
 
@@ -13,9 +13,9 @@ from zf.integrations.feishu.gateway import FeishuCommandEnvelope
 class ControlHandler:
     """Execute control commands that modify harness state."""
 
-    def __init__(self, state_dir: Path) -> None:
+    def __init__(self, state_dir: Path, config: object | None = None) -> None:
         self.state_dir = state_dir
-        self.event_log = EventLog(state_dir / "events.jsonl")
+        self.event_log = event_log_from_project(state_dir, config=config)  # type: ignore[arg-type]
         self.writer = EventWriter(self.event_log)
         self._queue: list[FeishuCommandEnvelope] = []
         self._processing = False
@@ -43,19 +43,21 @@ class ControlHandler:
         """Process queued commands serially."""
         self._processing = True
         result = ""
-        while self._queue:
-            env = self._queue.pop(0)
-            handlers = {
-                "pause": self._pause,
-                "resume": self._resume,
-                "retry": self._retry,
-                "cancel": self._cancel,
-                "note": self._note,
-            }
-            handler = handlers.get(env.command, self._unknown)
-            result = handler(env)
-        self._processing = False
-        return result
+        try:
+            while self._queue:
+                env = self._queue.pop(0)
+                handlers = {
+                    "pause": self._pause,
+                    "resume": self._resume,
+                    "retry": self._retry,
+                    "cancel": self._cancel,
+                    "note": self._note,
+                }
+                handler = handlers.get(env.command, self._unknown)
+                result = handler(env)
+            return result
+        finally:
+            self._processing = False
 
     def _pause(self, env: FeishuCommandEnvelope) -> str:
         self.writer.append(ZfEvent(

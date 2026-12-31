@@ -1,5 +1,6 @@
 import { ChevronsUpDown, KeyRound, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { returnToLocalSignIn } from "../../api/dashboardLaunch";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export function AccountControls({ username, local }: { username?: string; local: boolean }) {
@@ -41,7 +42,7 @@ export function AccountControls({ username, local }: { username?: string; local:
           method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
         });
         if (!response.ok && response.status !== 401) throw new Error();
-        window.location.replace("/");
+        returnToLocalSignIn();
         return;
       }
       const state = await fetch("/auth/session", { cache: "no-store" });

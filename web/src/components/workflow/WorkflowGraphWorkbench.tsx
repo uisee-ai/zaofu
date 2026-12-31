@@ -4,6 +4,7 @@ import "@xyflow/react/dist/style.css";
 import "./workflowGraph.css";
 import type { RecentEvent } from "../../api/types";
 import { useWorkflowGraph } from "./useWorkflowGraph";
+import { usePlanText } from "./WorkflowExecutionPlan";
 import { useWorkflowExecutionSummary } from "./useWorkflowExecutionSummary";
 import { useWorkflowStructureNode } from "./useWorkflowStructureNode";
 import { asRecord } from "../../app/shared";
@@ -16,16 +17,23 @@ import WorkflowTaskDetails from "./WorkflowTaskDetails";
 import { operationStage, unmappedRoleOperationIds } from "./executionGraphModel";
 import { executionContext, unassignedExecutionGroup } from "./executionContextModel";
 import { X, Code, Maximize2, Minimize2, SlidersHorizontal } from "lucide-react";
-import { activeStatus, expandedNodeIds, GraphLayoutCache, graphViews, isWaitingAuxiliaryStage, relatedNodes, statusLabels, workflowNodeLabel, workflowSummaryEdges, workflowSummaryIds, workflowSummaryPositions, type GraphView } from "./sdlcGraphModel";
+import { activeStatus, expandedNodeIds, GraphLayoutCache, graphViews, isWaitingAuxiliaryStage, relatedNodes, statusLabels, workflowActivitySummary, workflowNodeLabel, workflowSummaryEdges, workflowSummaryIds, workflowSummaryPositions, type GraphView } from "./sdlcGraphModel";
+
+import type { Observations } from "./workflowIndexModel";
 
 const graphFitOptions = { padding: 0.22, maxZoom: 0.9, minZoom: 0 };
 
-export default function WorkflowGraphWorkbench({ projectId, requestId, revision, goalObjective = "", onOpenRaw, recentEvents, liveState }: {
+export default function WorkflowGraphWorkbench({ projectId, requestId, revision, goalObjective = "", observations, observedRun, onOpenRaw, inspectingProposal, recentEvents, liveState, reloadDetail }: {
   projectId: string; requestId: string; revision: string; goalObjective?: string;
+  observations?: Observations;
+  observedRun?: string;
   onOpenRaw?: () => void;
+  inspectingProposal?: boolean;
   recentEvents: RecentEvent[];
   liveState: string;
+  reloadDetail?: (force: boolean) => Promise<void>;
 }) {
+  const text = usePlanText();
   const [view, setView] = useState<GraphView>(() => {
     const value = new URLSearchParams(location.search).get("graph");
     return graphViews.some(([id]) => id === value) ? value as GraphView : "workflow";
@@ -58,11 +66,19 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
   const layoutCache = useRef(new GraphLayoutCache());
   const [canvasScope, setCanvasScope] = useState("");
   const [canvasNodes, setCanvasNodes] = useState<Node[]>([]);
-  const { graph: baseGraph, error: readError, refresh, requireFull } = useWorkflowGraph(projectId, requestId, revision, asOf, recentEvents, liveState);
+  const { graph: baseGraph, error: readError, syncing, refresh, requireFull } = useWorkflowGraph(projectId, requestId, revision, asOf, recentEvents, liveState);
   const baseStructure = baseGraph && "partial" in baseGraph && baseGraph.partial ? baseGraph : null;
   const execution = useWorkflowExecutionSummary(projectId, requestId, asOf, baseStructure,
-    Boolean(baseStructure?.scope.execution_started && view === "workflow"));
+    Boolean(baseStructure?.scope.execution_started && view === "workflow"), refresh);
   const graph = execution.summary || baseGraph;
+  const ownerWait = useRef<boolean | undefined>(undefined);
+  const livePhase = !asOf && !graph?.scope.historical ? graph?.scope.activity?.phase : undefined;
+  useEffect(() => {
+    if (!livePhase) return;
+    const waiting = livePhase === "waiting_human";
+    if (ownerWait.current !== undefined && waiting !== ownerWait.current) void reloadDetail?.(false);
+    ownerWait.current = waiting;
+  }, [livePhase, reloadDetail]);
   const partial = Boolean(graph && "partial" in graph && graph.partial);
   const executionSummary = Boolean(graph && "partial" in graph && graph.execution_summary);
   const structureOnly = partial && !executionSummary;
@@ -171,11 +187,14 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
     });
     setCanvasScope(layoutScope);
   }, [filtered, selected, view, layoutScope, fullStructure, graph, structureOnly, pick, executionMode]);
-  const currentStage = filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && ["blocked", "failed"].includes(n.status))
-    || filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && (activeStatus(n.status) || n.status === "aggregating"));
-  const focusIds = selected && filtered.nodes.some(n => n.id === selected) ? [selected] :
+  const activitySummary = graph && workflowActivitySummary(graph.scope, text);
+  const executing = filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && (activeStatus(n.status) || n.status === "aggregating"));
+  const blocked = filtered.nodes.find(n => n.id.startsWith("workflow:stage:") && ["blocked", "failed"].includes(n.status));
+  const currentStage = graph?.scope.activity?.phase === "running" ? executing || blocked : blocked || executing;
+  // Show the complete proposal beside its Raw drawer instead of cropping downstream stages.
+  const focusIds = inspectingProposal ? [] : selected && filtered.nodes.some(n => n.id === selected) ? [selected] :
     view === "workflow" && !fullStructure && currentStage ? [currentStage.id] :
-    view === "workflow" && !fullStructure ? [...filtered.nodes.filter(n => ["goal", "run"].includes(String(n.data.context_kind))), ...filtered.nodes.filter(n => n.id.startsWith("workflow:role:") || n.data.unassigned_execution).slice(0, 1), ...filtered.nodes.filter(n => n.id.startsWith("workflow:stage:")).slice(0, 1)].map(n => n.id) :
+    view === "workflow" && !fullStructure && filtered.nodes.some(n => n.data.context_kind || n.id.startsWith("workflow:")) ? [...filtered.nodes.filter(n => ["goal", "run"].includes(String(n.data.context_kind))), ...filtered.nodes.filter(n => n.id.startsWith("workflow:role:") || n.data.unassigned_execution).slice(0, 1), ...filtered.nodes.filter(n => n.id.startsWith("workflow:stage:")).slice(0, 1)].map(n => n.id) :
     filtered.nodes.length > 12 ? [filtered.nodes.find(n => ["goal", "requirement"].includes(n.kind))?.id || filtered.nodes[0]?.id].filter(Boolean) : [];
   const activeNodes = useMemo(() => new Set(filtered.nodes.filter(n => activeStatus(n.status)).map(n => n.id)), [filtered.nodes]);
   const canvasEdges: Edge[] = filtered.edges.map(e => ({ ...e, type: "default",
@@ -191,6 +210,13 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
   }, [view]);
   const selectedNode = graph?.nodes.find(n => n.id === selected) || filtered.nodes.find(n => n.id === selected);
   const inspectedNode = selectedStructure ? structureNode.node : selectedNode;
+  const liveMetrics = !asOf && observedRun && observedRun === graph?.scope.run_id && !graph?.scope.historical
+    ? observations : undefined;
+  const nodeTokens = inspectedNode?.kind === "operation"
+    ? liveMetrics?.operationTokens[String(inspectedNode.data.operation_id || inspectedNode.id.replace(/^operation:/, ""))]
+    : inspectedNode?.id.startsWith("workflow:stage:")
+      ? liveMetrics?.stageTokens[String(inspectedNode.data.stage_id || inspectedNode.id.slice("workflow:stage:".length))]
+      : undefined;
   const taskOperations = inspectedNode?.kind === "task" && inspectedNode.data.task_id ? (graph?.nodes.filter(n => n.kind === "operation" && n.data.task_id === inspectedNode.data.task_id && n.data.role_instance) || []).sort((a, b) => {
     const time = (node: typeof a) => { const value = Date.parse(String(node.data.last_event_at || "")); return Number.isNaN(value) ? -Infinity : value; };
     return (time(b) - time(a)) || a.id.localeCompare(b.id);
@@ -233,9 +259,13 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
           <button type="button" onClick={() => setExpanded(!expanded)} aria-label={expanded ? "收回工作台" : "展开工作台"}>{expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
         </div>
       </header>
+      {!error && (syncing || execution.syncing) && <div className="sdlc-summary-note" role="status" data-testid="workflow-graph-sync">流程有新进展，正在同步。当前展示上次读取的快照。</div>}
       {error && <p role="alert">{error} <button type="button" onClick={() => execution.error ? void retryExecution() : void refresh()}>Retry</button>{partial && <button type="button" onClick={loadFull}>读取完整运行图</button>}</p>}
       {!graph && !error && <p>正在读取流程与运行关系…</p>}
       {graph && <>
+        {activitySummary && <div className="sdlc-summary-note" role="status" data-testid="workflow-activity">
+          {activitySummary}
+        </div>}
         {view === "workflow" && !fullStructure && <div className="sdlc-graph-mode" role="group" aria-label="执行记录显示方式"><span>执行记录</span><button type="button" aria-pressed={executionMode === "aggregate"} onClick={() => setExecutionMode("aggregate")}>聚合</button><button type="button" aria-pressed={executionMode === "records"} onClick={() => setExecutionMode("records")}>展开记录</button><span>{executionMode === "records" ? "每张卡片是一条执行记录" : "相同角色与 Task 的记录聚合"}</span></div>}
         {view === "modules" && <><div className="sdlc-graph-mode" role="group" aria-label="任务图显示方式"><button type="button" aria-pressed={taskMode === "dependencies"} onClick={() => { setTaskMode("dependencies"); setTaskFocus(false); }}>任务依赖</button><button type="button" aria-pressed={taskMode === "coverage"} onClick={() => { setTaskMode("coverage"); setTaskFocus(false); }}>Claim 覆盖</button>{taskFocus && <button type="button" onClick={() => setTaskFocus(false)}>显示全部任务</button>}</div><div className="sdlc-summary-note">{taskMode === "dependencies" ? "任务 Graph：仅显示已声明的 Task 依赖。" : "Claim 覆盖：仅显示已声明的目标、Claim 和 Task 关系。"}{taskFocus ? "当前聚焦选中任务的上下游。" : ""}</div></>}
         {view !== "timeline" && Boolean(filtered.hidden) && <div className="sdlc-summary-note" role="status">为保持可读性，仅显示 40 个重点节点；{filtered.hidden} 个节点已折叠，连接可能不完整。 <button type="button" onClick={() => setShowAllNodes(true)}>显示全部</button></div>}
@@ -268,8 +298,9 @@ export default function WorkflowGraphWorkbench({ projectId, requestId, revision,
             {["failed", "blocked", "rejected", "evidence_missing"].includes(inspectedNode.status) && <div className="sdlc-failure-summary">
               <strong>需要关注</strong><p>{String(inspectedNode.data.reason || asRecord(inspectedNode.data.failure).reason || "具体原因尚未观测；请查看关联记录与证据。")}</p>
             </div>}
-            {graph.scope.run_id && !asOf && <p><a href={`/?${new URLSearchParams({ project: projectId, page: "behavior-loop", request: requestId, expected_run: graph.scope.run_id, workflow_node: selected, ...(inspectedNode.data.task_id ? { task: String(inspectedNode.data.task_id) } : {}) })}`}>在 Loop Timeline 中查看</a></p>}
+            {graph.scope.run_id && !asOf && <p><a href={`/?${new URLSearchParams({ project: projectId, page: "behavior-loop", request: requestId, expected_run: graph.scope.run_id, workflow_node: selected, workflow_graph: view, ...(inspectedNode.data.task_id ? { task: String(inspectedNode.data.task_id) } : {}) })}`}>在 Loop Timeline 中查看</a></p>}
             {(inspectedNode.id.startsWith("workflow:stage:") || inspectedNode.id.startsWith("workflow:role:")) && <WorkflowStageDetails node={inspectedNode} graph={graph} partial={structureOnly} onReplay={replay} onSelect={pick} onLoadFull={loadFull} />}
+            {typeof nodeTokens === "number" && <p className="wfr-metrics">{nodeTokens.toLocaleString()} Tokens</p>}
             {inspectedNode.kind === "operation" && <WorkflowOperationDetails node={inspectedNode} projectId={projectId} nodes={graph.nodes} edges={graph.edges} taskNode={inspectedNode.data.task_id ? graph.nodes.find(n => n.kind === "task" && n.data.task_id === inspectedNode.data.task_id) : undefined} onTask={id => navigateNode(id, "modules")} onOperation={pick} />}
             {inspectedNode.kind === "task" && <WorkflowTaskDetails task={inspectedNode} onReplay={replay} nodes={graph.nodes} edges={graph.edges} operations={taskOperations} onTask={id => navigateNode(id, "modules")} onOperation={id => navigateNode(id, "workflow")} onFocus={() => { setTaskMode("dependencies"); setTaskFocus(true); if (view !== "modules") navigateNode(inspectedNode.id, "modules"); }} />}
             <button type="button" onClick={() => setCollapsed(current => { const next = new Set(current); if (next.has(selected)) next.delete(selected); else next.add(selected); return next; })}>{collapsed.has(selected) ? "展开节点" : "收起节点"}</button>
@@ -311,7 +342,8 @@ function FitResizedCanvas({ focusIds, focusKey }: { focusIds: string[]; focusKey
     const changed = previous.current !== size || firstDetail;
     previous.current = size;
     // Fit the first detailed graph, but do not reset the viewport on live polls.
-    if (changed) void fitView({ ...graphFitOptions, ...(focusIds.length ? { nodes: focusIds.map(id => ({ id })) } : {}), duration: 150 });
+    // An animated resize fit can overwrite an explicit Fit View clicked during the transition.
+    if (changed) void fitView({ ...graphFitOptions, ...(focusIds.length ? { nodes: focusIds.map(id => ({ id })) } : {}) });
   }, [width, height, initialized, fitView, focusIds, focusKey, nodes]);
   return null;
 }

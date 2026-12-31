@@ -24,7 +24,7 @@ def _check(config):
     )
 
 
-@pytest.mark.parametrize("path", sorted(glob.glob("examples/prod/*-claude.yaml")))
+@pytest.mark.parametrize("path", sorted(glob.glob("tests/fixtures/legacy/prod/*-claude.yaml")))
 def test_prod_claude_yaml_has_no_fatal_handoff(path, monkeypatch):
     # New prod yamls must not introduce a role waiting on an unpublished event
     # or a handler the watcher never wakes — the failure classes the prod E2E
@@ -79,7 +79,7 @@ def test_controlled_workflow_invoke_external_trigger_has_producer():
     assert _external_trigger_producer_diagnostics(config) == []
 
 
-@pytest.mark.parametrize("path", sorted(glob.glob("examples/prod/*-claude.yaml")))
+@pytest.mark.parametrize("path", sorted(glob.glob("tests/fixtures/legacy/prod/*-claude.yaml")))
 def test_prod_yaml_external_triggers_have_producers(path, monkeypatch):
     # task_map.ready in refactor is kernel-produced (the bridge) → allowlisted;
     # entry triggers drive reader stages → not flagged. Prod yamls stay clean.

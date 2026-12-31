@@ -78,12 +78,9 @@ class WorkflowRequestActionsMixin:
                 "workflow-request": self._workflow_request,
                 "workflow-submit": self._workflow_submit,
             }[action]
-        from zf.core.state.locks import locked_path
-        with locked_path(self.state_dir / "locks" / "workflow-preview-mutation"):
-            return handler(
-                requested=requested, action=action,
-                requested_action=requested_action, payload=payload,
-            )
+        from zf.runtime.prd_review import guarded_workflow_action
+        return guarded_workflow_action(self, handler, requested=requested, action=action,
+                                       requested_action=requested_action, payload=payload)
 
     def _workflow_start(
         self,
@@ -301,18 +298,15 @@ class WorkflowRequestActionsMixin:
                 status="project_initialization_required",
             )
 
-        from zf.runtime.workflow_prepare import task_preparation_payload, prepare_request_revision
-        if (payload.get("task_id") and not payload.get("task_input_binding")
-                and (payload.get("prepare_workflow") or payload.get("kind", "auto") == "auto")):
-            try:
-                goal = payload.get("objective") if payload.get("author_program") is True else None
-                payload = task_preparation_payload(self.state_dir, payload)
-                if goal and goal != payload["objective"]:
-                    payload["objective"] += "\n\n" + str(goal)
-            except ValueError as exc:
-                return self._failed(requested=requested, action=action,
-                    requested_action=requested_action, task_id=str(payload["task_id"]),
-                    reason=str(exc), status_code=409, status="workflow_task_stale")
+        from zf.runtime.workflow_prepare import prepare_control_inputs, prepare_request_revision
+        try:
+            payload = prepare_control_inputs(self, payload)
+        except (ValueError, OSError) as exc:
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=str(payload.get("task_id") or ""), reason=str(exc), status_code=409,
+                status="issue_handoff_stale" if payload.get("prepare_issue_flow") is True else "workflow_task_stale",
+            )
 
         objective = (
             _required_text(payload, "objective")
@@ -587,7 +581,7 @@ class WorkflowRequestActionsMixin:
             requested_by=self.actor,
             reason=_required_text(payload, "reason") or "workflow request proposal",
             allow_missing_env=bool(payload.get("allow_missing_env")),
-            flow_parameters={k: payload[k] for k in ("prd_readiness", "plan_mode", "skip_scan", "change_surface", "plan_review") if k in payload},
+            flow_parameters={k: payload[k] for k in ("prd_readiness", "plan_mode", "skip_scan", "change_surface", "plan_review", "prepare_full_prd") if k in payload},
             project_root=self.project_root,
         )
         ready = preview.get("status") != "STOP"
@@ -773,6 +767,7 @@ class WorkflowRequestActionsMixin:
                 status="invalid_payload",
             )
         result = apply_flow_submit(
+            **({"causation_id": requested.id} if self.surface == "scheduler" else {}),
             config_path=config_ref,
             intake_path=intake_path,
             flow_kind=_required_text(payload, "kind"),

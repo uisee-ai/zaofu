@@ -76,6 +76,8 @@ def build_flow_preflight_report(
         state_dir=state_dir.resolve(),
     )
     diagnostics = list(inspect_report.get("diagnostics") or [])
+    from zf.runtime.execution_preflight import environment_blockers
+    diagnostics.extend(environment_blockers(config))
     # Match zf start before an owner approves a configuration that cannot boot.
     from zf.core.skills import validate_skill_sources
     diagnostics.extend({
@@ -88,6 +90,7 @@ def build_flow_preflight_report(
     } for problem in validate_skill_sources(config=config, project_root=project_root))
     static_results = run_preflight_checks(
         config,
+        state_dir=state_dir,
         check_provider_auth=not allow_missing_env,
     )
     for result in static_results:
@@ -144,6 +147,12 @@ def build_flow_preflight_report(
         configured_metadata,
         intake_report=intake_report,
     )
+    from zf.runtime.light_flow import light_verification_blockers
+
+    diagnostics.extend(light_verification_blockers(
+        config=config, flow_kind=effective_kind, state_dir=state_dir,
+        manifest_ref=intake_report.get("workflow_input_manifest_ref", ""),
+    ))
     diagnostics.extend(_project_setup_readiness_diagnostics(
         config=config,
         project_root=project_root,

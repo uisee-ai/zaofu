@@ -35,3 +35,25 @@ def test_owner_cannot_confirm_revision_blocker_but_can_confirm_revised_prd(tmp_p
     assert _execute(service, writer, "channel-consensus-confirm", new)["duplicate"]
     # Owner approval still cannot manufacture independent reviewer signatures.
     assert not project_channel(state, CH)["consensus"]["main"]["reached_event_id"]
+
+
+def test_old_card_cannot_decide_during_new_synthesis(tmp_path):
+    _, log, writer, service = seed(tmp_path)
+    binding = {"channel_id": CH, "thread_id": "main", "artifact_ref": "prd/r1.json",
+               "artifact_digest": "1" * 64, "prd_revision": 1, "readiness_verdict": "ready"}
+    writer.emit("channel.synthesis.proposed", actor="tech_leader", payload=binding)
+    writer.emit("channel.consensus.proposed", actor="tech_leader", payload={
+        **binding, "owner_actor_ref": "web", "required_signers": ["tech_leader"],
+    })
+    writer.emit("channel.synthesis.requested", actor="web", payload={
+        "channel_id": CH, "thread_id": "main", "request_id": "revision-2",
+    })
+    from zf.runtime.channel_conversation_projection import project_channel_conversation
+
+    conversation = project_channel_conversation(service.state_dir, CH)
+    assert conversation["syntheses"][-1]["ts"]
+    assert conversation["synthesis_requests"][-1]["status"] == "requested"
+    for action in ("channel-consensus-confirm", "channel-consensus-block"):
+        result = _execute(service, writer, action, {**binding, "blocker_question": "stale feedback"})
+        assert not result["ok"] and result["status"] == "consensus_stale"
+    assert not any(e.type in {"channel.consensus.signed", "channel.consensus.blocked"} for e in log.read_all())

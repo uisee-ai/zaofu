@@ -138,6 +138,7 @@ WAKE_PATTERNS: tuple[str, ...] = (
     "goal.closure.synthesis.failed",
     "run.goal.completion.claimed",
     "run.delivery.requested",
+    "run.delivery.reviewed", "run.delivery.approved",
     "run.delivery.settled",
     "run.delivery.failed",
     "run.delivery.blocked",
@@ -217,6 +218,8 @@ WAKE_PATTERNS: tuple[str, ...] = (
     # α-3 sweep would see stale data and falsely escalate workers as
     # silent / stuck.
     "worker.heartbeat",
+    # Restore the restricted CLI channel as soon as a single-role restart exits.
+    "worker.restarted",
     # 2026-06-01: channel reactor handlers (orchestrator_reactor._on_channel_*)
     # require wake events. Without these, the handlers are registered but
     # EventWatcher never pushes the event into run_once(), so raw
@@ -419,6 +422,8 @@ LAYER2_NOISE_EVENTS: frozenset[str] = frozenset({
     # The Run Manager owns the issued transport diagnosis and already has the
     # exact receipt bindings. Only an explicit OA subscription adds a second turn.
     "fanout.child.delivery_unconfirmed",
+    # Restricted IPC reconnection is owned by kernel housekeeping.
+    "worker.restarted",
     # Mechanical completion reconciliation only; never spend a Layer 2 turn.
     "run.manager.tick.completed",
 })

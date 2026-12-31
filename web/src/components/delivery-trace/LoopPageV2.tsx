@@ -1,12 +1,19 @@
+import { RetryRead, WorkspaceState } from "../workspace/WorkspaceState";
 // Loop page v2 — timeline + business-loop cards over loop-view.v1.
 // Design lineage: doc130 (stage-loop contract), doc131 §3.3/§8 (promise,
 // spine), 2026-07 five-run dry-run (mock v12 + gen3 reference prototypes).
 // Canonical Loop product view. Legacy BehaviorLoopPage was retired by design 150.
+import { formatDateTime } from "../../lib/uiPreferences";
+import { workflowReturn } from "../../lib/monitoringLinks";
 import { useEffect, useRef, useState } from "react";
 
 import type { LoopViewLoop, RecentEvent } from "../../api/types";
 import type { LiveState } from "../../app/sharedTypes";
 import "../../styles/20-loop-v2.css";
+import { ArrowLeft, ChartNoAxesColumn, GitFork, Radio, SquareCheckBig } from "lucide-react";
+import { useUiPreferences } from "../../app/UiPreferences";
+import { LoopStudio } from "../monitoring/LoopStudio";
+import { LoopPlayback } from "./LoopPlayback";
 import { LoopTimeline } from "./LoopTimeline";
 import { timelineTaskKey } from "./loopTimelineModel";
 import { useLoopViewResource } from "./useLoopViewResource";
@@ -28,7 +35,6 @@ interface Props {
   onOpenTrace?: (traceId: string) => void;
 }
 
-const hhmm = (iso: string) => (iso ? iso.slice(11, 16) : "");
 
 // ---------- loop card chain SVG ----------
 
@@ -129,8 +135,29 @@ const HEALTH_TONE: Record<string, string> = {
   idle: TONE.muted,
 };
 
+function LoopPending({ zh, project }: { zh: boolean; project?: string }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(id);
+  }, [project]);
+  return (
+    <WorkspaceState busy motif="timeline" title={zh ? "正在读取循环时间线" : "Loading loop timeline"}>
+      <p>{zh ? "正在汇总任务和事件证据，完成后自动显示。" : "Gathering task and event evidence. The timeline will appear automatically."}</p>
+      <div className="loop-wait" aria-hidden="true">
+        <span className="loop-wait-track" />
+        <span>{elapsed}{zh ? " 秒" : " s"}</span>
+      </div>
+      {project && <p className="state-reference">{project}</p>}
+    </WorkspaceState>
+  );
+}
+
 export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: Props) {
-  const { error, view } = useLoopViewResource({ liveEvents, liveState, projectId });
+  const { failed, retry, view } = useLoopViewResource({ liveEvents, liveState, projectId });
+  const zh = useUiPreferences().language === "zh-CN";
+  const [section, setSection] = useState("timeline");
   const [openLoop, setOpenLoop] = useState<string>("");
   const [openTask, setOpenTask] = useState<string | null>(null);
   const focusedLink = useRef("");
@@ -138,24 +165,31 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
   const expectedRun = params.get("expected_run") || "";
   const linkedRequest = params.get("request") || "";
   const linkedTask = params.get("task") || "";
-  const linkedNode = params.get("workflow_node") || "";
+  const [cursor, setCursor] = useState<number | undefined>();
   const wrongRun = Boolean(expectedRun && view && view.run.run_id !== expectedRun);
 
-  const jumpToTask = (taskId: string) => {
+  const jumpToTask = (taskId: string, identity?: string) => {
     const tasks = view?.timeline?.tasks ?? view?.tasks ?? [];
-    const index = tasks.findIndex((task) => task.id === taskId);
+    const index = tasks.findIndex((task) => task.id === taskId && (!identity || timelineTaskKey(task) === identity));
     if (index < 0) return;
     const key = timelineTaskKey(tasks[index]);
+    setSection("timeline");
     setOpenTask(key);
-    document.getElementById(`loop-row-${encodeURIComponent(key)}`)?.scrollIntoView({ block: "center", behavior: "instant" });
+    requestAnimationFrame(() => document.getElementById(`loop-row-${encodeURIComponent(key)}`)?.scrollIntoView({ block: "center", inline: "start", behavior: "instant" }));
   };
-  useEffect(() => setOpenTask(null), [projectId, view?.run.run_id, view?.run.first_ts]);
+  useEffect(() => {
+    setSection("timeline");
+    setOpenTask(null);
+    setOpenLoop("");
+    focusedLink.current = "";
+  }, [projectId, view?.run.run_id, view?.run.first_ts]);
   useEffect(() => {
     if (!view || wrongRun || !linkedTask) return;
     const scope = `${projectId}:${view.run.run_id}:${linkedTask}`;
     if (focusedLink.current === scope) return;
-    const task = (view.timeline?.tasks ?? view.tasks).find(item => item.id === linkedTask);
-    if (task) { focusedLink.current = scope; setOpenTask(timelineTaskKey(task)); }
+    const matches = (view.timeline?.tasks ?? view.tasks).filter(item => item.id === linkedTask);
+    const task = matches.length === 1 ? matches[0] : undefined;
+    if (task) { setSection("timeline"); focusedLink.current = scope; setOpenTask(timelineTaskKey(task)); }
   }, [view, wrongRun, linkedTask, projectId]);
 
   useEffect(() => {
@@ -167,13 +201,29 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
     if (view.run.latched && worst) setOpenLoop(worst.id);
   }, [view]);
 
-  if (error) {
-    return <div className="loop-v2-page loop-v2-state tone-err">loop-view failed: {error}</div>;
+  const current = view && (!projectId || view.project_id === projectId);
+  const warning = failed && (
+    <WorkspaceState motif="unavailable" inset={!!current}
+      title={current
+        ? zh ? "刷新失败，当前显示上次读取的循环。" : "Refresh failed. Showing the last available loop view."
+        : zh ? "暂时无法读取循环。" : "Loop data is temporarily unavailable."}
+      action={<RetryRead label={zh ? "重试" : "Retry"} onClick={retry} />} />
+  );
+  if (!view || !current) {
+    return <div className="loop-v2-page loop-v2-state">{warning || <LoopPending zh={zh} project={projectId} />}</div>;
   }
-  if (!view) return <div className="loop-v2-page loop-v2-state">Loading loop view…</div>;
 
-  const { run, loops, stages, faults, companions } = view;
-  const backflows = view.backflows ?? [];
+  if (!wrongRun && view.timeline?.evidence && view.run.run_id) {
+    return <>{warning}<LoopStudio key={view.project_id + ":" + view.run.run_id} view={view} timeline={view.timeline}
+      evidence={view.timeline.evidence} run={view.run.run_id} /></>;
+  }
+  const { run, loops, faults, companions } = view;
+  const sections = [
+    ["timeline", zh ? "任务时间线" : "Timeline", (view.timeline?.tasks ?? view.tasks).length, ChartNoAxesColumn],
+    ["conditions", zh ? "完成条件" : "Conditions", `${run.promise.satisfied}/${run.promise.chain.length}`, SquareCheckBig],
+    ["families", zh ? "业务循环" : "Business loops", Object.keys(loops).length, GitFork],
+    ["subscribers", zh ? "订阅链" : "Subscribers", view.subscriber_chains?.length ?? 0, Radio],
+  ] as const;
 
   const card: React.CSSProperties = {
     background: "var(--panel)", border: `1px solid ${TONE.line}`, borderRadius: 10,
@@ -196,164 +246,51 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
       data-live-event-type={liveEvents[0]?.type ?? ""}
       data-testid="loop-page-v2"
     >
-      <div className="section-heading loop-v2-page-heading">
-        <div>
-          <h2>Loop</h2>
-          <span className="muted">convergence, rework, and recovery</span>
-        </div>
-      </div>
-
-      {linkedRequest && <div className="loop-context" role={wrongRun ? "alert" : undefined}>
-        {wrongRun ? `所选 Workflow 的 Run ${expectedRun} 与当前 Loop 的 ${run.run_id || "未知 Run"} 不一致；以下数据不代表所选 Run。` :
-          `Workflow：${linkedRequest}${linkedTask ? ` · Task：${linkedTask}` : ""}`}
-        <a href={`/?${new URLSearchParams({ project: projectId || "", page: "workflows", request: linkedRequest, ...(linkedTask ? { task: linkedTask } : {}), ...(linkedNode ? { node: linkedNode } : {}) })}`}>返回 Workflow</a>
+      {warning}
+      {(linkedRequest || wrongRun) && <div className="loop-context" role={wrongRun ? "alert" : undefined}>
+        {linkedRequest && <a href={workflowReturn(projectId || view.project_id, params)}>
+          <ArrowLeft size={14}/>{zh ? "返回工作流" : "Back to workflow"}
+        </a>}
+        <span>{wrongRun
+          ? zh ? `运行不一致。请求的运行 ${expectedRun} 已不在当前循环中。` : `Run mismatch. The requested run ${expectedRun} is not the current loop.`
+          : [linkedRequest, linkedTask].filter(Boolean).join(" · ")}</span>
+        {wrongRun && <a href={"?" + new URLSearchParams({ page: "behavior-loop", project: view.project_id })}>
+          {zh ? "查看当前循环" : "Open current loop"} ↗
+        </a>}
       </div>}
-
-      {view.scope.kind === "project_recovery" ? (
-        <div style={card} data-testid="loop-project-recovery-scope">
-          <div style={h3}>Project recovery</div>
-          <div style={{ color: TONE.muted, fontSize: 12, marginTop: 6 }}>
-            No business delivery run is active. Recovery and operator activity remain observable below.
+      {!wrongRun && <>
+      <LoopPlayback key={JSON.stringify([projectId, run.run_id, run.first_ts])} view={view}
+        jump={jumpToTask} onCursor={setCursor} conditions={() => setSection("conditions")} />
+      <nav className="lp-tabs" aria-label={zh ? "循环详情" : "Loop details"}>
+        {sections.map(([id, label, count, Icon]) => (
+          <button type="button" key={id} aria-pressed={section === id} onClick={() => setSection(id)}>
+            <Icon size={15}/>{label}<small>{count}</small>
+          </button>
+        ))}
+      </nav>
+      <div hidden={section !== "conditions"} className="lp-conditions" data-testid="loop-promise">
+        <strong>{zh ? "完成条件" : "Completion promise"} · {run.promise.source}</strong>
+        {run.promise.chain.map((item, i) => (
+          <div key={i} className={item.satisfied ? "closed" : ""}>
+            <b>{item.satisfied ? "✓" : "○"}</b>
+            <code>{item.event}</code>
+            <span>{item.seq !== undefined ? "#" + item.seq : item.satisfied ? (zh ? "满足" : "Met") : (zh ? "待满足" : "Pending")}</span>
+            {item.ts && <time dateTime={item.ts} title={item.ts}>{formatDateTime(item.ts)}</time>}
           </div>
-        </div>
-      ) : null}
-
-      {/* completion promise */}
-      <div style={card} data-testid="loop-promise">
-        <div style={h3}>Completion promise
-          <span style={{ textTransform: "none", letterSpacing: 0, color: TONE.faint }}>
-            {" "}· {run.promise.source} · chain {run.promise.satisfied}/{run.promise.chain.length}
-          </span>
-        </div>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-          {run.promise.chain.map((item) => (
-            <span key={item.event} style={{
-              ...chip,
-              color: item.satisfied ? TONE.ok : TONE.warn,
-              borderColor: item.satisfied ? TONE.line : "color-mix(in oklab, var(--warn) 50%, transparent)",
-            }} title={item.ts || "outstanding"}>
-              {item.satisfied ? "✓" : "✗"} {item.event}
-              {item.seq !== undefined ? <span style={{ color: TONE.faint }}>#{item.seq}</span> : null}
-            </span>
-          ))}
-        </div>
+        ))}
       </div>
-
-      {/* main loop stepper with hover card */}
-      <div className="loop-v2-main-loop" style={card}>
-        <div style={h3}>Main loop
-          <span style={{ textTransform: "none", letterSpacing: 0, color: TONE.faint }}>
-            {" "}· stage chain discovered from events · hover a node for its stage-loop card
-          </span>
-        </div>
-        <div className="loop-v2-stage-rail" style={{ display: "flex", gap: 0, marginTop: 12, position: "relative" }}>
-          <div className="loop-v2-stage-rail-line" style={{
-            position: "absolute", left: `${50 / (stages.length + 1)}%`,
-            right: `${50 / (stages.length + 1)}%`, top: 15, height: 2,
-            background: `linear-gradient(90deg, var(--ok) 0%, var(--ok) ${(stages.length - 1) / stages.length * 100}%, ${TONE.line} ${(stages.length - 1) / stages.length * 100}%)`,
-            zIndex: 0,
-          }} data-testid="loop-rail" />
-          {stages.map((s) => (
-            <div key={s.id} style={{ position: "relative", flex: 1, minWidth: 90, textAlign: "center", zIndex: 1 }}
-              className="loopv2-stage" data-testid="loop-stage">
-              <div style={{
-                width: 30, height: 30, borderRadius: "50%", margin: "0 auto",
-                display: "grid", placeItems: "center", fontSize: 10, fontWeight: 700,
-                fontFamily: "var(--font-mono, monospace)", background: "var(--panel)",
-                border: `2px solid ${s.warn ? TONE.warn : TONE.ok}`,
-                color: s.warn ? TONE.warn : TONE.ok,
-              }}>{s.rounds}r</div>
-              {/* 长阶段名(assignment_correction / impl_exit_gate)会溢出 90px
-                  节点格、压到相邻标签("ASSIGNMENT_CORRDIAGNOSIS")—— 截断 + title
-                  hover 看全名(2026-07-13 cangjie-r14 实测叠加)。 */}
-              <div style={{ fontSize: 11.5, fontWeight: 650, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                title={s.id.split("-").slice(-1)[0].toUpperCase()}>
-                {s.id.split("-").slice(-1)[0].toUpperCase()}
-              </div>
-              <div style={{ fontSize: 10.5, color: s.warn ? TONE.warn : TONE.muted, fontFamily: "var(--font-mono, monospace)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {s.rounds} rounds{s.last_status ? ` · ${s.last_status.split(".").pop()}` : ""}
-              </div>
-              <div className="loopv2-stagecard" style={{
-                display: "none", position: "absolute", top: 62, left: "50%",
-                transform: "translateX(-50%)", width: 230, zIndex: 30, textAlign: "left",
-                background: "var(--panel)", border: `1px solid ${TONE.line}`, borderRadius: 8,
-                padding: "9px 11px", boxShadow: "0 10px 24px rgba(0,0,0,.16)", fontSize: 11.5,
-              }}>
-                <b>{s.id}</b>
-                <div style={{ color: TONE.muted }}>rounds {s.rounds} · {s.last_status || "active"}</div>
-                <div style={{ color: TONE.faint }}>last activity {hhmm(s.last_ts)} UTC</div>
-                <div style={{ color: TONE.faint, marginTop: 4, fontSize: 10 }}>summary of timeline data</div>
-              </div>
-            </div>
-          ))}
-          <div className="loop-v2-close-node" style={{ position: "relative", flex: 1, minWidth: 90, textAlign: "center", zIndex: 1 }} data-testid="loop-close-node">
-            <div style={{
-              width: 30, height: 30, borderRadius: "50%", margin: "0 auto",
-              display: "grid", placeItems: "center", fontSize: 12, background: "var(--panel)",
-              border: `2px ${run.latched ? "solid" : "dashed"} ${run.latched ? TONE.ok : TONE.line}`,
-              color: run.latched ? TONE.ok : TONE.faint,
-            }}>{run.latched ? "✓" : ""}</div>
-            <div style={{ fontSize: 11.5, fontWeight: 650, marginTop: 4, color: run.latched ? "var(--text)" : TONE.faint }}>CLOSE</div>
-            <div style={{ fontSize: 10.5, color: run.latched ? TONE.ok : TONE.faint, fontFamily: "var(--font-mono, monospace)" }}>
-              {run.latched ? "run.completed" : "not latched"}
-            </div>
-          </div>
-        </div>
-        <style>{`.loopv2-stage:hover .loopv2-stagecard{display:block !important}`}</style>
-        {backflows.length ? (
-          <div className="loop-v2-backflows" style={{ position: "relative", height: 30 + backflows.length * 20 }} data-testid="loop-backflows">
-            <svg viewBox="0 0 1000 100" preserveAspectRatio="none"
-              style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} aria-hidden="true">
-              {backflows.map((bf, bi) => {
-                const idx = (id: string) => stages.findIndex((st) => st.id === id);
-                const n = stages.length || 1;
-                const fi = idx(bf.from_stage), ti = idx(bf.to_stage);
-                if (fi < 0 || ti < 0) return null;
-                const x1 = ((fi + 0.5) / n) * 1000, x2 = ((ti + 0.5) / n) * 1000;
-                const tone = bf.kind === "replan" ? TONE.accent : TONE.warn;
-                return (
-                  <path key={bi} d={`M ${x1} 4 Q ${(x1 + x2) / 2} ${46 + bi * 22} ${x2} 6`}
-                    fill="none" stroke={tone} strokeWidth={1.6}
-                    strokeDasharray={bf.kind === "replan" ? "5 5" : undefined}
-                    vectorEffect="non-scaling-stroke" />
-                );
-              })}
-            </svg>
-            {backflows.map((bf, bi) => {
-              const idx = (id: string) => stages.findIndex((st) => st.id === id);
-              const n = stages.length || 1;
-              const fi = idx(bf.from_stage), ti = idx(bf.to_stage);
-              if (fi < 0 || ti < 0) return null;
-              const mid = (((fi + 0.5) / n) + ((ti + 0.5) / n)) / 2 * 100;
-              return (
-                <span key={bi} style={{
-                  position: "absolute", left: `${mid}%`, top: 8 + bi * 20,
-                  transform: "translateX(-50%)", fontSize: 10.5,
-                  fontFamily: "var(--font-mono, monospace)", padding: "1px 8px",
-                  borderRadius: 999, background: "var(--panel)",
-                  border: `1px solid ${bf.kind === "replan" ? TONE.accent : TONE.warn}`,
-                  color: bf.kind === "replan" ? TONE.accent : TONE.warn, whiteSpace: "nowrap",
-                }} title={`${bf.from_stage} → ${bf.to_stage} · ${bf.kind} backflow, event-paired`}>
-                  ↺ {bf.kind} ×{bf.count}
-                </span>
-              );
-            })}
-          </div>
-        ) : null}
-      </div>
-
-      {/* business loops: chips + accordion cards */}
+      <div hidden={section !== "families"}>
       <div style={card}>
-        <div style={h3}>Business loops
+        <div style={h3}>{zh ? "业务循环" : "Business loops"}
           <span style={{ textTransform: "none", letterSpacing: 0, color: TONE.faint }}>
-            {" "}· zero-state: absent families render no chip · click = expand card
+            {" "}· {zh ? "选择循环查看详情" : "Select a loop for details"}
           </span>
         </div>
-        {view.timeline && <p className="muted">业务卡片保留历史投影口径，包含 Fanout 成员；下方时间线只统计可识别的任务尝试，两者不可直接比较。</p>}
+        {view.timeline && <p className="muted">{zh ? "业务循环包含 Fanout 成员，时间线只统计可识别的任务尝试，两者口径不同。" : "Business loops include fanout members. The timeline counts identifiable task attempts."}</p>}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
           {Object.values(loops).map((loop) => (
             <span key={loop.id} className="loopv2-bchip" style={{ position: "relative" }}>
-              <button type="button" data-testid={`loop-chip-${loop.id}`}
+              <button type="button" data-testid={`loop-chip-${loop.id}`} aria-expanded={openLoop === loop.id}
                 onClick={() => setOpenLoop(openLoop === loop.id ? "" : loop.id)}
                 style={{
                   ...chip, cursor: "pointer",
@@ -401,7 +338,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
               </span>
             </span>
           ))}
-          <style>{`.loopv2-bchip:hover .loopv2-bcard{display:block !important}`}</style>
+          <style>{`.loopv2-bchip:hover button[aria-expanded="false"] + .loopv2-bcard{display:block !important;pointer-events:none}`}</style>
           {faults.map((f) => (
             <button key={f.kind} type="button" data-testid="fault-chip"
               onClick={() => loops[f.owner_loop] && setOpenLoop(f.owner_loop)}
@@ -452,43 +389,27 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
         ) : null}
       </div>
 
-      <LoopTimeline key={`${projectId}:${run.run_id ?? run.first_ts}`} view={view} openTask={openTask} onOpenTask={setOpenTask} />
-
-      {/* event -> subscriber (131 §8.1, collapsed) */}
-      {(view.subscriber_chains ?? []).length ? (
-        <details style={{ ...card }} data-testid="loop-subscriber">
-          <summary style={{ ...h3, cursor: "pointer" }}>Event → Subscriber
-            <span style={{ textTransform: "none", letterSpacing: 0, color: TONE.faint }}>
-              {" "}· why the next stage woke up · derived from real sequences
-            </span>
-          </summary>
-          <table className="loop-v2-subscriber-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, marginTop: 8 }}>
-            <thead>
-              <tr style={{ color: TONE.faint, textAlign: "left", fontSize: 10, letterSpacing: ".08em", textTransform: "uppercase" }}>
-                <th style={{ padding: "3px 8px" }}>event topic</th>
-                <th style={{ padding: "3px 8px" }}>subscriber</th>
-                <th style={{ padding: "3px 8px" }}>result</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(view.subscriber_chains ?? []).map((c) => (
-                <tr key={c.topic} style={{ borderTop: `1px solid ${TONE.line}` }}>
-                  <td style={{ padding: "4px 8px", fontFamily: "var(--font-mono, monospace)" }}>
-                    {c.topic} <span style={{ color: TONE.faint }}>#{c.seq}</span></td>
-                  <td style={{ padding: "4px 8px" }}>{c.subscriber}</td>
-                  <td style={{ padding: "4px 8px", fontFamily: "var(--font-mono, monospace)" }}>
-                    {c.result} <span style={{ color: TONE.faint }}>#{c.result_seq}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </details>
-      ) : null}
+      </div>
+      <div hidden={section !== "timeline"}>
+        <LoopTimeline key={`${projectId}:${run.run_id ?? run.first_ts}`} view={view} cursor={cursor} openTask={openTask} onOpenTask={setOpenTask} />
+      </div>
+      <div hidden={section !== "subscribers"} className="lp-subs" data-testid="loop-subscriber">
+        <strong>{zh ? "事件 → 订阅者 → 结果" : "Event → Subscriber → Result"}</strong>
+        {!(view.subscriber_chains ?? []).length && <p>{zh ? "没有记录订阅关系。" : "No subscriptions recorded."}</p>}
+        {(view.subscriber_chains ?? []).map((c, i) =>
+          <div key={i}>
+            <code>{c.topic} #{c.seq}</code><span>{c.subscriber}</span>
+            {(view.timeline?.tasks ?? view.tasks).some(t => t.id === c.result)
+              ? <button type="button" onClick={() => jumpToTask(c.result)}>{c.result} #{c.result_seq}</button>
+              : <code>{c.result} #{c.result_seq}</code>}
+          </div>
+        )}
+      </div>
 
       {/* companions (zero-state absent) */}
       {Object.keys(companions).length ? (
         <div style={{ ...card, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <span style={h3}>Companions</span>
+          <span style={h3}>{zh ? "伴随活动" : "Companions"}</span>
           {companions.learning ? (
             <span style={chip}>learning · reflect ×{companions.learning.reflections}</span>
           ) : null}
@@ -506,6 +427,7 @@ export function LoopPageV2({ liveEvents = [], liveState = "live", projectId }: P
           ) : null}
         </div>
       ) : null}
+      </>}
     </div>
   );
 }

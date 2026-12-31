@@ -80,3 +80,27 @@ def test_replay_repairs_diagnosis_append_after_cancellation_crash(tmp_path, monk
     cancelled[0].origin = 'worker'
     assert build_attention_items(events=[cancelled[0]], automation={},
                                  failure_signals=[], plan_integrity={}) == []
+
+
+def test_empty_diagnosis_preserves_the_freeze_without_requesting_a_new_plan(tmp_path):
+    log = EventLog(tmp_path / "events.jsonl")
+    writer = EventWriter(log)
+    runtime = SimpleNamespace(event_log=log, event_writer=writer, config=_config())
+    trigger = writer.append(ZfEvent(
+        type="task_map.ready", origin="kernel", correlation_id="run",
+        payload={"workflow_run_id": "run", "resume_scope": "candidate_diagnosis_only",
+                 "replan_classification": "oa_semantic_return_to_plan", "source_commit": "a" * 40,
+                 "plan_artifact_package_digest": "b" * 64, "task_map_ref": "map.json"},
+    ))
+    for _ in range(2):
+        emit_plan_admission_cancel(
+            runtime, trigger_event=trigger, stage_id="impl", trace_id="run", pdd_id="P1",
+            feature_id="P1", task_map_ref="map.json", reason="writer fanout task_map has no tasks",
+        )
+    events = log.read_all()
+    assert not any(e.type in {"prd.plan.failed", "prd.requested", "task_map.admitted"} for e in events)
+    [cancelled] = [e for e in events if e.type == "fanout.cancelled"]
+    [escalation] = [e for e in events if e.type == "human.escalate"]
+    assert escalation.causation_id == cancelled.id
+    assert escalation.payload["source_commit"] == "a" * 40
+    assert escalation.payload["max_auto_attempts"] == 0

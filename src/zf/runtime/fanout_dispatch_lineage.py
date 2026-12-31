@@ -138,12 +138,20 @@ def apply_stage_attempt_domain(stage: Any, children: list[Any]) -> None:
             child.payload.setdefault("attempt_domain", attempt_domain)
 
 
-def apply_stage_result_semantics(stage: Any, children: list[Any]) -> None:
+def apply_stage_result_semantics(
+    stage: Any, children: list[Any], *, trigger_payload: Mapping[str, Any] | None = None,
+) -> None:
     """Pin operation-vs-subject result semantics for every Flow family."""
 
     result_semantics = str(
         getattr(stage, "result_semantics", "") or ""
     ).strip()
+    # A diagnosis-only return to Plan produces an artifact for the independent Critic.
+    if not result_semantics and getattr(stage, "attempt_domain", "") == "plan":
+        from zf.runtime.plan_candidate_owner_review import bound_candidate_diagnosis
+
+        if bound_candidate_diagnosis(trigger_payload):
+            result_semantics = "artifact_production"
     specialists = {member.role_instance for member in (getattr(stage, "children", []) or [])
                    if stage.id == "prd-post-verify-discovery" and member.payload.get("stage_obligation")}
     for child in children:

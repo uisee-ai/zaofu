@@ -1,0 +1,344 @@
+import { expect, test, type Page } from "@playwright/test";
+import { installWorkspacePages } from "./workspace-pages.fixture";
+
+test.use({ locale: "zh-CN" });
+
+async function setupReview(page: Page, configure?: () => Promise<void>) {
+  const { errors, writes } = await installWorkspacePages(page);
+  const request = {
+    request_id: "REQ-UI", task_id: "GAME-21", revision: 3, status: "proposed", kind: "workflow",
+    proposal_digest: "current", proposal_ref: { ref: "proposal-3" }, objective: "为星际快递增加双人计分，并修复暂停恢复后连击失效的问题",
+  };
+  const nodes = [
+    { id: "rules", label: "梳理双人计分与暂停规则", roles: ["planner"], trigger: "需求确认" },
+    { id: "score", label: "实现独立计分", roles: ["gameplay"], dependencies: ["rules"], trigger: "规则确认" },
+    { id: "pause", label: "修复暂停后的连击", roles: ["engine"], dependencies: ["rules"], trigger: "规则确认" },
+    { id: "verify", label: "回放双人对局并独立验收", roles: ["verifier"], dependencies: ["score", "pause"],
+      trigger: "两个分支均已完成", dependency_events: ["对局回放就绪"], dependency_failure_events: ["回到计分或暂停分支修复"],
+      input_ports: ["双人对局回放"], output_ports: ["自动化测试结果"], gate_profile: "暂停前后连击数一致" },
+    { id: "report", label: "汇总验收证据", roles: ["judge"], dependencies: ["verify"], trigger: "测试通过" },
+  ];
+  const proposal = {
+    flow_family: "Workflow", approval_status: "approvable", change_mode: "config_change",
+    proposal_id: "proposal-3", validation_result_ref: { ref: "validation-3" },
+    stage_graph: { nodes }, permissions: ["gameplay: workspace-write", "verifier: read-only"],
+    completion_profile: { delivery_policy: "report_only", required_delivery_artifacts: [{ name: "回归测试报告与双人对局回放" }] },
+    config_diff: "@@ -17 +17 @@\n-  lanes: 1\n+  lanes: 2",
+  };
+  const previous = { ...proposal, request_revision: 2, config_diff: "", permissions: ["verifier: workspace-write"],
+    stage_graph: { nodes: [...nodes.slice(0, 3), { id: "legacy-check", label: "旧版验证", roles: ["developer"] }] } };
+  const detail = {
+    ok: true, result: request, proposal, previous_proposal: previous as typeof previous | null,
+    requirement: { objective: request.objective, scope: ["game/score.ts", "game/pause.ts"],
+      acceptance: ["两名玩家的连击与得分分别累计。","暂停 10 秒后恢复，保留原连击数。"] },
+    prd_review_event_id: "approved", prd_blocker: "", links: {}, operation: {}, lifecycle: {} as Record<string, unknown>,
+    artifacts: { effective_config: { yaml: "kind: ZfConfig\nspec:\n  lanes: 2" } },
+  };
+  await page.route("**/workflow-requests*", route => route.fulfill({ json: { items: [request] } }));
+  await page.route("**/workflow-requests/REQ-UI", route => route.fulfill({ json: detail }));
+  await configure?.();
+  await page.setViewportSize({ width: 1440, height: 1060 });
+  await page.goto("/?project=ui-review&page=workflows&request=REQ-UI");
+  await expect(page.getByTestId("workflow-execution-plan")).toBeVisible();
+  return { detail, errors, writes };
+}
+
+test("inspect a parallel proposal, follow a dependency and compare only trusted revisions", async ({ page }, info) => {
+  const { detail, errors, writes } = await setupReview(page);
+  const plan = page.getByTestId("workflow-execution-plan");
+  await expect(plan.getByTestId("workflow-deliverables")).toHaveText("回归测试报告与双人对局回放");
+  await expect(page.getByTestId("workflow-start")).toContainText("批准配置变更并启动");
+  await expect(plan).toContainText("本地 Git");
+  const route = plan.getByTestId("workflow-planning-path");
+  await expect(route).toContainText("生成实施计划");
+  await expect(route).toContainText("planner");
+  await route.getByRole("button", { name: "梳理双人计分与暂停规则" }).click();
+  await expect(plan.locator(".wf-plan-step[open] summary strong")).toHaveText("梳理双人计分与暂停规则");
+  await plan.locator(".wf-plan-step[open] summary").click();
+  await expect(plan).toContainText("保留原连击数");
+  await plan.locator(".wf-plan-group > summary").click();
+  await expect(plan.locator(".wf-plan-step:visible")).toHaveCount(5);
+  await page.screenshot({ path: info.outputPath("workflow-parallel.png"), animations: "disabled" });
+  const verify = plan.locator(".wf-plan-step").filter({ hasText: "回放双人对局并独立验收" }).filter({ has: page.locator('summary strong', { hasText: "回放双人" }) });
+  await verify.locator("summary").click();
+  await expect(verify.getByText("回到计分或暂停分支修复")).toBeVisible();
+  await expect(verify.getByText("暂停前后连击数一致")).toBeVisible();
+  await verify.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: info.outputPath("workflow-rework.png"), animations: "disabled" });
+  await verify.getByRole("button", { name: "实现独立计分" }).click();
+  await expect(plan.locator(".wf-plan-step[open] summary strong").filter({ hasText: "实现独立计分" })).toBeVisible();
+  const delta = plan.locator(".wf-plan-delta");
+  await expect(delta).toContainText("legacy-check");
+  await expect(delta).toContainText("verifier: workspace-write");
+  await expect(delta).toContainText("verifier: read-only");
+  await delta.evaluate(el => el.scrollIntoView({ block: "start" }));
+  await page.screenshot({ path: info.outputPath("workflow-changes.png"), animations: "disabled" });
+  detail.previous_proposal = null;
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect(delta).toContainText("无法比较方案");
+  await expect(delta).not.toContainText("legacy-check");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("PRD review follows candidate verification and displays only a settled shipment", async ({ page }, info) => {
+  const { detail, writes, errors } = await setupReview(page);
+  detail.result.kind = "prd";
+  detail.proposal.flow_family = "PrdFlow";
+  detail.proposal.completion_profile = { delivery_policy: "ship_candidate", required_delivery_artifacts: [] };
+  detail.proposal.stage_graph.nodes = [
+    ["prd-plan", "prd.requested"], ["prd-post-verify-discovery", "flow.discovery.requested"],
+    ["prd-lanes-impl", "task_map.ready"], ["prd-lanes-verify", "candidate.ready"], ["prd-lanes-final", "flow.goal.closed"],
+  ].map(([id, trigger]) => ({ id, label: id, trigger, roles: [id] }));
+  const refresh = () => page.evaluate(() => dispatchEvent(new Event("online")));
+  await refresh();
+  const plan = page.getByTestId("workflow-execution-plan");
+  await expect(plan.locator(".wf-plan-step summary strong")).toHaveText(["规划", "实施", "验证", "验证后扫描", "最终验收"]);
+  const delivery = plan.getByTestId("workflow-deliverables");
+  await expect(delivery).toContainText("计划交付通过验证的候选版本");
+  detail.result.status = "completed";
+  detail.lifecycle = { terminal: "run.goal.completed", submitted: true };
+  await refresh();
+  await expect(delivery).toHaveText("候选版本尚无可核对的交付提交。");
+  detail.lifecycle.shipped = { target_branch: "dev", final_commit: "abcdef0123456789" };
+  await refresh();
+  await expect(delivery).toHaveText("已交付到 dev · abcdef01");
+  await expect(delivery.getByTitle("abcdef0123456789")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("workflow-delivered.png"), animations: "disabled" });
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("approval rechecks request revision, expired PRDs disable actions and terminal failures have no launch", async ({ page }) => {
+  const { detail, writes, errors } = await setupReview(page);
+  const submit = page.getByTestId("workflow-start");
+  await expect(submit).toBeEnabled();
+  detail.result.revision += 1;
+  await submit.click();
+  await expect(page.getByTestId("workflow-proposal-feedback")).toContainText("重新审阅");
+  detail.prd_blocker = "关联需求已更新";
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect(submit).toBeDisabled();
+  await expect(page.getByTestId("workflow-execution-plan")).toContainText(detail.prd_blocker);
+  detail.prd_blocker = "";
+  detail.prd_review_event_id = "restored";
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect(page.locator(".workflow-proposal-notice.tone-error").filter({ hasText: "PRD approval changed" })).toBeVisible();
+  await expect(submit).toBeDisabled();
+  await page.getByRole("button", { name: "刷新工作流", exact: true }).click();
+  await expect(submit).toBeEnabled();
+  detail.lifecycle = { submitted: true, run_started: true, terminal: "run.failed" };
+  detail.result.status = "failed";
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect(page.locator(".workflow-goal-context")).toContainText("失败");
+  await expect(submit).toHaveCount(0);
+  await expect(page.getByTestId("workflow-execution-plan")).toContainText("尚无交付凭据");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a receipt waits for the run projection without offering another start", async ({ page }) => {
+  const { detail, errors } = await setupReview(page);
+  const calls: string[] = [];
+  await page.route("**/actions/workflow-*", route => {
+    const action = route.request().url().split("/").pop()!;
+    calls.push(action);
+    expect(route.request().postDataJSON().payload.prd_review_event_id).toBe("approved");
+    return route.fulfill({ json: { action, ok: true, status: action === "workflow-config-apply" ? "completed" : "accepted" } });
+  });
+  await page.getByTestId("workflow-start").click();
+  await expect(page.locator(".workflow-goal-context")).toContainText("已提交，等待运行");
+  await expect(page.getByTestId("workflow-start")).toHaveCount(0);
+  expect(calls).toEqual(["workflow-config-apply", "workflow-submit"]);
+  detail.lifecycle = { submitted: true, run_started: true, terminal: "run.completed", refs: { completion_receipt_ref: { ref: "receipt-21" } } };
+  detail.result.status = "completed";
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect(page.locator(".workflow-goal-context")).toContainText("已完成");
+  await expect(page.getByTestId("workflow-execution-plan")).toContainText("receipt-21");
+  expect(errors).toEqual([]);
+});
+
+test("approval overview binds independent readers by task and criterion", async ({ page }) => {
+  const ports = {
+    task_map: { tasks: ["T1", "T2"].map(task_id => ({
+      task_id, title: task_id === "T1" ? "导出服务" : "导出历史",
+      acceptance_criteria: [{ id: "AC1", statement: "按租户隔离", verification_owner: "task_verify" }],
+    })) },
+    product_acceptance_spec: { candidate_reader_assignments: [
+      { role_instance: "verify-lane-1", acceptance: [{ task_id: "T1", acceptance_id: "AC1" }] },
+    ] },
+  };
+  await page.route("**/api/projects/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/operator/inbox")) return route.fulfill({ json: { items: [], pending: [], summary: {}, policy: {} } });
+    for (const [name, json] of Object.entries(ports)) {
+      if (path.endsWith(`/artifacts/${name}`)) return route.fulfill({ json });
+    }
+    return route.fulfill({ json: { plan_id: "PLAN-1", status: "pending", content_kind: "full", markdown: "# 导出审计",
+      refs: {}, artifacts: Object.keys(ports).map(name => ({ name })), actions: {} } });
+  });
+  await page.goto("/tests/inbox-workflow.html?surface=inbox&plan=PLAN-1");
+  const dialog = page.getByRole("dialog", { name: "Plan preview" });
+  await dialog.getByRole("button", { name: "审批概览", exact: true }).click();
+  await expect(dialog.getByText("T2 / AC1 尚未分配独立验收人")).toBeVisible();
+  await expect(dialog.getByLabel("T1 独立验收分工")).toContainText("verify-lane-1");
+  await expect(dialog.getByLabel("T2 独立验收分工")).toContainText("未分配");
+  await dialog.getByLabel("T2 独立验收分工").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("reader-assignments.png") });
+  await expect(page.getByTestId("actions")).toHaveText("[]");
+});
+
+test("recover the exact accepted request after refresh without reapplying its config", async ({ page }, info) => {
+  const { detail, errors } = await setupReview(page);
+  detail.result.status = "requested";
+  detail.links = { intake_ref: "artifacts/intake/REQ-UI.json", run_id: "REQ-UI" };
+  detail.lifecycle = { submitted: true, runtime_start_failed: true, runtime_start_failure_event_id: "failure-1",
+    runtime_start_resources: ["/work/checkout/web/node_modules"], runtime_start_holder_pids: [541, 542] };
+  const calls: string[] = [];
+  await page.route("**/actions/workflow-*", route => {
+    const action = route.request().url().split("/").pop()!;
+    calls.push(action);
+    expect(route.request().postDataJSON()).toMatchObject({
+      idempotency_key: "web-recover-failure-1",
+      payload: { request_id: "REQ-UI", proposal_digest: "current", proposal_ref: { ref: "proposal-3" },
+        intake_ref: "artifacts/intake/REQ-UI.json" },
+    });
+    detail.lifecycle = { submitted: true };
+    return route.fulfill({ status: 202, json: { action, ok: true, status: "accepted" } });
+  });
+  await page.reload();
+  const failure = page.getByTestId("workflow-runtime-start-failure");
+  await expect(failure).toContainText("REQ-UI");
+  await expect(failure).toContainText("/work/checkout/web/node_modules");
+  await expect(failure).toContainText("541, 542");
+  await expect(page.getByTestId("workflow-start")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("recover.png"), animations: "disabled" });
+  await failure.getByRole("button", { name: "重试原请求" }).click();
+  await expect(failure).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "目标上下文" })).toContainText("已提交，等待运行");
+  expect(calls).toEqual(["workflow-submit"]);
+  expect(errors).toEqual([]);
+});
+
+test("a report-only preview offers an explicit delivery draft without applying or starting", async ({ page }) => {
+  const actions: string[] = [];
+  const { errors, writes } = await setupReview(page, () => page.route("**/workflow-preview-review", async route => {
+    const body = route.request().postDataJSON();
+    actions.push(body.operation);
+    if (body.operation === "context") return route.fulfill({ json: { ok: true, fields: {
+      "config.0.deliveryPolicy": { editable: true, value: "report_only", replacement: "ship_candidate" },
+    } } });
+    expect(body).toMatchObject({ operation: "delivery", delivery_policy: "ship_candidate",
+      request_id: "REQ-UI", revision: 3, proposal_digest: "current" });
+    return route.fulfill({ json: { ok: true, draft_ref: { ref: "review-1" },
+      changes: [{ field: "config.0.deliveryPolicy", before: "report_only", after: "ship_candidate" }] } });
+  }));
+  await page.getByRole("button", { name: "请 Agent 调整" }).click();
+  await page.getByTestId("review-delivery").click();
+  const diff = page.getByTestId("review-diff");
+  await expect(diff).toContainText("report_only");
+  await expect(diff).toContainText("ship_candidate");
+  await expect(page.getByTestId("workflow-start")).toBeDisabled();
+  await diff.getByRole("button", { name: "Discard" }).click();
+  await expect(page.getByTestId("workflow-start")).toBeEnabled();
+  expect(actions.filter(op => op !== "context")).toEqual(["delivery"]);
+  expect(writes).toHaveLength(0);
+  expect(errors).toEqual([]);
+});
+
+test("starting a Light workflow and approving its verified candidate are separate actions", async ({ page }) => {
+  const { detail, errors } = await setupReview(page);
+  detail.proposal.flow_family = "PrdFlow";
+  detail.proposal.change_mode = "run_parameters_only";
+  Object.assign(detail.proposal.completion_profile, { delivery_policy: "ship_candidate", delivery_approval: "before_delivery" });
+  await page.reload();
+  await expect(page.getByTestId("workflow-execution-plan")).toContainText("验收后需在 Web 批准本地合并");
+  await expect(page.getByTestId("workflow-start")).toContainText("批准并启动");
+  detail.result.status = "running";
+  detail.links = { run_id: "REQ-UI" };
+  detail.lifecycle = { submitted: true, run_started: true };
+  const calls: unknown[] = [];
+  const checkpoint = { run_id: "REQ-UI", event_id: "hold-5", phase: "run.goal.completion.blocked", branch: "sample",
+    reason: "pre_delivery_human_approval", target_commit: "a".repeat(40), action: "approve_delivery" };
+  await page.route("**/workflow-delivery-review*", route => {
+    if (route.request().method() === "POST") {
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, status: "approved" } });
+    }
+    return route.fulfill({ json: calls.length ? {} : checkpoint });
+  });
+  await page.reload();
+  const panel = page.getByLabel("验收通过，待批准合并");
+  const confirm = panel.getByRole("button", { name: "批准本地合并" });
+  await expect(panel).toContainText("sample");
+  await expect(confirm).toBeDisabled();
+  await panel.getByRole("textbox").fill("AC-05 审批");
+  await expect(confirm).toBeDisabled();
+  await panel.getByRole("checkbox").check();
+  expect(calls).toEqual([]);
+  await confirm.click();
+  await expect(panel).toHaveCount(0);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({ action: "approve_delivery", branch: "sample", event_id: "hold-5", run_id: "REQ-UI",
+    target_commit: checkpoint.target_commit, acknowledged: true, evidence: "AC-05 审批" });
+  expect(errors).toEqual([]);
+});
+
+test("a stale plan stays readable but cannot launch until the detail retry succeeds", async ({ page }) => {
+  await page.clock.install();
+  const { detail, errors, writes } = await setupReview(page);
+  const submit = page.getByTestId("workflow-start");
+  await expect(submit).toBeEnabled();
+  let reads = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/workflow-requests/REQ-UI", async route => {
+    ++reads;
+    await held;
+    await route.fulfill({ json: detail });
+  });
+  await page.clock.fastForward(8_500);
+  await expect.poll(() => reads).toBe(1);
+  await page.clock.fastForward(8_500);
+  await expect.poll(() => reads).toBe(2);
+  await expect(page.getByRole("alert")).toContainText("详情刷新超时");
+  await expect(page.getByTestId("workflow-execution-plan")).toBeVisible();
+  await expect(submit).toBeDisabled();
+  release();
+  await expect(submit).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+for (const changed of [false, true]) {
+  const approval = changed ? "a revised PRD approval" : "the original PRD approval";
+  test(`a pre-launch timeout never replays a write and respects ${approval}`, async ({ page }) => {
+    await page.clock.install();
+    const { detail, errors, writes } = await setupReview(page);
+    const submit = page.getByTestId("workflow-start");
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    await page.route("**/workflow-requests/REQ-UI", async route => {
+      if (++reads === 1) await held;
+      await route.fulfill({ json: detail });
+    });
+    await submit.click();
+    await expect.poll(() => reads).toBe(1);
+    if (changed) detail.prd_review_event_id = "another-approval";
+    await page.clock.fastForward(31_000);
+    await expect(page.getByTestId("workflow-proposal-feedback")).toContainText("核对超时");
+    await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+    release();
+    await page.clock.runFor(500);
+    if (changed) {
+      await expect(page.getByRole("alert")).toContainText("PRD approval changed");
+      await expect(submit).toBeDisabled();
+      await page.getByRole("button", { name: "刷新工作流", exact: true }).click();
+    }
+    await expect(submit).toBeEnabled();
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}

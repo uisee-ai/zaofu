@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import platform
 import pty
 import shutil
 import shlex
@@ -27,11 +28,18 @@ def checkout(tmp_path):
     root = tmp_path / "source with spaces"
     for child in ("tools", ".venv/bin", "web/dist"):
         (root / child).mkdir(parents=True)
-    for name in ("install.sh", "tools/install_config.py", "tools/install_herdr.py", "tools/remove_install.py"):
+    for name in ("install.sh", "tools/install_config.py", "tools/install_herdr.py",
+                 "tools/install_fetch.py", "tools/install_user.py", "tools/remove_install.py"):
         shutil.copy(ROOT / name, root / name)
     (root / "web/dist/index.html").write_text("test")
     (root / "pyproject.toml").write_text('[project]\nname = "zaofu"\n')
-    executable(root / ".venv/bin/python", f'exec {shlex.quote(sys.executable)} "$@"')
+    executable(root / ".venv/bin/python", f"""
+if [[ "$1" == -m && "$2" == zf.web.project_sandbox ]]; then
+  echo probe >> "$CALLS"
+  exit 0
+fi
+exec {shlex.quote(sys.executable)} "$@"
+""")
     home = tmp_path / "home"
     home.mkdir()
     bin_dir = tmp_path / "bin"
@@ -39,7 +47,7 @@ def checkout(tmp_path):
     env = {"HOME": str(home), "PATH": f"{bin_dir}:{os.environ['PATH']}",
            "PYTHONPATH": str(ROOT / "src"), "CALLS": str(tmp_path / "calls"),
            "STARTED": str(tmp_path / "started"), "ENROLLED": str(tmp_path / "enrolled")}
-    for name in ("git", "tar", "node", "npm", "uv", "sleep"):
+    for name in ("git", "tar", "node", "npm", "uv", "sleep", "codex"):
         executable(bin_dir / name, f'echo "{name} $*" >> "$CALLS"\n'
                    + ('exit "${SYNC_DEPS_FAIL:-0}"' if name == "uv" else "exit 0"))
     executable(bin_dir / "curl", 'exit "${UNHEALTHY:-0}"')
@@ -109,7 +117,8 @@ def test_noninteractive_requires_intent_and_cloud_has_no_host_effects(checkout):
 
 
 def test_installer_interface_and_helpers_are_english():
-    for name in ("install.sh", "tools/install_config.py", "tools/install_herdr.py", "tools/remove_install.py"):
+    for name in ("install.sh", "tools/install_config.py", "tools/install_herdr.py",
+                 "tools/install_fetch.py", "tools/install_user.py", "tools/remove_install.py"):
         assert (ROOT / name).read_text().isascii(), name
 
 
@@ -280,7 +289,7 @@ def test_managed_yaml_not_rewritten_or_enrolled(checkout):
     config.write_text(yaml.safe_dump(raw))
     before = config.read_bytes()
     Path(checkout[1]["CALLS"]).unlink()
-    result = run(checkout, "--mode", "observed", "--skip-deps")
+    result = run(checkout, "--mode", "observed", "--skip-deps", "--setup-sandbox")
     assert result.returncode != 0 and config.read_bytes() == before
     assert not calls(checkout)
 
@@ -290,3 +299,242 @@ def test_managed_yaml_not_rewritten_or_enrolled(checkout):
 def test_invalid_cli_arguments_fail_without_changes(checkout, argument, value):
     assert run(checkout, "--yes", argument, value).returncode != 0
     assert not calls(checkout)
+
+
+def test_user_cli_is_idempotent_and_removed_only_if_owned(checkout):
+    root, env = checkout
+    link = Path(env["HOME"]) / ".local/bin/zf"
+    for _ in range(2):
+        result = run(checkout, "--yes", "--no-start", "--skip-deps")
+        assert result.returncode == 0, result.stderr
+        assert link.is_symlink() and link.resolve() == root / ".venv/bin/zf"
+    assert "PATH" in result.stdout
+    assert run(checkout, "remove", "--yes").returncode == 0
+    assert not link.is_symlink()
+
+
+def test_existing_user_command_is_never_overwritten(checkout):
+    _, env = checkout
+    link = Path(env["HOME"]) / ".local/bin/zf"
+    link.parent.mkdir(parents=True)
+    link.write_text("other checkout")
+    assert run(checkout, "--yes", "--no-start").returncode == 0
+    assert run(checkout, "remove", "--yes").returncode == 0
+    assert link.read_text() == "other checkout"
+
+
+@pytest.mark.parametrize("tool", ["uv", "npm"])
+def test_transient_download_recovers_before_build_and_launch(checkout, tool):
+    root, env = checkout
+    executable(Path(env["PATH"].split(":")[0]) / tool, f"""
+echo "{tool} $*" >> "$CALLS"
+if [[ ! -f "$CALLS.failed" ]]; then
+  touch "$CALLS.failed"
+  echo 'read ECONNRESET' >&2
+  exit 152
+fi
+""")
+    result = run(checkout, "--yes")
+    assert result.returncode == 0, result.stderr
+    assert "2/3" in result.stderr
+    history = calls(checkout)
+    assert history.count("uv sync") == (2 if tool == "uv" else 1)
+    assert history.count(" ci ") == (2 if tool == "npm" else 1)
+    assert history.count(" run build") == history.count("launcher") == 1
+
+
+@pytest.mark.parametrize("reason,attempts", [("ETIMEDOUT", 3), ("Exit handler never called!", 3), ("EINTEGRITY", 1)])
+def test_failed_download_is_bounded_and_does_not_start_services(checkout, reason, attempts):
+    _, env = checkout
+    executable(Path(env["PATH"].split(":")[0]) / "npm",
+               f'echo "npm $*" >> "$CALLS"\necho "{reason}" >&2\nexit 42')
+    result = run(checkout, "--yes")
+    assert result.returncode == 42
+    assert calls(checkout).count(" ci ") == attempts
+    assert "launcher" not in calls(checkout) and " run build" not in calls(checkout)
+    assert not (Path(env["HOME"]) / ".local/bin/zf").exists()
+
+
+def test_explicit_mirror_keeps_lock_and_checks_hashes(checkout):
+    result = run(checkout, "--yes", "--pypi-mirror", "https://packages.example/simple")
+    assert result.returncode == 0, result.stderr
+    history = calls(checkout)
+    assert "uv export --locked" in history
+    assert "uv pip install --require-hashes" in history and "--only-binary :all:" in history
+    assert "https://packages.example/simple" in history
+    assert history.index("uv pip install") < history.index("uv sync --locked")
+
+
+@pytest.mark.parametrize("options", [
+    ("--pypi-mirror", "http://mirror.example/simple"),
+    ("--pypi-mirror", "https://name:private@mirror.example/simple"),
+    ("--autostart", "--mode", "observed"),
+    ("--autostart", "--host", "0.0.0.0"),
+])
+def test_invalid_install_options_are_rejected_before_mutation(checkout, options):
+    result = run(checkout, "--yes", *options)
+    assert result.returncode != 0 and "private" not in result.stdout + result.stderr
+    assert not calls(checkout)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="systemd user units require Linux")
+def test_login_activation_is_opt_in_and_owned_by_checkout(checkout):
+    root, env = checkout
+    units = Path(env["HOME"]) / ".config/systemd/user"
+    workspace = Path(env["HOME"]) / 'test "%h$USER"'
+    args = ("--yes", "--skip-deps", "--no-start", "--port", "18008", "--workspace-home", str(workspace))
+    assert run(checkout, *args).returncode == 0
+    assert not units.exists()
+    for _ in range(2):
+        result = run(checkout, *args, "--autostart")
+        assert result.returncode == 0, result.stderr
+    unit, = units.glob("zaofu-*.service")
+    enabled = units / "default.target.wants" / unit.name
+    assert enabled.resolve() == unit.resolve()
+    body = unit.read_text()
+    assert "--skip-deps" in body and "18008" in body and "%%h$$USER" in body
+    assert "--autostart" not in body and "--no-start" not in body
+    assert run(checkout, "remove", "--workspace-home", str(workspace), "--yes").returncode == 0
+    assert not unit.is_symlink() and not enabled.is_symlink()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="systemd user units require Linux")
+def test_replaced_user_links_are_preserved_on_uninstall(checkout):
+    _, env = checkout
+    home = Path(env["HOME"])
+    units = home / ".config/systemd/user"
+    args = ("--yes", "--skip-deps", "--no-start", "--autostart")
+    assert run(checkout, *args).returncode == 0
+    unit, = units.glob("zaofu-*.service")
+    command = home / ".local/bin/zf"
+    for link in (unit, command):
+        link.unlink()
+        link.symlink_to(home / "another-checkout")
+    refused = run(checkout, *args)
+    assert refused.returncode != 0 and "preserved" in refused.stderr
+    assert run(checkout, "remove", "--yes").returncode == 0
+    assert all(os.readlink(link) == str(home / "another-checkout") for link in (unit, command))
+    assert not (units / "default.target.wants" / unit.name).is_symlink()
+
+
+def test_cold_install_prefers_local_python_and_respects_explicit_choice(checkout):
+    root, _ = checkout
+    (root / ".venv/bin/python").unlink()
+    result = run(checkout, "--yes", SYNC_DEPS_FAIL="7")
+    assert result.returncode == 7
+    assert "--python /" in calls(checkout)
+    Path(checkout[1]["CALLS"]).write_text("")
+    result = run(checkout, "--yes", SYNC_DEPS_FAIL="7", UV_PYTHON="3.12")
+    assert result.returncode == 7
+    assert "--python" not in calls(checkout)
+
+
+@pytest.mark.parametrize("options", [(), ("--pypi-mirror", "https://mirror.example/simple")])
+def test_retry_keeps_existing_python_during_sync(checkout, options):
+    root, _ = checkout
+    (root / ".python-version").write_text("3.11\n")
+    result = run(checkout, "--yes", "--no-start", *options)
+    assert result.returncode == 0, result.stderr
+    lines = calls(checkout).splitlines()
+    sync = next(line for line in lines if line.startswith("uv sync "))
+    assert f"--python {root}/.venv/bin/python" in sync
+    assert not any(line.startswith("uv venv ") for line in lines)
+
+
+def test_retry_honors_user_python_override(checkout):
+    result = run(checkout, "--yes", "--no-start", UV_PYTHON="3.12")
+    assert result.returncode == 0, result.stderr
+    sync = next(line for line in calls(checkout).splitlines() if line.startswith("uv sync "))
+    assert "--python" not in sync
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_install_probes_project_sandbox_without_blocking_dashboard(checkout, available):
+    root, _ = checkout
+    executable(root / ".venv/bin/python", f"""
+if [[ "$1" == -m && "$2" == zf.web.project_sandbox ]]; then
+  echo probe >> "$CALLS"
+  exit {int(not available)}
+fi
+exec {shlex.quote(sys.executable)} "$@"
+""")
+    result = run(checkout, "--yes", "--skip-deps")
+    assert result.returncode == 0, result.stderr
+    assert calls(checkout).index("probe") < calls(checkout).index("launcher")
+    assert ("scripts/setup-codex-sandbox.sh --check" in result.stderr) == (not available)
+
+
+@pytest.mark.parametrize("scenario", ["ready", "repair", "still-denied", "apt-failed", "codex-failed"])
+def test_sandbox_setup_rechecks_before_start(checkout, scenario):
+    root, env = checkout
+    (root / "scripts").mkdir()
+    executable(root / "scripts/setup-codex-sandbox.sh", """
+echo "host $*" >> "$CALLS"
+[[ "$1" == --install-host && "$SCENARIO" != apt-failed ]]
+touch "$HOME/repaired"
+""")
+    executable(root / ".venv/bin/python", f"""
+if [[ "$1" == -m && "$2" == zf.web.project_sandbox ]]; then
+  echo probe >> "$CALLS"
+  [[ "$SCENARIO" == ready || "$SCENARIO" == codex-failed ||
+     ( -e "$HOME/repaired" && "$SCENARIO" != still-denied ) ]]
+  exit
+fi
+exec {shlex.quote(sys.executable)} "$@"
+""")
+    executable(Path(env["HOME"]).parent / "bin/codex", 'exit 0')
+    executable(root / ".venv/bin/zf", """
+echo "zf $*" >> "$CALLS"
+[[ "$SCENARIO" != codex-failed ]]
+""")
+    result = run(checkout, "--yes", "--skip-deps", "--setup-sandbox", SCENARIO=scenario)
+    history = calls(checkout)
+    repair = scenario in {"repair", "still-denied", "apt-failed"}
+    assert history.count("host --install-host") == int(repair)
+    assert history.count("probe") == (2 if repair and scenario != "apt-failed" else 1)
+    if scenario in {"ready", "repair"}:
+        assert result.returncode == 0, result.stderr
+        assert history.index("zf doctor provider --backend codex") < history.index("launcher")
+    else:
+        assert result.returncode != 0 and "launcher" not in history
+
+
+@pytest.mark.parametrize("mode", ["cloud", "remove"])
+def test_host_setup_requires_local_install(checkout, mode):
+    result = run(checkout, "--mode", mode, "--yes", "--setup-sandbox")
+    assert result.returncode != 0 and not calls(checkout)
+
+
+@pytest.mark.parametrize("answer", ["y", "n", ""])
+def test_interactive_host_setup_needs_consent(checkout, answer):
+    if not Path("/etc/os-release").is_file():
+        pytest.skip("Missing host distribution identity")
+    release = platform.freedesktop_os_release()
+    if release.get("ID") != "ubuntu" or release.get("VERSION_ID") != "24.04":
+        pytest.skip("Interactive host repair is only offered on Ubuntu 24.04")
+    root, env = checkout
+    (root / "scripts").mkdir()
+    executable(root / "scripts/setup-codex-sandbox.sh", """
+echo "host $*" >> "$CALLS"
+touch "$HOME/repaired"
+""")
+    executable(root / ".venv/bin/python", f"""
+if [[ "$1" == -m && "$2" == zf.web.project_sandbox ]]; then
+  [[ -e "$HOME/repaired" ]]
+  exit
+fi
+exec {shlex.quote(sys.executable)} "$@"
+""")
+    master, slave = pty.openpty()
+    try:
+        process = subprocess.Popen(["/bin/bash", str(root / "install.sh"), "--mode", "standalone",
+                                    "--skip-deps", "--no-start"], env=env,
+                                   stdin=slave, stdout=subprocess.PIPE, stderr=slave)
+        os.write(master, (answer + "\n").encode())
+        stdout, _ = process.communicate(timeout=10)
+        assert process.returncode == 0
+        assert ("host --install-host" in calls(checkout)) == (answer == "y")
+        assert (b"project command probe passed" in stdout) == (answer == "y")
+    finally:
+        os.close(master)
+        os.close(slave)

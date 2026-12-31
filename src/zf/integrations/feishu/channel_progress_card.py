@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 
-from zf.core.events.log import EventLog
+from zf.core.events.factory import event_log_for_state_dir
 from zf.core.events.writer import EventWriter
 from zf.core.state.atomic_io import atomic_write_text
 from zf.integrations.feishu.transport import FeishuMessage, MockFeishuTransport
@@ -281,7 +281,7 @@ def sync_channel_progress_cards(
     update_card: Callable[[str, dict[str, Any], dict[str, Any]], Any],
     ledger: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    events = EventLog(Path(state_dir) / "events.jsonl").read_all()
+    events = event_log_for_state_dir(Path(state_dir)).read_all()
     ledger = ledger if isinstance(ledger, dict) else {}
     entries = ledger.get("entries") if isinstance(ledger.get("entries"), dict) else {}
     sent: list[str] = []
@@ -403,7 +403,7 @@ def handle_channel_progress_action(
             "status": "invalid_payload",
             "message": "Invalid progress action.",
         }
-    events = EventLog(Path(context.state_dir) / "events.jsonl").read_all()
+    events = event_log_for_state_dir(Path(context.state_dir)).read_all()
     item = fold_channel_progress(events).get(progress_target(channel_id, thread_id))
     if item is None:
         return {

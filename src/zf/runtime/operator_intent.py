@@ -122,6 +122,7 @@ def infer_operator_intent(
         intent_type = "runtime_diagnose"
         proposed_actions = ["maintenance-prepare"]
         risk = "medium"
+        requires_confirmation = False
     if _has_any(lowered, (
         "restart",
         "resume runtime",
@@ -148,16 +149,21 @@ def infer_operator_intent(
         proposed_actions = ["workflow-config-propose", "workflow-config-validate"]
         risk = "high"
         requires_confirmation = True
-    if _has_any(lowered, (
+    explicit_dev_chat = _has_any(lowered, (
         "dev chat",
         "coding chat",
+        "开发对话",
+        "代码对话",
+    ))
+    provider_named = _has_any(lowered, (
         "codex",
         "claude",
         "openclaw",
         "hermes",
-        "开发对话",
-        "代码对话",
-    )):
+    ))
+    if explicit_dev_chat or (
+        provider_named and intent_type == "general_operator_request"
+    ):
         intent_type = "provider_dev_chat"
         proposed_actions = ["provider-dev-chat-start"]
         risk = "high"

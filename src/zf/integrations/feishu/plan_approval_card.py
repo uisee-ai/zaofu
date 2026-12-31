@@ -175,11 +175,11 @@ def sync_plan_approval_cards(
     """
     from pathlib import Path
 
-    from zf.core.events.log import EventLog
+    from zf.core.events.factory import event_log_for_state_dir
 
     ledger = ledger if ledger is not None else {}
     try:
-        events = EventLog(Path(state_dir) / "events.jsonl").read_all()
+        events = event_log_for_state_dir(Path(state_dir)).read_all()
     except Exception:
         events = []
     requested: dict[str, dict] = {}

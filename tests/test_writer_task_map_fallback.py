@@ -13,9 +13,13 @@ import json
 import subprocess
 from types import SimpleNamespace
 
+import pytest
+
 from zf.core.events.model import ZfEvent
+from zf.core.task.schema import Task
+from zf.core.task.store import TaskStore
 from zf.core.workflow.lane_pipeline import parse_lane_pipeline
-from zf.runtime.writer_fanout_admission import load_writer_task_map
+from zf.runtime.writer_fanout_admission import WriterTaskMapPolicyError, load_writer_task_map
 
 
 def _write_task_map(state_dir, pdd):
@@ -449,3 +453,86 @@ def test_gap_only_resume_skips_global_lane_pipeline_root_owner_gate(tmp_path):
     )
 
     assert [item["task_id"] for item in loaded.task_items] == ["PRD-GAP-001"]
+
+
+def test_gap_replay_checks_active_writers_and_preserves_global_cycle_detection():
+    from zf.runtime.task_map_mechanical_gate import evaluate_task_map_mechanical_gate
+
+    tasks = [{"task_id": key, "allowed_paths": ["web/src"]} for key in ("base", "gap1", "gap2")]
+    check = evaluate_task_map_mechanical_gate({}, tasks, parallel_task_ids={"gap1", "gap2"})
+    assert not check.passed and len(check.write_scope_conflicts) == 1
+    assert {check.write_scope_conflicts[0][k] for k in ("task_a", "task_b")} == {"gap1", "gap2"}
+    tasks[0]["blocked_by"] = ["gap1"]
+    tasks[1]["blocked_by"] = ["base"]
+    check = evaluate_task_map_mechanical_gate({}, tasks, parallel_task_ids={"gap1"})
+    assert not check.passed and any("cycle" in e for e in check.errors)
+
+
+@pytest.mark.parametrize("scope,selected,reason", [
+    ("gap_tasks_only", ["G1"], "parallel write_scope overlap"),
+    ("gap_tasks_only", ["G1", "G2"], "parallel write_scope overlap"),
+    ("gap_tasks_only", [], "parallel write_scope overlap"),
+    ("failed_children_only", ["G1"], "parallel write_scope overlap"),
+    ("gap_tasks_only", ["G1"], "dependency cycle"),
+])
+def test_writer_resume_retains_conflict_and_cycle_checks(tmp_path, scope, selected, reason):
+    state = tmp_path / "state"
+    state.mkdir()
+    tasks = [{"task_id": tid, "allowed_paths": ["app/**"]} for tid in ("BASE", "G1", "G2")]
+    if reason == "dependency cycle":
+        tasks[0]["blocked_by"] = ["G2"]
+        tasks[2]["blocked_by"] = ["BASE"]
+    (tmp_path / "map.json").write_text(json.dumps({"feature_id": "PRD", "tasks": tasks}))
+    event = ZfEvent(type="task_map.ready", payload={
+        "pdd_id": "PRD", "task_map_ref": "map.json", "resume_scope": scope, "task_ids": selected,
+    })
+    if reason == "parallel write_scope overlap" and scope == "gap_tasks_only" and selected == ["G1"]:
+        TaskStore(state / "kanban.json").add(Task(id="BASE", title="Running writer", status="in_progress"))
+    error = ValueError if reason == "dependency cycle" else WriterTaskMapPolicyError
+    with pytest.raises(error, match=reason):
+        load_writer_task_map(stage=SimpleNamespace(task_map="map.json"), event=event,
+                             pdd_id="PRD", state_dir=state, project_root=tmp_path)
+
+
+@pytest.mark.parametrize("case", ["gap", "elsewhere", "mechanical", "full", "wave"])
+def test_writer_rejection_checks_whole_map_but_parks_only_dispatch_selection(tmp_path, case):
+    from zf.runtime.writer_dispatch_fence import WriterDispatchFenceMixin
+
+    state = tmp_path / "state"
+    state.mkdir()
+    store = TaskStore(state / "kanban.json")
+    tasks = [{"task_id": tid, "wave": i, "allowed_paths": [f"app/{tid}.py"]}
+             for i, tid in enumerate(("OLD", "FIX", "NEXT"))]
+    for row in tasks:
+        store.add(Task(id=row["task_id"], title="Writer", status="backlog"))
+    payload = {"pdd_id": "PRD", "task_map_ref": "map.json"}
+    expected = {"FIX"}
+    if case == "wave":
+        payload["wave"] = 1
+    elif case == "full":
+        expected = {"OLD", "FIX", "NEXT"}
+    else:
+        payload.update(resume_scope="gap_tasks_only", task_ids=["FIX"])
+    if case == "mechanical":
+        tasks[1]["allowed_paths"] = tasks[0]["allowed_paths"]
+        store.update("OLD", status="in_progress")
+        reason = "parallel write_scope overlap"
+    else:
+        target = tasks[2 if case == "elsewhere" else 1]
+        target["allowed_paths"].append("app/overflow.py")
+        reason = target["task_id"] + " scope has 2 files"
+    (tmp_path / "map.json").write_text(json.dumps({"feature_id": "PRD", "tasks": tasks}))
+    with pytest.raises(WriterTaskMapPolicyError, match=reason) as error:
+        load_writer_task_map(
+            stage=SimpleNamespace(task_map="map.json"), event=ZfEvent(type="task_map.ready", payload=payload),
+            pdd_id="PRD", state_dir=state, project_root=tmp_path,
+            work_units_config={"enabled": True, "split_quality": {"mode": "blocking", "max_scope_files": 1}},
+        )
+    assert {item["task_id"] for item in error.value.task_items} == expected
+    fence = SimpleNamespace(task_store=store, _move_task=lambda tid, status, **_: store.update(tid, status=status))
+    WriterDispatchFenceMixin._block_writer_fanout_tasks(
+        fence, task_items=error.value.task_items, reason="task_map_policy_failed",
+    )
+    assert {task.id for task in store.list_all() if task.status == "blocked"} == expected
+    if case != "full":
+        assert store.get("NEXT").status == "backlog" and not store.get("NEXT").blocked_reason

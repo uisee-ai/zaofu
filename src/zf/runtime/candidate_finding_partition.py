@@ -7,6 +7,8 @@ from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
 
 def candidate_findings(state_dir: Path, members: list, unresolved: list, events: list) -> list[dict]:
+    from zf.runtime.candidate_reader_assignments import integration_acceptance_id
+
     findings = []
     for member in [*members, *unresolved]:
         ref = member.get("control_result_ref")
@@ -15,7 +17,7 @@ def candidate_findings(state_dir: Path, members: list, unresolved: list, events:
         if result:
             contract = hydrate_sidecar_ref(state_dir, {"ref": result["contract_snapshot_ref"],
                 "sha256": result["contract_snapshot_digest"]}).payload
-            criteria = {row["acceptance_id"]: row.get("source_task_id")
+            criteria = {row["acceptance_id"]: row
                         for row in contract.get("acceptance_criteria", [])}
         rows = [(f"/requirement_results/{i}", row) for i, row in enumerate(result.get("requirement_results", []))
                 if row.get("status") in {"failed", "blocked"}]
@@ -29,12 +31,24 @@ def candidate_findings(state_dir: Path, members: list, unresolved: list, events:
             source = {"operation_id": member["operation_id"], "control_result_ref": ref,
                       "child_event_id": None if ref else member.get("child_event_id"), "pointer": pointer}
             key = hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
-            task = criteria.get(row.get("acceptance_id"))
-            findings.append({**source, "finding_id": "finding-" + key,
-                "task_ids": [task] if task else [], "evidence": row,
-                "product_repair_eligible": bool(task and pointer != "/outcome"
-                    and member.get("verdict") == "rejected" and member.get("execution_status") == "completed"
-                    and row.get("status") in {"failed", "incorrect", "missing", "incomplete"})})
+            criterion = criteria.get(row.get("acceptance_id"), {})
+            task = criterion.get("source_task_id")
+            failed = (pointer != "/outcome" and member.get("verdict") == "rejected"
+                      and member.get("execution_status") == "completed"
+                      and row.get("status") in {"failed", "incorrect", "missing", "incomplete"})
+            finding = {**source, "finding_id": "finding-" + key,
+                       "task_ids": [task] if task else [], "evidence": row,
+                       "product_repair_eligible": bool(task and failed)}
+            # Only the signed integration criterion can nominate planning participants.
+            # A Reader's proposed paths and task IDs cannot create Writer authority.
+            check, tasks = criterion.get("integration_check_id"), criterion.get("task_ids")
+            if (failed and not task and isinstance(check, str) and check.strip()
+                    and criterion.get("verification_tier") == "integration"
+                    and integration_acceptance_id(check) == row.get("acceptance_id")
+                    and isinstance(tasks, list) and all(isinstance(t, str) and t.strip() for t in tasks)
+                    and len(set(tasks)) == len(tasks) >= 2):
+                finding["replan_task_ids"] = sorted(tasks)
+            findings.append(finding)
     from zf.runtime.host_probe_diagnosis import bound_unknown_host_effect
 
     operations = {member['operation_id'] for member in [*members, *unresolved]}
@@ -55,7 +69,9 @@ def candidate_findings(state_dir: Path, members: list, unresolved: list, events:
     return findings
 
 
-def partition_candidate_findings(findings: list[dict], dispositions: object) -> tuple[set[str], list[dict]]:
+def partition_candidate_findings(
+    findings: list[dict], dispositions: object, *, for_replan: bool = False,
+) -> tuple[set[str], list[dict]]:
     if not isinstance(dispositions, list):
         raise ValueError("candidate decision requires finding_dispositions")
     expected = {row["finding_id"]: row for row in findings}
@@ -73,9 +89,10 @@ def partition_candidate_findings(findings: list[dict], dispositions: object) -> 
             raise ValueError("candidate finding requires classification, owner, next_action and rationale")
         finding = expected[key]
         if kind == "product_defect":
-            if not finding["product_repair_eligible"]:
+            if finding["product_repair_eligible"]:
+                affected.update(finding["task_ids"])
+            elif not (for_replan and finding.get("replan_task_ids")):
                 raise ValueError("unknown or blocked execution cannot authorize product repair")
-            affected.update(finding["task_ids"])
         retained.append({**finding, "disposition": dict(row), "status": "pending"})
         seen.add(key)
     if not expected or seen != set(expected):
@@ -227,6 +244,31 @@ def retained_candidate_obligations(events: list, *, run_id: str, task_id: str, c
         for finding in p["rework_summary"]["candidate_obligations"]:
             retained.setdefault(finding["finding_id"], finding)
     return list(retained.values())
+
+
+def reader_obligations(duties: list, spec: dict, replacements: dict, role: str) -> list:
+    """Route identified checks through proved replacement edges. Unmapped duties stay mandatory."""
+    from zf.runtime.candidate_reader_assignments import candidate_acceptance_id, integration_acceptance_id
+
+    owners = {}
+    for assignment in spec["candidate_reader_assignments"]:
+        reader = assignment["role_instance"]
+        for key in assignment.get("integration_check_ids", []):
+            owners.setdefault(integration_acceptance_id(key), set()).add(reader)
+        for ac in assignment["acceptance"]:
+            tasks = {ac["task_id"]}
+            for parent, links in replacements.items():
+                frontier = {parent}
+                for link in links:
+                    edges = link["edges"]
+                    frontier = {child for task in frontier for child in edges.get(task, [task])}
+                if ac["task_id"] in frontier:
+                    tasks.add(parent)
+            for task in tasks:
+                key = candidate_acceptance_id(task, ac["acceptance_id"])
+                owners.setdefault(key, set()).add(reader)
+    return [duty for duty in duties
+            if role in owners.get((duty.get("evidence") or {}).get("acceptance_id"), {role})]
 
 
 def pending_obligation_diagnoses(events: list, *, state_dir=None, run_id="", config=None) -> list[dict]:

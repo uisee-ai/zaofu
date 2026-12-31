@@ -123,3 +123,30 @@ def test_chat_cannot_propose_changes_after_plan_approval(review, approved_during
         service.discuss({"plan_id": "P1", "name": "accepted_plan", "mode": "chat", "message": "修改这段",
                         "quote": {"text": body, "start": 0, "end": len(body)}}, agent=agent)
     assert not list((service.state_dir / "artifacts/workflow/plan-reviews").glob("*.json"))
+
+
+def test_bound_artifact_discussion_delivers_full_method_to_isolated_provider(review):
+    from zf.web.headless_agent import KanbanHeadlessAgent
+    from zf.web.headless_methods import document_method_context
+    from tests.test_document_method_delivery import CaptureBackend
+
+    _, service, artifact, body = review
+
+    class ReviewProvider(CaptureBackend):
+        def run_turn(self, **kwargs):
+            from dataclasses import replace
+
+            return replace(super().run_turn(**kwargs), reply='{"answer":"已核对"}')
+
+    backend = ReviewProvider()
+    agent = KanbanHeadlessAgent(
+        state_dir=service.state_dir, project_root=service.project_root,
+        backends={"codex-headless": backend},
+    )
+    result = service.discuss({
+        "plan_id": "P1", "name": "accepted_plan", "message": "核对这段", "mode": "discuss",
+        "quote": {"text": body[:5], "start": 0, "end": 5},
+    }, agent=agent)
+    assert result["answer"] == "已核对"
+    assert backend.call["prompt"].count(document_method_context()) == 1
+    assert artifact.read_text() == body

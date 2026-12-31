@@ -152,6 +152,12 @@ def build_closure_identity(
     )
     if historical:
         closure_source["historical_candidate_reports"] = historical
+    from zf.runtime.delivery_phase import pinned_delivery_claims
+    post_delivery = pinned_delivery_claims(
+        state_dir, events, run=workflow_run_id, goal=goal_id, generation=generation, package=package_identity,
+    ) if batch and flow_kind in {"prd", "issue"} else {}
+    if post_delivery:
+        closure_source["post_delivery_claims"] = post_delivery
     descriptor = write_immutable_json_sidecar(
         state_dir,
         closure_source,
@@ -173,6 +179,7 @@ def build_closure_identity(
     identity = _digest(identity_fields)
     return {
         **identity_fields,
+        "post_delivery_claims": post_delivery,
         **({"judge_batch_admissions": batch} if batch else {}),
         **({"has_judge_mandate": True} if judge_mandate else {}),
         **({"has_task_verify_evidence": True} if task_results else {}),

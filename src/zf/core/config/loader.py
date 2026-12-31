@@ -151,6 +151,7 @@ from zf.core.config.schema import (  # noqa: E402
     RuntimeRuleDConfig,
     EventSchemaValidationConfig,
     RuntimeConfig,
+    ProviderRecoveryConfig,
     RuntimeProviderHomeConfig,
     RuntimeAutoresearchResidentConfig,
     RuntimeEvolutionConfig,
@@ -292,6 +293,69 @@ def _expand_env_vars(text: str, env: dict[str, str]) -> str:
     return _ENV_SUB_RE.sub(replace, text)
 
 
+def _mask_env_placeholders(text: str) -> tuple[str, dict[str, str]]:
+    """Replace non-comment ``${VAR...}`` tokens with YAML-safe placeholders."""
+    placeholders: dict[str, str] = {}
+    out_lines: list[str] = []
+    for raw_line in text.splitlines(keepends=True):
+        if raw_line.lstrip().startswith("#"):
+            out_lines.append(raw_line)
+            continue
+        in_single = False
+        in_double = False
+        comment_idx = -1
+        for idx, ch in enumerate(raw_line):
+            if ch == "'" and not in_double:
+                in_single = not in_single
+            elif ch == '"' and not in_single and (idx == 0 or raw_line[idx - 1] != "\\"):
+                in_double = not in_double
+            elif ch == "#" and not in_single and not in_double and (idx == 0 or raw_line[idx - 1].isspace()):
+                comment_idx = idx
+                break
+        code = raw_line if comment_idx < 0 else raw_line[:comment_idx]
+        suffix = "" if comment_idx < 0 else raw_line[comment_idx:]
+
+        def _stash(match: re.Match[str]) -> str:
+            token = f"__ZF_ENV_PH_{len(placeholders)}__"
+            placeholders[token] = match.group(0)
+            return token
+
+        out_lines.append(_ENV_SUB_RE.sub(_stash, code) + suffix)
+    return "".join(out_lines), placeholders
+
+
+def _expand_env_in_parsed(
+    node: object,
+    env: dict[str, str],
+    placeholders: dict[str, str] | None = None,
+) -> object:
+    if isinstance(node, str):
+        if placeholders is None:
+            return _expand_env_vars(node, env)
+        if not placeholders:
+            return node
+        restored = node
+        for token, expr in placeholders.items():
+            if token in restored:
+                restored = restored.replace(token, _expand_env_vars(expr, env))
+        return restored
+    if isinstance(node, list):
+        return [_expand_env_in_parsed(item, env, placeholders) for item in node]
+    if isinstance(node, dict):
+        return {
+            _expand_env_in_parsed(k, env, placeholders): _expand_env_in_parsed(v, env, placeholders)
+            for k, v in node.items()
+        }
+    return node
+
+
+def _int_with_default(data: dict, key: str, default: int) -> int:
+    raw = data.get(key)
+    if raw is None or raw == "":
+        return default
+    return int(raw)
+
+
 def _bool_value(value: object, default: bool = False) -> bool:
     if value is None:
         return default
@@ -325,7 +389,7 @@ _KNOWN_TOP_LEVEL_KEYS = frozenset({
     "autopilot", "autoresearch", "skill_sources", "global_budget_usd",
     "budget_enforcement", "budget_enforcement_enabled",
     # P0-8 存量遗漏(与 attempt_lease_grace_s 同族白名单坑)+ 133/G 批
-    "budget_fail_closed", "goal", "channel", "cost", "observability",
+    "budget_fail_closed", "goal", "channel", "cost", "observability", "browser",
 })
 _KNOWN_COST_KEYS = frozenset({
     "pricing_catalog_url",
@@ -349,6 +413,7 @@ _KNOWN_CHANNEL_AGENT_PROFILE_KEYS = frozenset({
     "lifecycle",
 })
 _KNOWN_WORKFLOW_KEYS = frozenset({
+    "orchestration_schedules", "schedule_policy",
     "attempt_lease_grace_s",  # 131-P2-3 lease 宽限(r6 首用)
     "harness_profile", "affinity_lanes", "stages", "rework_routing",
     "gan_rounds", "event_actions", "wake_extensions", "dag",
@@ -367,7 +432,7 @@ _KNOWN_WORKFLOW_KEYS = frozenset({
     "orchestration",
 })
 _KNOWN_ROLE_KEYS = frozenset({
-    "name", "backend", "backends", "role_kind", "flow_kind", "model",
+    "name", "backend", "backends", "role_kind", "reader_workspace_tier", "flow_kind", "model",
     "model_reasoning_effort", "allowed_tools",
     "permission_mode", "transport", "stuck_threshold_seconds", "instance_id",
     "replicas", "context_window_tokens", "context_warning_threshold",
@@ -410,8 +475,8 @@ def _reject_unknown_keys(
     )
 
 
-def _parse_project_setup_script(project_data: dict) -> str:
-    """project.scripts.setup:项目自声明的 worktree 就绪脚本,可选。"""
+def _parse_project_setup_steps(project_data: dict) -> list[str]:
+    """project.scripts.setup / setup_steps: string setup or explicit multi-step list."""
     if "setup_script" in project_data:
         raise ConfigError(
             "project.setup_script is not a valid config key; "
@@ -420,11 +485,53 @@ def _parse_project_setup_script(project_data: dict) -> str:
     scripts = project_data.get("scripts") or {}
     if not isinstance(scripts, dict):
         raise ConfigError("project.scripts must be a mapping")
-    _reject_unknown_keys(scripts, frozenset({"setup"}), "project.scripts")
+    _reject_unknown_keys(scripts, frozenset({"setup", "setup_steps", "teardown"}), "project.scripts")
     setup = scripts.get("setup", "")
     if setup and not isinstance(setup, str):
         raise ConfigError("project.scripts.setup must be a string")
-    return str(setup or "").strip()
+    raw_steps = scripts.get("setup_steps")
+    if raw_steps is not None:
+        if (
+            not isinstance(raw_steps, list)
+            or not all(isinstance(step, str) and step.strip() for step in raw_steps)
+        ):
+            raise ConfigError("project.scripts.setup_steps must be a list of non-empty strings")
+        if str(setup or "").strip():
+            raise ConfigError("project.scripts.setup and project.scripts.setup_steps are mutually exclusive")
+        return [step.strip() for step in raw_steps]
+    cleaned = str(setup or "").strip()
+    return [cleaned] if cleaned else []
+
+
+def _parse_project_setup_script(project_data: dict) -> str:
+    """project.scripts.setup:项目自声明的 worktree 就绪脚本,可选。"""
+    steps = _parse_project_setup_steps(project_data)
+    return "\n".join(steps)
+
+
+def _parse_project_teardown_script(project_data: dict) -> str:
+    scripts = project_data.get("scripts") or {}
+    if not isinstance(scripts, dict):
+        return ""
+    teardown = scripts.get("teardown", "")
+    if teardown and not isinstance(teardown, str):
+        raise ConfigError("project.scripts.teardown must be a string")
+    return str(teardown or "").strip()
+
+
+def _parse_project_setup_trust_policy(value: object) -> str:
+    cleaned = str(value or "trust").strip().lower()
+    if cleaned not in ("trust", "approve", "local_only"):
+        raise ConfigError("project.setup_trust_policy must be trust, approve, or local_only")
+    return cleaned
+
+
+def _parse_python_setup_extras(value: object) -> list[str]:
+    if value is None:
+        return ["dev"]
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
+        raise ConfigError("project.python_setup_extras must be a list of non-empty strings")
+    return list(dict.fromkeys(item.strip() for item in value))
 
 
 def _parse_project_setup_inputs(value: object) -> list[str]:
@@ -463,6 +570,13 @@ def _parse_required_environment_paths(value: object) -> list[str]:
             for item in value)):
         raise ConfigError('runtime.workdirs.required_paths must list nonempty workspace-relative paths')
     return list(dict.fromkeys(str(Path(item)) for item in value))
+
+
+def _parse_reader_strategy(value: object) -> str:
+    cleaned = str(value or "role").strip().lower()
+    if cleaned not in ("role", "commit_snapshot"):
+        raise ConfigError("runtime.workdirs.reader_strategy must be role or commit_snapshot")
+    return cleaned
 
 
 def _parse_project_description(project_data: dict) -> str:
@@ -2213,6 +2327,12 @@ def _build_role(data: dict) -> RoleConfig:
             f"Invalid role_kind {role_kind!r} for role {name!r}: "
             f"must be one of {_VALID_ROLE_KINDS}"
         )
+    reader_workspace_tier = str(data.get("reader_workspace_tier", "auto") or "auto").strip().lower()
+    if reader_workspace_tier not in ("auto", "source_only", "runnable", "exclusive"):
+        raise ConfigError(
+            f"Invalid reader_workspace_tier {reader_workspace_tier!r} for role {name!r}: "
+            "must be one of ('auto', 'source_only', 'runnable', 'exclusive')"
+        )
     flow_kind = str(data.get("flow_kind") or "").strip().lower()
     if flow_kind not in {"", "issue", "prd", "refactor", "workflow"}:
         raise ConfigError(
@@ -2377,6 +2497,7 @@ def _build_role(data: dict) -> RoleConfig:
         name=name,
         backend=backend,
         role_kind=role_kind,
+        reader_workspace_tier=reader_workspace_tier,
         flow_kind=flow_kind,
         backends=backends_list,
         model=data.get("model", ""),
@@ -2464,7 +2585,9 @@ def _build_execution_profiles(
         "max_depth",
         "timeout_seconds",
         "max_usage_samples",
+        "max_provider_turns",
         "token_budget",
+        "non_cache_token_budget",
         "cost_budget_usd",
     })
     for raw_name, raw_profile in data.items():
@@ -2503,7 +2626,13 @@ def _build_execution_profiles(
                 max_usage_samples=int(
                     raw_limits.get("max_usage_samples", 0) or 0
                 ),
+                max_provider_turns=int(
+                    raw_limits.get("max_provider_turns", 0) or 0
+                ),
                 token_budget=int(raw_limits.get("token_budget", 0) or 0),
+                non_cache_token_budget=int(
+                    raw_limits.get("non_cache_token_budget", 0) or 0
+                ),
                 cost_budget_usd=float(
                     raw_limits.get("cost_budget_usd", 0.0) or 0.0
                 ),
@@ -2552,14 +2681,26 @@ def _build_workflow_run_limits(data: object) -> WorkflowRunLimitsConfig:
         raise ConfigError("workflow.run_limits must be a mapping")
     _reject_unknown_keys(
         data,
-        frozenset({"timeout_seconds", "token_budget", "cost_budget_usd"}),
+        frozenset({
+            "timeout_seconds",
+            "token_budget",
+            "non_cache_token_budget",
+            "cost_budget_usd",
+            "max_provider_turns",
+            "max_diagnostic_runs",
+        }),
         "workflow.run_limits",
     )
     try:
         return WorkflowRunLimitsConfig(
             timeout_seconds=float(data.get("timeout_seconds", 0.0) or 0.0),
             token_budget=int(data.get("token_budget", 0) or 0),
+            non_cache_token_budget=int(
+                data.get("non_cache_token_budget", 0) or 0
+            ),
             cost_budget_usd=float(data.get("cost_budget_usd", 0.0) or 0.0),
+            max_provider_turns=int(data.get("max_provider_turns", 0) or 0),
+            max_diagnostic_runs=int(data.get("max_diagnostic_runs", 0) or 0),
         )
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"Invalid workflow.run_limits: {exc}") from exc
@@ -2746,12 +2887,17 @@ def _load_profile_source_documents(
                 raise ConfigError(
                     f"profile source {source_path} is not a regular file"
                 )
-            text = _expand_env_vars(
-                source_path.read_text(encoding="utf-8"),
-                env,
+            masked_source, source_phs = _mask_env_placeholders(
+                source_path.read_text(encoding="utf-8")
             )
             try:
-                loaded = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+                loaded = [
+                    _expand_env_in_parsed(doc, env, source_phs)
+                    for doc in yaml.load_all(
+                        masked_source,
+                        Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+                    )
+                ]
             except yaml.YAMLError as exc:
                 raise ConfigError(
                     f"profile source {source_path} YAML parse error: {exc}"
@@ -2766,6 +2912,38 @@ def _load_profile_source_documents(
     return documents, sources
 
 
+def _promote_legacy_schedules(documents: list) -> None:
+    """Preserve only the legacy schedules when profile merging strips private keys."""
+    for document in documents:
+        if not isinstance(document, dict) or document.get("kind") != "ZfConfig":
+            continue
+        spec = document.get("spec")
+        workflow = spec.get("workflow") if isinstance(spec, dict) else None
+        old = workflow.get("_flow_metadata") if isinstance(workflow, dict) else None
+        if isinstance(old, dict) and "orchestration_schedules" in old:
+            jobs = old["orchestration_schedules"]
+            if workflow.get("orchestration_schedules", jobs) != jobs:
+                raise ConfigError("conflicting orchestration_schedules")
+            spec["workflow"] = {**workflow, "orchestration_schedules": jobs}
+
+
+def _workflow_metadata(workflow: dict) -> dict:
+    """Carry public scheduling options across profile and flow expansion."""
+    metadata = dict(workflow.get("_flow_metadata") or {})
+    for name, expected in (
+        ("orchestration_schedules", list),
+        ("schedule_policy", dict),
+    ):
+        if name not in workflow:
+            continue
+        if not isinstance(workflow[name], expected):
+            raise ConfigError(f"workflow.{name} must be a {expected.__name__}")
+        if name in metadata and metadata[name] != workflow[name]:
+            raise ConfigError(f"conflicting definitions for workflow.{name}")
+        metadata[name] = workflow[name]
+    return metadata
+
+
 def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
     """Resolve relative inputs at path when loading from disk or a supplied YAML body."""
     import sys
@@ -2775,9 +2953,17 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         raise ConfigError(f"Config file not found: {path}")
 
     env = _config_env_map(path)
-    text = _expand_env_vars(path.read_text(encoding="utf-8") if source_text is None else source_text, env)
+    masked_text, text_phs = _mask_env_placeholders(
+        path.read_text(encoding="utf-8") if source_text is None else source_text
+    )
     try:
-        documents = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+        documents = [
+            _expand_env_in_parsed(doc, env, text_phs)
+            for doc in yaml.load_all(
+                masked_text,
+                Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+            )
+        ]
     except yaml.YAMLError as e:
         raise ConfigError(f"YAML parse error: {e}")
     profile_documents, profile_source_files = _load_profile_source_documents(
@@ -2808,6 +2994,7 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         assemble_envelope_stream,
     )
     try:
+        _promote_legacy_schedules(documents)
         raw, _envelope_profiles = assemble_envelope_stream(
             documents,
             profile_source_files=profile_source_files,
@@ -2855,12 +3042,19 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         if not isinstance(r, dict):
             raise ConfigError(f"roles[{i}]: must be a mapping")
 
-    session_data = raw.get("session", {}) or {}
-    orch_data = raw.get("orchestrator", {}) or {}
-    loop_data = orch_data.get("loop", {}) or {}
-    workflow_data = raw.get("workflow", {}) or {}
-    if isinstance(workflow_data, dict):
-        _reject_unknown_keys(workflow_data, _KNOWN_WORKFLOW_KEYS, "workflow")
+    session_data = raw.get("session") if "session" in raw and raw["session"] is not None else {}
+    if not isinstance(session_data, dict):
+        raise ConfigError("session must be a mapping")
+    orch_data = raw.get("orchestrator") if "orchestrator" in raw and raw["orchestrator"] is not None else {}
+    if not isinstance(orch_data, dict):
+        raise ConfigError("orchestrator must be a mapping")
+    loop_data = orch_data.get("loop") if "loop" in orch_data and orch_data["loop"] is not None else {}
+    if not isinstance(loop_data, dict):
+        raise ConfigError("orchestrator.loop must be a mapping")
+    workflow_data = raw.get("workflow") if "workflow" in raw and raw["workflow"] is not None else {}
+    if not isinstance(workflow_data, dict):
+        raise ConfigError("workflow must be a mapping")
+    _reject_unknown_keys(workflow_data, _KNOWN_WORKFLOW_KEYS, "workflow")
     harness_profile = str(
         workflow_data.get("harness_profile", "baseline") or "baseline"
     )
@@ -3006,7 +3200,13 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
         )
     )
 
+    from zf.core.config.browser import parse_browser
+    try:
+        browser = parse_browser(raw.get("browser", {}))
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     cfg = ZfConfig(
+        browser=browser,
         version=str(raw.get("version", "1.0")),
         preset=raw.get("preset", ""),
         project=ProjectConfig(
@@ -3015,8 +3215,14 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
             workspace=project_data.get("workspace", "."),
             state_dir=project_data.get("state_dir", ".zf"),
             setup_script=_parse_project_setup_script(project_data),
+            setup_steps=_parse_project_setup_steps(project_data),
+            teardown_script=_parse_project_teardown_script(project_data),
+            teardown_timeout_seconds=_int_with_default(project_data, "teardown_timeout_seconds", 60),
             setup_inputs=_parse_project_setup_inputs(project_data.get("setup_inputs", [])),
             setup_scope=_parse_project_setup_scope(project_data.get("setup_scope", "workspace")),
+            setup_trust_policy=_parse_project_setup_trust_policy(project_data.get("setup_trust_policy", "trust")),
+            local_setup_script=str(project_data.get("local_setup_script", "") or "").strip(),
+            python_setup_extras=_parse_python_setup_extras(project_data.get("python_setup_extras")),
             terminal_providers=_parse_project_terminal_providers(project_data.get("terminal_providers")),
         ),
         session=_build_session(session_data),
@@ -3116,7 +3322,7 @@ def load_config(path: Path, *, source_text: str | None = None) -> ZfConfig:
                 workflow_data.get("replan_eval"),
                 harness_profile=harness_profile,
             ),
-            flow_metadata=workflow_data.get("_flow_metadata", {}) or {},
+            flow_metadata=_workflow_metadata(workflow_data),
             flow_metadata_by_kind=_build_flow_metadata_by_kind(
                 workflow_data.get("_flow_metadata_by_kind")
             ),
@@ -3711,6 +3917,19 @@ def _build_runtime(
     except (ValueError, TypeError) as exc:
         raise ConfigError("runtime.host_watchdog_seconds must be 0 (disabled) or >= 15 seconds") from exc
     workdirs_raw = data.get("workdirs") or {}
+    recovery = data.get("provider_recovery", {})
+    if not isinstance(recovery, dict):
+        raise ConfigError("runtime.provider_recovery must be a mapping")
+    _reject_unknown_keys(recovery, {"auto_resume_quota", "account_aliases"}, "runtime.provider_recovery")
+    auto = recovery.get("auto_resume_quota", False)
+    aliases = recovery.get("account_aliases", {})
+    if not isinstance(auto, bool):
+        raise ConfigError("runtime.provider_recovery.auto_resume_quota must be boolean")
+    if not isinstance(aliases, dict) or any(
+        not isinstance(key, str) or not key.strip() or not isinstance(value, str) or not value.strip()
+        for key, value in aliases.items()
+    ):
+        raise ConfigError("runtime.provider_recovery.account_aliases must map worker IDs to aliases")
     provider_home_raw = data.get("provider_home") or {}
     git_raw = data.get("git") or {}
     skills_raw = data.get("skills") or {}
@@ -3976,13 +4195,18 @@ def _build_runtime(
         raise ConfigError("runtime.autoresearch_resident.on_parent_terminal must be cancel, preserve or continue")
     from zf.core.config.durable_mailbox import parse_durable_mailbox
     from zf.core.config.host_verification import parse_host_verification
+    from zf.core.config.browser_recovery import parse_browser_recovery, parse_reader_browser
+    from zf.core.config.execution_preflight import parse_execution_preflight
     from zf.core.config.task_publication import parse_task_publication
     try:
         durable_mailbox = parse_durable_mailbox(data.get("durable_mailbox"))
         host_verification = parse_host_verification(data.get("host_verification"))
+        reader_browser = parse_reader_browser(data.get("reader_browser"))
+        browser_recovery = parse_browser_recovery(data.get("browser_recovery"))
         if (host_verification.enabled and host_watchdog_seconds
                 and host_watchdog_seconds <= host_verification.timeout_seconds):
             raise ValueError("runtime.host_watchdog_seconds must exceed the synchronous host_verification.timeout_seconds; allow additional tick overhead")
+        execution_preflight = parse_execution_preflight(data.get("execution_preflight"), host_verification)
         task_publication = parse_task_publication(data.get("task_publication"))
     except (ValueError, TypeError) as exc:
         raise ConfigError(str(exc)) from exc
@@ -4346,6 +4570,7 @@ def _build_runtime(
         )
     return RuntimeConfig(
         host_watchdog_seconds=host_watchdog_seconds,
+        provider_recovery=ProviderRecoveryConfig(auto_resume_quota=auto, account_aliases=dict(aliases)),
         workdirs=WorkdirConfig(
             enabled=bool(workdirs_raw.get("enabled", False)),
             root=str(workdirs_raw.get("root", ".zf/workdirs")),
@@ -4356,6 +4581,10 @@ def _build_runtime(
                 for p in (workdirs_raw.get("provision_paths") or [])
                 if str(p).strip()
             ],
+            copy_paths=_parse_required_environment_paths(workdirs_raw.get("copy_paths", [])),
+            copy_max_bytes=_int_with_default(workdirs_raw, "copy_max_bytes", 512 * 1024 * 1024),
+            reader_strategy=_parse_reader_strategy(workdirs_raw.get("reader_strategy", "role")),
+            snapshot_max_retained=max(0, _int_with_default(workdirs_raw, "snapshot_max_retained", 8)),
             frozen_input_dirs=frozen_input_dirs,
             reader_checkout_mode=reader_checkout_mode,
             reader_sandbox=reader_sandbox,
@@ -4500,6 +4729,9 @@ def _build_runtime(
         ),
         durable_mailbox=durable_mailbox,
         host_verification=host_verification,
+        browser_recovery=browser_recovery,
+        reader_browser=reader_browser,
+        execution_preflight=execution_preflight,
         task_publication=task_publication,
         run_manager=RuntimeRunManagerConfig(
             backend=run_manager_backend,
@@ -4548,6 +4780,10 @@ def _build_runtime(
                 replay_before_restart=_bool_value(
                     source_repair_raw.get("replay_before_restart"),
                     default=True,
+                ),
+                require_recovery_authorization=_bool_value(
+                    source_repair_raw.get("require_recovery_authorization"),
+                    default=False,
                 ),
                 allow_paths=_string_list(
                     source_repair_raw.get("allow_paths"),
@@ -4811,12 +5047,17 @@ def _merge_feishu_yaml(raw: dict, zf_yaml_path: Path) -> dict:
     feishu_path = zf_yaml_path.parent / "feishu.yaml"
     if not feishu_path.exists():
         return raw
-    text = _expand_env_vars(
-        feishu_path.read_text(encoding="utf-8"), _config_env_map(feishu_path))
+    masked_feishu, feishu_phs = _mask_env_placeholders(
+        feishu_path.read_text(encoding="utf-8")
+    )
     try:
-        fdata = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
+        parsed_feishu = yaml.load(
+            masked_feishu,
+            Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader),
+        )
     except yaml.YAMLError as exc:
         raise ConfigError(f"feishu.yaml parse error: {exc}")
+    fdata = _expand_env_in_parsed(parsed_feishu, _config_env_map(feishu_path), feishu_phs) or {}
     if not isinstance(fdata, dict):
         raise ConfigError("feishu.yaml must be a YAML mapping")
     nested = fdata.get("integrations")
@@ -5200,13 +5441,13 @@ def _build_feishu_identity(data: object) -> FeishuIdentityConfig:
         verification_token_env=str(
             data.get("verification_token_env") or "ZF_FEISHU_VERIFICATION_TOKEN"
         ),
-        replay_window_seconds=int(data.get("replay_window_seconds", 300) or 300),
+        replay_window_seconds=_int_with_default(data, "replay_window_seconds", 300),
         users=users,
         action_token_secret_env=str(
             data.get("action_token_secret_env") or "ZF_FEISHU_ACTION_TOKEN_SECRET"
         ),
-        action_token_ttl_seconds=int(
-            data.get("action_token_ttl_seconds", 86400) or 86400
+        action_token_ttl_seconds=_int_with_default(
+            data, "action_token_ttl_seconds", 86400
         ),
         require_signed_actions=bool(data.get("require_signed_actions", False)),
     )
@@ -5736,7 +5977,7 @@ def validate_config(path: Path) -> list[str]:
         return [str(e)]
     except yaml.YAMLError as e:
         return [f"YAML parse error: {e}"]
-    except (ValueError, TypeError) as e:
+    except (ValueError, TypeError, AttributeError) as e:
         # RoleConfig.__post_init__ raises ValueError (replicas >= 1,
         # recycle ratios, backends length); missing-key fall-throughs
         # in builders surface as TypeError. Both are user-facing

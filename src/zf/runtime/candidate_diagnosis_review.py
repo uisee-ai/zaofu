@@ -6,6 +6,7 @@ from typing import Any
 
 from zf.core.events.model import ZfEvent
 from zf.runtime.plan_candidate_owner_review import bound_candidate_diagnosis
+from zf.runtime.reader_replan_feedback import diagnosis_feedback
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
 
@@ -48,7 +49,6 @@ def diagnosis_review_scope(state: Path, manifest: Mapping, reports: list, refs: 
         or body.get("candidate_kind") != "diagnosis_review"
         or context.get("source_commit") != trigger["source_commit"]
         or index.get("candidate_event_id") != trigger["candidate_event_id"]
-        or body.get("operator_feedback", []) != context.get("operator_feedback", [])
         or sorted(planner_findings) != sorted(findings)
     ):
         raise ValueError("The Planner diagnosis differs from the frozen OA evidence")
@@ -66,12 +66,13 @@ def diagnosis_review_scope(state: Path, manifest: Mapping, reports: list, refs: 
         raise ValueError("Missing current Planner admission")
     (admitted,) = admissions
     original = hydrate_sidecar_ref(state, admitted.payload["control_result_ref"]).payload
+    diagnosis_feedback(trigger, context, body, original)
     if (
         original.get("fanout_id") != manifest["fanout_id"]
         or original.get("target_commit") != trigger["source_commit"]
         or any(
             original.get(k) != body.get(k)
-            for k in ("role_instance", "candidate_kind", "finding_results", "operator_feedback")
+            for k in ("role_instance", "candidate_kind", "finding_results")
         )
     ):
         raise ValueError("Planner admission differs from the reviewed source")

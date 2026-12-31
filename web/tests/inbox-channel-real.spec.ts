@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("Channel owner questions remain answerable outside Inbox", async ({ page, request }) => {
+test("Inbox links an owner question to its Channel and records only one resolution", async ({ page, request }) => {
   test.setTimeout(60_000);
   test.skip(process.env.ZF_INBOX_BROWSER_FIXTURE !== "channel", "requires the isolated Channel fixture");
   await page.addInitScript(() => localStorage.setItem("zf.webActionToken", "zf-isolated-inbox-browser"));
@@ -8,9 +8,16 @@ test("Channel owner questions remain answerable outside Inbox", async ({ page, r
   const project = String(workspace.active_project_id);
   const inboxApi = `/api/projects/${encodeURIComponent(project)}/operator/inbox`;
   await page.goto(`/?project=${encodeURIComponent(project)}&page=inbox`);
-  await expect(page.locator(".inbox-pending-count")).toHaveText("0");
-  expect((await (await request.get(inboxApi)).json()).items).toHaveLength(0);
-  await page.goto(`/?project=${encodeURIComponent(project)}&page=channels&channel=ch-collaboration&thread=main&question=q-db`);
+  await expect(page.locator(".inbox-pending-count")).toHaveText("1");
+  const pending = await (await request.get(inboxApi)).json();
+  expect(pending.items).toHaveLength(1);
+  expect(pending.items[0].actions).toEqual([]);
+  const answer = page.locator('.inbox-reading-pane a[href*="question=q-db"]');
+  await expect(answer).toHaveAttribute("href", /channel=ch-collaboration/);
+  const original = await page.context().newPage();
+  await original.goto(page.url());
+  await expect(original.locator(".inbox-pending-count")).toHaveText("1");
+  await answer.click();
   await expect(page).toHaveURL(/thread=main/);
   await expect(page).toHaveURL(/question=q-db/);
   const card = page.locator('.channel-question-card[data-question-id="q-db"]');
@@ -19,7 +26,12 @@ test("Channel owner questions remain answerable outside Inbox", async ({ page, r
   await card.getByRole("button", { name: "本轮暂缓", exact: true }).click();
   await expect.poll(async () => (await (await request.get(inboxApi)).json()).summary.decisions_pending).toBe(0);
   const inbox = await (await request.get(inboxApi)).json();
-  expect(inbox.items).toHaveLength(0);
+  expect(inbox.items.filter((item: { status: string }) => item.status === "pending")).toHaveLength(0);
+  await original.reload();
+  await expect(original.locator(".inbox-pending-count")).toHaveText("0");
+  await original.close();
+  await page.reload();
+  await expect(page.getByTestId("channel-progress-toggle")).toBeVisible();
   const answers = await (await request.get(`/api/projects/${encodeURIComponent(project)}/events?type=channel.question.resolved`)).json();
   expect(answers.items).toHaveLength(1);
   const saved = await (await request.get(`/api/projects/${encodeURIComponent(project)}/events/${answers.items[0].id}`)).json();

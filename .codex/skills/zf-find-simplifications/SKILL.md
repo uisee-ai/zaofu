@@ -1,6 +1,6 @@
 ---
 name: zf-find-simplifications
-description: "Use on demand to find evidence-backed simplifications in ZaoFu itself, in applications developed with ZaoFu, or in an Autoresearch simplify audit. Proves consumers and protected seams before proposing deletion, coalescing, demotion, or dependency replacement; output is proposal-only until separately approved."
+description: "Audit ZaoFu simplification opportunities with caller evidence and tradeoffs. Use for a requested simplification review, not routine implementation or fixes."
 stages: [impl, fix, discovery, scan, reflection]
 tags: [simplification, architecture, autoresearch, maintenance]
 dependencies: []
@@ -9,6 +9,8 @@ load_on_demand: true
 ---
 
 # ZaoFu Find Simplifications
+
+Apply this audit to the harness and to applications developed with ZaoFu.
 
 Reduce real maintenance surface with call-site proof, explicit behavior tradeoffs, and protected-seam compliance — never optimize for clever compression or blind line-count drops. See [Audit Template](references/audit-template.md) for the `simplification_audit.v1` schema and manifest publish command.
 
