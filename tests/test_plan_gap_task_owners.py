@@ -156,3 +156,30 @@ def test_discovery_owner_binding_requires_exact_kernel_gap_and_rebuilt_map(case,
     evt, _ = _successor(case, discovery=True, fault=fault)
     assert _admit(case, evt) is None
     assert "replacement" in _rejections(case)[-1].payload["reason"]
+
+
+@pytest.mark.parametrize("discovery", [False, True])
+def test_replacement_rebinds_independent_probes_and_preserves_original_package(case, discovery):
+    from tests.test_product_boundary_cases import planned
+
+    case.runtime.config.workflow.flow_metadata["product_acceptance"] = {
+        "independent_role": "product-reader", "boundary_cases_required": True,
+    }
+    spec = planned()
+    spec["assembly_owner"] = spec["entrypoints"][0]["owner"] = "TASK-1"
+    spec["independent_checks"]["boundary_cases"][0]["input"] = "Retain the literal TASK-1"
+    case.ports.append({"logical_name": "product_acceptance_spec", "body": spec})
+    event, parents = _successor(case, discovery=discovery)
+    parent = parents["product_acceptance_spec"]
+    before = hydrate_sidecar_ref(case.state, parent).payload
+    admitted = _admit(case, event)
+    assert admitted is not None, _rejections(case)
+    package = hydrate_plan_artifact_package(case.state, {"ref": admitted.payload["plan_artifact_package_ref"],
+                                                         "sha256": admitted.payload["plan_artifact_package_digest"]})
+    port = next(p for p in package["produced"] if p["logical_name"] == "product_acceptance_spec")
+    checks = deepcopy(before["independent_checks"])
+    for probe in checks["boundary_cases"]:
+        probe["acceptance_refs"][0]["task_id"] = "TASK-REPAIR"
+    assert hydrate_sidecar_ref(case.state, port).payload["independent_checks"] == checks
+    assert hydrate_sidecar_ref(case.state, parent).payload == before
+    assert _admit(case, event).payload["plan_artifact_package_digest"] == admitted.payload["plan_artifact_package_digest"]

@@ -69,6 +69,12 @@ _BROWSER_CONTRACT = (
 )
 
 
+_STARTUP_CONTRACT = (
+    "For a managed service, exercise the Plan's exact start and health commands from a cold start "
+    "before navigation, then clean up the owned process. An internal test launcher alone cannot prove readiness."
+)
+
+
 def browser_plan_guidance(config: ZfConfig | None) -> list[str]:
     policy = getattr(getattr(config, "runtime", None), "reader_browser", None)
     if not policy or not policy.enabled:
@@ -78,7 +84,7 @@ def browser_plan_guidance(config: ZfConfig | None) -> list[str]:
         lines.append(
             "For a new browser helper, assign a separate impl_self_check smoke command exercising its "
             "actual browser path before handoff. Keep frozen candidate_verify checks mandatory, with "
-            "independent inputs, outputs and measurements. Do not reuse smoke results for acceptance."
+            "independent inputs, outputs and measurements. Do not reuse smoke results for acceptance. " + _STARTUP_CONTRACT
         )
     return lines
 
@@ -88,6 +94,7 @@ def implementation_browser_guidance(role: RoleConfig, config: ZfConfig | None) -
         return []
     return [
         _BROWSER_CONTRACT,
+        _STARTUP_CONTRACT,
         "Before handing off a browser helper, smoke-test its real navigation and observation path "
         "with this runner. Use your private $ZF_EVIDENCE_DIR for outputs. Fix incompatible options "
         "within scope. Do not substitute developer measurements for independent candidate evidence.",

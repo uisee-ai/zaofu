@@ -730,3 +730,43 @@ def test_workspace_wait_is_scoped_to_live_kernel_handoff_and_clears_at_dispatch(
     writer.append(ZfEvent(type=admission.type, origin="kernel", payload={
         **admission.payload, "task_map_generation": "map2"}))
     assert not current()
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("linked", "sidecar ref missing: artifacts/plan/acceptance_matrix.json"),
+    ("stale", "stage replan cap exhausted"),
+    ("foreign", "stage replan cap exhausted"),
+    ("worker", "stage replan cap exhausted"),
+    ("unlinked", "unrecoverable_human_escalation"),
+    ("foreign_escalation", "unrecoverable_human_escalation"),
+    ("worker_escalation", "unrecoverable_human_escalation"),
+    ("wrong_task", "stage replan cap exhausted"),
+])
+def test_terminal_escalation_follows_only_the_bound_failure(tmp_path, case, expected):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    accepted = ZfEvent(type="workflow.invoke.accepted", origin="kernel", task_id="PRD-RUN", payload={
+        "workflow_run_id": "run", "origin_binding": _binding("orders")})
+    failure = ZfEvent(type="prd.plan.failed", actor="zf-cli", correlation_id="run",
+                      task_id="other" if case == "wrong_task" else None,
+                      origin="worker" if case == "worker" else "kernel", payload={
+                          "workflow_run_id": "other" if case == "foreign" else "run",
+                          "reason": "sidecar ref missing: artifacts/plan/acceptance_matrix.json"})
+    escalation = ZfEvent(type="human.escalate", actor="orchestrator", task_id="",
+                         origin="worker" if case == "worker_escalation" else "",
+                         correlation_id="other" if case == "foreign_escalation" else "run",
+                         payload={"source_event_id": failure.id, "reason": "stage replan cap exhausted"})
+    for event in ((failure, accepted) if case == "stale" else (accepted, failure)):
+        log.append(event)
+    log.append(ZfEvent(type="prd.plan.failed", actor="zf-cli", origin="kernel", correlation_id="run",
+                       payload={"workflow_run_id": "run", "reason": "unrelated failure"}))
+    log.append(escalation)
+    log.append(ZfEvent(type="run.goal.blocked", actor="run-manager", origin="kernel",
+                       correlation_id="run", causation_id=escalation.id, payload={
+                           "workflow_run_id": "run", "reason": "unrecoverable_human_escalation",
+                           "escalation_event_id": "missing" if case == "unlinked" else escalation.id}))
+    row, = feed(app(state))["items"]
+    assert row["status"] == "blocked" and not row["verified"]
+    assert row["reason"] == expected

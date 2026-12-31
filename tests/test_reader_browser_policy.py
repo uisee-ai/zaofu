@@ -110,5 +110,6 @@ def test_browser_plan_and_retry_use_the_actual_isolated_cli_dialect():
     assert "AGENT_BROWSER_BIN" in plan(config())
     assert "impl_self_check" not in plan(config())
     pinned = plan(config(impl_preflight=True))
+    assert "exact start and health commands" in pinned
     assert "impl_self_check" in pinned
     assert "--init-script" in pinned and "--no-auto-connect" in pinned

@@ -250,6 +250,7 @@ def test_transport_receives_fresh_capsule_and_real_briefing(
         assert "task_context_stale" in briefing.read_text()
         assert ("$AGENT_BROWSER_BIN" in briefing.read_text()) == browser
         assert ("--init-script" in briefing.read_text()) == browser
+        assert ("exact start and health commands" in briefing.read_text()) == browser
         assert "## Read Order (authoritative)" in briefing.read_text()
         assert str(task_doc_path(runtime.state_dir, task.id).resolve()) in briefing.read_text()
         assert "Controlled Artifact Inputs" in briefing.read_text()

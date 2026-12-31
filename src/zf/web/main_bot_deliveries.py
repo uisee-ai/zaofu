@@ -32,6 +32,37 @@ def _event_run(event: ZfEvent) -> str:
     return str(event.payload.get("workflow_run_id") or event.payload.get("run_id") or event.correlation_id or "")
 
 
+def _terminal_reason(accepted: ZfEvent, terminal: ZfEvent, by_id: dict[str, ZfEvent],
+                     indexes: dict[str, int]) -> str:
+    """Follow the terminal's explicit cause, never the most recent failure in a feed."""
+    reason = _text(terminal.payload.get("reason"))
+    if (reason != "unrecoverable_human_escalation" or terminal.type != "run.goal.blocked"
+            or terminal.actor != "run-manager" or terminal.origin != "kernel"
+            or terminal.causation_id != terminal.payload.get("escalation_event_id")):
+        return reason
+    run = _event_run(accepted)
+
+    def bound(event: ZfEvent) -> bool:
+        return (_event_run(event) == run
+                and event.correlation_id in (None, "", run)
+                and event.payload.get("run_id") in (None, "", run)
+                and (event.task_id or "") == (terminal.task_id or ""))
+
+    # EscalationManager appends directly to the log, leaving origin empty.
+    escalation = by_id.get(terminal.causation_id or "")
+    if (not escalation or escalation.type != "human.escalate" or escalation.actor != "orchestrator"
+            or escalation.origin not in {"", "kernel"} or not bound(terminal) or not bound(escalation)
+            or not indexes[accepted.id] < indexes[escalation.id] < indexes[terminal.id]):
+        return reason
+    failure = by_id.get(str(escalation.payload.get("source_event_id") or ""))
+    if (failure and failure.type in {"prd.plan.failed", "issue.triage.failed"}
+            and failure.actor == "zf-cli" and failure.origin == "kernel" and bound(failure)
+            and indexes[accepted.id] < indexes[failure.id] < indexes[escalation.id]):
+        if detail := _text(failure.payload.get("reason")):
+            return detail
+    return _text(escalation.payload.get("reason")) or reason
+
+
 def _bindings(events: list[ZfEvent], project: str, selected: str) -> dict[str, dict]:
     # A task, model message or caller-supplied thread ID can never assign a Run.
     threads = set()
@@ -372,7 +403,7 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
             "event_id": current.id, "ts": current.ts, "stage": "", "operation_status": "",
             "operation_id": "", "attempt_id": "", "progress_event_id": "", "role": "",
             "status": status if status in {"running", "paused", "blocked", "failed", "cancelled"} else "unconfirmed",
-            "summary": "", "reason": _text(terminal.payload.get("reason")) if terminal else "",
+            "summary": "", "reason": _terminal_reason(accepted, terminal, by_id, indexes) if terminal else "",
             "commit": "", "files": [], "verified": False, "verification_summary": "",
             "readiness": "unknown", "unverified": [], "evidence_refs": [], "next_action": "",
             "preview": {"status": "unavailable", "entry": "", "digest": "", "reason": ""},
