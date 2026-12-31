@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from zf.core.events.model import ZfEvent
@@ -27,6 +28,7 @@ def build_flow_discovery_context(
     trace_id: str,
     flow_kind: str,
     discovery_profile: str,
+    state_dir: Path | None = None,
 ) -> FlowDiscoveryContext:
     candidate = _latest_flow_candidate_context(events, payload)
     candidate_ref = (
@@ -148,6 +150,12 @@ def build_flow_discovery_context(
         request_payload["result_refs"] = _admitted_verify_results(
             events, payload=request_payload, fanout_id=str(payload.get("fanout_id") or ""),
         )
+        if state_dir is not None and discovery_profile == "product_completeness" and request_payload["result_refs"]:
+            from zf.runtime.product_acceptance_evidence import product_evidence_refs
+
+            refs = product_evidence_refs(state_dir, events, request_payload, str(payload["fanout_id"]))
+            if refs:
+                request_payload["evidence_refs"] = refs
     return FlowDiscoveryContext(
         candidate_ref=candidate_ref,
         candidate_head_commit=candidate_head_commit,

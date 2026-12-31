@@ -6,6 +6,7 @@ from typing import Any
 
 from zf.core.events import ZfEvent
 from zf.core.security.redaction import redact_text
+from zf.runtime.plan_coverage_notice import coverage_reason
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.task_pipeline_contexts import admitted_workflow_versions
 
@@ -50,7 +51,7 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
             accepted[run] = event
         elif (event.type == "prd.plan.failed" and event.origin == "kernel"
               and p.get("status") == "failed" and p.get("failure_kind") == "infra"
-              and p.get("resume_scope") in ("candidate_diagnosis_only", "failed_children_only")):
+              and (p.get("resume_scope") in ("candidate_diagnosis_only", "failed_children_only") or coverage_reason(p))):
             failures[run, event.id] = event
         elif (event.type == "orchestrator.semantic.decision.admitted" and event.origin == "kernel"
               and event.causation_id and p.get("decision") == "escalate" and p.get("status") == "admitted"):
@@ -71,7 +72,8 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
                     and p.get("source_event_id") == failure.id):
                 evidence = failure.payload.get("resume_scope") == "candidate_diagnosis_only"
                 findings = failure.payload.get("findings")
-                if isinstance(findings, list) and findings and isinstance(findings[0], dict):
+                detail = _message(coverage_reason(failure.payload))
+                if not detail and isinstance(findings, list) and findings and isinstance(findings[0], dict):
                     detail = _message(findings[0].get("message"))
             notices.append((run, event, detail, evidence))
     for run, event, detail, evidence in notices:

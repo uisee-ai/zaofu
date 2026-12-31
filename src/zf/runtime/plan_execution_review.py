@@ -101,6 +101,25 @@ def planning_execution_context(config: Any, *, flow_kind: str = "") -> list[str]
             "Include the command ID in the matching verification_command_ids in both the Task Map and "
             "acceptance_matrix. Keep task-local checks. A full suite cannot have empty acceptance_ids."
         )
+    host = getattr(getattr(config, "runtime", None), "host_verification", None)
+    if seats and host and host.enabled and getattr(host, "browser_commands", None):
+        reader_guidance.append(
+            "Split mixed browser ACs by stage, preserving the original IDs and sources. In Task Map "
+            "and acceptance_matrix, bind only the frozen browser assertions to candidate_verify "
+            "and its exact checker. Retain every mandatory journey and assertion. If external QA "
+            "provides a separate preview after verification, declare stage=product-acceptance and "
+            "start_owner=external_qa with its health_check on the entrypoint. Require a fresh real interaction "
+            "in independent_checks with the same entrypoint_id and browser_url. "
+            "In product_acceptance_spec.user_journeys, use one mandatory journey bound by "
+            "independent_checks.journey_id. Set assertions[].stage=candidate_verify on the mandatory frozen "
+            "browser checks and assertions[].stage=product-acceptance on the mandatory later interaction. "
+            "The frozen journey must declare verification_owner=candidate_verify and keep at least one mandatory "
+            "frozen assertion with observation_kind set to dom, interaction or visual. If separate journeys "
+            "are necessary, assign both mandatory journeys to the same Reader and entrypoint_id, mark the "
+            "later journey stage=product-acceptance and bind independent_checks.journey_id to that journey. "
+            "Text alone does not defer a check. Do not require the later preview to be live during Candidate "
+            "verification, even at the same URL."
+        )
     if policy["container_commands"]:
         reader_guidance.append(
             "A Candidate Reader assigned a container-only command needs host_verification_commands "

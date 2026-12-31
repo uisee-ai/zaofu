@@ -154,11 +154,37 @@ def test_redrive_preserves_roster_from_original_freeze(tmp_path, monkeypatch):
     assert stage.roles == ["reader-a", "reader-b"]
 
 
-def test_orchestrator_dispatches_only_approved_seats_with_bounded_briefings(tmp_path, monkeypatch):
+@pytest.mark.parametrize("preview_stage", [None, "candidate_verify", "product-acceptance"])
+def test_orchestrator_dispatches_only_approved_seats_with_bounded_briefings(tmp_path, monkeypatch, preview_stage):
     from tests.test_reader_fanout_runtime import _config, _RecordingTransport
     from zf.core.config.schema import RoleConfig
     from zf.runtime.orchestrator import Orchestrator
 
+    templates = []
+    if preview_stage:
+        from tests.test_product_acceptance_agent import current_spec
+        from zf.runtime import product_acceptance
+
+        original = product_acceptance.product_acceptance_report_template
+
+        def collect_template(**kw):
+            template = original(**kw)
+            templates.append(template)
+            return template
+
+        monkeypatch.setattr(product_acceptance, "product_acceptance_report_template", collect_template)
+
+        spec = current_spec()
+        url = "http://127.0.0.1:48153/handover.html"
+        spec["independent_checks"]["browser_url"] = url
+        spec["entrypoints"][0].update(stage=preview_stage, start_owner="external_qa", browser_url=url)
+        journey = spec["user_journeys"][0]
+        journey.update(entrypoint_id="web", verification_owner="candidate_verify")
+        for row in journey["assertions"]:
+            row["stage"] = "candidate_verify"
+        journey["assertions"].append({**journey["assertions"][0], "assertion_id": "qa-live-only",
+                                      "stage": "product-acceptance"})
+        monkeypatch.setattr(product, "_spec", lambda **kw: spec)
     seeded = _scoped_project(tmp_path, monkeypatch)
     config = _config()
     config.roles = [RoleConfig(name=role, backend="mock", role_kind="reader") for role in
@@ -180,8 +206,32 @@ def test_orchestrator_dispatches_only_approved_seats_with_bounded_briefings(tmp_
         assigned = candidate_acceptance_id("TASK-1", "AC-1" if role == "reader-a" else "AC-2")
         assert "Acceptance: " + assigned in briefing
         assert ("Product journeys: journey-create" in briefing) == (role == "reader-a")
+        later = preview_stage == "product-acceptance" and role == "reader-a"
+        assert ("Do not start, probe or wait for the external QA preview" in briefing) == later
+        if preview_stage and role == "reader-a":
+            assert ("qa-live-only" in str(templates)) == (not later)
+            assert "dom-result" in str(templates)
+        if later:
+            assert "current Candidate browser evidence remains mandatory" in briefing
+            assert "missing current evidence" in briefing
+            assert "independent Reader must repeat the interaction" in briefing
+            assert "product_preview.py" not in briefing
     runtime.run_once(events=[trigger])
     assert len(transport.sent) == 2
+
+
+def test_candidate_preview_requires_the_exact_external_journey():
+    from tests.test_product_acceptance_agent import current_spec
+    from zf.runtime.candidate_reader_assignments import candidate_preview_lines
+
+    spec = current_spec()
+    entry = spec["entrypoints"][0]
+    entry.update(stage="product-acceptance", start_owner="external_qa", url=spec["independent_checks"]["browser_url"])
+    assert candidate_preview_lines(spec)
+    assert not candidate_preview_lines({**spec, "user_journeys": []})
+    assert not candidate_preview_lines({**spec, "entrypoints": [entry, entry]})
+    for change in ({"start_owner": "worker"}, {"browser_url": "http://other.test"}, {"entrypoint_id": "other"}):
+        assert not candidate_preview_lines({**spec, "entrypoints": [{**entry, **change}]})
 
 
 def test_scoped_readers_require_blocking_discovery_admission(tmp_path, monkeypatch):

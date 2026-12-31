@@ -81,6 +81,31 @@ test("inspect a parallel proposal, follow a dependency and compare only trusted 
   expect(errors).toEqual([]);
 });
 
+test("a redacted empty config comparison differs from missing or unreadable data", async ({ page }) => {
+  const { detail, errors, writes } = await setupReview(page);
+  const delta = page.locator(".wf-plan-delta");
+  await expect(delta.locator("pre")).toContainText("+  lanes: 2");
+  detail.proposal.config_diff = "";
+  const refresh = async (artifact: object) => {
+    Object.assign(detail.artifacts, { config_diff: artifact });
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+  };
+  await refresh({ changed: true, unified_diff: "" });
+  await expect(delta).toContainText("文件摘要已变化");
+  await expect(delta).toContainText("脱敏后的生效配置没有可显示的差异");
+  await expect(delta).not.toContainText("配置差异不可用");
+  await expect(page.getByTestId("workflow-start")).toContainText("批准配置变更并启动");
+  await refresh({ status: "unreadable" });
+  await expect(delta).toContainText("配置差异不可用");
+  await refresh({ changed: false, unified_diff: "" });
+  await expect(delta).toContainText("脱敏后的生效配置没有可显示的差异");
+  await expect(delta).not.toContainText("文件摘要已变化");
+  await refresh({ changed: true });
+  await expect(delta).toContainText("配置差异不可用");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("PRD review follows candidate verification and displays only a settled shipment", async ({ page }, info) => {
   const { detail, writes, errors } = await setupReview(page);
   detail.result.kind = "prd";

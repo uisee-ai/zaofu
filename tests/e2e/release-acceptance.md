@@ -190,3 +190,38 @@ fixtures and real-model delivery separately. Keep the original blocked runs.
    dead-letter escalation should display one failure. Preserve the
    incomplete-data warning on conflicting
    leases, reused terminals or an unproven pending root.
+
+## Verify the 5.2 approval and evidence boundaries
+
+- Submit an edit containing U+3000 for review. Verify the exact text survives
+  confirmation. Exercise an unchanged proposal and an unavailable diff separately.
+- Hold a Plan with one approved browser command and six uncovered checks. Inspect
+  the same Reader and check IDs in both Inbox and Studio. Use the last authorized
+  preflight for the failed attempt. Older records without structured coverage
+  should retain their generic owner wait.
+- Assign a browser journey to a Candidate Reader with an external QA service
+  reserved for product acceptance. Check that the Reader still verifies the
+  candidate and the independent reviewer performs the later browser interaction.
+- In product discovery, compare the admitted Candidate result and envelope with
+  the original fanout. Verify module results against the frozen child authorities.
+  Compare consumed host receipts, output, media index and files by digest. Repeat
+  on an authenticated retry. Change the run, attempt, source digest and role scope
+  independently in isolated fixtures and check that no extra access is granted.
+- On the same entrypoint, separate mandatory frozen observations from a later
+  live interaction using explicit assertion stages or a dedicated later journey.
+  Require the frozen DOM, visual or interaction check in the Candidate report
+  and both phases in the independent report. A prose-only stage description,
+  mismatched preview or missing mandatory frozen check cannot defer an assertion.
+- Review U+3000 on the edited line and on an adjacent line in separate projects.
+  Turn on whitespace visualization. Reject the first edit and verify an empty Git
+  diff, then approve a new request once and compare the exact changed line.
+- For a binary host attachment in the independent Reader manifest, concatenate
+  every required page, decode the data URL and compare all bytes and the source
+  digest against the frozen attachment. Denied scopes, partial reads and image
+  navigation alone must never satisfy the required read.
+- Split a staged live journey and its frozen observation across two Readers.
+  Plan preflight must reject the split. On a corrected assignment, waiving a
+  mandatory frozen journey or assertion must not permit a passing Reader result.
+- Replan with a reviewed, retained module. Check that the current frozen
+  candidate still carries its original Verify report, and that the same
+  report is excluded without the exact retained completion proof.

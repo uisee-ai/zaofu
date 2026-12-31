@@ -13,7 +13,7 @@ const utf8 = new TextEncoder();
 
 function reviewable(text: unknown): text is string {
   return typeof text === "string" && text.length <= 8192 &&
-    !/[\p{C}\p{Z}]/u.test(text.replace(/\r\n|[\n\t ]/g, ""));
+    !/[\p{C}\p{Z}]/u.test(text.replace(/\r\n|[\n\t \u3000]/g, ""));
 }
 
 // The hashes identify whole files. The host verifies them against the checkout at apply time.

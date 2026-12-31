@@ -139,11 +139,10 @@ def _run_validate(args: argparse.Namespace) -> int:
         service = SemanticResultSubmitService(
             state_dir=context.state_dir, event_log=log, event_writer=EventWriter(log),
         )
+        plan_inputs = []
         outcome = service.validate_plan_candidate(
             operation_id=str(args.operation),
-            on_plan_input=lambda operation, draft: record_plan_validation_load(
-                context.state_dir, log, operation, draft, _run_validate,
-            ),
+            on_plan_input=lambda operation, draft: plan_inputs.append((operation, draft)),
             semantic_result=semantic_result,
             result_file=args.result_file,
             use_operation_scratch=bool(args.scratch),
@@ -151,6 +150,9 @@ def _run_validate(args: argparse.Namespace) -> int:
             credential=credential,
             project_root=Path.cwd(),
         )
+        if plan_inputs:
+            operation, draft = plan_inputs[0]
+            record_plan_validation_load(context.state_dir, log, operation, draft, _run_validate, outcome=outcome)
         if outcome.get("status") == "passed" and getattr(args, "submit", False):
             submitted = service.submit(
                 operation_id=str(args.operation), semantic_result=semantic_result,

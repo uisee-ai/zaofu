@@ -35,7 +35,7 @@ def _container_commands(policy: Mapping, trigger: Mapping, state_dir: Path) -> l
 def review_candidate_container_coverage(
     tasks: list[dict], *, spec: Mapping, policy: Mapping, trigger: Mapping, state_dir: Path,
     warnings: list[dict[str, str]],
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Check the exact command set of each Reader requiring a container handoff."""
     host = policy.get("host_verification_commands")
     if not host or not policy.get("frozen_candidate_reader"):
@@ -46,7 +46,7 @@ def review_candidate_container_coverage(
     from zf.runtime.task_contract_snapshot import bind_default_verification_commands, normalize_acceptance_criteria
     from zf.runtime.verification_commands import task_map_verification_commands
 
-    errors: list[dict[str, str]] = []
+    errors: list[dict[str, Any]] = []
     try:
         container = _container_commands(policy, trigger, state_dir)
         if not container:
@@ -71,8 +71,8 @@ def review_candidate_container_coverage(
         _error(errors, "candidate_container_scope_invalid", "task_map.tasks", str(exc))
         return errors
 
-    def describe(rows: list[dict]) -> str:
-        return ", ".join(name for cmd in rows for name in sources[cmd["command_digest"], cmd["tier"]])
+    def check_ids(rows: list[dict]) -> list[str]:
+        return [name for cmd in rows for name in sources[cmd["command_digest"], cmd["tier"]]]
 
     needs_container = False
     for reader in spec.get("candidate_reader_assignments") or [None]:
@@ -85,12 +85,17 @@ def review_candidate_container_coverage(
         routed, missing = reader_container_coverage(required, container_commands=container, host_commands=host)
         needs_container |= bool(routed)
         if routed and missing:
-            _error(errors, "candidate_container_coverage_incomplete", "task_map.tasks",
-                   f"Reader {role} needs container-only checks [{describe(routed)}]. Its frozen Candidate "
-                   f"also requires [{describe(missing)}] outside runtime.host_verification.commands. "
-                   "Host handoff requires the full Reader command set, including bound task checks. "
-                   "Keep every criterion and check. Assign local criteria to a separate eligible Reader "
-                   "if permitted, or request explicit owner authorization for the exact missing commands.")
+            from zf.runtime.plan_coverage_notice import CODE
+
+            gaps = check_ids(missing)
+            errors.append({
+                "code": CODE, "field": "task_map.tasks", "reader": role, "missing_checks": gaps,
+                "message": f"Reader {role} needs container-only checks [{', '.join(check_ids(routed))}]. Its frozen "
+                           f"Candidate also requires [{', '.join(gaps)}] outside runtime.host_verification.commands. "
+                           "Host handoff requires the full Reader command set, including bound task checks. "
+                           "Keep every criterion and check. Assign local criteria to a separate eligible Reader "
+                           "if permitted, or request explicit owner authorization for the exact missing commands.",
+            })
     if needs_container and not errors:
         from zf.runtime.product_preview import preview_owner_warning
 

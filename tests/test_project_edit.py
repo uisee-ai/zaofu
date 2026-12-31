@@ -56,6 +56,24 @@ def test_single_review_saved_bytes_and_next_change_declined(tmp_path, monkeypatc
     assert target.read_bytes() == saved
 
 
+@pytest.mark.parametrize("decision", ["decline", "allow_once"])
+def test_ideographic_space_preserves_review_and_exact_bytes(tmp_path, monkeypatch, decision):
+    store, tools, target = setup_tools(tmp_path)
+    source = BEFORE.replace(b"// End", "// Status\u3000pending".encode())
+    target.write_bytes(source)
+    cards = decide(monkeypatch, store, [decision])
+    ok, _ = tools.execute("project_edit", dict(EDIT, new_text="'Pulse\u3000Console'"))
+
+    assert len(cards) == 1
+    preview = cards[0]["input"]
+    assert preview["start_line"] == 2
+    assert preview["after"] == "  const name = 'Pulse\u3000Console'\r\n"
+    saved = source.replace(b"Pulse", "Pulse\u3000Console".encode())
+    assert preview["sha256"] == sha256(saved).hexdigest()
+    assert ok == (decision == "allow_once")
+    assert target.read_bytes() == (saved if ok else source)
+
+
 def test_replayed_call_and_session_answer_cannot_write(tmp_path, monkeypatch):
     store, tools, target = setup_tools(tmp_path)
     cards = decide(monkeypatch, store, ["allow_session", "allow_once"])
@@ -121,7 +139,8 @@ def test_reject_unsafe_or_ambiguous_before_request(tmp_path, monkeypatch):
                  dict(EDIT, new_text="\0"), dict(EDIT, new_text="API_KEY='unsafe'"),
                  dict(EDIT, new_text="€" * 3000), dict(EDIT, new_text="\n" * 81)):
         assert not tools.execute("project_edit", item)[0]
-    for data in (b"aaaa", BEFORE + b"\xff", BEFORE + b"\0", BEFORE + b"x" * 32768):
+    for data in (b"aaaa", BEFORE + b"\xff", BEFORE + b"\0", BEFORE + b"x" * 32768,
+                 BEFORE + "\u202e".encode(), BEFORE + "\u200b".encode(), BEFORE + "\u2028".encode()):
         target.write_bytes(data)
         patch = dict(EDIT, old_text="aaa") if data == b"aaaa" else EDIT
         assert not tools.execute("project_edit", patch)[0] and target.read_bytes() == data

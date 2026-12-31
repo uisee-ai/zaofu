@@ -272,6 +272,39 @@ def bind_reader_obligations(spec: Mapping[str, Any], team: Mapping[str, Any], *,
     return {**spec, "candidate_reader_assignments": bound}
 
 
+def external_preview_journey(spec: Mapping[str, Any]) -> str | None:
+    """Identify a single Plan-bound preview reserved for the independent Reader."""
+    checks = spec.get("independent_checks") or {}
+    if not isinstance(checks, Mapping) or not checks.get("browser_url") or not any(
+        row["journey_id"] == checks.get("journey_id") for row in spec["user_journeys"]
+    ):
+        return None
+    entries = [entry for entry in spec["entrypoints"] if entry.get("entrypoint_id") == checks.get("entrypoint_id")]
+    if len(entries) != 1:
+        return None
+    entry = entries[0]
+    if (entry.get("stage") != "product-acceptance" or entry.get("start_owner") != "external_qa"
+            or not (entry.get("browser_url") or entry.get("url"))
+            or any(entry[k] != checks["browser_url"] for k in ("browser_url", "url") if k in entry)):
+        return None
+    return checks["journey_id"]
+
+
+def candidate_preview_lines(spec: Mapping[str, Any], journey_ids=None) -> list[str]:
+    """Distinguish a scoped journey's later QA preview from its current browser checks."""
+    journey_id = external_preview_journey(spec)
+    if not journey_id or journey_ids is not None and journey_id not in journey_ids:
+        return []
+    return [
+        "Do not start, probe or wait for the external QA preview reserved for product-acceptance. "
+        "Even for a shared AC or URL, current Candidate browser evidence remains mandatory. "
+        "Report all assigned ACs and exactly the journeys and assertions in your Candidate report template. "
+        "Do not add product-acceptance observations omitted from that template. For container-only checks, inspect "
+        "the matching signed receipt, output and media. Report missing current evidence via the execution obstruction protocol. "
+        "After Candidate verification the independent Reader must repeat the interaction on the live preview."
+    ]
+
+
 def candidate_obligation_lines(scope: Mapping[str, Any]) -> list[str]:
     member = scope.get("stage_obligation")
     if not member:
@@ -360,6 +393,19 @@ def validate_plan_assignment_coverage(spec: Mapping[str, Any], task_map: Mapping
     """The Plan must name stable AC IDs before assigning independent reviewers."""
     if "candidate_reader_assignments" not in spec:
         return
+    preview = external_preview_journey(spec)
+    if preview and any(j["journey_id"] == preview and (
+        j.get("stage") == "product-acceptance"
+        or any(a.get("stage") == "product-acceptance" for a in j["assertions"])
+    ) for j in spec["user_journeys"]):
+        from zf.runtime.candidate_reader_report import partition_candidate_journeys
+
+        for row in spec["candidate_reader_assignments"]:
+            if preview in row["journey_ids"] and not partition_candidate_journeys(spec, row)[1]:
+                raise ValueError(
+                    f"Assign live journey {preview!r} and a mandatory frozen browser check on the same "
+                    f"entrypoint to the same Reader ({row['role_instance']!r})."
+                )
     tasks, criteria = plan_acceptance_criteria(task_map)
     known_tasks = {r["source_task_id"] for r in criteria}
     checks = integration_checks(spec).values()

@@ -40,7 +40,7 @@ def _change(path: str, text: str, old: str, new: str) -> tuple[dict, bytes]:
         raise ValueError
     for content in (text, result):
         normalized = content.replace("\r\n", "\n")
-        if (not all(c.isprintable() or c in "\n\t" for c in normalized)
+        if (not all(c.isprintable() or c in "\n\t\u3000" for c in normalized)
                 or redact_text(content) != content):
             raise ValueError
 

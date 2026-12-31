@@ -220,6 +220,7 @@ class ModuleParityBridgeMixin(CandidateSuccessCurrentnessMixin, GoalClosureBridg
         )
         discovery_context = build_flow_discovery_context(
             self.event_log.read_all(),
+            state_dir=getattr(self, "state_dir", None),
             event=event,
             payload=payload,
             fallback=context,

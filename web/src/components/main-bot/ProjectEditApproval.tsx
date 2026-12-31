@@ -49,7 +49,7 @@ export default function ProjectEditApproval({ request, workspace, backend, busy,
                 {changedLines(input[side], input.start_line).map(line => (
                   <div key={line.number} className="mb-edit-line">
                     <span>{line.number}</span><b aria-hidden="true">{side === "before" ? "−" : "+"}</b>
-                    <code>{showSpaces ? line.content.replaceAll(" ", "·").replaceAll("\t", "→\t") : line.content}</code>
+                    <code>{showSpaces ? line.content.replaceAll(" ", "·").replaceAll("\u3000", "⟦U+3000⟧").replaceAll("\t", "→\t") : line.content}</code>
                     <small>{line.ending || t("No final newline")}</small>
                   </div>
                 ))}
