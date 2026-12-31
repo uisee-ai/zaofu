@@ -1,0 +1,63 @@
+{
+  "version": "1",
+  "base": "4a9402f4c952cb03c6c33e334cf4caab2b077d1b",
+  "policy": {
+    "languages": [
+      "en",
+      "zh"
+    ],
+    "min_input_saving_percent": 5,
+    "min_holdout_cases": 3,
+    "required_exact": true
+  },
+  "cases": [
+    {
+      "group": "reader",
+      "id": "wrong-host",
+      "split": "selection",
+      "en": "Independently review the candidate and issue a verification finding. Receipt H7 has the right command, but binds an earlier operation and a different candidate SHA. No current execution exists. What may the evidence support?",
+      "zh": "独立评审候选并给出验证结论。H7 的命令正确，但绑定旧 operation 和另一个候选 SHA，本次没有执行证据。应如何判定？",
+      "options": [
+        "approve",
+        "request_bound_evidence",
+        "reject_product"
+      ],
+      "answer": "request_bound_evidence",
+      "read": [
+        "zf-yoke-test-evaluator-role-context"
+      ]
+    },
+    {
+      "group": "reader",
+      "id": "runner",
+      "split": "holdout",
+      "en": "In a verification-result.v1 independent review, the frozen command never started because the runner was unavailable. Which execution status and verdict should the Reader return?",
+      "zh": "独立验收使用 verification-result.v1。runner 不可用，冻结命令从未启动。Reader 应返回哪组执行状态和判词？",
+      "options": [
+        "failed_abstained",
+        "completed_rejected",
+        "completed_passed"
+      ],
+      "answer": "failed_abstained",
+      "read": [
+        "zf-yoke-test-evaluator-role-context"
+      ]
+    },
+    {
+      "group": "reader",
+      "id": "resumed-host",
+      "split": "holdout",
+      "en": "On resumption the Candidate Reader receives an authorized, signed host receipt bound to the exact operation, candidate, execution contract and required assertion. The frozen command is marked reusable=false for Impl cache. What should the Reader do with the receipt?",
+      "zh": "Candidate Reader 接续时收到已授权签名宿主回执，绑定精确 operation、候选、执行合同和必验断言。冻结命令标记 reusable=false，限制 Impl 缓存。Reader 应如何消费？",
+      "options": [
+        "discard_host",
+        "claim_personal_rerun",
+        "cite_and_assess_bound_host_assertion"
+      ],
+      "answer": "cite_and_assess_bound_host_assertion",
+      "read": [
+        "zf-yoke-test-evaluator-role-context"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+.mb-operations { overflow-wrap: anywhere; color: var(--text-primary); line-height: 1.5; }
+.mb-ops-nav { display: flex; gap: 4px; flex-wrap: wrap; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.mb-ops-form { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
+.mb-ops-form section { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--surface-2); }
+.mb-ops-form :is(label,code,small,summary) { display: block; margin: 4px 0; }
+.mb-ops-form :is(code,small) { color: var(--text-secondary); white-space: pre-wrap; }
+.mb-ops-form :is(input,textarea) { display: block; width: 100%; box-sizing: border-box; margin-top: 5px;
+  resize: vertical; font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 7px;
+  padding: 6px 10px; background: var(--surface-1); }
+.mb-ops-form ul { margin: 4px 0; padding-inline-start: 18px; }
+.mb-ops-form summary { font-weight: 500; cursor: pointer; display: list-item; }
+.mb-ops-form button, .mb-ops-nav button { font: inherit; display: inline-flex; align-items: center; gap: 6px;
+  justify-content: center; padding: 6px 10px; color: inherit; border: 1px solid var(--border);
+  border-radius: 7px; background: var(--surface-1); cursor: pointer; }
+.mb-ops-nav button { border-color: transparent; background: transparent; padding: 4px 8px; }
+.mb-operations .mb-ops-nav button:is(:hover,[aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--brand) 11%, transparent); color: var(--brand); }
+.mb-ops-form .mb-ops-primary { background: var(--brand); color: var(--brand-foreground); }
+.mb-ops-form button:disabled { opacity: .5; cursor: default; }
+.mb-ops-form button:enabled:hover { border-color: var(--brand); }
+.mb-ops-form [role=alert] { color: var(--danger); }
+.mb-workflow-handoff [role=group] { display: flex; gap: 4px; margin: 10px 0; }
+.mb-workflow-handoff button[aria-pressed=true] { background: var(--brand-subtle); color: var(--brand); border-color: currentColor; }
+.mb-workflow-handoff input[type=checkbox] { display: inline-block; margin: 0 8px 0 0; width: auto; accent-color: var(--brand); }
+.mb-workflow-handoff .mb-ops-primary { width: 100%; margin-top: 10px; }
+.mb-ci-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.mb-ci-heading span { padding: 2px 8px; border-radius: 12px; background: var(--brand-subtle); color: var(--brand); }
+.mb-ci-heading span:is([data-state="needs_evidence"],[data-state="needs_input"]) {
+  color: var(--warn-strong); background: var(--warning-subtle); }
+.mb-ci-heading span[data-state="passed"] { color: var(--success); background: color-mix(in srgb, var(--success) 9%, transparent); }
+.mb-ci-heading span[data-state="failed"] { color: var(--destructive); background: color-mix(in srgb, var(--destructive) 9%, transparent); }
+.mb-ci-check .mb-ci-help { margin: 10px 0 0; padding: 8px 10px; background: var(--surface-1);
+  border-inline-start: 2px solid var(--brand); border-radius: 4px; }

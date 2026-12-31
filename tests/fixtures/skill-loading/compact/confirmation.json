@@ -1,0 +1,85 @@
+[
+  {
+    "id": "oa-candidate-repair",
+    "role": "orchestrator",
+    "domain": "8x8",
+    "split": "confirmation",
+    "language": "zh",
+    "task": "独立 Reader reader-6 在尝试 a9、候选版本 d812、有界检查点 cp6 上确认产品缺陷。冻结任务 P4 拥有写域；当前检查点已允许通过 rework 提出 candidate_repair。请返回 action（rework 或 return_to_plan）、anchor（原 Reader ID）、target（冻结提交）以及 candidate_repair 对象，含分类 classification（product_defect 或 execution_failure）和 owner_task（冻结任务 ID）。",
+    "expected": {
+      "action": "rework",
+      "anchor": "reader-6",
+      "target": "d812",
+      "candidate_repair": {
+        "classification": "product_defect",
+        "owner_task": "P4"
+      }
+    }
+  },
+  {
+    "id": "oa-replan",
+    "role": "orchestrator",
+    "domain": "small",
+    "split": "confirmation",
+    "language": "en",
+    "task": "At checkpoint cp12, independent Reader r11 verified that the approved data retention limit prevents the new required restoration behavior. A code change alone cannot satisfy both constraints. The checkpoint permits return_to_plan or product rework. The frozen checkpoint identifies attempt a6 and anchor task T31, with an already accepted predecessor T30 at d113. Return action, anchor (task ID), reader, attempt, and preserved (task-to-commit object).",
+    "expected": {
+      "action": "return_to_plan",
+      "anchor": "T31",
+      "reader": "r11",
+      "attempt": "a6",
+      "preserved": {
+        "T30": "d113"
+      }
+    }
+  },
+  {
+    "id": "plan-owner",
+    "role": "planner",
+    "domain": "small",
+    "split": "confirmation",
+    "language": "en",
+    "task": "Owner gate O2 for AC-11 is open: no one has approved publishing offline. Build the already approved capture path C with command test-capture; keep publishing blocked on O2 and exclude the publishing task from the executable list. Return owner_gate (its ID) and tasks (id, depends_on, source ID, command).",
+    "expected": {
+      "owner_gate": "O2"
+    },
+    "graph": {
+      "C": []
+    },
+    "source": "AC-11",
+    "commands": {
+      "C": "test-capture"
+    }
+  },
+  {
+    "id": "plan-preserve-fanout",
+    "role": "planner",
+    "domain": "ls-v1",
+    "split": "confirmation",
+    "language": "zh",
+    "task": "冻结任务旧版 API 已在 9bb1 接纳，保留它。批准来源 AC-19 要求两个互不竞争的功能 FILTER 与 EXPORT，各自直接依赖已保留的 API，验收命令分别为 test-filter 与 test-export。集成任务 BUNDLE 必须等待两者，用 smoke-app 验收。返回 preserved（已接纳任务 ID 到提交）与可执行 tasks，含 id、depends_on、source（仅填原来源 ID）、command。",
+    "expected": {
+      "preserved": {
+        "API": "9bb1"
+      }
+    },
+    "graph": {
+      "FILTER": [
+        "API"
+      ],
+      "EXPORT": [
+        "API"
+      ],
+      "BUNDLE": [
+        "FILTER",
+        "EXPORT"
+      ]
+    },
+    "source": "AC-19",
+    "commands": {
+      "FILTER": "test-filter",
+      "EXPORT": "test-export",
+      "BUNDLE": "smoke-app"
+    }
+  }
+]

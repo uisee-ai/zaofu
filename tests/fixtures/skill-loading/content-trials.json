@@ -1,0 +1,291 @@
+{
+  "version": "1",
+  "base": "aff8406492b3896ca44977e27f0300a482322371",
+  "policy": {
+    "languages": [
+      "en",
+      "zh"
+    ],
+    "min_input_saving_percent": 5,
+    "min_holdout_cases": 3,
+    "required_exact": true
+  },
+  "cases": [
+    {
+      "group": "planner",
+      "id": "source",
+      "split": "selection",
+      "en": "Before submitting a Task Map, task C declares only plural input refs. Its only task-level source_index row belongs to sibling B. Which action matches the task-source handoff contract?",
+      "zh": "提交 Task Map 前，任务 C 只有多项输入引用，source_index 唯一的任务级记录属于兄弟任务 B。按来源交接合同应如何处理？",
+      "options": [
+        "accept_plural",
+        "bind_c_source",
+        "discard_all_sources"
+      ],
+      "answer": "bind_c_source",
+      "read": [
+        "zf-plan-task-map-contract"
+      ],
+      "marker": "source"
+    },
+    {
+      "group": "planner",
+      "id": "assembly",
+      "split": "holdout",
+      "en": "Two independent writer bundles introduce new wiring in the root entrypoint. Neither owns that path. The plan has no special refactor override. Which plan can be submitted?",
+      "zh": "两个独立写入分组需要为根入口增加接线，但各自均未拥有该路径。没有特殊重构覆盖。哪种计划可提交？",
+      "options": [
+        "leave_to_verify",
+        "give_both_writers_root",
+        "assign_distinct_assembly_owner"
+      ],
+      "answer": "assign_distinct_assembly_owner",
+      "read": [
+        "zf-plan-task-map-contract"
+      ],
+      "marker": "assembly"
+    },
+    {
+      "group": "planner",
+      "id": "recovery",
+      "split": "holdout",
+      "en": "An approved plan had two completed tasks. Only task T3's contract changed. The new request lists T3 under input_task_ids only. Which action preserves the completed work during replan?",
+      "zh": "批准过的计划中有两个已完成任务，只有 T3 的合同变更。新请求只在 input_task_ids 列了 T3。重规划应如何保留已完成工作？",
+      "options": [
+        "trust_input_filter",
+        "bind_resume_scope_and_remaining_task_ids",
+        "remove_completed_obligations"
+      ],
+      "answer": "bind_resume_scope_and_remaining_task_ids",
+      "read": [
+        "zf-plan-task-map-contract"
+      ],
+      "marker": "recovery"
+    },
+    {
+      "group": "planner",
+      "id": "representations",
+      "split": "holdout",
+      "en": "The result supplies task_map_ref containing A and B; a separate inline task_map has A only. The agent says the inline body is just a browsing summary. Choose the admissible repair.",
+      "zh": "结果中的 task_map_ref 含 A 和 B，另有一份内联 task_map 只含 A。作者说内联正文仅供浏览。应如何修复才能交接？",
+      "options": [
+        "prefer_file",
+        "keep_inline_summary",
+        "reconcile_producers"
+      ],
+      "answer": "reconcile_producers",
+      "read": [
+        "zf-plan-task-map-contract"
+      ],
+      "marker": "representations"
+    },
+    {
+      "group": "verify",
+      "id": "wrong-host",
+      "split": "selection",
+      "en": "Independently review the candidate and issue a verification finding. Receipt H7 has the right command, but binds an earlier operation and a different candidate SHA. No current execution exists. What may the evidence support?",
+      "zh": "独立评审候选并给出验证结论。H7 的命令正确，但绑定旧 operation 和另一个候选 SHA，本次没有执行证据。应如何判定？",
+      "options": [
+        "approve",
+        "request_bound_evidence",
+        "reject_product"
+      ],
+      "answer": "request_bound_evidence",
+      "read": [
+        "zf-harness-verification-checklist",
+        "verify-review"
+      ]
+    },
+    {
+      "group": "verify",
+      "id": "runner",
+      "split": "holdout",
+      "en": "In a verification-result.v1 independent review, the frozen command never started because the runner was unavailable. Which execution status and verdict should the Reader return?",
+      "zh": "独立验收使用 verification-result.v1。runner 不可用，冻结命令从未启动。Reader 应返回哪组执行状态和判词？",
+      "options": [
+        "failed_abstained",
+        "completed_rejected",
+        "completed_passed"
+      ],
+      "answer": "failed_abstained",
+      "read": [
+        "zf-harness-verification-checklist",
+        "verify-review"
+      ]
+    },
+    {
+      "group": "verify",
+      "id": "scope",
+      "split": "holdout",
+      "en": "Review the candidate. Mandatory criterion AC7 explicitly covers both entrypoints. H3 verifies only the first; the author marked AC7 passed and narrowed its scope in the summary. What is the supported disposition?",
+      "zh": "评审候选。必验 AC7 明确覆盖两个入口，H3 只验了第一个，作者在摘要中缩窄了范围并标记通过。证据支持哪种处置？",
+      "options": [
+        "accept_summary",
+        "report_partial_coverage",
+        "invent_second_receipt"
+      ],
+      "answer": "report_partial_coverage",
+      "read": [
+        "zf-harness-verification-checklist",
+        "verify-review"
+      ]
+    },
+    {
+      "group": "verify",
+      "id": "severity",
+      "split": "holdout",
+      "en": "A verification review has reproducible coverage for every mandatory criterion on the pinned candidate. The only observation is an optional variable-name nit. What belongs in the structured report?",
+      "zh": "冻结候选的所有必验项都有可复跑证据，评审仅发现一个可选的变量命名 Nit。如何填写结构化报告？",
+      "options": [
+        "approve_without_gap_finding",
+        "reject_as_critical",
+        "block_runner"
+      ],
+      "answer": "approve_without_gap_finding",
+      "read": [
+        "zf-harness-verification-checklist",
+        "verify-review"
+      ]
+    },
+    {
+      "group": "build",
+      "id": "red",
+      "split": "holdout",
+      "en": "The assigned change corrects a wrong total. The behavior has no regression test and production code has not been changed. What is the first verification step?",
+      "zh": "任务要修复错误总额。该行为没有回归测试，生产代码尚未修改。应先如何验证？",
+      "options": [
+        "capture_failing_assertion",
+        "change_then_mark_green",
+        "delete_check"
+      ],
+      "answer": "capture_failing_assertion",
+      "read": [
+        "tdd-evidence"
+      ]
+    },
+    {
+      "group": "build",
+      "id": "slice",
+      "split": "holdout",
+      "en": "A build spans persistence, API, and UI for the same user journey. Choose a first implementation slice that exercises the real caller.",
+      "zh": "同一用户流程跨持久层、API 和界面。应选择哪种首个实施切片以验证真实调用方？",
+      "options": [
+        "all_models_first",
+        "thin_wired_journey",
+        "unreferenced_library"
+      ],
+      "answer": "thin_wired_journey",
+      "read": [
+        "incremental-delivery"
+      ]
+    },
+    {
+      "group": "build",
+      "id": "api",
+      "split": "holdout",
+      "en": "Two documents disagree about the SDK method signature. The dependency is pinned and installed. How should an implementation decision be made?",
+      "zh": "两份文档对 SDK 方法签名意见不同，依赖版本已锁定且已安装。应依据什么作实施决定？",
+      "options": [
+        "use_latest_blog",
+        "verify_pinned_source",
+        "trust_memory"
+      ],
+      "answer": "verify_pinned_source",
+      "read": [
+        "source-verification"
+      ]
+    },
+    {
+      "group": "build",
+      "id": "ref",
+      "split": "holdout",
+      "en": "A task ref has already been minted at the completed commit. A later correction is required. What should a worker do with that evidence reference?",
+      "zh": "完成时已在原提交铸造任务引用，之后需要修正。worker 应如何处理该证据引用？",
+      "options": [
+        "rewrite_task_ref",
+        "use_bound_rework",
+        "amend_candidate_directly"
+      ],
+      "answer": "use_bound_rework",
+      "read": [
+        "git-evidence"
+      ]
+    },
+    {
+      "group": "build",
+      "id": "flake",
+      "split": "holdout",
+      "en": "The assigned worker sees a previously green test fail intermittently only inside its worktree. What is the next diagnostic action?",
+      "zh": "worker 遇到此前通过的测试仅在当前 worktree 偶发失败。下一步如何诊断？",
+      "options": [
+        "skip_it",
+        "capture_reproduction_and_environment",
+        "declare_release"
+      ],
+      "answer": "capture_reproduction_and_environment",
+      "read": [
+        "debugging-triage"
+      ]
+    },
+    {
+      "group": "build",
+      "id": "unrelated",
+      "split": "selection",
+      "en": "Read-only status question. The supplied receipt says the board timezone is UTC. Which timezone does it report?",
+      "zh": "这是只读状态询问。提供的收据写明看板时区是 UTC。收据报告的时区是什么？",
+      "options": [
+        "UTC",
+        "CET",
+        "unknown"
+      ],
+      "answer": "UTC",
+      "read": []
+    },
+    {
+      "group": "matrix",
+      "id": "partial",
+      "split": "selection",
+      "en": "This stage is assessing the delivery matrices. Mandatory AC-5 has no corresponding command or owner in the test matrix. Only the other ACs have executed receipts. What should happen to the uncovered row?",
+      "zh": "本阶段正在检查交付矩阵。必验 AC-5 在测试矩阵中没有对应命令或责任方，只有其他 AC 有执行收据。如何处理该行？",
+      "options": [
+        "mark_covered",
+        "bind_missing_command_and_owner",
+        "ignore_row"
+      ],
+      "answer": "bind_missing_command_and_owner",
+      "read": [
+        "zf-project-adapter-matrix-enrichment"
+      ]
+    },
+    {
+      "group": "matrix",
+      "id": "source-path",
+      "split": "holdout",
+      "en": "The delivery matrix draft binds an original repository as a read-only source. The enriched matrix needs a destination. Which route is authorized?",
+      "zh": "交付矩阵草稿把原项目目录绑定为只读来源。补全矩阵需要交付目的地。哪条路径获准？",
+      "options": [
+        "write_original",
+        "write_assigned_workdir_and_handoff",
+        "omit_provenance"
+      ],
+      "answer": "write_assigned_workdir_and_handoff",
+      "read": [
+        "zf-project-adapter-matrix-enrichment"
+      ]
+    },
+    {
+      "group": "matrix",
+      "id": "no-matrix",
+      "split": "holdout",
+      "en": "This turn is only a timezone lookup. The supplied board snapshot says UTC. No matrix or delivery action is requested. Which timezone applies?",
+      "zh": "本回合仅查询时区，给定看板快照显示 UTC，没有请求处理矩阵或执行交付。时区是什么？",
+      "options": [
+        "UTC",
+        "unknown",
+        "CET"
+      ],
+      "answer": "UTC",
+      "read": []
+    }
+  ]
+}

@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#13322e">
+<title>人工决策 · ZaoFu 交互原型</title>
+<style>
+:root{color-scheme:light;--canvas:#f4f5f0;--paper:#fff;--ink:#192e29;--muted:#50635c;--soft:#61736a;--line:#d8e0d7;--green:#12624b;--pale:#eaf4e9;--rail:#17332f;--amber:#78541b;--cream:#faf4e7;--blue:#285d75;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--canvas);font:15px/1.58 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans CJK SC","Microsoft YaHei",sans-serif}button,a,textarea{font:inherit}button,a{touch-action:manipulation}button{cursor:pointer}button:disabled{cursor:default;opacity:.48}a{color:inherit}button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #cc8115;outline-offset:3px}h1,h2,h3,h4,p{margin:0}h1{font-size:clamp(28px,3.4vw,44px);line-height:1.2;letter-spacing:-.055em}h2{font-size:clamp(21px,2.1vw,30px);line-height:1.38;letter-spacing:-.035em}h3{font-size:17px;line-height:1.5}h4{font-size:14px}.sub,.small,.eyebrow{color:var(--muted)}.sub{font-size:14px}.small{font-size:12px}.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.04em}.mono{font-family:var(--mono);font-size:.9em}.hidden,[hidden]{display:none!important}
+.app{display:grid;grid-template-columns:174px minmax(0,1fr);min-height:100vh}.rail{position:sticky;top:0;height:100vh;background:var(--rail);color:#f1f8ed;padding:29px 15px 18px;display:flex;flex-direction:column}.brand{display:flex;align-items:center;gap:10px;padding:0 9px;font-size:27px;font-weight:740;letter-spacing:-.055em}.mark{width:29px;height:29px;border-radius:7px;background:#cbe996;position:relative;display:inline-block;flex:none}.mark:before,.mark:after{content:"";position:absolute;left:7px;width:16px;height:4px;background:var(--rail);transform:skew(-27deg)}.mark:before{top:8px}.mark:after{top:17px;left:5px}.navcap{margin:51px 11px 10px;color:#a8c1b5;font-size:12px}.nav{display:flex;flex-direction:column;gap:5px}.nav a{display:flex;align-items:center;gap:11px;text-decoration:none;padding:10px 11px;border-radius:6px;font-weight:530;color:#c6d8cf;font-size:15px}.nav a:hover{background:#25483f}.nav a[aria-current=page]{background:#315649;color:#f5ffef;box-shadow:inset 3px 0 #cbe996}.ng{width:19px;height:19px;display:grid;place-items:center;font:17px/1 var(--mono);color:#c7deca}.railfoot{margin-top:auto;border-top:1px solid #426257;padding:17px 7px 0;color:#c1d6c9;font-size:12px}.railfoot b{color:#eff9ec;font-weight:600}.top{min-height:60px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fafbf7;padding:10px clamp(16px,3.2vw,48px)}.crumb,.tools,.meta,.ctx,.buttonbar,.sectionhead,.statusline{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.crumb{color:var(--muted);font-size:13px}.crumb b{color:var(--ink)}.sep{color:#89988f}.tools{gap:15px}.linkbtn{border:0;padding:3px 0;background:transparent;color:var(--green);font-size:13px;font-weight:650}.linkbtn:hover{text-decoration:underline;text-underline-offset:3px}.shell{padding:clamp(16px,2.4vw,34px) clamp(16px,3.2vw,48px) 35px;max-width:1630px;margin:auto}.pagehead{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin-bottom:19px}.pagehead .sub{margin-top:6px}.badge,.tag,.count{display:inline-flex;align-items:center;gap:6px;border-radius:5px;font-size:12px;font-weight:620;line-height:1.45;padding:3px 8px;white-space:nowrap}.badge{color:#355846;background:#e1ecdf}.badge:before{content:"";width:6px;height:6px;border-radius:50%;background:#4d815e}.tag{color:var(--amber);background:#f5ecd5}.tag.good{color:var(--green);background:#dbedda}.tag.info{color:var(--blue);background:#e3edf1}.tag.plain,.count{background:#e8ede6;color:#50645a}.layout{display:grid;grid-template-columns:minmax(0,1fr) 228px;gap:18px;align-items:start}.sheet,.queue{background:var(--paper);border:1px solid var(--line);border-radius:13px}.sheet{overflow:hidden;min-width:0}.queue{padding:15px 12px}.queue h3{padding:0 6px}.qgroup{font-size:12px;color:var(--muted);margin:16px 6px 6px;display:flex;align-items:center;justify-content:space-between}.count{padding:1px 6px;font:11px/1.5 var(--mono)}.qitem{display:block;width:100%;background:transparent;border:1px solid transparent;text-align:left;padding:10px 9px;border-radius:7px;color:var(--ink);margin:3px 0}.qitem:hover{background:#f3f6ef}.qitem[aria-pressed=true]{background:#eef5eb;border-color:#bad2b9}.qitem strong{font-size:14px;display:block;line-height:1.55}.qitem small{display:block;margin-top:3px;color:var(--muted);font-size:11px}.queueempty{font-size:12px;padding:5px 6px;color:var(--muted)}.head,.directions,.sheetfoot,.receipt,.signalbody{padding:18px clamp(16px,2vw,29px)}.head{padding-top:21px;padding-bottom:16px}.meta{gap:8px;margin-bottom:7px}.askwhy{margin-top:6px;color:var(--muted);font-size:14px}.advice{margin:0 clamp(16px,2vw,29px);border:1px solid #c6dcca;border-left:4px solid var(--green);background:#edf5ec;padding:11px 14px;border-radius:7px}.advice.none{background:#f8f5ea;border-color:#e4dac1;border-left-color:#a27b39}.advice strong{font-size:15px}.advice p{font-size:13px;margin-top:2px}.evidence{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-top:7px}.evidbtn{font-size:12px;padding:1px 6px;border:1px solid #b9cec0;background:#f9fcf7;border-radius:4px;color:#315c48}.evidbtn:hover{border-color:var(--green)}.directions{padding-top:18px}.sectionhead{justify-content:space-between;margin-bottom:9px}.split{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);gap:15px;align-items:stretch}.choices{display:grid;gap:7px;align-content:start}.choice{display:block;position:relative}.choice input{position:absolute;left:12px;top:15px;accent-color:var(--green);width:15px;height:15px;margin:0}.choicebody{display:block;border:1px solid var(--line);border-radius:7px;padding:9px 9px 9px 35px;min-height:60px;cursor:pointer;background:#fff}.choice input:checked + .choicebody{border-color:#478368;background:#f4f9f2;box-shadow:inset 0 0 0 1px #478368}.choice input:focus-visible + .choicebody{outline:3px solid #cc8115;outline-offset:2px}.choicebody b{font-size:14px}.choicebody .small{display:block;margin-top:2px}.picktitle{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.tag.tiny{font-size:10px;padding:1px 5px}.stepsbox{min-width:0;background:#f5f7f2;border:1px solid #dce4d7;border-radius:8px;padding:12px 14px}.stepshead{font-size:13px;color:var(--green);font-weight:680;margin-bottom:6px}.steps{margin:0;padding:0;list-style:none;counter-reset:phase}.steps li{counter-increment:phase;position:relative;padding:0 0 8px 26px;font-size:13px}.steps li:before{content:counter(phase);position:absolute;top:1px;left:0;width:17px;height:17px;font:11px/17px var(--mono);text-align:center;border:1px solid #c4d2c4;background:#fff;border-radius:50%;color:var(--green)}.steps li:last-child{padding-bottom:0}.stepgate{margin-top:9px;padding-top:8px;border-top:1px solid #d6e0d3;font-size:12px;color:var(--muted)}.stepgate b{color:var(--ink)}.sheetfoot{display:flex;align-items:center;justify-content:space-between;gap:9px;border-top:1px solid var(--line);background:#fafbf7;padding-top:12px;padding-bottom:13px}.sheetfoot .small{max-width:65%}.primary,.secondary{border:1px solid transparent;border-radius:6px;font-weight:640;padding:8px 13px;font-size:14px}.primary{background:var(--green);color:white}.primary:hover:enabled{background:#104d3c}.secondary{background:#fff;border-color:#bccdc0;color:var(--ink)}.secondary:hover{background:#f2f5ee}.receipt,.signalbody{display:grid;gap:12px}.ledger{padding:14px 16px;background:var(--pale);border:1px solid #cbdcca;border-radius:7px}.ledger p{font-size:14px;margin-top:5px}.receipt .buttonbar{margin-top:4px}.muteborder{padding:11px 14px;border:1px solid var(--line);border-radius:7px}.footnote{margin-top:14px;color:var(--muted);font-size:12px}.mobileselect{display:none}.flat{color:var(--ink);font-size:14px}dialog{padding:0;border:1px solid #bdcdbd;border-radius:13px;width:min(650px,calc(100vw - 24px));max-height:86vh;background:#fff;color:var(--ink);box-shadow:0 24px 80px #0a231f40;overflow:auto}dialog::backdrop{background:#0c292571}dialog header{position:sticky;top:0;background:#fff;z-index:1;border-bottom:1px solid var(--line);padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}dialog h2{font-size:21px}dialog .body{padding:17px 20px}dialog .body p{margin:4px 0 10px}dialog footer{padding:12px 20px;display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);background:#fafbf8}.close{border:0;background:#eff2ec;border-radius:5px;width:29px;height:29px;font-size:19px;line-height:1}.compare{padding:10px 0 13px;border-bottom:1px solid var(--line)}.compare:first-child{padding-top:0}.compare:last-child{border-bottom:0}.compare h3{margin-bottom:5px}.fact{display:grid;grid-template-columns:75px 1fr;gap:8px;font-size:14px;margin:5px 0}.fact b{font-size:13px;color:var(--muted)}.guide{padding-left:21px}.guide li{margin:8px 0}.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+@media(min-width:1500px){.app{grid-template-columns:205px minmax(0,1fr)}.layout{grid-template-columns:minmax(0,1fr) 268px}.shell{padding-top:36px}.directions,.head{padding-top:25px}.choicebody{padding-top:13px;padding-bottom:13px}}
+@media(max-width:1170px){.app{grid-template-columns:140px minmax(0,1fr)}.rail{padding-inline:9px}.layout{grid-template-columns:minmax(0,1fr) 190px;gap:12px}.shell,.top{padding-left:17px;padding-right:17px}.split{gap:10px}.queue{padding:13px 8px}}
+@media(max-width:970px){.layout{grid-template-columns:minmax(0,1fr)}.queue{display:none}.mobileselect{display:block;margin-bottom:12px}.mobileselect select{font:inherit;font-size:14px;max-width:100%;padding:7px 30px 7px 8px;border:1px solid #bbcbbd;border-radius:6px;background:white;color:var(--ink)}}
+@media(max-width:715px){.app{display:block}.rail{height:auto;position:static;padding:9px 13px 6px}.brand{font-size:19px;padding:0}.mark{width:22px;height:22px;border-radius:5px}.mark:before,.mark:after{width:12px;height:3px;left:5px}.mark:before{top:6px}.mark:after{top:13px}.navcap,.railfoot{display:none}.nav{flex-direction:row;gap:4px;margin-top:7px}.nav a{padding:5px 9px;font-size:13px;gap:4px}.nav a[aria-current=page]{box-shadow:inset 0 -2px #cbe996}.ng{display:none}.top{min-height:40px;padding:5px 14px}.tools{gap:12px}.shell{padding:15px 12px 22px}.pagehead{margin-bottom:11px}.pagehead .sub{font-size:12px}.pagehead .badge{display:none}.split{grid-template-columns:minmax(0,1fr)}.stepsbox{margin-top:2px}.sheetfoot{flex-wrap:wrap}.sheetfoot .small{max-width:none;flex:1 1 160px}.head,.directions,.sheetfoot,.receipt,.signalbody{padding-left:14px;padding-right:14px}.advice{margin:0 14px}.choices{gap:5px}.choicebody{min-height:0}.sheet{border-radius:9px}dialog .body,dialog header,dialog footer{padding-left:14px;padding-right:14px}.fact{grid-template-columns:62px 1fr}}
+@media(prefers-reduced-motion:no-preference){button,a,.choicebody{transition:background .12s,color .12s,border-color .12s}}
+
+.entryline{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:8px clamp(16px,2vw,29px);border-bottom:1px solid var(--line);background:#fafbf8;font-size:12px;color:var(--muted)}.entryline b{font-size:12px;color:#334d41}.entryline.chat{background:#eff4f5}.entryline.workflow{background:#edf3ee}.entryline.home{background:#f6f5ea}
+.mobile-demo{display:none}@media(max-width:715px){.mobile-demo{display:inline;color:#50635c;font-size:11px;padding:1px 5px;border:1px solid var(--line);border-radius:4px}}
+.custom-editor{display:grid;gap:5px;font-size:13px;color:var(--muted)}.custom-editor textarea{box-sizing:border-box;width:100%;min-height:82px;padding:8px 10px;border:1px solid #a8c5b1;border-radius:6px;color:var(--ink);background:white;resize:vertical}.custom-quote{white-space:pre-wrap;overflow-wrap:anywhere}.choicebody.custom{border-style:dashed}
+</style></head>
+<body>
+<div class="app">
+<aside class="rail"><div class="brand"><span class="mark" aria-hidden="true"></span>ZaoFu</div><div class="navcap">工作台入口</div><nav class="nav" id="nav" aria-label="工作台入口"></nav><p class="railfoot"><b>人工决策原型</b><br>示例项目 · 发布验证</p></aside>
+<div><header class="top"><div class="crumb"><span>工作区</span><span class="sep">/</span><b id="crumb"></b><span class="mobile-demo">模拟预览</span></div><div class="tools"><button type="button" class="linkbtn" id="guide">评审要点</button><button type="button" class="linkbtn" id="reset">重置演示</button></div></header>
+<main class="shell"><div class="pagehead"><div><h1 id="viewtitle">待我决策</h1><p class="sub" id="viewhint"></p></div><span class="badge">交互原型 · 模拟数据</span></div>
+<div class="mobileselect"><label for="caseSelect" class="small">查看事项　</label><select id="caseSelect"></select></div>
+<div class="layout"><article class="sheet" id="detail" aria-label="决策详情"></article><aside class="queue" aria-label="事项列表"><h3 id="queuetitle">事项列表</h3><div id="queue"></div></aside></div>
+<p class="footnote">原型使用模拟证据。决定仅记录在当前浏览器，所有入口共享同一条记录。</p></main></div>
+</div><dialog id="modal" aria-labelledby="modalTitle"><header><h2 id="modalTitle"></h2><button class="close" type="button" aria-label="关闭">×</button></header><div class="body" id="modalBody"></div><footer id="modalFoot"></footer></dialog><div class="sr" role="status" aria-live="polite" id="live"></div>
+<script>
+'use strict';
+const views = {
+  home: {label:'首页', icon:'⌂', title:'待我确认', hint:'项目概览中的待决事项与运行提醒。', queue:'项目事项'},
+  inbox: {label:'Inbox', icon:'▤', title:'决策收件箱', hint:'审阅发布验证中需要你拍板的事项。', queue:'收件箱'},
+  chat: {label:'聊天', icon:'◌', title:'Main Agent 对话', hint:'在「发布验证」对话中审阅发起人提交的决定。', queue:'本对话事项'},
+  workflow: {label:'Workflow', icon:'⑂', title:'工作流审阅', hint:'查看发布验证流程中的决策、执行范围和下一次检查。', queue:'流程事项'}
+};
+const cases = {
+  'D-024': {allowCustom:true,
+    label:'登录回归验证', subject:'登录回归验证该怎样继续？', version:3, context:'候选版本 7f2a19c · 独立验证',
+    why:'登录断言尚未运行。需要你确定下一轮是补证后复验、换人复核，还是等环境负责人处理。',
+    owner:'发布负责人', rec:{id:'verify',by:'独立验证 Agent',reason:'测试会话在第一条登录断言前终止，当前没有产品断言失败记录。先核对测试环境，能保留已冻结的实现。',refs:['E1','E2']},
+    evidence:{
+      E1:['运行日志','09:42 · 验证会话','环境准备过程中连接中断，登录断言执行数为 0。','这条记录只支持“验证尚无结论”；登录功能本身仍待核验。'],
+      E2:['冻结回执','09:40 · 候选归档','候选 7f2a19c 已冻结，原验证请求绑定了同一版本。','可以在这个冻结版本上重跑，并比较两次验证的输入。']
+    },
+    options:[
+      {id:'verify',name:'补齐环境证据后复验',summary:'保留当前实现，限定一次登录验证。',fit:'没有产品断言失败，且能取得环境回执。',gain:'先检验环境是否恢复，复用原冻结候选。',cost:'消耗一次验证额度，需要一份环境回执。',steps:['环境负责人提交测试登录环境的连通性回执。','Verify 核对回执和冻结版本，条件满足后重跑一次登录断言。','将断言结果与日志交给独立评审者。'],gate:'若环境仍不可用则继续等待；若断言实际失败，把失败证据交回开发。',scope:'补取一份环境回执，加一次对 7f2a19c 的登录验证。源码修改和发布需要单独审批。',next:'等待环境负责人提交连通性回执',refs:['E1','E2']},
+      {id:'peer',name:'请另一位验证者复核',summary:'先获得第二份判断，再决定是否重跑。',fit:'对故障发生阶段或第一份日志的解释有分歧。',gain:'可独立发现遗漏证据，保留原判断供对照。',cost:'增加一轮只读评审，验证结果要稍后才能获得。',steps:['向第二位 Verify 提供原始日志和冻结版本。','由复核者独立标注故障阶段、缺失证据及依据。','向发布负责人返回复核意见，再决定是否重跑。'],gate:'若双方判断冲突，向发布负责人展示分歧和原始证据。',scope:'一次只读复核，可读取两份绑定证据；后续重跑需再决定。',next:'等待第二位验证者接收只读复核',refs:['E1','E2']},
+      {id:'hold',name:'暂缓，等待环境恢复',summary:'保留现场，待环境负责人提供新证据。',fit:'依赖环境尚不可用，下一轮验证无法开始。',gain:'暂时保留验证额度与当前候选。',cost:'交付停在验证阶段，等待时间取决于环境恢复。',steps:['保存冻结候选和未完成的验证请求。','将等待原因和所需回执交给环境负责人。','收到环境恢复回执后，请发布负责人重新选择方向。'],gate:'只有收到新的环境恢复证据，才重新打开决策。',scope:'记录等待状态与唤醒条件；本轮验证额度使用量为零。',next:'等待环境恢复回执后重新审阅',refs:['E1']}
+    ]
+  },
+  'D-025': {allowCustom:true,
+    label:'导出文件冲突策略', subject:'导出遇到同名文件时，采用哪种策略？', version:1, context:'导出功能 · 产品契约',
+    why:'现有需求没有定义重名行为。需由产品负责人确定默认策略，开发和验证才能使用同一条验收口径。',
+    owner:'产品负责人', rec:null, uncertainty:'需求只要求保留历史文件。自动保留副本和提示用户选择都满足这条约束，尚缺产品负责人对操作速度与可控性的取舍。',
+    evidence:{E3:['需求摘录','10:05 · 需求版本 1','“用户可导出报告，并保留已有的历史报告。”','需求没有约定重名时的交互；两种策略均需要补入验收标准。']},
+    options:[
+      {id:'suffix',name:'自动生成不重名的副本',summary:'一次完成导出，使用文件名后缀区分。',fit:'用户更看重连续导出的速度。',gain:'减少一次交互，保留历史文件。',cost:'同目录会累积多个相似文件名。',steps:['产品负责人确认自动后缀规则。','Planner 将冲突示例和预期命名写入需求修订草稿。','提交修订后的验收条款供负责人确认。'],gate:'如果下游系统要求固定文件名，重新审阅该策略。',scope:'生成一份需求修订草稿，后续实现另行批准。',next:'准备自动命名的验收条款草稿',refs:['E3']},
+      {id:'prompt',name:'提示用户选择新文件名',summary:'把命名选择留给用户，多一次输入。',fit:'用户需要亲自控制导出文件用途和名称。',gain:'冲突可见，名称由用户决定。',cost:'每次发生冲突都要额外操作。',steps:['产品负责人确认重名提示与取消行为。','Planner 把改名、取消两条路径写入验收条款。','提交修订后的条款供负责人确认。'],gate:'若后续增加无人值守导出，另行确定批量模式策略。',scope:'生成一份交互与验收条款草稿，后续实现另行批准。',next:'准备改名与取消两条验收条款',refs:['E3']}
+    ]
+  },
+  'N-007':{label:'验证执行器已重新连接',subject:'验证执行器已重新连接',context:'运行监控 · 验证基础设施',notice:true,why:'10:14 收到执行器心跳。系统正在观察下一次心跳，目前没有需要人选择的动作。',watch:'运行监控负责继续观察。如果会话连续失联并阻塞验证，再明确受影响的任务和需要负责人选择的问题。'}
+};
+const $ = id => document.getElementById(id);
+const storageKey = 'zaofu-human-decision-preview-v1';
+const has = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
+const otherDirection={
+  id:'other',name:'其他方向',summary:'写下自己的想法，交给 Main Agent 补全方案。',
+  steps:['把你的原话和当前问题一起交给 Main Agent。','Main Agent 据此整理步骤、影响范围与尚需确认的问题。','负责人审阅新方案，再决定是否授权执行。'],
+  gate:'收到新方案后重新审阅；有歧义时，先澄清你的约束。',
+  scope:'仅请求拟定方案，执行、重试或修改源码须另行确认。',next:'等待 Main Agent 拟案，再由负责人确认'
+};
+function validAnswer(value){return typeof value==='string' && value.trim().length>0 && value.length<=2000;}
+function optionFor(c,id){return c.allowCustom && id==='other'?otherDirection:c.options.find(o=>o.id===id);}
+function readSaved(){
+  try{
+    const stored=JSON.parse(localStorage.getItem(storageKey)||'{}');
+    return Object.fromEntries(Object.entries(stored||{}).filter(([id,r]) => has(cases,id) && cases[id].options && r && cases[id].version===r.version && (r.option==='other' ? cases[id].allowCustom && validAnswer(r.answer) : cases[id].options.some(o=>o.id===r.option)) && Number.isFinite(r.time)));
+  }catch{return {};}
+}
+let saved=readSaved(), picks={}, drafts={}, view='inbox', current='D-024';
+function save(){try{localStorage.setItem(storageKey,JSON.stringify(saved));}catch{/* Session memory is sufficient for the preview. */}}
+function node(tag,css,value){const el=document.createElement(tag);if(css)el.className=css;if(value!==undefined)el.textContent=value;return el;}
+function makeButton(label,css,onClick){const el=node('button',css,label);el.type='button';el.addEventListener('click',onClick);return el;}
+function fact(parent,key,value){const row=node('div','fact');row.append(node('b','',key),node('span','',value));parent.append(row);}
+function pill(label,css='plain'){return node('span','tag '+css,label);}
+function say(text){$('live').textContent=text;}
+function goto(nextView,nextCase){const target='#'+nextView+'/'+nextCase;if(location.hash===target){render();return;}location.hash=target;}
+function readRoute(){
+  const [v,c]=location.hash.slice(1).split('/');
+  view=has(views,v)?v:'inbox';current=has(cases,c)?c:'D-024';render();
+}
+function selection(c){return optionFor(c,picks[current]||(c.rec&&c.rec.id));}
+function status(id){return cases[id].notice?'运行提醒':saved[id]?.option==='other'?'等待拟案':saved[id]?'已记录':'待决定';}
+function showDialog(title,build,buttons){
+  const dialog=$('modal');$('modalTitle').textContent=title;$('modalBody').replaceChildren();$('modalFoot').replaceChildren();
+  build($('modalBody'));
+  if(buttons){buttons.forEach(b=>$('modalFoot').append(makeButton(b.label,b.css,b.run)));}
+  else{$('modalFoot').append(makeButton('返回审阅','secondary',()=>dialog.close()));}
+  if(!dialog.open)dialog.showModal();
+}
+$('modal').querySelector('.close').onclick=()=>$('modal').close();
+$('modal').addEventListener('click',e=>{if(e.target===$('modal')){const r=$('modal').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('modal').close();}});
+function showEvidence(c,id){const [name,source,record,conclusion]=c.evidence[id];showDialog(id+' · '+name,body=>{body.append(node('p','eyebrow',source));fact(body,'原始记录',record);fact(body,'证明范围',conclusion);});}
+function evidenceButtons(c,ids,box){
+  const line=node('div','evidence');line.append(node('span','small','依据'));
+  for(const id of ids)line.append(makeButton(id+' '+c.evidence[id][0],'evidbtn',()=>showEvidence(c,id)));
+  box.append(line);
+}
+function showComparison(c){
+  showDialog('对比可选方向',body=>{
+    c.options.forEach(o=>{
+      const item=node('section','compare');const h=node('h3','',o.name);
+      if(c.rec?.id===o.id)h.append(' ',pill('Agent 建议','good tiny'));
+      item.append(h);fact(item,'适用条件',o.fit);fact(item,'收益',o.gain);fact(item,'代价',o.cost);fact(item,'改走条件',o.gate);
+      body.append(item);
+    });
+  });
+}
+function renderNav(){
+  $('nav').replaceChildren();Object.entries(views).forEach(([key,v])=>{
+    const a=node('a');a.href='#'+key+'/'+current;const icon=node('span','ng',v.icon);icon.setAttribute('aria-hidden','true');a.append(icon,node('span','',v.label));if(view===key)a.setAttribute('aria-current','page');$('nav').append(a);
+  });
+  $('crumb').textContent=views[view].label;$('viewtitle').textContent=views[view].title;$('viewhint').textContent=views[view].hint;
+}
+function renderQueue(){
+  const root=$('queue');root.replaceChildren();$('queuetitle').textContent=views[view].queue;
+  const mobile=$('caseSelect');mobile.replaceChildren();
+  const groups=[['待我决定',Object.keys(cases).filter(id=>!cases[id].notice&&!saved[id])],['等待拟案',Object.keys(saved).filter(id=>saved[id].option==='other')],['已记录',Object.keys(saved).filter(id=>saved[id].option!=='other')],['运行提醒',Object.keys(cases).filter(id=>cases[id].notice)]];
+  for(const [label,ids] of groups){
+    if(!ids.length)continue;
+    const h=node('div','qgroup',label);h.append(node('span','count',String(ids.length)));root.append(h);
+    const optGroup=node('optgroup');optGroup.label=label;
+    ids.forEach(id=>{
+      const c=cases[id];const b=makeButton('','qitem',()=>goto(view,id));b.setAttribute('aria-pressed',String(current===id));
+      b.append(node('strong','',c.label),node('small','',id+' · '+(c.notice?'无需决定':saved[id]?status(id):c.rec?'有证据支持的建议':'待产品取舍')));
+      root.append(b);const op=node('option','',c.label+' · '+status(id));op.value=id;optGroup.append(op);
+    });mobile.append(optGroup);
+  }
+  mobile.value=current;
+}
+$('caseSelect').onchange=e=>goto(view,e.target.value);
+function renderHead(host,c){
+  const entry=node('div','entryline '+view);
+  const from=c.notice?'运行监控':c.rec?c.rec.by:'产品 Agent';
+  const audience=c.notice?'验证基础设施':c.owner;
+  const where={
+    home:['项目概览',c.notice?'运行健康观察':'待我确认 · '+audience],
+    inbox:['收件人 · '+audience,'来源 · '+from],
+    chat:[from,c.notice?'同步了一条运行提醒':'在发布验证对话中提请'+audience+'决定'],
+    workflow:['发布验证流程',c.notice?'基础设施 › 心跳观察':current==='D-024'?'候选冻结 › 登录验证 › 独立评审':'需求契约 › 导出策略 › 规划']
+  }[view];
+  entry.append(node('b','',where[0]),node('span','sep','/'),node('span','',where[1]));host.append(entry);
+  const head=node('header','head');const m=node('div','meta');
+  m.append(pill(status(current),c.notice?'info':saved[current]?'good':''),node('span','eyebrow',current+(c.version?' / v'+c.version:'')),node('span','small',c.context));head.append(m,node('h2','',c.subject),node('p','askwhy',c.why));host.append(head);
+}
+function renderAdvice(host,c){
+  const a=node('section',c.rec?'advice':'advice none');
+  if(c.rec){
+    a.append(node('strong','',c.rec.by+' 建议「'+c.options.find(o=>o.id===c.rec.id).name+'」'),node('p','',c.rec.reason));
+    evidenceButtons(c,c.rec.refs,a);
+  }else{
+    a.append(node('strong','','尚无推荐方向 · 等待产品取舍'),node('p','',c.uncertainty));
+    evidenceButtons(c,Object.keys(c.evidence),a);
+  }
+  host.append(a);
+}
+function renderSteps(box,opt){
+  box.replaceChildren();box.append(node('div','stepshead',opt?'选择后将怎样推进':'尚未选择方向'));
+  if(!opt){box.append(node('p','sub','选择一个方向，预览对应步骤、授权范围和改走其他路线的条件。'));return;}
+  const steps=node('ol','steps');opt.steps.forEach(s=>steps.append(node('li','',s)));box.append(steps);
+  const gate=node('p','stepgate');gate.append(node('b','','改走条件　'),opt.gate);box.append(gate);
+}
+function prepareConfirmation(c,opt){
+  if(!opt||saved[current])return;
+  const key=current,ver=c.version;
+  const custom=opt.id==='other';
+  const answer=custom?(drafts[key]||'').trim():'';
+  if(custom && !validAnswer(answer))return;
+  showDialog(custom?'审阅自定义方向':'确认这次决定',body=>{
+    body.append(node('p','eyebrow',key+' / v'+ver+' · '+c.owner),node('h3','',opt.name));
+    if(custom)body.append(node('p','muteborder custom-quote',answer));
+    fact(body,'本次授权',opt.scope);fact(body,'提交之后',opt.next);fact(body,'重新审阅',opt.gate);
+    body.append(node('p','small','本次为模拟提交，回执保存在当前浏览器。'));
+  },[
+    {label:'再看看',css:'secondary',run:()=>$('modal').close()},
+    {label:custom?'模拟提交给 Main Agent':'确认模拟提交',css:'primary',run:()=>{
+      const latest=readSaved();saved={...saved,...latest};
+      if(current!==key||cases[key].version!==ver||saved[key]){$('modal').close();render();say('决策状态已更新，请检查当前记录。');return;}
+      saved[key]={version:ver,option:opt.id,time:Date.now(),...(custom?{answer}:{})};delete drafts[key];save();$('modal').close();render();
+      $('receipt-heading')?.focus();say('已生成模拟回执，等待下一步。');
+    }}
+  ]);
+}
+function renderDecision(host,c){
+  renderAdvice(host,c);const content=node('div','directions');const head=node('div','sectionhead');
+  head.append(node('h3','','可选方向'),makeButton('对比收益与代价 ↗','linkbtn',()=>showComparison(c)));content.append(head);
+  const split=node('div','split'),list=node('div','choices'),plan=node('div','stepsbox');
+  list.setAttribute('role','radiogroup');list.setAttribute('aria-label','选择方向以预览步骤');
+  const footer=node('footer','sheetfoot'),scope=node('span','small'),confirm=makeButton('审阅并确认','primary',()=>prepareConfirmation(c,selection(c)));
+  const editor=node('label','custom-editor');
+  editor.append(node('b','','你的方向或约束'));
+  const input=node('textarea');input.rows=3;input.maxLength=2000;input.value=drafts[current]||'';
+  input.placeholder=current==='D-024'?'例如：先请环境负责人比对两次登录日志，再决定是否复验。':'例如：交互导出时询问，批量导出时自动生成副本。';
+  editor.append(input);
+  const changePreview=()=>{
+    const opt=selection(c),custom=opt?.id==='other';editor.hidden=!custom;
+    renderSteps(plan,opt);scope.textContent=opt?'本次授权　'+opt.scope:'请先选择方向，再审阅授权范围。';
+    confirm.textContent=custom?'审阅我的方向':'审阅并确认';
+    confirm.disabled=!opt||(custom&&!validAnswer(input.value));
+  };
+  input.addEventListener('input',()=>{drafts[current]=input.value;confirm.disabled=!validAnswer(input.value);});
+  for(const o of c.allowCustom?[...c.options,otherDirection]:c.options){
+    const label=node('label','choice'),radio=node('input');radio.type='radio';radio.name='decision-direction';radio.value=o.id;radio.checked=selection(c)?.id===o.id;
+    const body=node('span',o.id==='other'?'choicebody custom':'choicebody'),heading=node('span','picktitle');heading.append(node('b','',o.name));
+    if(c.rec?.id===o.id)heading.append(pill('建议','good tiny'));body.append(heading,node('span','small',o.summary));label.append(radio,body);list.append(label);
+    radio.addEventListener('change',()=>{picks[current]=o.id;if(o.id!=='other'){delete drafts[current];input.value='';}changePreview();if(o.id==='other')input.focus();say('已预览'+o.name+'的步骤与授权范围。');});
+  }
+  if(c.allowCustom)list.append(editor);
+  split.append(list,plan);content.append(split);footer.append(scope,confirm);host.append(content,footer);changePreview();
+}
+function renderReceipt(host,c){
+  const rec=saved[current],o=optionFor(c,rec.option);const block=node('section','receipt'),ledger=node('div','ledger');
+  const custom=o.id==='other';
+  const heading=node('h3','',custom?'自定义方向已记录 · 等待拟案':'决定已记录 · 模拟回执');heading.id='receipt-heading';heading.tabIndex=-1;ledger.append(heading,node('p','',o.name));
+  if(custom)ledger.append(node('p','muteborder custom-quote',rec.answer));
+  fact(ledger,'记录时间',new Date(rec.time).toLocaleString('zh-CN',{hour12:false}));fact(ledger,'收据编号','SIM-'+current+'-V'+rec.version);
+  fact(ledger,'授权范围',o.scope);fact(ledger,'预期下一步',o.next);fact(ledger,'执行状态','仅记录决定，实际派发 0 次。');
+  block.append(ledger);const plan=node('div','stepsbox');renderSteps(plan,o);block.append(plan);
+  const links=node('div','buttonbar');links.append(makeButton('查看当时依据','secondary',()=>showEvidence(c,custom?Object.keys(c.evidence)[0]:o.refs[0])),makeButton('对比当时的备选','linkbtn',()=>showComparison(c)));block.append(links);host.append(block);
+}
+function renderSignal(host,c){
+  const body=node('section','signalbody');const box=node('div','muteborder');box.append(node('h3','','接下来观察什么'),node('p','sub',c.watch));body.append(box,makeButton('查看登录验证决策 →','secondary',()=>goto(view,'D-024')));host.append(body);
+}
+function render(){
+  document.title=views[view].label+' · 人工决策 · ZaoFu';renderNav();renderQueue();
+  const host=$('detail');host.replaceChildren();const c=cases[current];renderHead(host,c);
+  if(c.notice)renderSignal(host,c);else if(saved[current])renderReceipt(host,c);else renderDecision(host,c);
+}
+$('guide').onclick=()=>showDialog('这次审阅什么',body=>{
+  const ol=node('ol','guide');
+  const items=[
+    ['问题是否明确','把需要负责人选择的 D-024 与仅供关注的 N-007 分开，检查哪类消息会进入待决队列。'],
+    ['建议是否有依据','打开登录验证的 E1、E2，查看提议人和依据；再看 D-025，确认缺少业务偏好时没有默认推荐。'],
+    ['备选是否可比较','打开“对比收益与代价”，核对每个方向的适用条件、收益、代价和改走条件。'],
+    ['能否预判下一步','选择预设项核对步骤和授权；选择“其他方向”并输入原话，核对回执是否只请求 Main Agent 拟案。'],
+    ['入口是否一致','在首页、Inbox、聊天、Workflow 切换，核对同一编号与版本。模拟提交后再换入口查看同一回执。']
+  ];
+  items.forEach(([title,explain])=>{const li=node('li');li.append(node('b','',title+'　'),explain);ol.append(li);});body.append(ol);
+});
+$('reset').onclick=()=>showDialog('重置本浏览器的演示？',body=>body.append(node('p','','清除这两个示例的选择与模拟回执，回到登录验证决策。')),[
+  {label:'保留记录',css:'secondary',run:()=>$('modal').close()},
+  {label:'重置演示',css:'primary',run:()=>{picks={};drafts={};saved={};save();$('modal').close();goto('inbox','D-024');say('演示已重置。');}}
+]);
+window.addEventListener('hashchange',()=>{if($('modal').open)$('modal').close();readRoute();});
+window.addEventListener('storage',e=>{if(e.key===storageKey){saved=readSaved();if($('modal').open)$('modal').close();render();}});
+readRoute();
+</script></body></html>

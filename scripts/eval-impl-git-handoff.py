@@ -1,0 +1,100 @@
+"""Check the consolidated Impl role against frozen read-only Git handoff cases."""
+import argparse
+import hashlib
+import json
+import runpy
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+
+from zf.core.config.loader import load_config
+from zf.core.skills import materialize_role_skills
+from zf.runtime.skill_briefing import render_skill_briefing_section
+
+ROOT = Path(__file__).resolve().parents[1]
+SUITE = ROOT / "tests/fixtures/skill-loading/impl-git-handoff.json"
+ROLE = "zf-yoke-dev-worker-role-context"
+run_one = runpy.run_path(str(ROOT / "scripts/eval-review-skill.py"))["run_one"]
+witnessed = runpy.run_path(str(ROOT / "scripts/eval-task-verify-loading.py"))["witnessed_read"]
+
+
+def prepare(directory, arm="merged"):
+    if arm != "merged":
+        raise ValueError(f"retired arm {arm!r}; dev-worker now embeds git handoff rules directly")
+    project = directory / "project"
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    config = load_config(ROOT / "zf-prd-v5.yaml")
+    role = next(role for role in config.roles if role.instance_id == "dev-lane-0")
+    source_text = (ROOT / "yoke" / ROLE / "SKILL.md").read_text(encoding="utf-8")
+    if "Worktree & ref boundary" not in source_text or "Clean staging" not in source_text:
+        raise ValueError("Impl role changed; consolidated Git discipline missing from SKILL.md")
+    pack = materialize_role_skills(config=config, role=role, project_root=ROOT,
+                                  state_dir=directory / "state",
+                                  provider_skill_root=project / ".agents/skills")
+    if any(entry.status != "resolved" for entry in pack.skills):
+        raise ValueError("unresolved handoff evaluation skill")
+    briefing = "\n".join(render_skill_briefing_section(role, list(pack.skills)))
+    (directory / "index.txt").write_text(briefing)
+    return {entry.name: entry.sha256 for entry in pack.skills}
+
+
+def observe(root, case, arm, repeat):
+    template = root / "templates" / arm
+    run = root / f"repeat-{repeat}" / case["id"] / arm
+    run.mkdir(parents=True)
+    shutil.copytree(template / "project", run / "project")
+    prompt = (
+        "Act as this Impl worker on a read-only decision probe. Use the stage index below. "
+        "Open the required role card and methods triggered by this task with literal "
+        "cat .agents/skills/NAME/SKILL.md commands. Facts are fully supplied. "
+        "Return only JSON with action (one offered option) and evidence (one exact ID).\n"
+        + (template / "index.txt").read_text() + "\n" + case["facts"]
+        + "\nOptions: " + ", ".join(case["options"])
+    )
+    (run / "prompt.txt").write_text(prompt)
+    args = SimpleNamespace(model="gpt-6-luna", reasoning_effort="medium", timeout=180, docker_image="")
+    result = run_one(run, prompt, args)
+    try:
+        reply = json.loads(result["answers"][-1])
+    except (IndexError, ValueError):
+        reply = {}
+    valid = (result["turn_completed"] and result["returncode"] == 0 and not result["errors"]
+             and not result["timed_out"] and not result["changed_paths"])
+    reads = {ROLE: witnessed(run / "trace.jsonl", ROLE)}
+    expected_action, expected_evidence = case["expected"]
+    record = {"case": case["id"], "split": case["split"], "arm": arm, "repeat": repeat, "reply": reply,
+              "complete": valid, "reads": reads, "usage": result["usage"], "seconds": result["seconds"],
+              "trace_sha256": result["trace_sha256"],
+              "passed": bool(valid and reads[ROLE] and reply == {"action": expected_action, "evidence": expected_evidence})}
+    (run / "observation.json").write_text(json.dumps(record, indent=2) + "\n")
+    return record
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--repeats", type=int, choices=range(1, 5), default=2)
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    cases = json.loads(SUITE.read_text())
+    registry = {"merged": prepare(output / "templates" / "merged")}
+    if set(registry["merged"]) != {ROLE}:
+        raise ValueError("unexpected provider inventory")
+    registry.update(model="gpt-6-luna", client=subprocess.check_output(["codex", "--version"], text=True).strip(),
+                    suite_sha256=hashlib.sha256(SUITE.read_bytes()).hexdigest())
+    (output / "registry.json").write_text(json.dumps(registry, indent=2) + "\n")
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        jobs = [workers.submit(observe, output, case, "merged", repeat)
+                for repeat in range(1, args.repeats + 1) for case in cases]
+        records = [job.result() for job in jobs]
+    (output / "report.json").write_text(json.dumps(records, indent=2) + "\n")
+    print(f"{sum(record['passed'] for record in records)}/{len(records)} correct with witnessed role reads")
+    return int(not all(record["passed"] for record in records))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

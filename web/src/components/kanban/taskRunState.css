@@ -1,0 +1,23 @@
+.task-run-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-13);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.task-run-state svg { flex: none; color: var(--brand-strong); }
+.task-run-state[data-tone="completed"] svg { color: var(--success); }
+.task-run-state:is([data-tone="paused"], [data-tone="attention"]) svg { color: var(--warning); }
+.task-run-state[data-tone="failed"] svg { color: var(--destructive); }
+.task-run-revision {
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--input);
+  line-height: 1.1;
+  font-size: var(--text-12);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}

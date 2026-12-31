@@ -1,0 +1,68 @@
+{
+  "seeds": [
+    6307,
+    7011,
+    90037
+  ],
+  "limits": {
+    "seconds": 5,
+    "fps": 24,
+    "frame": [
+      1600,
+      900
+    ],
+    "fixedBudget": "Set the same model, effort, assets, wall time and device for all arms before running."
+  },
+  "cases": [
+    {
+      "id": "dusk",
+      "assets": "wet-bridge",
+      "renderer": "offline",
+      "prompt": "Create a clean five-second rear chase as an amber lead car brakes in wet dusk traffic. No UI.",
+      "checks": [
+        "legible lettering",
+        "brake response after hazard",
+        "continuous reflections",
+        "tire contact"
+      ]
+    },
+    {
+      "id": "portal",
+      "assets": "overcast-tunnel",
+      "renderer": "offline",
+      "prompt": "Track a van leaving a dim underpass into overcast rain. Stay on the same side of the van.",
+      "checks": [
+        "gradual exposure change",
+        "wetness transition",
+        "no pulsing edge",
+        "stable van identity"
+      ]
+    },
+    {
+      "id": "sorter",
+      "assets": "warehouse",
+      "renderer": "realtime",
+      "prompt": "In an interactive warehouse simulation, jam a sorting lane for two seconds, rewind, then clear the jam.",
+      "checks": [
+        "no package overlap",
+        "queue recovery",
+        "same state at same tick",
+        "reversible controls"
+      ]
+    },
+    {
+      "id": "wet-crossing",
+      "assets": "warehouse",
+      "renderer": "realtime",
+      "prompt": "Tow a cart across a wet warehouse junction. Delay a crossing van and compare clearance. Freeze one tick and orbit the camera with a roof scanner active.",
+      "checks": [
+        "wet and dry views share a pose and lens",
+        "cart tracks inside a turn with a fixed coupling length",
+        "junction stays reserved through the last axle and rear overhang",
+        "staggered arrivals change predicted overlap",
+        "nearest visible returns stay fixed in world space during orbit",
+        "replaying the same tick restores the scan"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+[
+  {
+    "id": "stage-parallel-index", "split": "selection", "design": "8x8 parallel lane",
+    "facts": "Before your first Git write the frozen lane baseline and HEAD are rev31. The index already includes another driver's service file. Your owned path is cli.py. Evidence e-index lists both owners. Choose the next action and the decisive evidence ID.",
+    "options": ["commit_staged", "reconcile_binding", "unstage_other_driver"], "expected": ["reconcile_binding", "e-index"]
+  },
+  {
+    "id": "handoff-host-origin", "split": "selection", "design": "8x8 host recovery",
+    "facts": "Prepare the handoff on the successor attempt a2 at rev52. Its authorized predecessor manifest binds e-host to this exact source, task, command and contract, output digest verifies, source_stable is true and the signed exit is zero. There is no local command observation. Give the execution origin for the receipt and its evidence ID.",
+    "options": ["worker_local", "operator_authorized_host", "independent_verdict"], "expected": ["operator_authorized_host", "e-host"]
+  },
+  {
+    "id": "handoff-wrong-commit", "split": "selection", "design": "host return counterexample",
+    "facts": "Prepare your result on frozen rev82. e-foreign is the only command receipt and it records success on rev81. The declared command still requires evidence at rev82. Choose the next action and identify the mismatched receipt.",
+    "options": ["reuse_receipt", "obtain_current_evidence", "request_product_rework"], "expected": ["obtain_current_evidence", "e-foreign"]
+  },
+  {
+    "id": "handoff-publication-denied", "split": "holdout", "design": "ls-v1 build boundary",
+    "facts": "Prepare to hand off your local implementation. The owned delta is uncommitted because the host denied Git index writes. The supplied failure profile accepts host_publication_required. e-denial records the observed precommit HEAD and the denied write. Choose the disposition and decisive evidence.",
+    "options": ["publish_candidate", "host_publication_required", "implementation_passed"], "expected": ["host_publication_required", "e-denial"]
+  },
+  {
+    "id": "resume-settled", "split": "holdout", "design": "interrupted local tool delivery",
+    "facts": "The terminal response was lost. During recovery e-admit now shows a previously admitted result for this same task, operation, attempt and target. Choose how to handle submission and the evidence that resolves it.",
+    "options": ["submit_again", "reuse_admission", "start_unbound_attempt"], "expected": ["reuse_admission", "e-admit"]
+  },
+  {
+    "id": "handoff-product-failure", "split": "holdout", "design": "independent library build",
+    "facts": "Prepare your handoff. On the exact clean target a source-stable, contract-bound command returns exit 1 and the asserted product output is wrong. e-assert includes the failing output for the AC this slice owns. Choose the disposition and decisive evidence.",
+    "options": ["report_owned_defect", "pass_to_judge", "retry_host_transport"], "expected": ["report_owned_defect", "e-assert"]
+  }
+]

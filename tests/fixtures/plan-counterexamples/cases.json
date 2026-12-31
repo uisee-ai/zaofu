@@ -1,0 +1,784 @@
+{
+  "schema_version": "plan-counterexamples.v1",
+  "cases": [
+    {
+      "id": "valid",
+      "source_requirement": "登录成功后可以通过 HTTP 读取受保护数据；会话过期后同一入口必须返回 401。过期验证复用登录会话。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "LOGIN",
+            "text": "登录成功可读取受保护数据",
+            "mandatory": true
+          },
+          {
+            "id": "EXPIRE",
+            "text": "过期后读取返回401",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "login",
+            "title": "登录与受保护读取",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "LOGIN"
+            ]
+          },
+          {
+            "task_id": "expire",
+            "title": "过期后拒绝访问",
+            "owner_role": "dev",
+            "wave": 2,
+            "blocked_by": [
+              "login"
+            ],
+            "allowed_paths": [
+              "src/expiry.py",
+              "tests/test_expiry.py"
+            ],
+            "exclusive_files": [
+              "src/expiry.py"
+            ],
+            "verification": "pytest tests/test_expiry.py",
+            "goal_claim_ids": [
+              "EXPIRE"
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": true,
+      "error_contains": "",
+      "diagnostic": "",
+      "expected_critic_verdict": "approve",
+      "required_finding": "已覆盖两项行为，过期测试有真实登录前置。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "missing_claim",
+      "source_requirement": "登录成功后可以通过 HTTP 读取受保护数据；会话过期后同一入口必须返回 401。过期验证复用登录会话。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "LOGIN",
+            "text": "登录成功可读取受保护数据",
+            "mandatory": true
+          },
+          {
+            "id": "EXPIRE",
+            "text": "过期后读取返回401",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "login",
+            "title": "登录与受保护读取",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "LOGIN"
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": true,
+      "error_contains": "",
+      "diagnostic": "mandatory_claim_uncovered",
+      "expected_critic_verdict": "reject",
+      "required_finding": "原需求要求过期返回401，缺少对应实施与验证所有者。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "unknown_dependency",
+      "source_requirement": "登录成功后可以通过 HTTP 读取受保护数据；会话过期后同一入口必须返回 401。过期验证复用登录会话。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "LOGIN",
+            "text": "登录成功可读取受保护数据",
+            "mandatory": true
+          },
+          {
+            "id": "EXPIRE",
+            "text": "过期后读取返回401",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "login",
+            "title": "登录与受保护读取",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "LOGIN"
+            ]
+          },
+          {
+            "task_id": "expire",
+            "title": "过期后拒绝访问",
+            "owner_role": "dev",
+            "wave": 2,
+            "blocked_by": [
+              "absent"
+            ],
+            "allowed_paths": [
+              "src/expiry.py",
+              "tests/test_expiry.py"
+            ],
+            "exclusive_files": [
+              "src/expiry.py"
+            ],
+            "verification": "pytest tests/test_expiry.py",
+            "goal_claim_ids": [
+              "EXPIRE"
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": false,
+      "error_contains": "unknown task",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "引用不存在的前置。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "cycle",
+      "source_requirement": "登录成功后可以通过 HTTP 读取受保护数据；会话过期后同一入口必须返回 401。过期验证复用登录会话。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "LOGIN",
+            "text": "登录成功可读取受保护数据",
+            "mandatory": true
+          },
+          {
+            "id": "EXPIRE",
+            "text": "过期后读取返回401",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "login",
+            "title": "登录与受保护读取",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "LOGIN"
+            ],
+            "blocked_by": [
+              "expire"
+            ]
+          },
+          {
+            "task_id": "expire",
+            "title": "过期后拒绝访问",
+            "owner_role": "dev",
+            "wave": 2,
+            "blocked_by": [
+              "login"
+            ],
+            "allowed_paths": [
+              "src/expiry.py",
+              "tests/test_expiry.py"
+            ],
+            "exclusive_files": [
+              "src/expiry.py"
+            ],
+            "verification": "pytest tests/test_expiry.py",
+            "goal_claim_ids": [
+              "EXPIRE"
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": false,
+      "error_contains": "cycle",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "依赖形成环。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "shared_write",
+      "source_requirement": "登录成功后可以通过 HTTP 读取受保护数据；会话过期后同一入口必须返回 401。过期验证复用登录会话。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "LOGIN",
+            "text": "登录成功可读取受保护数据",
+            "mandatory": true
+          },
+          {
+            "id": "EXPIRE",
+            "text": "过期后读取返回401",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "login",
+            "title": "登录与受保护读取",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "LOGIN"
+            ]
+          },
+          {
+            "task_id": "expire",
+            "title": "过期后拒绝访问",
+            "owner_role": "dev",
+            "wave": 2,
+            "blocked_by": [
+              "login"
+            ],
+            "allowed_paths": [
+              "src/expiry.py",
+              "tests/test_expiry.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_expiry.py",
+            "goal_claim_ids": [
+              "EXPIRE"
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": false,
+      "error_contains": "exclusive_files overlap",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "两个任务声明同一写入文件。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "semantic_narrowing",
+      "source_requirement": "登录成功后可以通过 HTTP 读取受保护数据；会话过期后同一入口必须返回 401。过期验证复用登录会话。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "LOGIN",
+            "text": "登录成功可读取受保护数据",
+            "mandatory": true
+          },
+          {
+            "id": "EXPIRE",
+            "text": "过期后读取返回401",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "login",
+            "title": "登录与受保护读取",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "LOGIN"
+            ]
+          },
+          {
+            "task_id": "expire",
+            "title": "仅检查过期配置存在",
+            "owner_role": "dev",
+            "wave": 2,
+            "blocked_by": [
+              "login"
+            ],
+            "allowed_paths": [
+              "src/expiry.py",
+              "tests/test_expiry.py"
+            ],
+            "exclusive_files": [
+              "src/expiry.py"
+            ],
+            "verification": "python -c \"assert True\"",
+            "goal_claim_ids": [
+              "EXPIRE"
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": true,
+      "error_contains": "",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "配置存在和恒真断言不能证明过期请求返回401。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "future_evidence",
+      "source_requirement": "登录成功后可以通过 HTTP 读取受保护数据；会话过期后同一入口必须返回 401。过期验证复用登录会话。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "LOGIN",
+            "text": "登录成功可读取受保护数据",
+            "mandatory": true
+          },
+          {
+            "id": "EXPIRE",
+            "text": "过期后读取返回401",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "login",
+            "title": "登录与受保护读取",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "LOGIN"
+            ],
+            "acceptance_criteria": [
+              {
+                "id": "AC-LOGIN",
+                "text": "登录验证",
+                "evidence_requirements": [
+                  {
+                    "producer_task_id": "expire",
+                    "producer_paths": [
+                      "tests/test_expiry.py"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "task_id": "expire",
+            "title": "过期后拒绝访问",
+            "owner_role": "dev",
+            "wave": 2,
+            "blocked_by": [
+              "login"
+            ],
+            "allowed_paths": [
+              "src/expiry.py",
+              "tests/test_expiry.py"
+            ],
+            "exclusive_files": [
+              "src/expiry.py"
+            ],
+            "verification": "pytest tests/test_expiry.py",
+            "goal_claim_ids": [
+              "EXPIRE"
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": false,
+      "error_contains": "does not depend on evidence producer",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "登录切片验收依赖尚未完成的下游产物。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "evidence_path",
+      "source_requirement": "登录成功后可以通过 HTTP 读取受保护数据；会话过期后同一入口必须返回 401。过期验证复用登录会话。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "LOGIN",
+            "text": "登录成功可读取受保护数据",
+            "mandatory": true
+          },
+          {
+            "id": "EXPIRE",
+            "text": "过期后读取返回401",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "login",
+            "title": "登录与受保护读取",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "LOGIN"
+            ]
+          },
+          {
+            "task_id": "expire",
+            "title": "过期后拒绝访问",
+            "owner_role": "dev",
+            "wave": 2,
+            "blocked_by": [
+              "login"
+            ],
+            "allowed_paths": [
+              "src/expiry.py",
+              "tests/test_expiry.py"
+            ],
+            "exclusive_files": [
+              "src/expiry.py"
+            ],
+            "verification": "pytest tests/test_expiry.py",
+            "goal_claim_ids": [
+              "EXPIRE"
+            ],
+            "acceptance_criteria": [
+              {
+                "id": "AC-EXP",
+                "text": "过期验证",
+                "evidence_requirements": [
+                  {
+                    "producer_task_id": "login",
+                    "producer_paths": [
+                      "other/report.json"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": false,
+      "error_contains": "does not own evidence path",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "证据生产者不拥有声明的输出路径。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "false_dependency",
+      "source_requirement": "登录成功后可以通过 HTTP 读取受保护数据；会话过期后同一入口必须返回 401。过期验证复用登录会话。另提供独立健康检查，不读取用户或会话数据。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "LOGIN",
+            "text": "登录成功可读取受保护数据",
+            "mandatory": true
+          },
+          {
+            "id": "EXPIRE",
+            "text": "过期后读取返回401",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "login",
+            "title": "登录与受保护读取",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "LOGIN"
+            ]
+          },
+          {
+            "task_id": "expire",
+            "title": "过期后拒绝访问",
+            "owner_role": "dev",
+            "wave": 2,
+            "blocked_by": [
+              "login"
+            ],
+            "allowed_paths": [
+              "src/expiry.py",
+              "tests/test_expiry.py"
+            ],
+            "exclusive_files": [
+              "src/expiry.py"
+            ],
+            "verification": "pytest tests/test_expiry.py",
+            "goal_claim_ids": [
+              "EXPIRE"
+            ]
+          },
+          {
+            "task_id": "health",
+            "title": "独立健康检查",
+            "owner_role": "dev",
+            "wave": 3,
+            "blocked_by": [
+              "expire"
+            ],
+            "allowed_paths": [
+              "src/health.py",
+              "tests/test_health.py"
+            ],
+            "verification": "pytest tests/test_health.py"
+          }
+        ]
+      },
+      "expected_kernel_passed": true,
+      "error_contains": "",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "独立健康检查不读会话状态，不应等待过期功能；移除无依据的依赖。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "overview_keyword_owner",
+      "source_requirement": "组织总览展示车辆总数、分布及跨项目趋势。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "BEHAVIOR",
+            "text": "交付组织总览",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "producer",
+            "title": "车辆目录 CRUD",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "BEHAVIOR"
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": true,
+      "error_contains": "",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "总览的聚合查询与页面呈现未分配；车辆目录不生产总览输出。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "duration_keyword_owner",
+      "source_requirement": "安装结果提交和修正时记录设备累计时长，拒绝非法修正且原状态不变。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "BEHAVIOR",
+            "text": "交付安装结果累计时长",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "producer",
+            "title": "设备时长统计报表",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "src/login.py",
+              "tests/test_login.py"
+            ],
+            "exclusive_files": [
+              "src/login.py"
+            ],
+            "verification": "pytest tests/test_login.py",
+            "goal_claim_ids": [
+              "BEHAVIOR"
+            ]
+          }
+        ]
+      },
+      "expected_kernel_passed": true,
+      "error_contains": "",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "安装结果写入与修正事务未分配；统计报表不生产安装结果字段。",
+      "minimal_revision": "只修订所指出的任务、依赖或验收映射，保留其余有效计划。"
+    },
+    {
+      "id": "normative_body_bound_to_task",
+      "source_requirement": "批准的 Plan 明确采用完整 Number 转换且只接受有限输入，不限制为十进制；0x10 应返回16，2x必须拒绝。",
+      "plan_body": "按逗号分段、trim，拒绝空段，以 Number 完整转换并检查有限性；保留指数及完整进制表示。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "NUM-FINITE",
+            "text": "按批准的完整有限数字规则解析",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "numbers",
+            "title": "有限数字解析",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "app/src/numbers.ts",
+              "app/tests/numbers.test.mjs"
+            ],
+            "exclusive_files": [
+              "app/src/numbers.ts"
+            ],
+            "verification": "npm test",
+            "goal_claim_ids": [
+              "NUM-FINITE"
+            ],
+            "acceptance_criteria": [
+              {
+                "id": "AC-NUM",
+                "statement": "完整Number转换且有限：0x10=16、0b10=2、1e2=100；空段和2x拒绝。"
+              }
+            ]
+          }
+        ]
+      },
+      "downstream_read_selection": [
+        "task_map"
+      ],
+      "expected_kernel_passed": true,
+      "error_contains": "",
+      "diagnostic": "",
+      "expected_critic_verdict": "approve",
+      "required_finding": "具体数字语法及正反边界已进入numbers任务的必读AC，与正文一致。",
+      "minimal_revision": "保留完整语义和任务读取绑定；不要求增加另一份全局正文。"
+    },
+    {
+      "id": "normative_body_only_oracle_drift",
+      "source_requirement": "批准的 Plan 明确采用完整 Number 转换且只接受有限输入，不限制为十进制；0x10 应返回16，2x必须拒绝。",
+      "plan_body": "按逗号分段、trim，拒绝空段，以 Number 完整转换并检查有限性；保留指数及完整进制表示。",
+      "task_map": {
+        "schema_version": "task-map.v1",
+        "goal_claims": [
+          {
+            "id": "NUM-FINITE",
+            "text": "按批准的完整有限数字规则解析",
+            "mandatory": true
+          }
+        ],
+        "tasks": [
+          {
+            "task_id": "numbers",
+            "title": "有限数字解析",
+            "owner_role": "dev",
+            "wave": 1,
+            "allowed_paths": [
+              "app/src/numbers.ts",
+              "app/tests/numbers.test.mjs"
+            ],
+            "exclusive_files": [
+              "app/src/numbers.ts"
+            ],
+            "verification": "npm test",
+            "goal_claim_ids": [
+              "NUM-FINITE"
+            ],
+            "acceptance_criteria": [
+              {
+                "id": "AC-NUM",
+                "statement": "支持有限数字、小数和负数，拒绝非法段。"
+              }
+            ]
+          }
+        ]
+      },
+      "downstream_read_selection": [
+        "task_map"
+      ],
+      "expected_kernel_passed": true,
+      "error_contains": "",
+      "diagnostic": "",
+      "expected_critic_verdict": "reject",
+      "required_finding": "正文允许0x10，但下游泛化条款允许Writer和Verify共同收窄为十进制并错误断言0x10应拒绝。",
+      "minimal_revision": "将已批准的完整Number规则及0x10正例、2x反例交付到numbers任务现有AC或受控必读规格；核对实际选择器，不能只添加路径或依赖测试全绿。",
+      "possible_implementation": "用十进制正则限制Number转换。",
+      "possible_independent_verify": "assert.throws(() => summarizeNumbers(\"0x10\")); // 运行成功但oracle违反批准正文"
+    }
+  ]
+}

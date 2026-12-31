@@ -1,0 +1,101 @@
+apiVersion: zaofu.dev/v1
+kind: PrdFlow
+metadata:
+  name: prd-fanout/v3-claude
+spec:
+  lanes: 2
+  backend: claude-code
+  prdRef: docs/prd/TODO.md
+  targetRoot: app
+  qualityFloor: product-demo
+  evidencePolicy: strict_refs
+  deliveryPolicy: ship_candidate
+  artifactPackageMode: blocking
+  productAcceptanceMode: blocking
+---
+apiVersion: zaofu.dev/v1
+kind: ZfConfig
+metadata:
+  name: prd-fanout-v3-claude
+  zaofu:
+    catalog:
+      id: prd-fanout-v3-claude
+      label: PRD Fanout v3 (claude)
+      description: Short controller PRD workflow with scan, plan, impl, verify.
+      intent: build
+      backend: claude
+      roles: 11
+      recommended_for: [build]
+      preferred: true
+      order: 31
+spec:
+  profile_sources: [common/profiles.yaml]
+  uses: [prod-runtime/v1]
+  version: "1.0"
+  project:
+    name: prd-fanout-v3-claude
+  orchestrator:
+    backend: claude-code
+    wake_min_interval_s: 5
+  roles:
+    - name: orchestrator
+      instance_id: orchestrator
+      role_kind: reader
+      backend: claude-code
+      permission_mode: bypass
+      transport: tmux
+      execution:
+        default_profile: bounded-direct-v1
+        profile_allowlist: [bounded-direct-v1]
+      lifecycle:
+        mode: resident
+      stuck_threshold_seconds: 900
+      spawn_ready_timeout_seconds: 240
+      triggers:
+        - dispatch.silent_stall
+        - orchestrator.rework.triage.requested
+        - orchestrator.semantic.checkpoint.requested
+      publishes: [orchestrator.rework.triage.recorded]
+      skills: [zf-yoke-orchestrator-role-context, zf-harness-state-sync]
+  runtime:
+    # Legacy active-run compatibility only. New runs ship through the scoped
+    # Goal Completion Gate delivery operation declared by deliveryPolicy.
+    git:
+      auto_ship_on_judge_passed: true
+    # override prod-runtime/v1 codex run_manager: claude lanes need a claude
+    # resident manager (else start fails on a claude-only host).
+    run_manager:
+      backend: claude-code
+  workflow:
+    orchestration:
+      mode: semantic_control
+      checkpoints:
+        - plan_candidate
+      checkpoint_policies:
+        plan_candidate: shadow
+      shadow_sample_percent: 25
+      max_plan_revisions: 2
+      no_progress_limit: 2
+      flow_policies:
+        research:
+          mode: exception_advisor
+        workflow:
+          mode: exception_advisor
+    # 分级声明(doc133 tier;141 §19.5):intake/submit 链路的
+    # workflow_tier 缺省值。micro/light/standard/full 之外的值
+    # 会被 schema fail-closed 拒绝。
+    kind_routes:
+      prd:
+        pattern_id: prd-scan
+        default_tier: standard
+    dag:
+      external_triggers: [prd.requested]
+    admission_replan:
+      enabled: true
+      resynth_trigger: prd.scan.completed
+    rework_routing:
+      prd.scan.failed: planner
+      prd.plan.failed: planner
+      integration.failed: planner
+      static_gate.failed: dev-lane-0
+      test.failed: dev-lane-0

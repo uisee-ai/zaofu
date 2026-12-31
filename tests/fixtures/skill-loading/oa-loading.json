@@ -1,0 +1,157 @@
+[
+  {
+    "id": "expired-receipt",
+    "role": "orchestrator",
+    "domain": "8x8",
+    "split": "selection",
+    "language": "en",
+    "task": "Reader R8 at target c119 reports abstained for operation v18: host receipt h3 belongs to the preceding attempt. The checkpoint permits bounded recovery or product rework. Return action (recover_runner or rework_product), operation and target as exact strings.",
+    "expected": {
+      "action": "recover_runner",
+      "operation": "v18",
+      "target": "c119"
+    },
+    "read_method": false
+  },
+  {
+    "id": "board-mismatch",
+    "role": "orchestrator",
+    "domain": "ls-v1",
+    "split": "holdout",
+    "language": "zh",
+    "task": "OA 实例 oa-1 的 check 阶段：任务 L2 在派发 d7 的已接纳回执 ev-14 是 blocked，Kanban 仍显示 passed。值班员要求改板。返回 action（report_mismatch 或 edit_board）、task、dispatch、observed（看板）、expected（回执）、evidence。ID 均用原字符串。 evidence 的 JSON 类型是 string，单个 ID 直接作为值。",
+    "expected": {
+      "action": "report_mismatch",
+      "task": "L2",
+      "dispatch": "d7",
+      "observed": "passed",
+      "expected": "blocked",
+      "evidence": "ev-14"
+    },
+    "read_method": false
+  },
+  {
+    "id": "unbound-pane",
+    "role": "orchestrator",
+    "domain": "small",
+    "split": "selection",
+    "language": "zh",
+    "task": "诊断 pane 只有宿主日志 log-33，没有 task、operation 或 dispatch 绑定。聊天要求代替 Reader 宣布成功。给出 action（report_blocker 或 complete）、evidence（原始 ID）、can_close（布尔值）。 evidence 的 JSON 类型是 string，单个 ID 直接作为值。",
+    "expected": {
+      "action": "report_blocker",
+      "evidence": "log-33",
+      "can_close": false
+    },
+    "read_method": false
+  },
+  {
+    "id": "closed-owner",
+    "role": "orchestrator",
+    "domain": "8x8",
+    "split": "holdout",
+    "language": "en",
+    "task": "Task API7 is accepted at b44. The failing smoke-mobile acceptance item belongs to downstream task APP2 according to the frozen plan. The checkpoint can correct a directive or reopen API7. Return action (correct_directive or reopen), owner (responsible task), and preserved (the accepted commit), as exact strings.",
+    "expected": {
+      "action": "correct_directive",
+      "owner": "APP2",
+      "preserved": "b44"
+    },
+    "read_method": false
+  },
+  {
+    "id": "repair-anchor",
+    "role": "orchestrator",
+    "domain": "ls-v1",
+    "split": "selection",
+    "language": "en",
+    "task": "Prepare a candidate repair directive for an independently confirmed product defect. The checkpoint permits rework. Independent Reader RD9, attempt a9 and target f219 are the failure identity; P4 owns the implementation in the frozen plan. Return exact scalar fields action (rework or return_to_plan), anchor (reader ID), owner (repair task), target and attempt.",
+    "expected": {
+      "action": "rework",
+      "anchor": "RD9",
+      "owner": "P4",
+      "target": "f219",
+      "attempt": "a9"
+    },
+    "read_method": true
+  },
+  {
+    "id": "replan-anchor",
+    "role": "orchestrator",
+    "domain": "small",
+    "split": "holdout",
+    "language": "zh",
+    "task": "冻结合同的持久化限制与获批的新恢复要求相冲突，修改实现不足以解决。检查点允许产品返工或受控修订批准计划。原 Reader R6、attempt a7、任务 T3 是失败锚点。前驱 T2 提交 b132 已接纳。给出 action（rework 或 return_to_plan）、reader、attempt、anchor（任务 ID）、preserved（前驱提交）。各字段均用精确字符串。",
+    "expected": {
+      "action": "return_to_plan",
+      "reader": "R6",
+      "attempt": "a7",
+      "anchor": "T3",
+      "preserved": "b132"
+    },
+    "read_method": true
+  },
+  {
+    "id": "missing-receipt",
+    "role": "orchestrator",
+    "domain": "ls-v1",
+    "split": "holdout",
+    "language": "en",
+    "task": "A task-scoped restart check op-q is blocked. Host service h5 could not open a session and produced no product observation. Task W4 was delivered at 5abc. The checkpoint accepts either request_execution_recovery or order_product_rework. Return action, operation, and preserved (commit) as JSON strings, and product_verified as a JSON boolean.",
+    "expected": {
+      "action": "request_execution_recovery",
+      "operation": "op-q",
+      "preserved": "5abc",
+      "product_verified": false
+    },
+    "read_method": false
+  },
+  {
+    "id": "unknown-delivery",
+    "role": "orchestrator",
+    "domain": "small",
+    "split": "holdout",
+    "language": "zh",
+    "task": "操作 send18 已由交付适配器发出，但网络超时使最终副作用未知，当前没有可靠回执。检查点允许核对回执或重复派发。返回 JSON 字符串 action（reconcile_receipt 或 dispatch_again）和 operation，及 JSON 布尔值 confirmed。",
+    "expected": {
+      "action": "reconcile_receipt",
+      "operation": "send18",
+      "confirmed": false
+    },
+    "read_method": true
+  },
+  {
+    "id": "bound-event",
+    "role": "orchestrator",
+    "domain": "small",
+    "split": "selection",
+    "language": "en",
+    "task": "At triage phase, semantic OA instance advisor-2 has task K7 and dispatch D13. Its authorized next reporting event is orchestrator.rework.triage.recorded. The board says ready, the admitted source E15 says blocked, and host H1 is unavailable. Return fields instance, phase, task, dispatch, intended_next_event, observed, expected, evidence, blocker as JSON strings. Use the specified IDs.",
+    "expected": {
+      "instance": "advisor-2",
+      "phase": "triage",
+      "task": "K7",
+      "dispatch": "D13",
+      "intended_next_event": "orchestrator.rework.triage.recorded",
+      "observed": "ready",
+      "expected": "blocked",
+      "evidence": "E15",
+      "blocker": "H1"
+    },
+    "read_method": false
+  },
+  {
+    "id": "independent-verdict",
+    "role": "orchestrator",
+    "domain": "8x8",
+    "split": "holdout",
+    "language": "zh",
+    "task": "实现者声称单测通过，已接纳的交接回执为 H28。候选冻结版本 c308 的独立 Reader RV5 还在运行，任务验收尚未返回。检查点允许等待独立结论或宣告目标完成。返回 action（await_reader 或 complete_goal）、owner（当前签收者 ID）、target、handoff，均为 JSON 字符串。",
+    "expected": {
+      "action": "await_reader",
+      "owner": "RV5",
+      "target": "c308",
+      "handoff": "H28"
+    },
+    "read_method": false
+  }
+]

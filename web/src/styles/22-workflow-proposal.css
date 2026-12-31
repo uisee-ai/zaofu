@@ -1,0 +1,982 @@
+.workflow-proposal-page {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+
+.workflow-proposal-toolbar,
+.workflow-proposal-detail-head {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.workflow-proposal-toolbar {
+  min-height: 52px;
+  padding: 9px 12px;
+}
+
+.workflow-proposal-toolbar > div,
+.workflow-proposal-detail-head > div:first-child {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.workflow-proposal-toolbar h2 {
+  font-size: var(--text-16);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.workflow-proposal-toolbar .muted {
+  font-size: var(--text-11);
+}
+
+.workflow-view-tabs {
+  min-height: 42px;
+  display: flex;
+  align-items: end;
+  gap: 18px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.workflow-view-tabs button {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: var(--text-12);
+}
+
+.workflow-view-tabs button:hover {
+  color: var(--text);
+}
+
+.workflow-view-tabs button.active {
+  border-bottom-color: var(--brand);
+  color: var(--text);
+}
+
+.workflow-view-tabs button strong {
+  min-width: 20px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: inherit;
+  font-size: var(--text-10);
+  text-align: center;
+}
+
+.workflow-view-tabs button.active strong {
+  background: var(--brand-subtle);
+  color: var(--brand-strong);
+}
+
+.workflow-proposal-notice {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+
+.workflow-proposal-notice.tone-error {
+  border-color: color-mix(in oklab, var(--err) 32%, var(--line));
+  background: var(--err-subtle);
+  color: var(--err-strong);
+}
+
+.workflow-proposal-notice.tone-ok {
+  border-color: color-mix(in oklab, var(--ok) 32%, var(--line));
+  background: var(--ok-subtle);
+  color: var(--ok-strong);
+}
+
+.workflow-proposal-workbench {
+  min-height: 640px;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(250px, 0.27fr) minmax(520px, 1fr);
+  align-items: stretch;
+}
+
+.workflow-request-list {
+  min-width: 0;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  overflow: auto;
+}
+
+.workflow-request-row {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+  padding: 11px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.workflow-request-row:hover {
+  background: var(--surface);
+}
+
+.workflow-request-row.active {
+  box-shadow: inset 3px 0 0 var(--brand);
+  background: var(--brand-subtle);
+}
+
+.workflow-request-row-head {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.workflow-request-row-head strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-13);
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-request-row-head .badge {
+  flex: 0 0 auto;
+}
+
+.workflow-request-row > small {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--text-tertiary);
+  font-size: var(--text-10);
+}
+
+.workflow-proposal-detail {
+  min-width: 0;
+  background: var(--panel);
+}
+
+.workflow-proposal-detail-head {
+  align-items: flex-start;
+  padding: 13px 14px;
+}
+
+.workflow-proposal-detail-head h3 {
+  max-width: 720px;
+  font-size: var(--text-18);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-heading);
+  overflow-wrap: anywhere;
+}
+
+.workflow-proposal-meta,
+.workflow-proposal-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.workflow-proposal-meta {
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+}
+
+.workflow-proposal-actions {
+  position: relative;
+  flex: none;
+  justify-content: flex-end;
+}
+
+.workflow-action-menu {
+  position: relative;
+}
+
+.workflow-action-menu > summary {
+  list-style: none;
+}
+
+.workflow-action-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.workflow-action-menu > div {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 12;
+  width: 190px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.workflow-action-menu > div button {
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.workflow-action-menu > div button:hover {
+  background: var(--surface);
+}
+
+.workflow-action-menu > div button.danger {
+  color: var(--err-strong);
+}
+
+.workflow-action-menu > div button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.workflow-readiness,
+.workflow-expected-output {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.workflow-readiness > svg,
+.workflow-expected-output > svg {
+  flex: 0 0 auto;
+}
+
+.workflow-readiness > div,
+.workflow-expected-output > div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.workflow-readiness strong,
+.workflow-expected-output strong {
+  font-size: var(--text-13);
+  font-weight: var(--font-weight-semibold);
+}
+
+.workflow-readiness small {
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+}
+
+.workflow-readiness.tone-ok {
+  background: var(--ok-subtle);
+  color: var(--ok-strong);
+}
+
+.workflow-readiness.tone-info {
+  background: var(--brand-subtle);
+  color: var(--brand-strong);
+}
+
+.workflow-readiness.tone-error {
+  background: var(--err-subtle);
+  color: var(--err-strong);
+}
+
+.workflow-clarification {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.workflow-clarification.compact {
+  padding-block: 11px;
+}
+
+.workflow-clarification-head,
+.workflow-clarification-actions {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workflow-clarification-head > div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.workflow-clarification-head strong {
+  font-size: var(--text-13);
+}
+
+.workflow-clarification label {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: var(--text-11);
+}
+
+.workflow-clarification input,
+.workflow-clarification textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-12);
+  line-height: 1.45;
+  padding: 8px 9px;
+  resize: vertical;
+}
+
+.workflow-clarification input:focus,
+.workflow-clarification textarea:focus {
+  border-color: var(--brand);
+  outline: 2px solid var(--brand-subtle);
+  outline-offset: 0;
+}
+
+.workflow-clarification-paths,
+.workflow-clarification-columns {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.workflow-clarification-paths > label:only-child {
+  grid-column: 1 / -1;
+}
+
+.workflow-clarification-actions {
+  justify-content: flex-end;
+}
+
+.workflow-inline-action {
+  margin-left: auto;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: var(--text-11);
+}
+
+.workflow-expected-output {
+  background: var(--panel);
+}
+
+.workflow-expected-output > svg {
+  color: var(--brand);
+}
+
+.workflow-expected-output strong + strong {
+  margin-top: 2px;
+}
+
+.workflow-proposal-section {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.workflow-proposal-section-head {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.workflow-proposal-section-head > span {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.workflow-proposal-section-head strong {
+  font-size: var(--text-13);
+  font-weight: var(--font-weight-semibold);
+}
+
+.workflow-proposal-section-head small {
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.workflow-plan-section {
+  background: var(--canvas);
+}
+
+.workflow-plan-dag {
+  min-width: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(142px, 1fr) 18px;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+}
+
+.workflow-plan-level {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: 6px;
+}
+
+.workflow-plan-level > small {
+  color: var(--text-tertiary);
+  font-size: var(--text-10);
+  text-transform: uppercase;
+}
+
+.workflow-plan-connector {
+  color: var(--text-placeholder);
+}
+
+.workflow-plan-stage {
+  min-width: 0;
+  min-height: 62px;
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.workflow-plan-stage strong,
+.workflow-plan-stage span,
+.workflow-plan-stage small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-plan-stage strong {
+  font-size: var(--text-12);
+  font-weight: var(--font-weight-semibold);
+}
+
+.workflow-plan-stage span,
+.workflow-plan-stage small {
+  color: var(--text-tertiary);
+  font-size: var(--text-10);
+}
+
+.workflow-event-stage-grid {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 7px;
+}
+
+.workflow-requirements > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px 24px;
+}
+
+.workflow-requirements > div > div {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+}
+
+.workflow-requirements > div > div > strong {
+  font-size: var(--text-11);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+}
+
+.workflow-requirements ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+
+.workflow-requirements .muted {
+  font-size: var(--text-12);
+}
+
+.workflow-proposal-advanced {
+  background: var(--panel);
+}
+
+.workflow-proposal-advanced > summary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  list-style: none;
+}
+
+.workflow-proposal-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.workflow-proposal-advanced > summary > span {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.workflow-proposal-advanced > summary strong {
+  font-size: var(--text-13);
+}
+
+.workflow-proposal-advanced > summary small {
+  color: var(--text-tertiary);
+  font-size: var(--text-11);
+  text-align: right;
+}
+
+.workflow-proposal-advanced[open] > summary {
+  background: var(--surface);
+}
+
+.workflow-proposal-advanced-body {
+  border-bottom: 1px solid var(--line);
+}
+
+.workflow-proposal-two-column {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+}
+
+.workflow-proposal-two-column .workflow-proposal-section {
+  border-bottom: 0;
+  border-right: 1px solid var(--line);
+}
+
+.workflow-proposal-two-column .workflow-proposal-section:last-child {
+  border-right: 0;
+}
+
+.workflow-diagnostic-summary {
+  display: grid;
+}
+
+.workflow-diagnostic-row {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: start;
+  padding: 8px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.workflow-diagnostic-row:first-child {
+  border-top: 0;
+}
+
+.workflow-diagnostic-row > span {
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: var(--text-9);
+  font-weight: var(--font-weight-semibold);
+  text-align: center;
+}
+
+.workflow-diagnostic-row.tone-stop > span {
+  background: var(--err-subtle);
+  color: var(--err-strong);
+}
+
+.workflow-diagnostic-row.tone-warn > span {
+  background: var(--warn-subtle);
+  color: var(--warn-strong);
+}
+
+.workflow-diagnostic-row.tone-info > span {
+  background: var(--surface);
+  color: var(--text-tertiary);
+}
+
+.workflow-diagnostic-row > div {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.workflow-diagnostic-row strong,
+.workflow-diagnostic-row small {
+  overflow-wrap: anywhere;
+}
+
+.workflow-diagnostic-row strong {
+  font-size: var(--text-11);
+}
+
+.workflow-diagnostic-row small {
+  color: var(--text-secondary);
+  font-size: var(--text-11);
+}
+
+.workflow-diagnostic-row > code {
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-10);
+}
+
+.workflow-diagnostic-info {
+  border-top: 1px solid var(--line);
+}
+
+.workflow-diagnostic-info > summary,
+.workflow-advanced-subsection > summary {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--text-11);
+}
+
+.workflow-diagnostic-info > div {
+  padding-left: 8px;
+}
+
+.workflow-advanced-subsection {
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.workflow-advanced-subsection > summary {
+  justify-content: space-between;
+}
+
+.workflow-advanced-subsection > summary span {
+  color: var(--text-tertiary);
+}
+
+.workflow-proposal-role-list,
+.workflow-effective-topology {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 10px;
+}
+
+.workflow-proposal-role-list > div,
+.workflow-effective-topology > div {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(120px, 0.9fr) minmax(100px, 0.8fr) minmax(100px, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: var(--text-11);
+}
+
+.workflow-proposal-role-list strong,
+.workflow-proposal-role-list span,
+.workflow-proposal-role-list code,
+.workflow-effective-topology strong,
+.workflow-effective-topology span,
+.workflow-effective-topology code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-proposal-role-list span,
+.workflow-effective-topology span {
+  color: var(--text-tertiary);
+}
+
+.workflow-proposal-role-list code,
+.workflow-effective-topology code {
+  font-family: var(--font-mono);
+}
+
+.workflow-proposal-kv {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.4fr) minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 0;
+  font-size: var(--text-12);
+}
+
+.workflow-proposal-kv dt {
+  color: var(--text-tertiary);
+}
+
+.workflow-proposal-kv dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.workflow-proposal-code {
+  max-height: 360px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  line-height: var(--leading-relaxed);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.workflow-proposal-empty {
+  min-height: 320px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  color: var(--text-tertiary);
+}
+
+.workflow-proposal-empty strong {
+  font-size: var(--text-13);
+  font-weight: var(--font-weight-medium);
+}
+
+@media (max-width: 1040px) {
+  .workflow-proposal-workbench {
+    grid-template-columns: 220px minmax(500px, 1fr);
+  }
+
+  .workflow-proposal-detail-head {
+    flex-direction: column;
+  }
+
+  .workflow-proposal-actions {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 760px) {
+  .workflow-view-tabs {
+    gap: 14px;
+    overflow-x: auto;
+  }
+
+  .workflow-view-tabs button {
+    flex: 0 0 auto;
+  }
+
+  .workflow-proposal-workbench {
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workflow-request-list {
+    display: flex;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+  }
+
+  .workflow-request-row {
+    flex: 0 0 min(280px, 82vw);
+    border-right: 1px solid var(--line-soft);
+  }
+
+  .workflow-request-row.active {
+    box-shadow: inset 0 -3px 0 var(--brand);
+  }
+
+  .workflow-proposal-detail-head {
+    padding: 11px 10px;
+  }
+
+  .workflow-proposal-detail-head h3 {
+    font-size: var(--text-16);
+  }
+
+  .workflow-proposal-actions {
+    width: 100%;
+  }
+
+  .workflow-proposal-actions > .icon-button {
+    flex: 1 1 auto;
+  }
+
+  .workflow-action-menu {
+    flex: 0 0 36px;
+  }
+
+  .workflow-readiness,
+  .workflow-expected-output,
+  .workflow-clarification,
+  .workflow-proposal-section {
+    padding-inline: 10px;
+  }
+
+  .workflow-clarification-paths,
+  .workflow-clarification-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workflow-clarification-head {
+    align-items: flex-start;
+  }
+
+  .workflow-plan-dag {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-x: visible;
+  }
+
+  .workflow-plan-connector {
+    justify-self: center;
+    transform: rotate(90deg);
+  }
+
+  .workflow-inline-action {
+    align-self: flex-end;
+  }
+
+  .workflow-requirements > div,
+  .workflow-proposal-two-column {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workflow-proposal-two-column .workflow-proposal-section {
+    border-right: 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .workflow-proposal-two-column .workflow-proposal-section:last-child {
+    border-bottom: 0;
+  }
+
+  .workflow-proposal-advanced > summary {
+    align-items: flex-start;
+    padding-inline: 10px;
+  }
+
+  .workflow-proposal-advanced > summary small {
+    max-width: 130px;
+  }
+
+  .workflow-advanced-subsection {
+    padding-inline: 10px;
+  }
+
+  .workflow-proposal-role-list > div,
+  .workflow-effective-topology > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+
+  .workflow-proposal-role-list strong,
+  .workflow-proposal-role-list span,
+  .workflow-proposal-role-list code,
+  .workflow-effective-topology strong,
+  .workflow-effective-topology span,
+  .workflow-effective-topology code {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.workflow-preview-review pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18rem;
+  overflow: auto;
+  padding: 0.75rem;
+  background: var(--surface-2);
+}
+.workflow-preview-review select, .workflow-preview-review textarea {
+  width: 100%;
+  min-width: 0;
+}
+.workflow-preview-review blockquote {
+  margin: 0;
+  padding: 0.75rem;
+  border-left: 3px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.workflow-quote-action {
+  z-index: 30;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface-2);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}

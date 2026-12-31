@@ -1,0 +1,125 @@
+
+.dt-copy-icon {
+  flex: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.dt-copy-icon:hover {
+  color: var(--text);
+}
+
+.dt-flow-seq {
+  cursor: copy;
+}
+
+.dt-flow-why {
+  flex: none;
+  max-width: 96px;
+  min-width: 40px;
+  text-align: right;
+  font-size: var(--text-11);
+  color: var(--warn);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dt-flow-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 4px 8px 0;
+  border-top: 1px dashed var(--line);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.dt-flow-footer strong {
+  font-family: var(--font-mono);
+  color: var(--text);
+  /* KV 规范①:KPI 行值 700(UA)→ 500。 */
+  font-weight: var(--font-weight-medium);
+}
+
+.dt-node-clickable {
+  width: 100%;
+  border: none;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.dt-try-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-x: auto;
+}
+
+.dt-try-row {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--surface) 55%, transparent);
+  font-size: var(--text-13);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dt-try-row:hover {
+  background: color-mix(in oklab, var(--surface) 90%, transparent);
+}
+
+.dt-try-head {
+  background: none;
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+.dt-try-id {
+  min-width: 0;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dt-try-cell {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dt-try-cell.is-pass { color: var(--ok); }
+.dt-try-cell.is-fail { color: var(--err); }
+.dt-try-cell.is-flight { color: var(--info); }
+.dt-try-cell.is-null { color: var(--muted-foreground); }
+
+.dt-try-row.is-superseded {
+  opacity: 0.6;
+}
+
+.dt-try-row.is-superseded .dt-try-cell {
+  color: var(--muted-foreground);
+}
+
+/* ── 三刀③ — 统一节标题:--text-13 / semibold / 二级文本阶,margin 归零
+   (间距由 .inline-heading / 节容器管理)。定义在文件末尾:与 .subsection h3、
+   .pulse-band-label 等同特异度规则按书写顺序取胜。 ── */
+.section-title,
+h2.section-title,
+h3.section-title {
+  margin: 0;
+  font-size: var(--text-13);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+}

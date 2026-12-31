@@ -1,0 +1,86 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+
+# Node / frontend
+node_modules/
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/
+.vite/
+*.tsbuildinfo
+
+# Test / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Runtime state
+.zf/
+**/.zf*/
+
+# Local/private planning and release notes
+/docs/*
+!/docs/manual/
+!/docs/manual/**
+!/docs/spec/
+/docs/spec/*
+!/docs/spec/approved/
+/docs/spec/approved/*
+!/docs/spec/approved/*.md
+
+# Keep generated artifacts and reports local, including nested reports.
+artifacts/
+reports/
+
+backlogs/
+tasks/
+# Publish approved work only. Legacy local task files stay private.
+!/tasks/
+/tasks/*
+!/tasks/active/
+!/tasks/done/
+/tasks/active/*
+/tasks/done/*
+!/tasks/active/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9]-approved-*.md
+!/tasks/done/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9]-approved-*.md
+!tests/fixtures/**/tasks/
+!tests/fixtures/**/tasks/**
+prompt/
+prompts/
+ideas/
+slides/
+record/
+records/
+strategy/
+gm-test/
+ww/
+
+# Provider/editor/session state. Keep reviewed repository rules, one
+# deterministic maintenance command, and tracked provider skill mirrors;
+# ignore local settings, worktrees, and other provider state.
+.claude/*
+!.claude/rules/
+!.claude/rules/*.md
+!.claude/commands/
+.claude/commands/*
+!.claude/commands/audit-backlogs.md
+!.claude/skills/
+.codex/*
+!.codex/skills/
+.omc/
+
+# Misc
+*.tmp
+*.bak
+*.swp
+.DS_Store
+.zf-playwright-*.png

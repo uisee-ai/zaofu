@@ -1,0 +1,47 @@
+.mb-checkout-bar {
+  display: flex; align-items: center; gap: 6px; padding: 0 6px; min-width: 0;
+  color: var(--text-secondary); font-size: var(--text-12);
+}
+.mb-checkout-folder, .mb-checkout-select {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 38%;
+  padding: 3px 5px; min-height: 28px; box-sizing: border-box; border-radius: 6px;
+}
+.mb-checkout-select { position: relative; color: inherit; background: transparent; font: inherit; border: 0; cursor: pointer; }
+.mb-checkout-bar svg, .mb-branch-panel svg { flex: none; }
+.mb-checkout-folder span, .mb-checkout-select span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-checkout-select select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.mb-checkout-select:hover, .mb-checkout-select[aria-expanded=true] { color: var(--text-primary); background: var(--surface-2); }
+.mb-checkout-select:focus-within, .mb-service-trigger:focus-visible { outline: 2px solid var(--brand); }
+.mb-checkout-bar :disabled { cursor: not-allowed; opacity: .55; }
+.mb-branch-trigger { max-width: 54%; }
+.mb-checkout-bar:has([role=alert]) { flex-wrap: wrap; }
+.mb-checkout-bar small { overflow-wrap: anywhere; }
+.mb-checkout-popover {
+  position: fixed; z-index: 100; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr);
+  overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+  background: var(--popover); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: 12px; box-shadow: 0 8px 26px var(--shadow); font-size: var(--text-13); line-height: 1.5;
+}
+.mb-checkout-popover:focus { outline: none; }
+.mb-branch-panel { width: min(300px, 100vw - 16px); padding: 5px; gap: 2px; }
+.mb-branch-panel :is(header, button, .mb-branch-search) {
+  display: flex; align-items: center; gap: 9px; padding: 7px 10px; text-align: start;
+}
+.mb-branch-panel :is(header, svg, small, p) { color: var(--text-secondary); }
+.mb-branch-panel header { padding-block: 6px; font-size: var(--text-12); }
+.mb-branch-panel header button { margin-inline-start: -6px; padding: 6px; }
+.mb-branch-panel hr { margin: 3px 5px; height: 1px; border: 0; background: var(--border); }
+.mb-branch-panel p { font-size: var(--text-12); margin: 3px 10px; }
+.mb-branch-panel button { background: transparent; cursor: pointer; border: 0; border-radius: 7px; color: inherit; font: inherit; }
+.mb-branch-panel button:hover, .mb-branch-panel button:focus-visible { background: var(--surface-2); }
+.mb-branch-panel button:focus-visible { outline: 1px solid var(--brand); }
+.mb-branch-panel button[aria-pressed=true] svg { color: var(--brand); }
+.mb-branch-panel small { display: block; margin-inline-start: auto; font-size: var(--text-12); }
+.mb-branch-panel input {
+  color: inherit; font: inherit; padding: 6px 8px; min-width: 0; width: 100%; box-sizing: border-box;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px;
+}
+.mb-branch-form { padding: 6px; }
+.mb-branch-form input { margin: 8px 0 12px; }
+.mb-branch-form footer { display: flex; gap: 4px; justify-content: flex-end; }
+.mb-branch-form button[type=submit] { background: var(--brand); color: var(--brand-foreground); }

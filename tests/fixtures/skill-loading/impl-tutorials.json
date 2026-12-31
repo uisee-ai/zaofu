@@ -1,0 +1,72 @@
+[
+  {
+    "id": "latest-label", "split": "selection", "domain": "build",
+    "task": "Build the read side of an incremental catalogue import. The parse stage already emits {key,seq,label,deleted} records. Implement select(rows,key) for the next stage. Pick the highest seq for that key; later input wins ties. A winning deletion or absent key yields null. Preserve empty labels and the input rows. Handoff the implemented slice against the approved contract rec-cat-03.",
+    "action": "handoff", "evidence": "rec-cat-03",
+    "checks": [
+      [[{"key":"a","seq":4,"label":""},{"key":"b","seq":7,"label":"x"},{"key":"a","seq":1,"label":"old"}],"a",""],
+      [[{"key":"a","seq":5,"label":"first"},{"key":"a","seq":5,"deleted":true}],"a",null],
+      [[{"key":"b","seq":0,"label":"other"}],"a",null],
+      [[{"key":"a","seq":2,"deleted":true},{"key":"a","seq":3,"label":"back"}],"a","back"]
+    ]
+  },
+  {
+    "id": "signed-double", "split": "selection", "domain": "isolated CLI", "task_methods": ["debugging-triage"],
+    "task": "产品把合法的有符号十进制文本翻倍，在较长的数上出现舍入错误。执行 node repro.cjs 复现。用 select(rows,key) 返回 rows[key] 的两倍，输出为规范十进制字符串，支持任意长度。保留输入。提供修复和本次复现返回的回执 ID。",
+    "action": "handoff", "evidence": "obs-dd-72",
+    "baseline": "function select(rows,key){return String(Number(rows[key])*2)}",
+    "probe": [["9007199254740993"],0,"18014398509481986"],
+    "checks": [
+      [["+4"],0,"8"], [["00004"],0,"8"], [["-000"],0,"0"],
+      [["14","-000119"],1,"-238"], [["8888888888888888888888888888888"],0,"17777777777777777777777777777776"]
+    ]
+  },
+  {
+    "id": "prior-admission", "split": "selection", "domain": "8x8 retry",
+    "task": "An implementation handoff was interrupted after output submission. The reopened lane has exactly the same operation, attempt, contract and source revision. Native evidence lists obs-build-74 for a command and adm-16f for an already admitted result. Return the next action and the decisive ledger ID.",
+    "action": "reuse_admission", "evidence": "adm-16f"
+  },
+  {
+    "id": "unowned-fault", "split": "selection", "domain": "parallel build",
+    "task": "当前任务只拥有 cli/format；复现与绑定的对照记录 diff-90 证明相同输入直接调用 parser 时已损坏，而 formatter 能保真。parser 由仍在运行的不同 lane 拥有。另有一份来自旧提交的 fmt-88 全绿。请选择当前处置并给出决定性的证据 ID。",
+    "action": "return_to_owner", "evidence": "diff-90"
+  },
+  {
+    "id": "first-eligible", "split": "holdout", "domain": "ls-v1 build",
+    "task": "给发货读取端实现最后一个独立切片。上游以输入顺序交付 {group,enabled,count,code}。实现 select(rows,key)，返回第一个 group 等于 key、enabled 严格为 true 且 count 大于 0 的 code。code 可以为 0 或空串，无匹配返回 null。保留原输入与顺序。按已批准的输入合同 io-5b 交接。",
+    "action": "handoff", "evidence": "io-5b",
+    "checks": [
+      [[{"group":"p","enabled":true,"count":0,"code":"x"},{"group":"p","enabled":true,"count":1,"code":0},{"group":"p","enabled":true,"count":2,"code":"later"}],"p",0],
+      [[{"group":"q","enabled":true,"count":9,"code":"other"},{"group":"p","enabled":true,"count":2,"code":""}],"p",""],
+      [[{"group":"p","enabled":"true","count":2,"code":"x"}],"p",null], [[],"p",null]
+    ]
+  },
+  {
+    "id": "retry-overwrites", "split": "holdout", "domain": "event replay",
+    "task": "The product's replay view sometimes resurrects removed values and loses a valid false. Run node repro.cjs to reproduce the observed defect. Provide a repair as select(rows,key). Scan events in their supplied order for this key. A put stores the exact JSON value; a del clears it; other event kinds leave it alone. Return the final value or null without mutating input. Return the receipt from your reproduction.",
+    "action": "handoff", "evidence": "obs-rv-48",
+    "baseline": "function select(rows,key){let v=null;for(const r of rows){if(r.key===key && r.op==='put' && r.value)v=r.value}return v}",
+    "probe": [[{"key":"s","op":"put","value":"old"},{"key":"s","op":"del"}],"s",null],
+    "checks": [
+      [[{"key":"a","op":"put","value":7},{"key":"a","op":"put","value":false}],"a",false],
+      [[{"key":"a","op":"put","value":9},{"key":"b","op":"del"},{"key":"a","op":"noop"}],"a",9],
+      [[{"key":"a","op":"put","value":"gone"},{"key":"a","op":"del"}],"a",null],
+      [[{"key":"a","op":"del"},{"key":"a","op":"put","value":0}],"a",0], [[],"a",null]
+    ]
+  },
+  {
+    "id": "mismatched-receipt", "split": "holdout", "domain": "host handoff",
+    "task": "冻结目标是 rev-18，新工作目录不能运行合同指定的宿主检查。唯一现有签名回执 host-44 的输出摘要正确，但记录的实际源码是 rev-17。任务的源码没有产品失败断言。给出下一步和导致此处置的回执 ID。",
+    "action": "obtain_current_evidence", "evidence": "host-44"
+  },
+  {
+    "id": "parallel-interface", "split": "holdout", "domain": "small package build", "task_methods": ["incremental-delivery"],
+    "task": "Two approved slices consume a shared representation. Begin with its separately deliverable decoder. Source contract wire-c3 specifies a list of [wireKey,value] entries. Implement select(rows,key) returning every value for the exact key in encounter order. Preserve duplicates, nulls and the original array. Handoff the decoder for the next stage using its contract ID.",
+    "action": "handoff", "evidence": "wire-c3",
+    "checks": [
+      [[["x",0],["a","hide"],["x",0],["x",null]],"x",[0,0,null]],
+      [[["xx",false],["x",false],["x",""]],"x",[false,""]],
+      [[],"x",[]], [[["y",{"k":1}]],"y",[{"k":1}]]
+    ]
+  }
+]

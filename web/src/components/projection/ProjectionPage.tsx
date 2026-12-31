@@ -1,0 +1,181 @@
+// ProjectionPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
+import type { ActionResponse, DeliveryFeaturesPage, EventsPage, Feature, RecentEvent, SearchResult, Snapshot } from "../../api/types";
+import { DeliveryTracePage } from "../../components/delivery-trace/DeliveryTracePage";
+import { Settings } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import type { LiveState, PageId, ProjectionKind } from "../../app/sharedTypes";
+import { KeyValuePanel, ProjectionEmptyState, eventKey, isObservabilityPage } from "../../app/shared";
+import { ObservabilityPage } from "../observability/ObservabilityPage";
+import { WorkflowProposalPage } from "../workflow/WorkflowProposalPage";
+
+const LazyLoopPageV2 = lazy(() => import("../../components/delivery-trace/LoopPageV2").then((module) => ({
+  default: module.LoopPageV2,
+})));
+
+export function ProjectionPage({
+  actionReady,
+  actionState,
+  activeProjectId,
+  deliveryFeaturesPage,
+  eventsPage,
+  eventFilter,
+  liveState,
+  recentEvents,
+  page,
+  projectionDetail,
+  searchResult,
+  selectedTaskId,
+  setEventFilter,
+  snapshot,
+  onAction,
+  onClearTaskScope,
+  onOpenChannel,
+  onOpenPage,
+  onOpenProjection,
+  onSelectTask,
+}: {
+  actionReady: boolean;
+  actionState: string;
+  activeProjectId: string;
+  deliveryFeaturesPage: DeliveryFeaturesPage | null;
+  eventsPage: EventsPage | null;
+  eventFilter: string;
+  liveState: LiveState;
+  recentEvents: RecentEvent[];
+  page: PageId;
+  projectionDetail: Record<string, unknown> | null;
+  searchResult: SearchResult | null;
+  selectedTaskId: string | null;
+  setEventFilter: (value: string) => void;
+  snapshot: Snapshot | null;
+  onAction: (action: string, payload: Record<string, unknown>) => Promise<ActionResponse>;
+  onClearTaskScope: () => void;
+  onDiscussWork: (context: string) => void;
+  onOpenChannel: (channelId: string) => void;
+  onOpenPage: (page: PageId) => void;
+  onOpenProjection: (kind: ProjectionKind, id: string) => void;
+  onSelectTask: (taskId: string) => void;
+}) {
+  const eventItems = eventsPage?.items ?? [];
+  const [selectedEventKey, setSelectedEventKey] = useState("");
+  useEffect(() => {
+    if (!isObservabilityPage(page)) return;
+    if (eventItems.length === 0) {
+      if (selectedEventKey) setSelectedEventKey("");
+      return;
+    }
+    if (selectedEventKey && eventItems.some((event, index) => eventKey(event, index) === selectedEventKey)) return;
+    setSelectedEventKey(eventKey(eventItems[0], 0));
+  }, [eventItems, page, selectedEventKey]);
+  const selectedEvent = eventItems.find((event, index) => eventKey(event, index) === selectedEventKey) ?? eventItems[0] ?? null;
+
+  // 保留完整 Feature 对象(含 title/source):选择器要按 source 区分真
+  // feature 与 fallback:trace-ref 升格的运维/子流 trace(racing 评审)。
+  const deliveryFeatureById = new Map<string, Feature>();
+  for (const feature of [
+    ...(deliveryFeaturesPage?.delivery_features ?? []),
+    ...(deliveryFeaturesPage?.features ?? []),
+    ...(snapshot?.delivery_features ?? []),
+    ...(snapshot?.features ?? []),
+  ]) {
+    if (!deliveryFeatureById.has(feature.id)) deliveryFeatureById.set(feature.id, feature);
+  }
+  const deliveryFeatures = [...deliveryFeatureById.values()];
+
+  // PM 快赢:总成本进 hero(snapshot 已在手,零额外请求)。
+  const usageByRole = (snapshot?.agent_live as Record<string, unknown> | undefined)?.usage_by_role;
+  const deliveryTotalUsd = Object.values(
+    (usageByRole && typeof usageByRole === "object" ? usageByRole : {}) as Record<string, { usd?: number }>,
+  ).reduce((sum, role) => sum + (typeof role?.usd === "number" ? role.usd : 0), 0);
+
+  if (page === "workflows") {
+    return (
+      <WorkflowProposalPage
+        onOpenPage={onOpenPage} onSelectTask={onSelectTask} snapshot={snapshot}
+        recentEvents={recentEvents}
+        liveState={liveState}
+        actionReady={actionReady}
+        actionState={actionState}
+        onAction={onAction}
+        onOpenProjection={onOpenProjection}
+        projectId={activeProjectId}
+      />
+    );
+  }
+
+  if (page === "delivery" || page === "delivery-trace" || page === "delivery-graph") {
+    return (
+      <DeliveryTracePage key={activeProjectId}
+          onOpenPage={onOpenPage}
+          onSelectTask={onSelectTask}
+          projectId={activeProjectId}
+          totalUsd={deliveryTotalUsd}
+          features={deliveryFeatures}
+          liveEvents={recentEvents}
+          liveState={liveState}
+          mode={page === "delivery-trace" ? "trace" : page === "delivery-graph" ? "graph" : "overview"}
+        />
+    );
+  }
+
+  if (page === "behavior-loop") {
+    return (
+      <Suspense fallback={<div className="loop-v2-page loop-v2-state">Loading loop view…</div>}>
+        <LazyLoopPageV2 liveEvents={recentEvents} liveState={liveState} projectId={activeProjectId} />
+      </Suspense>
+    );
+  }
+
+  if (isObservabilityPage(page) || page === "diagnostics") {
+    return (
+      <ObservabilityPage
+        selectedTaskId={selectedTaskId}
+        activePage={page}
+        activeProjectId={activeProjectId}
+        eventFilter={eventFilter}
+        eventItems={eventItems}
+        eventsPage={eventsPage}
+        liveState={liveState}
+        onOpenChannel={onOpenChannel}
+        onOpenPage={onOpenPage}
+        onOpenProjection={onOpenProjection}
+        onSelectEvent={setSelectedEventKey}
+        projectionDetail={projectionDetail}
+        searchResult={searchResult}
+        selectedEvent={selectedEvent}
+        selectedEventKey={selectedEvent ? eventKey(selectedEvent, eventItems.indexOf(selectedEvent)) : ""}
+        setEventFilter={setEventFilter}
+        snapshot={snapshot}
+      />
+    );
+  }
+
+  if (page === "backlogs") {
+    const rows = [
+      { key: "candidate_dir", value: "backlogs/ (local proposed/defer)" },
+      { key: "sprint_dir", value: "tasks/ (active/done tracked archive)" },
+      { key: "status", value: "planning projection only" },
+    ];
+    return (
+      <>
+        <div className="section-heading">
+          <div>
+            <h2>Backlogs</h2>
+            <span className="muted">planning drift and sprint boundary</span>
+          </div>
+        </div>
+        <KeyValuePanel title="Backlog Boundary" rows={rows} />
+      </>
+    );
+  }
+
+  return (
+    <ProjectionEmptyState
+      state={{
+        title: "Page unavailable",
+        description: "This compatibility route no longer owns a standalone product view.",
+        icon: Settings,
+      }}
+    />
+  );
+}

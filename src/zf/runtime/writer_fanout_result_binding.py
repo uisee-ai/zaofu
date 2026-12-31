@@ -1,0 +1,502 @@
+"""Resolve writer fanout result events to their canonical child manifest."""
+
+from __future__ import annotations
+
+from zf.core.events.model import ZfEvent
+from zf.runtime.writer_contract_handoff import (
+    WriterContractHandoffMixin,
+    recoverable_writer_handoff_failure,
+)
+
+
+class WriterFanoutResultBindingMixin(WriterContractHandoffMixin):
+    def _adopted_writer_lane(self, source: dict, target: dict, stage_id: str) -> str:
+        """Bind a queued replacement to the original writer's verified lane."""
+        if target.get("lane_id"):
+            return str(target["lane_id"])
+        lane_id = str(source.get("lane_id") or "")
+        if not lane_id or target.get("assignment_strategy") != "affinity_stage_slots":
+            return ""
+        for key in ("task_id", "assignment_strategy", "lane_profile", "stage_slot"):
+            if not target.get(key) or target[key] != source.get(key):
+                return ""
+        if source.get("affinity_tag") != target.get("affinity_tag"):
+            return ""
+        stage = self._fanout_stage_by_id(stage_id)
+        assignment = getattr(stage, "assignment", None)
+        if (
+            getattr(assignment, "lane_profile", "") != target["lane_profile"]
+            or getattr(assignment, "stage_slot", "") != target["stage_slot"]
+        ):
+            return ""
+        role = self._fanout_affinity_lane_role(stage, lane_id=lane_id)
+        if role is None or role.instance_id != source.get("role_instance"):
+            return ""
+        if target.get("role_instance") and target["role_instance"] != role.instance_id:
+            return ""
+        return lane_id
+
+    def _writer_source_event_already_terminal(self, source_event_id: str) -> bool:
+        """Return whether one writer result was already terminally consumed.
+
+        Fanout replacement may adopt a genuinely late result exactly once. A
+        durable result that already completed or failed an older child must
+        not be replayed into every later generation.
+        """
+        if not source_event_id:
+            return False
+        try:
+            events = self.event_log.read_all()
+        except OSError:
+            return False
+        for recorded in reversed(events):
+            if recorded.type not in {
+                "fanout.child.completed",
+                "fanout.child.failed",
+            }:
+                continue
+            recorded_payload = (
+                recorded.payload if isinstance(recorded.payload, dict) else {}
+            )
+            if source_event_id in {
+                str(recorded_payload.get("result_event_id") or ""),
+                str(recorded.causation_id or ""),
+            }:
+                return not recoverable_writer_handoff_failure(recorded)
+        return False
+
+    def _writer_completion_identity_already_terminal(self, event: ZfEvent) -> bool:
+        """Return whether an equivalent writer completion was already consumed."""
+        if event.type != "dev.build.done":
+            return False
+        payload = self._fanout_result_payload(event)
+        fanout_id = str(payload.get("fanout_id") or "")
+        child_id = str(payload.get("child_id") or payload.get("child_run") or "")
+        run_id = str(payload.get("run_id") or "")
+        source_commit = str(payload.get("source_commit") or "")
+        if not fanout_id or not child_id or not source_commit:
+            return False
+        try:
+            events = self.event_log.read_all()
+        except OSError:
+            return False
+        for recorded in reversed(events):
+            if recorded.type not in {"fanout.child.completed", "fanout.child.failed"}:
+                continue
+            recorded_payload = (
+                recorded.payload if isinstance(recorded.payload, dict) else {}
+            )
+            if str(recorded_payload.get("result_event_id") or "") == event.id:
+                return True
+            if str(recorded_payload.get("fanout_id") or "") != fanout_id:
+                continue
+            if str(recorded_payload.get("child_id") or "") != child_id:
+                continue
+            if run_id and str(recorded_payload.get("run_id") or "") != run_id:
+                continue
+            if str(recorded_payload.get("source_commit") or "") != source_commit:
+                continue
+            return True
+        return False
+
+    def _fanout_result_payload(self, event: ZfEvent) -> dict:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        report = payload.get("report")
+        promoted = dict(payload)
+        if isinstance(report, dict):
+            for key in (
+                "fanout_id",
+                "stage_id",
+                "child_id",
+                "child_run",
+                "run_id",
+                "role_instance",
+                "status",
+                "reason",
+                "summary",
+                "recommendation",
+            ):
+                if promoted.get(key) in (None, "") and report.get(key) not in (None, ""):
+                    promoted[key] = report.get(key)
+        if event.type in {"task.ref.updated", "task.ref.rejected"} and not promoted.get(
+            "fanout_id"
+        ):
+            trigger_event_id = str(
+                promoted.get("trigger_event_id") or event.causation_id or ""
+            )
+            source_event = None
+            if trigger_event_id:
+                try:
+                    source_event = next(
+                        item
+                        for item in reversed(self.event_log.read_all())
+                        if item.id == trigger_event_id
+                    )
+                except (StopIteration, OSError):
+                    source_event = None
+            if source_event is not None and source_event.type == "dev.build.done":
+                source_payload = (
+                    source_event.payload if isinstance(source_event.payload, dict) else {}
+                )
+                for key in (
+                    "fanout_id",
+                    "stage_id",
+                    "child_id",
+                    "child_run",
+                    "run_id",
+                    "dispatch_id",
+                    "role_instance",
+                    "task_map_ref",
+                    "source_index_ref",
+                    "pdd_id",
+                    "feature_id",
+                ):
+                    value = source_payload.get(key)
+                    if value not in (None, ""):
+                        promoted.setdefault(key, value)
+                promoted.setdefault("role_instance", source_event.actor or "")
+        if promoted.get("fanout_id") and (
+            promoted.get("child_id") or promoted.get("child_run")
+        ):
+            return promoted
+        target = self._writer_fanout_completion_target(
+            event=event,
+            payload=promoted,
+            current_fanout_id="",
+            statuses={"dispatched", "failed", "completed"},
+        )
+        adopted_dispatch_id = ""
+        if target is None:
+            fenced_target = self._writer_fanout_fenced_pending_target(
+                event=event,
+                payload=promoted,
+            )
+            if fenced_target is not None:
+                manifest, child, adopted_dispatch_id = fenced_target
+                target = (manifest, child)
+        if target is None:
+            return promoted
+        manifest, child = target
+        enriched = dict(promoted)
+        enriched.setdefault("fanout_id", str(manifest.get("fanout_id") or ""))
+        enriched.setdefault("stage_id", str(manifest.get("stage_id") or ""))
+        enriched.setdefault("trace_id", str(manifest.get("trace_id") or ""))
+        enriched.setdefault("child_id", str(child.get("child_id") or ""))
+        enriched.setdefault("run_id", str(child.get("run_id") or ""))
+        enriched.setdefault("role_instance", str(child.get("role_instance") or ""))
+        enriched.setdefault("task_id", str(child.get("task_id") or ""))
+        enriched.setdefault(
+            "task_map_ref",
+            str(child.get("task_map_ref") or manifest.get("task_map_ref") or ""),
+        )
+        enriched.setdefault(
+            "source_index_ref",
+            str(child.get("source_index_ref") or manifest.get("source_index_ref") or ""),
+        )
+        enriched.setdefault("pdd_id", str(manifest.get("pdd_id") or ""))
+        enriched.setdefault("feature_id", str(manifest.get("feature_id") or ""))
+        enriched.setdefault("scope", str(child.get("scope") or ""))
+        enriched.setdefault("workdir", str(child.get("workdir") or ""))
+        enriched.setdefault("source_branch", str(child.get("source_branch") or ""))
+        if adopted_dispatch_id:
+            enriched["_writer_fanout_adopted_dispatch_id"] = adopted_dispatch_id
+            enriched["_writer_fanout_adoption_reason"] = "active_task_attempt_fence"
+        return enriched
+
+    def _writer_fanout_fenced_pending_target(
+        self,
+        *,
+        event: ZfEvent,
+        payload: dict,
+    ) -> tuple[dict, dict, str] | None:
+        """Adopt one regular task attempt that raced a writer fanout.
+
+        A task-map update can make a task dispatchable immediately before the
+        writer fanout has claimed it. The single-writer fence correctly keeps
+        the fanout child pending, but the regular completion still belongs to
+        that exact task generation. Bind only when the ledger proves one
+        latest regular dispatch and one current pending child with the same
+        task, role, and task-map identity.
+        """
+        if event.type not in {
+            "dev.build.done",
+            "dev.blocked",
+            "dev.failed",
+            "task.ref.updated",
+            "task.ref.rejected",
+        }:
+            return None
+        task_id = str(event.task_id or payload.get("task_id") or "").strip()
+        dispatch_id = str(
+            payload.get("dispatch_id") or payload.get("attempt_id") or ""
+        ).strip()
+        if not task_id or not dispatch_id:
+            return None
+        try:
+            events = self.event_log.read_all()
+        except OSError:
+            return None
+
+        latest_dispatch = None
+        for item in events:
+            if item.type != "task.dispatched":
+                continue
+            item_payload = item.payload if isinstance(item.payload, dict) else {}
+            item_task_id = str(item.task_id or item_payload.get("task_id") or "")
+            if item_task_id == task_id:
+                latest_dispatch = item
+        if latest_dispatch is None:
+            return None
+        dispatch_payload = (
+            latest_dispatch.payload
+            if isinstance(latest_dispatch.payload, dict)
+            else {}
+        )
+        if str(dispatch_payload.get("dispatch_id") or "") != dispatch_id:
+            return None
+        dispatch_role = str(
+            dispatch_payload.get("assignee") or dispatch_payload.get("role") or ""
+        ).strip()
+        event_role = str(
+            payload.get("role_instance")
+            or (event.actor if event.type not in {"task.ref.updated", "task.ref.rejected"} else "")
+            or ""
+        ).strip()
+        if not dispatch_role or (event_role and event_role != dispatch_role):
+            return None
+        task = self.task_store.get(task_id)
+        active_dispatch_id = str(
+            getattr(task, "active_dispatch_id", "") or ""
+        ) if task is not None else ""
+        if active_dispatch_id and active_dispatch_id != dispatch_id:
+            return None
+
+        started_fanout_ids = {
+            str((item.payload or {}).get("fanout_id") or "")
+            for item in events
+            if item.type == "fanout.started" and isinstance(item.payload, dict)
+        }
+        event_task_map_ref = str(payload.get("task_map_ref") or "").strip()
+        root = self.state_dir / "fanouts"
+        if not root.exists():
+            return None
+        candidates: list[tuple[dict, dict]] = []
+        for manifest_path in root.glob("*/manifest.json"):
+            fanout_id = manifest_path.parent.name
+            if fanout_id not in started_fanout_ids:
+                continue
+            manifest = self._fanout_manifest(fanout_id)
+            if not manifest or manifest.get("topology") != "fanout_writer_scoped":
+                continue
+            stale_reason, _ = self._fanout_identity_stale_reason(fanout_id)
+            if stale_reason:
+                continue
+            for child in manifest.get("children", []) or []:
+                if not isinstance(child, dict):
+                    continue
+                if str(child.get("status") or "") != "pending":
+                    continue
+                if str(child.get("task_id") or "") != task_id:
+                    continue
+                if str(child.get("role_instance") or "") != dispatch_role:
+                    continue
+                child_task_map_ref = str(
+                    child.get("task_map_ref") or manifest.get("task_map_ref") or ""
+                ).strip()
+                if (
+                    event_task_map_ref
+                    and child_task_map_ref
+                    and event_task_map_ref != child_task_map_ref
+                ):
+                    continue
+                candidates.append((manifest, child))
+        if len(candidates) != 1:
+            return None
+        manifest, child = candidates[0]
+        return manifest, child, dispatch_id
+
+    def _writer_fanout_completion_target(
+        self,
+        *,
+        event: ZfEvent,
+        payload: dict,
+        current_fanout_id: str,
+        statuses: set[str],
+    ) -> tuple[dict, dict] | None:
+        if event.type not in {
+            "dev.build.done",
+            "dev.blocked",
+            "dev.failed",
+            "task.ref.updated",
+            "task.ref.rejected",
+        }:
+            return None
+        task_id = str(event.task_id or payload.get("task_id") or "").strip()
+        if not task_id:
+            return None
+        event_dispatch_id = str(
+            payload.get("dispatch_id")
+            or payload.get("attempt_id")
+            or payload.get("run_id")
+            or ""
+        ).strip()
+        event_task_map_ref = str(payload.get("task_map_ref") or "").strip()
+        role_instance = str(
+            payload.get("role_instance")
+            or (
+                payload.get("actor")
+                if event.type in {"task.ref.updated", "task.ref.rejected"}
+                else None
+            )
+            or (
+                event.actor
+                if event.type not in {"task.ref.updated", "task.ref.rejected"}
+                else None
+            )
+            or ""
+        ).strip()
+        root = self.state_dir / "fanouts"
+        if not root.exists():
+            return None
+        candidates: list[tuple[float, dict, dict]] = []
+        for manifest_path in root.glob("*/manifest.json"):
+            fanout_id = manifest_path.parent.name
+            manifest = self._fanout_manifest(fanout_id)
+            if not manifest or manifest.get("topology") != "fanout_writer_scoped":
+                continue
+            for child in manifest.get("children", []) or []:
+                if not isinstance(child, dict):
+                    continue
+                if str(child.get("task_id") or "") != task_id:
+                    continue
+                status = str(child.get("status") or "")
+                if status not in statuses:
+                    continue
+                child_run_id = str(child.get("run_id") or "").strip()
+                rework_lineage_matches = (
+                    status == "failed"
+                    and self._writer_rework_dispatch_reaches_child_run(
+                        event=event,
+                        payload=payload,
+                        child_run_id=child_run_id,
+                    )
+                )
+                if (
+                    event_dispatch_id
+                    and child_run_id
+                    and event_dispatch_id != child_run_id
+                    and not (
+                        status == "completed"
+                        and self._writer_fanout_completed_child_repair_allowed(
+                            event=event,
+                            payload=payload,
+                            child=child,
+                        )
+                    )
+                    and not rework_lineage_matches
+                ):
+                    continue
+                child_role = str(child.get("role_instance") or "")
+                if role_instance and child_role and role_instance != child_role:
+                    continue
+                child_task_map_ref = str(
+                    child.get("task_map_ref") or manifest.get("task_map_ref") or ""
+                ).strip()
+                if (
+                    event_task_map_ref
+                    and child_task_map_ref
+                    and event_task_map_ref != child_task_map_ref
+                ):
+                    continue
+                try:
+                    mtime = manifest_path.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+                if status == "dispatched":
+                    mtime += 1000.0
+                if fanout_id == current_fanout_id:
+                    mtime += 1_000_000_000.0
+                candidates.append((mtime, manifest, child))
+        if not candidates:
+            return None
+        _, manifest, child = sorted(candidates, key=lambda item: item[0])[-1]
+        return manifest, child
+
+    def _writer_rework_dispatch_reaches_child_run(
+        self,
+        *,
+        event: ZfEvent,
+        payload: dict,
+        child_run_id: str,
+    ) -> bool:
+        """Prove that a task-ref repair descends from one failed child.
+
+        Task-ref repair uses ordinary task dispatch ids. After more than one
+        repair, the completion no longer carries the original fanout run id,
+        but each ``task.rework.requested`` records its predecessor in
+        ``base_dispatch_id``. Follow only that kernel-emitted chain; matching
+        task and role checks still run in ``_writer_fanout_completion_target``.
+        """
+        if event.type not in {"dev.build.done", "task.ref.updated"}:
+            return False
+        task_id = str(event.task_id or payload.get("task_id") or "").strip()
+        current_dispatch_id = str(
+            payload.get("dispatch_id")
+            or payload.get("attempt_id")
+            or payload.get("run_id")
+            or ""
+        ).strip()
+        if not task_id or not current_dispatch_id or not child_run_id:
+            return False
+        try:
+            events = self.event_log.read_all()
+        except OSError:
+            return False
+        events_by_id = {item.id: item for item in events}
+        dispatches = {
+            str((item.payload or {}).get("dispatch_id") or ""): item
+            for item in events
+            if item.type == "task.dispatched"
+            and item.task_id == task_id
+            and isinstance(item.payload, dict)
+            and (item.payload or {}).get("dispatch_id")
+        }
+        visited: set[str] = set()
+        for _ in range(16):
+            if current_dispatch_id == child_run_id:
+                return True
+            if current_dispatch_id in visited:
+                return False
+            visited.add(current_dispatch_id)
+            dispatch = dispatches.get(current_dispatch_id)
+            if dispatch is None:
+                return False
+            dispatch_payload = dispatch.payload
+            if (
+                dispatch_payload.get("source") != "rework"
+                or dispatch_payload.get("trigger_event")
+                != "task.ref.repair.requested"
+            ):
+                return False
+            request_id = str(
+                dispatch_payload.get("rework_request_event_id")
+                or dispatch.causation_id
+                or ""
+            ).strip()
+            request = events_by_id.get(request_id)
+            if (
+                request is None
+                or request.type != "task.rework.requested"
+                or request.task_id != task_id
+                or not isinstance(request.payload, dict)
+            ):
+                return False
+            current_dispatch_id = str(
+                request.payload.get("base_dispatch_id") or ""
+            ).strip()
+            if not current_dispatch_id:
+                return False
+        return False
+
+
+__all__ = ["WriterFanoutResultBindingMixin"]
