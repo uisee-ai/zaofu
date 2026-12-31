@@ -96,7 +96,7 @@ export function WorkflowClarificationPanel({
       </section>
     );
   }
-  if (!["clarifying", "draft", "ready", "preparation_failed", "preparation_blocked"].includes(requestStatus)) return null;
+  if (!["clarifying", "draft", "ready", "rejected", "preparation_failed", "preparation_blocked"].includes(requestStatus)) return null;
 
   // An absent root can be supplied by an explicit answer to a canonical field prompt.
   const clarificationPayload = {
@@ -104,8 +104,11 @@ export function WorkflowClarificationPanel({
     objective,
     source_root: sourceRoot || (requirement.source_root ? "" : undefined),
     target_root: targetRoot || (requirement.target_root ? "" : undefined),
-    acceptance: multilineValues(acceptance),
-    constraints: multilineValues(constraints),
+    // An unedited criterion may itself span multiple lines. Keep its original boundaries.
+    acceptance: requestStatus === "rejected" && acceptance === asStringArray(requirement.acceptance).join("\n")
+      ? undefined : multilineValues(acceptance),
+    constraints: requestStatus === "rejected" && constraints === asStringArray(requirement.constraints).join("\n")
+      ? undefined : multilineValues(constraints),
     requested_by: "web",
   };
   const fields = (
@@ -169,7 +172,7 @@ export function WorkflowClarificationPanel({
       {!focused && <div className="workflow-clarification-head">
         <div>
           <span className="eyebrow">Requirement revision</span>
-          <strong>Clarify request</strong>
+          <strong>{requestStatus === "rejected" ? t("修订需求", "Revise requirements") : "Clarify request"}</strong>
         </div>
         <StatusBadge status={requestStatus} />
       </div>}
@@ -275,7 +278,8 @@ export function WorkflowClarificationPanel({
       ) : (
         <div className="workflow-clarification-actions">
           {clarificationAnswerCount ? (
-            <span>{clarificationAnswerCount} decisions recorded</span>
+            <span>{t(`已记录 ${clarificationAnswerCount} 项决定`,
+              clarificationAnswerCount === 1 ? "1 decision recorded" : `${clarificationAnswerCount} decisions recorded`)}</span>
           ) : null}
           <button
             className="icon-button primary"
@@ -292,7 +296,7 @@ export function WorkflowClarificationPanel({
             <Check aria-hidden="true" size={16} />
             {busyAction === "workflow-clarify" || busyAction === "workflow-prepare"
               ? "Preparing"
-              : "Save & prepare proposal"}
+              : t("保存并生成方案", "Save & prepare proposal")}
           </button>
         </div>
       )}

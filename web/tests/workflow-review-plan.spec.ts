@@ -387,3 +387,74 @@ test("startup failure names the owner and keeps missing recovery evidence non-ac
   await expect(failure.getByRole("button")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("revise a rejected PRD on the same request without launching or approving its replacement", async ({ page }, info) => {
+  const { detail, errors, writes } = await setupReview(page);
+  Object.assign(detail.result, { kind: "prd", requirement_spec_digest: "spec-3" });
+  Object.assign(detail.links, { intake_ref: "artifacts/intake/REQ-UI.json" });
+  Object.assign(detail.requirement, { revision: 3, constraints: ["仅本地"],
+    acceptance: ["AC-01\n原文必须保留", "AC-02"], clarification_answers: [{ question: "限时", answer: "1000" }] });
+  const calls: Record<string, unknown>[] = [];
+  await page.route("**/actions/workflow-reject", route => {
+    calls.push(route.request().postDataJSON().payload);
+    detail.result.status = "rejected";
+    return route.fulfill({ json: { ok: true, action: "workflow-reject", status: "rejected" } });
+  });
+  await page.route("**/api/projects/ui-review/workflow-clarify", route => {
+    calls.push(route.request().postDataJSON());
+    if (calls.length === 2) return route.fulfill({ status: 409, json: { ok: false, reason: "stale_revision" } });
+    return route.fulfill({ json: { ok: true, status: "ready",
+      result: { revision: 4, requirement_spec_digest: "spec-4" } } });
+  });
+  await page.route("**/api/projects/ui-review/workflow-submit", route => {
+    calls.push(route.request().postDataJSON());
+    Object.assign(detail.result, { status: "proposed", revision: 4, requirement_spec_digest: "spec-4",
+      proposal_digest: "replacement", proposal_ref: { ref: "proposal-4" } });
+    Object.assign(detail.requirement, { revision: 4, constraints: ["仅本地", "指定七项检查"] });
+    return route.fulfill({ json: { ok: true, status: "proposed" } });
+  });
+  await page.getByRole("button", { name: "详情", exact: true }).click();
+  await page.locator('summary[title="More actions"]').click();
+  await page.getByRole("button", { name: "Reject proposal" }).click();
+  const revise = page.getByRole("button", { name: "修订原请求" });
+  await expect(revise).toBeVisible();
+  await expect(page.getByTestId("workflow-start")).toHaveCount(0);
+  expect(calls).toEqual([expect.objectContaining({ request_id: "REQ-UI", proposal_digest: "current" })]);
+  await page.reload();
+  await revise.click();
+  const panel = page.getByTestId("workflow-clarification");
+  await expect(page.getByTestId("workflow-readiness")).toContainText("Proposal rejected");
+  await expect(panel).toContainText("已记录 1 项决定");
+  await panel.getByLabel("约束条件").fill("仅本地\n指定七项检查");
+  await page.screenshot({ path: info.outputPath("revise-request.png") });
+  const save = panel.getByTestId("workflow-save-prepare-proposal");
+  await save.click();
+  await expect(page.getByTestId("workflow-proposal-feedback")).toContainText("stale_revision");
+  expect(calls).toHaveLength(2);
+  await save.click();
+  await expect(page.getByTestId("workflow-start")).toBeEnabled();
+  expect(calls).toHaveLength(4);
+  expect(calls[2]).toMatchObject({ request_id: "REQ-UI", kind: "prd", intake_ref: "artifacts/intake/REQ-UI.json",
+    expected_revision: 3, expected_requirement_digest: "spec-3", confirm: true, constraints: ["仅本地", "指定七项检查"] });
+  expect(calls[2]).not.toHaveProperty("acceptance");
+  expect(calls[2]).not.toHaveProperty("clarification_answers");
+  expect(calls[3]).toMatchObject({ request_id: "REQ-UI", expected_revision: 4, expected_requirement_digest: "spec-4", apply: false });
+  expect(calls[3]).not.toHaveProperty("prd_review_event_id");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("an unbound or already submitted rejected preview never allows revision", async ({ page }) => {
+  const { detail } = await setupReview(page);
+  Object.assign(detail.result, { status: "rejected", kind: "prd", requirement_spec_digest: "spec-3" });
+  Object.assign(detail.requirement, { revision: 3 });
+  await page.reload();
+  await expect(page.locator(".workflow-goal-context")).toContainText("已拒绝");
+  const revise = page.getByRole("button", { name: "修订原请求" });
+  await expect(revise).toHaveCount(0);
+  Object.assign(detail.links, { intake_ref: "intake" });
+  detail.lifecycle.submitted = true;
+  await page.reload();
+  await expect(page.locator(".workflow-goal-context")).toBeVisible();
+  await expect(revise).toHaveCount(0);
+});

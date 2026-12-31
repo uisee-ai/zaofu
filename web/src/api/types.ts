@@ -3628,6 +3628,7 @@ export interface OperatorInboxProjection {
 }
 
 export interface PlanPreview {
+  command_order?: { id: string; command: string }[];
   content_state?: "deferred";
   critic_review?: { mode: string; label: string; reason: string; focus: string[]; error?: string };
   action_payload?: Record<string, unknown>;

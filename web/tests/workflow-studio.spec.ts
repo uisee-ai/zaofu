@@ -690,3 +690,33 @@ for (const terminal of ["superseded", "deadlettered"]) {
     await expect(page.getByTitle("Incomplete data, retry")).toHaveCount(0);
   });
 }
+
+test("a live Issue graph entering execution rechecks a waiting header without manual refresh", async ({ page }, info) => {
+  const { request, run, project, graph } = studioFixture();
+  const { writes } = await installWorkspacePages(page);
+  const result = { request_id: request, kind: "issue", task_id: "ROOT", status: "running", revision: 1,
+    run_id: run, proposal_digest: "dg", objective: "Follow up SLA-15" };
+  graph.scope.activity = { phase: "running", active_operation_ids: ["verify"], blocked_operation_ids: [], recovery_case_ids: [] };
+  let executing = false;
+  let detailReads = 0;
+  let publish!: () => void;
+  const pending = new Promise<void>(resolve => { publish = resolve; });
+  await page.route("**/workflow-requests?observations=true", route => route.fulfill({ json: { items: [result] } }));
+  await page.route("**/workflow-requests/" + request, route => route.fulfill({ json: {
+    result, proposal: {}, links: { run_id: run }, operation: {}, artifacts: {}, requirement: { objective: result.objective },
+    lifecycle: { submitted: true, admission: { status: "running" }, execution_phase: executing ? "running" : "waiting" },
+  } }));
+  await page.route("**/workflow-requests/" + request + "/graph?*", async route => { await pending; await route.fulfill({ json: graph }); });
+  await page.goto("/?project=" + project + "&page=workflows&request=" + request + "&expected_run=" + run);
+  await expect(page.locator(".ws-heading [data-phase]")).toHaveText("Waiting for execution");
+  page.on("request", req => {
+    if (req.url().endsWith("/workflow-requests/" + request)) detailReads++;
+  });
+  executing = true;
+  publish();
+  await expect(page.getByTestId("studio-canvas")).toBeVisible();
+  await expect(page.locator(".ws-heading [data-phase]")).toHaveText("Running", { timeout: 2500 });
+  expect(detailReads).toBe(1);
+  expect(writes).toEqual([]);
+  await page.screenshot({ path: info.outputPath("issue-live-phase.png") });
+});

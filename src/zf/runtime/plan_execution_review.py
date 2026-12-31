@@ -120,6 +120,13 @@ def planning_execution_context(config: Any, *, flow_kind: str = "") -> list[str]
             "Text alone does not defer a check. Do not require the later preview to be live during Candidate "
             "verification, even at the same URL."
         )
+    if policy["host_verification_commands"] and policy["container_commands"]:
+        reader_guidance.append(
+            "Only when the requirement explicitly orders frozen verification commands, put the complete "
+            "unique ID sequence in test_matrix.command_order, in the same order as test_matrix.commands. "
+            "Use one eligible Candidate Reader with exact owner authorization for the whole sequence and at least one container-only check. "
+            "An allowlist or an implementation dependency alone does not request ordered probes."
+        )
     if policy["container_commands"]:
         reader_guidance.append(
             "A Candidate Reader assigned a container-only command needs host_verification_commands "

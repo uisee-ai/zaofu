@@ -26,9 +26,13 @@ def workflow_observations(state_dir: Path, events: list[ZfEvent], runs: set[str]
     index: dict[str, ZfEvent] = {}
     for event in events:
         run = _run(event)
+        # A later dispatch on the same role can invalidate an otherwise valid
+        # tail, even when the new run is outside the requested page.
+        if (run in runs or event.type == "task.attempt.sent"
+                or event.type == "agent.usage" and event.payload.get("accounting_turn_sha256")):
+            index[event.id] = event
         if run not in runs:
             continue
-        index[event.id] = event
         if event.origin in {"worker", "external"}:
             continue
         row = result.setdefault(run, {})
@@ -48,13 +52,15 @@ def workflow_observations(state_dir: Path, events: list[ZfEvent], runs: set[str]
         if event.type.startswith(("run.", "workflow.", "task.attempt.")):
             row["last_event_at"] = event.ts
 
-    if not index:
+    if not result:
         return result
     receipts = (r for r in CostTracker(state_dir / "cost.jsonl").usage_records()
                 if r.get("source_event_id") in index)
     usage = group_execution_usage(index, receipts)
     for group in usage["groups"]:
         run = group["workflow_run_id"]
+        if run not in runs:
+            continue
         row = result.setdefault(run, {})
         tokens = group["total_tokens"]
         row["tokens"] = row.get("tokens", 0) + tokens

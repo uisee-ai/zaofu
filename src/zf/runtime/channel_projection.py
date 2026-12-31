@@ -2292,6 +2292,9 @@ def _apply_consensus(channel: dict[str, Any], event: ZfEvent, payload: dict[str,
     thread_id = _payload_str(payload, "thread_id") or "main"
     item = channel["consensus"].setdefault(thread_id, {"signed": {}, "blocked": []})
     if event.type == "channel.consensus.proposed":
+        for key in ("human_confirmed_by", "risk_accepted", "confirmed_revision",
+                    "confirmed_readiness_ref", "confirmed_readiness_digest", "revision_pending_since_event_id"):
+            item.pop(key, None)
         item.update({
             "artifact_ref": _payload_str(payload, "artifact_ref"),
             "artifact_digest": _payload_str(payload, "artifact_digest"),

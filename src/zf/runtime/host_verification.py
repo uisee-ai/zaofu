@@ -138,6 +138,7 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
         operations = reduce_workflow_operations(events)
         from zf.runtime.host_verification_handoff import completed_reader_probes, resume_reader_after_probes
         from zf.runtime.candidate_probe_source_retry import handed_off_probe_commands
+        from zf.runtime.candidate_probe_order import frozen_probe_order, next_probe
         transferred = handed_off_probe_commands(events, policy)
         eligible = []
         candidate_probe_owners = {}
@@ -156,6 +157,11 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
                 _, request, contract, workspace = binding(service, operation_id)
                 if not allow_execution and contract.get('authority_scope') != 'candidate':
                     continue
+                try:
+                    order = frozen_probe_order(service.state_dir, contract, policy)
+                except (ValueError, KeyError, TypeError, OSError) as exc:
+                    _order_conflict(service, events, operation, exc)
+                    continue
                 if contract.get('authority_scope') == 'candidate':
                     result = hydrate_sidecar_ref(service.state_dir,
                         operation.get('admitted_control_result_ref') or {}).payload
@@ -167,6 +173,9 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
                         if failure_class == 'reader_execution_failure' and not output_commands:
                             continue  # Missing signed inputs remain with the Reader recovery owner.
                         if output_commands:
+                            if order:
+                                # A media producer may only run after its admitted predecessors.
+                                output_commands = set(order[:1 + max(order.index(key) for key in output_commands)])
                             from zf.runtime.candidate_host_production import sibling_host_outputs
                             output_recovery = sibling_host_outputs(
                                 service, operation, request, contract, workspace, output_commands, operations, events)
@@ -185,7 +194,17 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
                 service, operation, contract, policy, events, output_recovery.commands if output_recovery else None)
             if output_recovery and not required:
                 continue
-            eligible.append((operation_id, operation, contract, group, failed_probe, receipts, output_recovery))
+            if order:
+                shared = output_recovery.shared_receipts if output_recovery else {}
+                try:
+                    pending = next_probe(order, {**shared, **receipts}, events)
+                except (ValueError, KeyError, TypeError) as exc:
+                    _order_conflict(service, events, operation, exc)
+                    continue
+                commands = [cmd for cmd in contract["verification_commands"] if cmd["command_id"] == pending]
+            else:
+                commands = contract["verification_commands"]
+            eligible.append((operation_id, operation, contract, group, failed_probe, receipts, output_recovery, commands))
             # Choose from the complete cohort before processing any sibling.
             # A later failure can precede the existing owner in operation order.
             starts = [index for index, event in enumerate(events)
@@ -200,7 +219,7 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
                 if group not in candidate_probe_owners or rank < candidate_probe_owners[group]:
                     candidate_probe_owners[group] = rank
 
-        for operation_id, operation, contract, group, failed_probe, receipts, output_recovery in eligible:
+        for operation_id, operation, contract, group, failed_probe, receipts, output_recovery, commands in eligible:
             run_id = operation.get("workflow_run_id") or ""
             owner = candidate_probe_owners.get(group)
             if owner and owner[-1] != operation_id:
@@ -227,7 +246,7 @@ def reconcile_host_verification(service, *, allow_execution: bool = True,
                 # The aggregate failure may still await a sibling Reader. Keep
                 # this failure for handoff; do not spend its remaining probes.
                 continue
-            for command in contract['verification_commands']:
+            for command in commands:
                 if output_recovery and (command['command_id'] not in output_recovery.commands
                                         or command['command_id'] in output_recovery.sibling_effects):
                     continue
@@ -312,6 +331,12 @@ def _try_recollect(service, manifest, events, policy, run_id) -> bool:
     except (ValueError, OSError, subprocess.SubprocessError):
         pass  # The exact failure stays available for RM diagnosis.
     return False
+
+
+def _order_conflict(service, events, operation, exc):
+    run = operation["workflow_run_id"]
+    key = digest({"run": run, "operation": operation["operation_id"], "kind": "candidate_command_order"})
+    _escalate_once(service, events, {"manifest_digest": key}, f"candidate_command_order_invalid: {exc}", run_id=run)
 
 
 def _escalate_once(service, events, manifest, reason, *, run_id=None):

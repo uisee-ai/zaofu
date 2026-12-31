@@ -155,6 +155,9 @@ class UsageReport:
     registered_input_unverified: bool = False
     """A present but unusable input cannot fall back to session-only matching."""
 
+    accounting_turn_sha256: str = ""
+    """Cost-only join key. Never a live turn, heartbeat or dispatch binding."""
+
 
 # Claude 4.x large-context models report a 1M context window. The 200k
 # default fallback otherwise mis-flags a healthy worker (e.g. 247k tokens on

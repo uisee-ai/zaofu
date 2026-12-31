@@ -251,3 +251,23 @@ fixtures and real-model delivery separately. Keep the original blocked runs.
 - In Swarm, open relative, absolute and inline line references in Files. Check
   the project, line and checkout. Exercise a denied path and stale running
   history. Fenced examples should stay inert.
+
+## Frozen 5.2 release candidate
+
+- Pin the integrated Git tree, production Web assets and fixture revision.
+  Separate real provider results from synthetic errors, host checks and
+  automated test coverage. Track elapsed time for the eight-hour soak.
+- Reject an incomplete proposal and revise it on the same request. Check the
+  new proposal requires fresh approval. For an explicitly ordered probe set,
+  check real invocation order and deny a stale or contradictory receipt.
+- Follow a delivered change with a linked Issue. Compare the evidence contract
+  and live graph on the same request, revision, digest and run.
+- Reject string-valued risk acceptance. Confirm a document, revise it, replay
+  the old approval, and check that execution needs its own authorization.
+- Interrupt planning, development, review and integration separately. Compare
+  attempt IDs, candidate trees, delivery receipts and branch heads before and
+  after recovery. Observe the terminal run for another 600 seconds.
+- Compare settled-turn usage with raw cost deltas. Count a late sample only
+  with a matching registered native turn, dispatch, anchor and settlement.
+  Keep its event unbound and verify the attempt did not become live again.
+  Check ambiguous histories and absent provider billing separately.

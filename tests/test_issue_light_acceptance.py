@@ -32,10 +32,13 @@ def test_main_sees_issue_light_evidence_boundaries_before_any_task_exists(tmp_pa
     context = {"operation_kind": "kanban_turn", "requested_action": "chat-orchestrator", "main_agent": True}
     prompt = agent._build_prompt(task_id="", message=message, context=context, isolated=True)
     for guide in (prompt, read_builtin_guide("Task")):
-        for token in ("contract.acceptance_criteria", "task_verify", "contract.constraints", "independent Verify"):
+        for token in ("contract.acceptance_criteria", "task_verify", "contract.constraints", "independent Verify",
+                      "contract.evidence_contract.change_surface", "create-task", "prepare_workflow=true",
+                      "workflow-config-propose", "route_id"):
             assert token in guide
     other = agent._build_prompt(task_id="", message=message, context={**context, "team_member": True}, isolated=True)
     assert "contract.acceptance_criteria" not in other
+    assert "contract.evidence_contract.change_surface" not in other
 
 
 def _issue(tmp_path, criteria, *, policy=None):

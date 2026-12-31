@@ -34,11 +34,17 @@ def _container_commands(policy: Mapping, trigger: Mapping, state_dir: Path) -> l
 
 def review_candidate_container_coverage(
     tasks: list[dict], *, spec: Mapping, policy: Mapping, trigger: Mapping, state_dir: Path,
-    warnings: list[dict[str, str]],
+    warnings: list[dict[str, str]], matrix: Mapping,
 ) -> list[dict[str, Any]]:
     """Check the exact command set of each Reader requiring a container handoff."""
+    from zf.runtime.candidate_probe_order import ordered_probes
+
+    ordered = "command_order" in matrix
     host = policy.get("host_verification_commands")
     if not host or not policy.get("frozen_candidate_reader"):
+        if ordered:
+            return [{"code": "candidate_command_order_invalid", "field": "test_matrix.command_order",
+                     "message": "Ordered checks require an authorized frozen Candidate Reader"}]
         return []
     from zf.runtime.candidate_reader_assignments import candidate_acceptance_id
     from zf.runtime.candidate_verification_authority import candidate_verification_rows
@@ -49,7 +55,7 @@ def review_candidate_container_coverage(
     errors: list[dict[str, Any]] = []
     try:
         container = _container_commands(policy, trigger, state_dir)
-        if not container:
+        if not container and not ordered:
             return []
         snapshots = []
         sources: dict[tuple[str, str], list[str]] = {}
@@ -83,6 +89,16 @@ def review_candidate_container_coverage(
             ids = {candidate_acceptance_id(ac["task_id"], ac["acceptance_id"]) for ac in reader["acceptance"]}
             required = [cmd for cmd in aggregate if ids.intersection(cmd["acceptance_ids"])]
         routed, missing = reader_container_coverage(required, container_commands=container, host_commands=host)
+        if ordered:
+            try:
+                if not routed:
+                    raise ValueError("Ordered probes require a configured container-only check")
+                if len(spec.get("candidate_reader_assignments") or []) > 1 or required != aggregate:
+                    raise ValueError("Ordered probes require a single Candidate Reader")
+                ordered_probes(matrix, aggregate, host)
+            except (ValueError, KeyError, TypeError) as exc:
+                _error(errors, "candidate_command_order_invalid", "test_matrix.command_order", str(exc))
+                return errors
         needs_container |= bool(routed)
         if routed and missing:
             from zf.runtime.plan_coverage_notice import CODE

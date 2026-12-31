@@ -9,6 +9,7 @@ from typing import Any
 from zf.core.cost.tracker import CostTracker
 from zf.core.events.factory import event_log_from_project
 from zf.core.events.model import ZfEvent
+from zf.runtime.settled_usage import settled_usage_identities
 
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens",
                 "cache_creation_tokens", "cache_creation_1h_tokens")
@@ -44,10 +45,11 @@ def group_execution_usage(
         if all(binding) and stage:
             operation_stages.setdefault(binding, set()).add(stage)
     groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    settled = settled_usage_identities(events.values())
     unbound = 0
     for entry in receipts:
         event = events.get(str(entry.get("source_event_id") or ""))
-        identity = event.payload if event is not None else {}
+        identity = settled.get(event.id, event.payload) if event is not None else {}
         run_id = str(identity.get("workflow_run_id") or identity.get("run_id") or "")
         if not run_id:
             unbound += 1
@@ -67,6 +69,7 @@ def group_execution_usage(
         totals = {name: sum(int(e.get(name) or 0) for e in entries) for name in TOKEN_FIELDS}
         rows.append({
             **dict(zip(("workflow_run_id", "stage_id", "operation_id", "attempt_id", "role_instance"), key)),
+            "accounting_only_samples": sum(e.get("source_event_id") in settled for e in entries),
             **totals, "total_tokens": sum(totals.values()), "sample_count": len(entries),
             "estimated_usd": _money(entries, "estimated_cost_usd"),
             "provider_reported_usd": _money(entries, "provider_reported_cost_usd"),
@@ -80,6 +83,7 @@ def group_execution_usage(
         "workflow_run_id": workflow_run_id, "available": bool(rows),
         "unattributed_project_samples": unbound, "groups": rows,
         "limitations": [
+            "Accounting-only samples continue a settled, verified native turn without renewing its lease.",
             "Only admitted cost deltas are included; missing provider telemetry is not zero usage.",
             "Stage may come from the exact Run/Operation request; ambiguous or missing bindings remain unknown. Retries are not inferred from role names.",
             "Null money means incomplete evidence, not free execution; estimates are not invoices.",

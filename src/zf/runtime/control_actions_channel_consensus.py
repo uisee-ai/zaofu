@@ -282,6 +282,13 @@ class ChannelConsensusActionsMixin:
                 status="forbidden",
             )
         member_id = self.actor
+        accept_risk = payload.get("accept_readiness_risk", False)
+        if decision == "confirm" and not isinstance(accept_risk, bool):
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=_task_id_from_payload(payload), status="invalid_payload",
+                reason="accept_readiness_risk must be a boolean",
+            )
         if decision == "confirm" and (blocker := cross_review_blocker(channel, thread_id)):
             return self._failed(
                 requested=requested, action=action, requested_action=requested_action,
@@ -381,7 +388,7 @@ class ChannelConsensusActionsMixin:
                 )
             if (
                 readiness_verdict in {"needs_owner", "needs_multi_lens"}
-                and not bool(payload.get("accept_readiness_risk"))
+                and not accept_risk
             ):
                 return self._failed(
                     requested=requested,
@@ -409,9 +416,7 @@ class ChannelConsensusActionsMixin:
                 "readiness_digest": str(
                     consensus.get("readiness_digest") or ""
                 ),
-                "risk_accepted": bool(
-                    payload.get("accept_readiness_risk")
-                ),
+                "risk_accepted": accept_risk,
                 "idempotency_key": idempotency_key,
                 "source": self.surface,
             }
@@ -480,9 +485,7 @@ class ChannelConsensusActionsMixin:
                     thread_id=thread_id,
                     source=self.surface,
                     confirmed_by=self.actor,
-                    risk_accepted=bool(
-                        payload.get("accept_readiness_risk")
-                    ),
+                    risk_accepted=accept_risk,
                 ),
             ).id
         self._completed(

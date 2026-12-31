@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from zf.core.cost.tracker import CostTracker
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
 from zf.core.state.role_sessions import RoleSessionRegistry
-from zf.runtime.backend_session_reader import UsageReport, get_reader_for_backend
+from zf.runtime.backend_session_reader import UsageReport, get_reader_for_backend, read_role_usage
 from zf.runtime.housekeeping import apply_agent_usage_event
 from zf.runtime.provider_usage import canonical_usage_tokens
 
@@ -108,6 +109,9 @@ def build_disk_usage_event(
             if not payload.get('session_id') and not payload.get('thread_id'):
                 payload['session_id'] = usage.provider_session_id
     if usage_series_id:
+        turn = getattr(usage, "accounting_turn_sha256", "")
+        if role.backend == "codex" and isinstance(turn, str) and re.fullmatch(r"[0-9a-f]{64}", turn):
+            payload["accounting_turn_sha256"] = turn
         payload["usage_series_id"] = usage_series_id
         payload['usage_series_started_at'] = str(getattr(usage, 'series_started_at', '') or '')
     payload["usage_sample_id"] = _disk_usage_sample_id(
@@ -200,6 +204,9 @@ def reconcile_provider_usage_tail(
         existing = existing_by_sample.get(sample_id)
         if existing is None:
             try:
+                if event.payload.get("accounting_turn_sha256"):
+                    event.origin = "kernel"
+                    event.payload["usage_binding_status"] = "unattributed"
                 event = writer.append(event)
             except Exception:
                 failed.append(role.instance_id)
@@ -257,7 +264,8 @@ def _read_latest_role_usage(
     )
     if path is None:
         return None
-    usage = reader.read_latest_usage(path, fallback_window=role.context_window_tokens)
+    usage = read_role_usage(reader, path, state=state_dir, role=role, session=session_id,
+                            cached=cached_path)
     if role.backend == "codex" and usage is not None:
         # At shutdown a retired slot may retain only its seed UUID. A shared
         # project cwd can resolve another role's rollout, including a pre-run preview.

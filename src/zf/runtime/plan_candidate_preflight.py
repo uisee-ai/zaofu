@@ -358,6 +358,7 @@ def evaluate_plan_candidate_preflight(
 
         errors.extend(review_candidate_container_coverage(
             task_items, spec=product_acceptance or {}, policy=writer_policy or {},
+            matrix=port_bodies.get("test_matrix") or {},
             trigger=trigger, state_dir=state_dir, warnings=warnings,
         ))
 

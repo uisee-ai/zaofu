@@ -12,6 +12,8 @@ function assert(condition: unknown, message: string): void {
 }
 
 function testLifecycleBuckets(): void {
+  const rejected = readinessPresentation({ blockerCount: 0, requestStatus: "rejected", runStatus: "", terminal: "" });
+  assert(rejected.title === "Proposal rejected" && rejected.tone === "info", "a rejected proposal cannot look ready");
   assert(workflowViewForRequest({ status: "preparation_failed" }) === "decision", "failed preparation needs repair");
   assert(workflowViewForRequest({ status: "synthesis_queued" }) === "active", "queued preparation is in progress");
   assert(preparationFeedback("synthesis_queued", true).includes("not ready yet"), "enqueue must not claim a proposal exists");
