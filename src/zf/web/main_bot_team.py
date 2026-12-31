@@ -33,7 +33,7 @@ from zf.web.chat_checkout import checkout_catalog, resolve_checkout
 from zf.web.main_bot_checkpoint_git import git_output
 from zf.web.main_bot_review import _turn_change_counts, _turns, review_view
 from zf.web.main_bot_swarm import bind, channel_teams, continuation, links
-from zf.web.main_bot_swarm_board import active_board, board_action, boards, public_board
+from zf.web.main_bot_swarm_board import active_board, board_action
 from zf.web.main_bot_threads import MainBotThreadMetaStore
 from zf.web.projections.request_util import _request_json
 from zf.web.webchat_runtime import durable_webchat_enabled
@@ -126,6 +126,12 @@ def team_view(state: Path, project: str, parent: str, root: Path | None = None) 
                         message=redact_text(str(payload.get("team_message", "")))[:4000],
                         answer=redact_text(row["answer"] or row["terminal_reason"] or "")[:2500],
                         active=row["state"] not in TURN_TERMINAL_STATES, interactions=[])
+            # Classify the durable terminal reason, never text quoted in a member reply.
+            if (row["state"] == "failed" and row["backend"] == "codex-headless"
+                    and (row["terminal_reason"] or "").startswith((
+                        "Codex sandbox unsupported for sandbox=", "Unsupported Codex sandbox configuration:",
+                    ))):
+                turn["failure_class"] = "sandbox_unsupported"
             by_turn[row["turn_id"]] = turn
             member["turns"].append(turn)
         for item in conn.execute("""
@@ -445,8 +451,8 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
         options = None
         for link in data["swarms"]:
             scope = [str(ctx.state_dir), project_id, link["parent"], subject]
-            link["boards"] = [dict(public_board(b), armed=runner.armed(scope, b["id"]))
-                              for b in boards(ctx.state_dir, link["id"])]
+            for board in link["boards"]:
+                board["armed"] = runner.armed(scope, board["id"])
             if link["boards"] and link["boards"][0]["phase"] == "reviewed" and not link["archived"]:
                 from zf.web.main_bot_workflow_preview import swarm_workflow_options
                 if options is None:

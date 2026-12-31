@@ -1535,6 +1535,20 @@ export class ChatReadAccess {
   private static nextRevision = 0;
   readonly revision = ++ChatReadAccess.nextRevision;
   private denied = new Set<string>();
+  private decisionObservers = new Set<(ids: Set<string> | null) => void>();
+
+  // The rail already reads pending IDs on events, reconnect and its fallback poll.
+  // Only notify mounted readers in the same project and credential scope.
+  observeDecisionIds(observer: (ids: Set<string> | null) => void) {
+    this.decisionObservers.add(observer);
+    return () => { this.decisionObservers.delete(observer); };
+  }
+
+  publishDecisionIds(pending: { id: string }[]) {
+    if (!this.decisionObservers.size || !this.allows("decision-links")) return;
+    const ids = new Set(pending.map(row => row.id));
+    for (const observe of this.decisionObservers) observe(ids);
+  }
 
   constructor(readonly ready: boolean) {}
 
@@ -1544,7 +1558,10 @@ export class ChatReadAccess {
 
   reject(resource: string, response: unknown) {
     if (response && typeof response === "object" && "status" in response
-      && (response.status === 401 || response.status === 403)) this.denied.add(resource);
+      && (response.status === 401 || response.status === 403)) {
+      this.denied.add(resource);
+      if (resource === "decision-links") for (const observe of this.decisionObservers) observe(null);
+    }
   }
 }
 
@@ -1564,6 +1581,7 @@ export async function getInboxCount(projectId: string, signal: AbortSignal, acce
     fetch(prefix + "/operator/inbox", { signal, headers, cache: "no-store" }),
     readDecisionLinks(prefix, access, signal, headers),
   ]);
+  if (!signal.aborted && Array.isArray(personal?.pending)) access.publishDecisionIds(personal.pending);
   if (!response.ok) throw new Error("Inbox count unavailable");
   const data = await response.json();
   const existing = new Set(data.ids ?? data.items?.map((row: { id: string }) => row.id));

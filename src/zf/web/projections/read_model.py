@@ -1248,6 +1248,7 @@ def _operator_inbox_filters() -> tuple[list[str], tuple[str, ...]]:
         PLAN_APPROVAL_REQUESTED,
         PLAN_APPROVED,
         PLAN_REJECTED,
+        "fanout.cancelled", "plan.artifact_package.superseded",
         # Semantic PRD approvals can be emitted without a preceding plan
         # approval request.  Keep task_map.ready available so the inbox can
         # bind the resolved item to its canonical Plan/PRD artifacts.
@@ -1279,7 +1280,9 @@ def _operator_inbox_filters() -> tuple[list[str], tuple[str, ...]]:
     ]
     from zf.runtime.run_admission import RUN_ADMISSION_EVENT_TYPES
 
-    types.extend([*RUN_ADMISSION_EVENT_TYPES, "run.paused", "run.resumed", "workflow.invoke.requested",
+    from zf.runtime.workflow_owner_wait import JUDGE_WAIT_EVENTS
+
+    types.extend([*JUDGE_WAIT_EVENTS, *RUN_ADMISSION_EVENT_TYPES, "run.paused", "run.resumed", "workflow.invoke.requested",
                   RUN_COMPLETED, "run.goal.updated", *_POST_TERMINAL_WORK_EVENTS, *_PROGRESS_SUCCESS_EVENTS])
     return types, ("runtime.attention.", *PRD_EVENT_PREFIXES, "workflow.request.", "main_bot.prd.")
 

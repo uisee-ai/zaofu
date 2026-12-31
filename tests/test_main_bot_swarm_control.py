@@ -41,6 +41,13 @@ def swarm(lab, monkeypatch):
             if stage == "design_review":
                 review.update(blocking=[], clarify="Which start event?" if "new period" not in prompt else "")
             msg = json.dumps(review)
+        if stage == "work" and who == "Isolated":
+            return HeadlessTurnResult(ok=False, status="sandbox_unsupported", backend="codex-headless",
+                thread_id=thread_id, provider_session_id="", reply="", messages=[], usage={},
+                sandbox_preflight_failed=True, error=(
+                    "Codex sandbox unsupported for sandbox=read-only. The command probe failed before model inference. "
+                    "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n"
+                    "Run zf doctor provider --backend codex."))
         if stage == "work" and who == "Paused" and sum(c[1] == who for c in calls) == 1:
             return HeadlessTurnResult(ok=False, status="failed", backend="codex-headless",
                                       thread_id=thread_id, provider_session_id="failed", reply="",
@@ -146,6 +153,29 @@ def test_launch_and_redirect_while_summary_is_in_flight(swarm):
     assert final["verified"][data] != old["verified"][data]
     assert [c[1] for c in calls if c[0] == "work"] == ["Data", "Views", "Data"]
     assert final["posts"][len(old["posts"]) - 1]["superseded"]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_sandbox_preflight_pause_retains_private_diagnostic_without_retry(swarm, monkeypatch, legacy):
+    if legacy:
+        # A pre-upgrade board stored the generic reason. Reads must recover it from the exact failed turn.
+        monkeypatch.setattr("zf.web.main_bot_swarm_control.interruption", lambda _: {"kind": "interrupted"})
+    client, launch, post, advance, calls, _ = swarm
+    launch.update(workers=[dict(name="Isolated")], retry_read=True)
+    link = post(launch)["link"]
+    blocked = advance(link, lambda d: d.get("pause"))
+    pause = blocked["pause"]
+    assert pause["kind"] == "sandbox_unsupported"
+    assert "RTM_NEWADDR" not in json.dumps(blocked)
+    assert blocked["phase"] == "pending" and not blocked.get("acceptance") and not blocked["summary"]
+    assert advance(link, lambda _: True)["pause"] == pause
+    assert len([c for c in calls if c[0] == "work"]) == 1
+    team = client.get(TEAM).json()
+    member = next(m for m in team["members"] if m["id"] == pause["member"])
+    turn = member["turns"][-1]
+    assert turn["state"] == "failed" and turn["turn_id"] == pause["turn"]
+    assert turn["failure_class"] == "sandbox_unsupported"
+    assert "RTM_NEWADDR" in turn["answer"] and "zf doctor provider --backend codex" in turn["answer"]
 
 
 @pytest.mark.parametrize("replace", [False, True])
@@ -370,7 +400,8 @@ def test_lost_read_retries_once_without_replaying_approvals(monkeypatch):
 
     monkeypatch.setattr("zf.web.main_bot_swarm_control._unchanged", lambda *_: None)
     failed = dict(lost_lease=True, head="h", turn_id="t", current_attempt_id="a", interactions=[], state="failed")
-    for extra in ({}, {"interactions": [1]}, {"state": "cancelled"}, {"answer": "quota"}, {"lost_lease": False}):
+    for extra in ({}, {"interactions": [1]}, {"state": "cancelled"}, {"answer": "quota"},
+                  {"failure_class": "sandbox_unsupported"}, {"lost_lease": False}):
         run = dict(retry_read=True, posts=[], authors=[], binding={"m": {"head": "h"}})
         post = dict(target="m", number=2, mode="ask", turn_id="t", action_id="id")
         pause_turn(None, run, post, dict(failed, **extra))

@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from zf.core.config.product_acceptance_agent import PRODUCT_AGENT
+from zf.runtime.product_preview import preview_scope_conflict
 
 
 def _require(condition, message):
@@ -46,11 +47,26 @@ def check_policy(spec: dict) -> dict:
     return policy
 
 
+def _invocation(events, run: str) -> dict:
+    from zf.core.events.model import ZfEvent
+
+    records = (ZfEvent.from_dict(e) if isinstance(e, dict) else e for e in events)
+    return next((e.payload for e in records if e.type == "workflow.invoke.accepted"
+                 and e.origin == "kernel" and e.payload.get("workflow_run_id") == run), {})
+
+
+def _check_preview(spec: dict, binding: dict, state_dir: Path | None) -> None:
+    from zf.runtime.plan_candidate_commands import bound_container_commands
+
+    commands = bound_container_commands({}, binding, state_dir) if binding and state_dir else []
+    if conflict := preview_scope_conflict(spec, container_commands=commands):
+        raise ValueError(conflict)
+
+
 def check_plan_policy(spec: dict, state_dir: Path | None, run: str, *, events=None,
                       boundary_task_map=None) -> None:
     """Bind both producer preflight and package admission to the same confirmed revision."""
     from zf.core.events.log import EventLog
-    from zf.core.events.model import ZfEvent
     from zf.runtime.artifact_context_events import artifact_context_events
     from zf.runtime.plan_requirement_amendment import current_owner_amendment
     from zf.runtime.sidecar_refs import hydrate_sidecar_ref
@@ -62,16 +78,19 @@ def check_plan_policy(spec: dict, state_dir: Path | None, run: str, *, events=No
         from zf.runtime.product_boundary_cases import validate_boundary_plan
         validate_boundary_plan(policy, boundary_task_map)
     if state_dir is None or not run:
+        _check_preview(spec, {}, None)
         return
     if events is None:
         events = artifact_context_events(EventLog(state_dir / "events.jsonl"))
+    else:
+        events = list(events)
+    binding = _invocation(events, run)
+    if policy.get("browser_url"):
+        _check_preview(spec, binding, state_dir)
     amendment = current_owner_amendment(state_dir, run, events=events)
     if amendment:
         requirement = hydrate_sidecar_ref(state_dir, amendment["requirement"]).payload
     else:
-        records = (ZfEvent.from_dict(e) if isinstance(e, dict) else e for e in events)
-        binding = next((e.payload for e in records if e.type == "workflow.invoke.accepted"
-                        and e.origin == "kernel" and e.payload.get("workflow_run_id") == run), None)
         if not binding or not binding.get("requirement_spec_digest"):
             return  # Direct document runs have no versioned Workflow Requirement.
         requirement = hydrate_workflow_requirement(state_dir, {**binding, "revision": binding.get("request_revision")})
@@ -104,6 +123,7 @@ def validate_independent_checks(report: dict, spec: dict, operation: dict, expec
                                 state_dir: Path, events) -> None:
     """Check measured results against Plan-owned constraints and the kernel's active attempt."""
     policy = check_policy(spec)
+    events = list(events)
     identity = operation.get("result_identity") or {}
     _require(all(value and value == (identity.get(key) or operation.get(key)) for key, value in expected.items()
                  if key in ("workflow_run_id", "task_map_generation", "candidate_ref", "target_commit")),
@@ -119,6 +139,7 @@ def validate_independent_checks(report: dict, spec: dict, operation: dict, expec
                      for j in report["journey_results"] if j["journey_id"] == policy["journey_id"]),
              "the planned journey without waived assertions")
     if policy.get("browser_url"):
+        _check_preview(spec, _invocation(events, expected["workflow_run_id"]), state_dir)
         browser = checks.get("browser")
         _require(isinstance(browser, dict) and browser.get("runner") == "agent-browser"
                  and browser.get("url") == policy["browser_url"] and browser.get("reloaded") is False
@@ -149,9 +170,31 @@ def validate_independent_checks(report: dict, spec: dict, operation: dict, expec
              and len({row["trace_id"] for row in trace}) == 1, "one complete cross-module trace")
     journey = next(j for j in report["journey_results"] if j["journey_id"] == policy["journey_id"])
     from zf.runtime.product_boundary_cases import validate_boundary_results
-    actions = _check_record(state_dir, events, operation, checks, journey)
+    actions, source = _check_record(state_dir, events, operation, checks, journey)
     validate_boundary_results(policy, checks, actions)
     checks["p95_ms"] = p95
+    if policy.get("browser_url"):
+        _require(report.get("measurement_source", source) == source,
+                 "measurement_source bound to the published Reader observations")
+        report["measurement_source"] = source
+
+
+def bind_measurement_refs(result: dict, report: dict) -> None:
+    """Keep shared Verify evidence separate from the Reader's own measurement."""
+    current = report["measurement_source"]["work_record_ref"]
+    journey_id = report["independent_checks"]["journey_id"]
+    other = [
+        ref for journey in report["journey_results"] if journey["journey_id"] != journey_id
+        for row in (journey, *journey.get("assertion_results", [])) for ref in row.get("evidence_refs", [])
+    ]
+    direct, supporting = [current], list(result.get("evidence_refs") or [])
+    for ref in result.get("e2e_refs") or []:
+        refs = direct if ref in other else supporting
+        if ref != current and ref not in refs:
+            refs.append(ref)
+    if current not in supporting:
+        supporting.append(current)
+    result.update(e2e_refs=direct, evidence_refs=supporting)
 
 
 def _check_record(state_dir, events, operation, checks, journey):
@@ -165,7 +208,7 @@ def _check_record(state_dir, events, operation, checks, journey):
 
     # The transport lease is distinct from the durable operation lease. A
     # redispatch of the same call must publish its own fresh observations.
-    receipts = list(events)
+    receipts = events
     dispatch_index = next((i for i in range(len(receipts) - 1, -1, -1)
                            if receipts[i].type == "fanout.child.dispatched" and receipts[i].origin == "kernel"
                            and receipts[i].payload.get("operation_id") == operation.get("operation_id")
@@ -193,5 +236,12 @@ def _check_record(state_dir, events, operation, checks, journey):
             continue
         measured = {k: v for k, v in checks.items() if k != "p95_ms"}
         _require(json.loads(record["report_draft"]) == measured, "the exact published observations")
-        return record["completed_actions"]
+        # Only this published snapshot is the source for the Reader's raw samples.
+        # Verify outputs in the same report describe separate executions.
+        return record["completed_actions"], {
+            "kind": "reader_work_record", "actor": PRODUCT_AGENT,
+            "operation_id": expected["operation_id"], "attempt_id": expected["attempt_id"],
+            "event_id": event.id, "work_record_ref": {k: ref[k] for k in ("ref", "sha256")},
+            "authorizes_execution": False, "claims_status": "worker_report_unverified",
+        }
     raise ValueError("Independent product acceptance requires current Reader work-record evidence")

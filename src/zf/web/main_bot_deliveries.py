@@ -354,6 +354,37 @@ def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
             row["next_action"] = "请维护者核对原始操作、派发身份与验证材料。"
 
 
+def _plan_reviews(events: list[ZfEvent]) -> list[dict]:
+    """Link only kernel-authored human requests scoped to this thread's accepted run."""
+    from zf.runtime.operator_plan_preview import PLAN_APPROVAL_REQUESTED, PLAN_APPROVED, PLAN_REJECTED
+
+    from zf.runtime.operator_plan_preview import pending_plan_review_ids
+
+    reviews: dict[str, dict] = {}
+    scoped = [event for event in events if event.origin == "kernel"]
+    for event in scoped:
+        if event.type not in {PLAN_APPROVAL_REQUESTED, PLAN_APPROVED, PLAN_REJECTED}:
+            continue
+        plan = event.payload.get("plan_id")
+        if not isinstance(plan, str) or not plan:
+            continue
+        if event.type == PLAN_APPROVAL_REQUESTED:
+            reviews[plan] = dict(plan_id=plan, status="pending", created_event_id=event.id)
+        elif plan in reviews:
+            event_id = reviews[plan]["created_event_id"]
+            if event.payload.get("request_event_id", event_id) != event_id:
+                continue
+            if event.type == PLAN_APPROVED and event.payload.get("semantic_control"):
+                continue
+            if event.type == PLAN_APPROVED and event.payload.get("auto"):
+                reviews.pop(plan)
+                continue
+            reviews[plan].update(status="approved" if event.type == PLAN_APPROVED else "rejected",
+                                 resolved_event_id=event.id, resolved_ts=event.ts)
+    pending = pending_plan_review_ids(scoped)
+    return [row for row in reviews.values() if row["status"] != "pending" or row["created_event_id"] in pending]
+
+
 def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str = "",
                   detail_thread: str = "", operator: bool = False) -> tuple[dict, dict | None]:
     """Return immutable card identities and, only for a selected Run, the validated bundle."""
@@ -418,6 +449,8 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
             continue
         row["_run_active"] = status == "running"
         row["history"] = _attempt_history(run_events[run])
+        if reviews := _plan_reviews(run_events[run]):
+            row["plan_reviews"] = reviews
         row["objective"] = _accepted_objective(ctx, accepted)
         row["activity"], operations = project_workflow_activity(run_events[run], run, admission=admission)
         if status == "completed":

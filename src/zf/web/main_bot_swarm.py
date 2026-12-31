@@ -181,6 +181,7 @@ def continuation(state: Path, project: str, parent: str, subject: str, body: dic
 
 def channel_teams(state: Path, project: str, subject: str, channel: str, topic: str) -> dict:
     """Never serialize parent prompts, native history, or tool approval payloads."""
+    from zf.web.main_bot_swarm_board import boards, public_board
     from zf.web.main_bot_team import team_view
 
     items = links(state, project, subject, channel=channel, topic=topic)
@@ -192,6 +193,7 @@ def channel_teams(state: Path, project: str, subject: str, channel: str, topic: 
         if parent not in parents:
             parents[parent] = team_view(state, project, parent)["members"]
         link["members"] = []
+        sandbox_turns = set()
         for member in parents[parent]:
             if member["id"] not in link["roster"]:
                 continue
@@ -199,6 +201,8 @@ def channel_teams(state: Path, project: str, subject: str, channel: str, topic: 
             history = []
             for turn in turns:
                 data = {key: turn[key] for key in ("turn_id", "state", "created", "active")}
+                if turn.get("failure_class") == "sandbox_unsupported":
+                    sandbox_turns.add((turn["area"], member["id"], turn["turn_id"]))
                 if turn["area"] == link["id"]:
                     data.update(message=turn["message"], answer=turn["answer"], mode=turn["purpose"])
                 data["accepted"] = bool(turn.get("acceptance"))
@@ -208,4 +212,12 @@ def channel_teams(state: Path, project: str, subject: str, channel: str, topic: 
                 pending = next((i["interaction_id"] for i in turns[-1]["interactions"]
                                 if i["status"] == "pending"), "")
                 link["members"].append(dict(item, history=history, pending=pending))
+        link["boards"] = [public_board(b) for b in boards(state, link["id"])]
+        # Earlier versions persisted generic interruptions. Project their exact
+        # failed turn without changing saved decisions or sharing private output.
+        for board in link["boards"]:
+            pause = board.get("pause") or {}
+            if (pause.get("kind") == "interrupted"
+                    and ("board:" + board["id"], pause.get("member"), pause.get("turn")) in sandbox_turns):
+                board["pause"] = {**pause, "kind": "sandbox_unsupported"}
     return {"swarms": items}

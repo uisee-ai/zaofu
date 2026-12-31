@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 
-def _container_commands(policy: Mapping, trigger: Mapping, state_dir: Path) -> list[str]:
+def bound_container_commands(policy: Mapping, trigger: Mapping, state_dir: Path) -> list[str]:
     """Older validation requests pinned the route only in the approved config snapshot."""
     execution = policy.get("execution") or {}
     if "container_commands" in execution:
@@ -23,7 +23,8 @@ def _container_commands(policy: Mapping, trigger: Mapping, state_dir: Path) -> l
     if (not resolved.ok or not isinstance(snapshot, dict)
             or snapshot.get("schema_version") != "effective-config-snapshot.v1"):
         raise ValueError("Candidate routing requires a valid effective configuration snapshot")
-    runtime = snapshot["config"]["runtime"]
+    config = snapshot.get("config")
+    runtime = config.get("runtime") if isinstance(config, dict) else None
     if not isinstance(runtime, dict) or not isinstance(runtime.get("execution_preflight", {}), dict):
         raise ValueError("Invalid execution preflight policy in the effective configuration")
     commands = runtime.get("execution_preflight", {}).get("container_commands", [])
@@ -62,7 +63,7 @@ def review_candidate_container_coverage(
 
     errors: list[dict[str, str]] = []
     try:
-        container = _container_commands(policy, trigger, state_dir)
+        container = bound_container_commands(policy, trigger, state_dir)
         if not container:
             return []
         snapshots = []
@@ -106,9 +107,12 @@ def review_candidate_container_coverage(
                    "Keep every criterion and check. Assign local criteria to a separate eligible Reader "
                    "if permitted, or request explicit owner authorization for the exact missing commands.")
     if needs_container and not errors:
-        from zf.runtime.product_preview import preview_owner_warning
+        from zf.runtime.product_preview import preview_owner_warning, preview_scope_conflict
 
-        if warning := preview_owner_warning(spec):
+        if conflict := preview_scope_conflict(spec, container_commands=container):
+            _error(errors, "independent_preview_scope_conflict", "plan_ports.product_acceptance_spec.entrypoints",
+                   conflict)
+        elif warning := preview_owner_warning(spec):
             _error(warnings, "independent_preview_owner_unconfirmed", "plan_ports.product_acceptance_spec.entrypoints",
                    warning)
     return errors

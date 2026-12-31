@@ -15,15 +15,45 @@ export function ProjectDecisionLinks({ project, workflow = false }: { project: s
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let flight: AbortController | undefined;
+    let visibleIds: Set<string> | undefined;
+    let pendingIds: Set<string> | undefined;
+    function matches(ids: Set<string>) {
+      const current = visibleIds;
+      return current && ids.size === current.size && [...ids].every(id => current.has(id));
+    }
+    function reconcile(ids: Set<string> | null) {
+      if (!ids) {
+        flight?.abort();
+        setResult(undefined);
+        setFailed(true);
+        return;
+      }
+      // The count response cannot supply links. Hide obsolete ones immediately
+      // and compare the latest IDs again when a slower full read settles.
+      const changed = !matches(ids);
+      if (changed) setResult(undefined);
+      if (flight) pendingIds = ids;
+      else if (changed) load();
+    }
     function load() {
       if (!access.allows("decision-links")) return;
       flight?.abort();
+      pendingIds = undefined;
       const controller = new AbortController();
       flight = controller;
       mbFetch<Decisions>(project, "/decision-links", { signal: controller.signal })
-        .then(data => { if (!controller.signal.aborted) { setResult({ access, data }); setFailed(false); } })
+        .then(data => {
+          if (controller.signal.aborted) return;
+          flight = undefined;
+          visibleIds = new Set(data.pending?.map(item => item.id));
+          if (pendingIds && !matches(pendingIds)) { load(); return; }
+          setResult({ access, data });
+          setFailed(false);
+        })
         .catch(error => {
           if (controller.signal.aborted) return;
+          flight = undefined;
+          visibleIds = undefined;
           access.reject("decision-links", error);
           setResult(undefined);
           setFailed(true);
@@ -32,10 +62,11 @@ export function ProjectDecisionLinks({ project, workflow = false }: { project: s
     setResult(undefined);
     setFailed(false);
     if (!access.allows("decision-links")) return;
+    const stop = access.observeDecisionIds(reconcile);
     load();
     window.addEventListener("focus", load);
     window.addEventListener(decisionChange, load);
-    return () => { flight?.abort(); window.removeEventListener("focus", load); window.removeEventListener(decisionChange, load); };
+    return () => { stop(); flight?.abort(); window.removeEventListener("focus", load); window.removeEventListener(decisionChange, load); };
   }, [project, access]);
   const visible = (items: OperatorInboxItem[] = []) => items.filter(item => !workflow || item.subject_type === "task_workflow");
   const pending = visible(data?.pending), recent = visible(data?.recent);

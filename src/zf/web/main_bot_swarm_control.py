@@ -158,6 +158,8 @@ def interruption(last: dict) -> dict:
     """Classify provider diagnostics without exposing the original error or guessing a reset time."""
     if last["state"] == "cancelled":
         return {"kind": "cancelled"}
+    if last.get("failure_class") == "sandbox_unsupported":
+        return {"kind": "sandbox_unsupported"}
     error = last.get("answer", "")
     if not re.search(r"\b429\b|quota|(?:rate|usage)[ _-]?limit|resource[_ ]exhausted|too many requests|额度|限流",
                      error, re.I):

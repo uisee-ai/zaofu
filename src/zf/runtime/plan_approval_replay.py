@@ -82,6 +82,9 @@ def _state(events: Iterable[ZfEvent]) -> tuple[dict[str, ZfEvent], dict[str, ZfE
         elif event.type in {'plan.approved', 'plan.rejected'}:
             if event.type == 'plan.approved' and payload.get('semantic_control'):
                 continue
+            request = requests.get(plan_id)
+            if request is not None and payload.get('request_event_id', request.id) != request.id:
+                continue
             pending.pop(plan_id, None)
             approved.discard(plan_id)
             if (event.type == 'plan.approved' and event.actor == 'operator'

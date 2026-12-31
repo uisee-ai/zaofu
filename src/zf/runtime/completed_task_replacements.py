@@ -2,12 +2,14 @@
 from dataclasses import replace
 from pathlib import Path
 
+from zf.runtime.artifact_read_ledger import attempt_input_ref
 from zf.runtime.call_result_envelope import canonical_json_sha256
 from zf.runtime.candidate_continuation import _json
 from zf.runtime.candidate_replacement_authority import dependency_anchors, verified_predecessors
 from zf.runtime.goal_retained_task_settlement import _task_map, _task_rows
 from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
 from zf.runtime.plan_completion_reuse import _native_proof
+from zf.runtime.sidecar_refs import SidecarRefError, safe_sidecar_ref
 from zf.runtime.task_map_successor import task_map_successor_base_commit, task_map_supersedes_task_ids
 from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
 
@@ -19,7 +21,16 @@ def admitted_map_matches(state, source, port, body):
         return True
     if not ref or not digest:
         return False
-    original = _json(state, {"ref": ref, "sha256": digest})
+    try:
+        original = _json(state, {"ref": ref, "sha256": digest})
+    except SidecarRefError as exc:
+        # Project inputs are admitted under their original relative path. Their
+        # immutable Plan port has already been hydrated and checked by digest.
+        # Never read the mutable checkout or mask damage to a state sidecar.
+        if exc.code != "ref_missing" or digest != port["sha256"]:
+            raise
+        path = safe_sidecar_ref(ref)
+        return path.parts[0] == "artifacts" and port["ref"] == attempt_input_ref(path.name, digest)
     return canonical_json_sha256(original) == canonical_json_sha256(body)
 
 

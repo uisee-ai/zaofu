@@ -805,9 +805,14 @@ def _source_from_ref(
     }
 
 
+def attempt_input_ref(name: str, digest: str) -> str:
+    """Name an immutable project input consistently at capture and replay."""
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "input"
+    return f"artifacts/attempt-inputs/{digest[:16]}-{safe_name}"
+
+
 def _copy_attempt_input(*, state_dir: Path, path: Path, digest: str) -> str:
-    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", path.name).strip("-.") or "input"
-    normalized_ref = f"artifacts/attempt-inputs/{digest[:16]}-{safe_name}"
+    normalized_ref = attempt_input_ref(path.name, digest)
     materialized = sidecar_path(state_dir, normalized_ref)
     with locked_path(materialized):
         materialized.parent.mkdir(parents=True, exist_ok=True)

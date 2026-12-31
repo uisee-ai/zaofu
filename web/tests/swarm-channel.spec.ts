@@ -406,6 +406,42 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
   expect(errors).toEqual([]);
 });
 
+test("Swarm explains an unavailable Codex sandbox before manual retry", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const channel={channel_id:"ch-blocked",name:"Review",status:"open",members:[],messages:[],seq:1};
+  const members=["PM","Dev","QA"].map(name=>({id:name,name,role:"review",checkout_id:"linked",
+    history:[{turn_id:"seed-"+name,state:"failed",active:false}]}));
+  const board={id:"board",phase:"pending",mode:"ask",armed:true,coordinator:"PM",verifier:"QA",
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},goal:"Review a CSV import",summary:"",
+    pause:{member:"Dev",kind:"sandbox_unsupported",number:1,turn:"seed-Dev"},
+    posts:[{number:1,sender:"PM",target:"Dev",stage:"work",state:"paused",body:"Inspect CSV"}]};
+  await page.route("**/channels*", r=>r.fulfill({json:{channels:[channel]}}));
+  await page.route("**/channels/ch-blocked**",r=>r.fulfill({json:channel}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    id:"bound",label:"Review",channel:"ch-blocked",topic:"main",parent:"parent",archived:"",members,boards:[board],
+  }]}}));
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/main-bot/threads/parent/team", r=>{
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,board}});
+  });
+  await page.goto("/?project=ui-review&page=channels&channel=ch-blocked&thread=main&preview=swarm&swarm=bound");
+  await page.getByTestId("swarm-board-open").click();
+  const pause=page.getByTestId("swarm-paused");
+  await expect(pause).toContainText("Codex sandbox");
+  await expect(pause).toContainText("zf doctor provider --backend codex");
+  await expect(pause.getByTestId("swarm-model")).toHaveCount(0);
+  await expect(pause.getByTestId("swarm-recover")).toHaveText("Retry after repair");
+  await expect(page.getByTestId("board-summary")).toHaveCount(0);
+  expect(requests).toEqual([]);
+  await pause.getByTestId("swarm-recover").click();
+  await expect.poll(()=>requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({action:"swarm_board_recover",member:"Dev",turn:"seed-Dev",
+    confirmed:true,model:"",replace:false,name:""});
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 for (const targeted of [false, true]) test(targeted ? "a coordinator handoff can reassign just the blocked author"
   : "a missing business rule requires a versioned decision before replanning", async ({page})=>{
   const {errors}=await installUiFixture(page);

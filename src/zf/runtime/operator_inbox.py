@@ -59,13 +59,13 @@ def _project_operator_requests(
     events_by_id = {
         _event_id(event): event for event in events if _event_id(event)
     }
-    from zf.runtime.operator_workflow_approvals import pending_delivery_reviews
+    from zf.runtime.operator_workflow_approvals import delivery_reviews
     from zf.runtime.supervisor_human_decisions import applied_human_decisions, matching_alert_scope
 
     dismissals = applied_human_decisions(typed_events)
     dismissed_sources = {e.id: e for e in typed_events if e.id in dismissals}
     prd_reviews = pending_prd_reviews(state_dir, typed_events)
-    delivery_reviews = pending_delivery_reviews(typed_events)
+    deliveries = delivery_reviews(typed_events)
     items: dict[str, dict[str, Any]] = {}
     attention_aliases: dict[str, str] = {}
     read_versions: dict[str, set[str]] = {}
@@ -75,7 +75,7 @@ def _project_operator_requests(
         event_id = _event_id(event)
         ts = _event_ts(event)
 
-        if review := prd_reviews.get(event_id) or delivery_reviews.get(event_id):
+        if review := prd_reviews.get(event_id) or deliveries.get(event_id):
             put_inbox_item(items, review["id"], review)
             continue
 
@@ -116,6 +116,8 @@ def _project_operator_requests(
                     put_inbox_item(items, key, item)
             continue
 
+        if etype in {PLAN_APPROVAL_REQUESTED, PLAN_APPROVED, PLAN_REJECTED} and typed.origin not in ("", "kernel"):
+            continue
         if etype == PLAN_APPROVAL_REQUESTED:
             plan_id = str(payload.get("plan_id") or "")
             if not plan_id:
@@ -141,6 +143,9 @@ def _project_operator_requests(
             if existing is None:
                 # Automatic and request-less decisions are not human Inbox
                 # history; the source events remain available elsewhere.
+                continue
+            request_id = existing["created_event_id"]
+            if payload.get("request_event_id", request_id) != request_id:
                 continue
             if etype == PLAN_APPROVED and payload.get("semantic_control"):
                 # Agent adoption is not the Owner approval required by this request.
@@ -300,6 +305,17 @@ def _project_operator_requests(
                     item["actions"] = []
 
     _project_resolved_decision_alerts(items, typed_events)
+
+    pending_plans = [item for item in items.values()
+                     if item.get("kind") == "plan_approval" and item["status"] == "pending"]
+    if pending_plans:
+        from zf.runtime.operator_plan_preview import pending_plan_review_ids
+
+        valid = pending_plan_review_ids(typed_events)
+        for item in pending_plans:
+            if item["created_event_id"] not in valid:
+                items.pop(item["id"])
+
 
     # A newer PRD pauses its predecessor across request IDs. Recompute on
     # every projection so a withdrawal restores the old, still-open review.

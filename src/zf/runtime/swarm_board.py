@@ -99,17 +99,14 @@ def prompt(run: dict, post: dict) -> str:
         "peer": 'Answer the question as a read-only peer. No further handoff.',
         "integrate": 'Finish your original assignment with the supplied decisions and contributions. '
                      'Only for a new blocker, start a line with @coordinator and explain it.',
-        "verify": 'Independently review the exact cited delivery against its brief and the goal. '
-                  'Check the supplied evidence. Report concrete counterexamples and a correction if it fails. '
-                  'Return only JSON {"version":"exact version","verdict":"pass or revise","evidence":"why"}. '
-                  'Use pass or revise as one literal value. For a cross-author conflict, include '
-                  '"needs_coordinator":true with revise and identify the incompatible rules. '
-                  'Never infer a test ran from a claim.',
-        "team_verify": 'Review the exact combined candidate, independent test result and interface assumptions. '
-                       'Return only JSON {"version":"exact version","verdict":"pass or revise",'
-                       '"author":"one writer name when revising","evidence":"why"}. A failed test requires '
-                       'revise. Name the responsible writer from the supplied scopes. If the cause is '
-                       'ambiguous, use an empty author to require operator review.',
+        "verify": 'Independently check delivery and evidence against goal and brief. Never infer test runs. '
+                  'JSON only {"version":"copy exact Version","verdict":"pass or revise","evidence":"why"}. '
+                  'Revise with counterexample and fix. For cross-author conflicts revise, name conflicting '
+                  'rules and add "needs_coordinator":true.',
+        "team_verify": 'Check the exact combined candidate, interfaces and independent test. '
+                       'JSON only {"version":"copy exact Version","verdict":"pass or revise","author":"",'
+                       '"evidence":"why"}. Revise failed tests. For revise name the responsible writer '
+                       'from scopes in author or leave empty for operator review if ambiguous.',
         "revise": 'Correct the rejected delivery. Address the verifier findings and give evidence. For blockers start a line with @coordinator.',
         "draft": swarm_design.REPAIR if post["ref"] else swarm_design.DRAFT,
         "design_review": swarm_design.REVIEW,

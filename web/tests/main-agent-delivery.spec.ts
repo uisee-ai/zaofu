@@ -11,8 +11,9 @@ const finished = {
   files: ["index.html", "src/game.js"], evidence_refs: ["report.json"], preview: { status: "available", digest, entry: "index.html" },
 };
 
-async function chat(page: Page, item: Record<string, unknown> = finished) {
+async function chat(page: Page, item: Record<string, unknown> = finished, receipts?: Record<string, unknown>[]) {
   const fixture = await installUiFixture(page);
+  if (receipts) await page.route("**/main-bot/threads/orders/decision-receipts*", route => route.fulfill({json:{receipts}}));
   const feed = { project_id: "ui-review", sequence: 3, root: {...root}, items: [item] };
   await page.route("**/main-bot/overview*", r => r.fulfill({ json: {
     project_id: feed.project_id, conversation_id: "kanban-agent:ui-review", default_thread_id: "orders",
@@ -354,5 +355,46 @@ test("background delivery updates stay unread until the original thread loads ch
   await expect(orders).toContainText("Workflow update");
   await expect(orders).toHaveAttribute("data-unread", "false");
   await expect(card).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("Main links the returned and approved plans to their original receipts", async ({ page }, info) => {
+  const { card, errors, writes } = await chat(page, {
+    ...finished, status: "running", verified: false, activity: {phase: "waiting_human", owner_waits: [{
+      event_id: "human", request_id: "w1", run_id: "r1", task_id: "T1", owner: "run_manager",
+      reason: "Review both browser measurements", next_step: "inspect_evidence",
+    }]},
+    plan_reviews: [
+      {plan_id: "first", status: "rejected", created_event_id: "req1", resolved_event_id: "decision1"},
+      {plan_id: "second", status: "approved", created_event_id: "req2", resolved_event_id: "decision2"},
+    ],
+  });
+  await expect(card).toContainText("Review both browser measurements");
+  const history = card.getByTestId("mb-plan-reviews");
+  await history.locator("summary").click();
+  await expect(history).toContainText("decision1");
+  await expect(history).toContainText("decision2");
+  await expect(history.getByRole("link")).toHaveCount(2);
+  await expect(history.getByRole("link").last()).toHaveAttribute("href", "/?project=ui-review&page=inbox&plan=second");
+  await expect(history.getByRole("button")).toHaveCount(0);
+  await history.scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath("main-approval.png")});
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("Channel registration receipts in the original thread are read only", async ({page}, info) => {
+  const { errors, writes } = await chat(page, finished, [{
+    id:"profile-ops", revision:1, digest:"digest", created_at:"2026-12-31T12:03:24Z",
+    subject_type:"channel-profile-register", resolution_event_id:"decision-ops",
+    question:"Register ops-review", answer:"Approved and registered", questions:[],
+  }]);
+  const panel = page.locator("details.decision-review").filter({has:page.locator("[data-decision-receipt]")});
+  await panel.locator("summary").click();
+  await expect(panel).toContainText("Registration decision recorded");
+  await expect(panel).toContainText("decision-ops");
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await page.screenshot({path:info.outputPath("registration.png")});
+  expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });
