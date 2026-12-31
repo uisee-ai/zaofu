@@ -93,6 +93,55 @@ with the recorded events to check source freshness and delivery readiness.
 Keep any recorded inconsistency in the live result even if a later projection
 successfully replays the same evidence.
 
+## Preflight a custom Chromium checker
+
+For a browser-specific host command, configure the project's `zf.yaml` before
+starting a new workflow. Review the entry script and the pinned image first.
+Merge this fragment into the existing `ZfConfig` document, replacing the approval and both
+digests. Keep the existing fields under `spec.runtime`.
+
+```yaml
+spec:
+  runtime:
+    host_verification:
+      enabled: true
+      network: none
+      approval_ref: "<owner approval>"
+      image: "sha256:<local image digest>"
+      commands: ["node qa/screen.cjs"]
+      browser_commands: ["node qa/screen.cjs"]
+      protected_files:
+        qa/screen.cjs: "<script SHA-256>"
+      max_executions_per_run: 1
+    execution_preflight:
+      container_commands: ["node qa/screen.cjs"]
+```
+
+Use `execution_preflight.container_commands` for a container-only check so
+the Reader can hand it off to Run Manager. It does not grant permission.
+The browser preflight also runs without that routing hint.
+
+`browser_commands` selects a subset of the exact authorized commands. Use a
+single UTF-8 Node entry script ending in `.js`, `.cjs` or `.mjs`. Set
+`chromiumSandbox: true` explicitly on the Playwright Chromium launch. Keep the
+browser sandbox enabled and check the live browser's PID namespace and
+Seccomp-BPF status in the checker. Static validation catches common option
+mistakes. An approved script and its dependencies still require independent
+review. Existing commands without this opt-in retain their original policy.
+
+Preview checks the protected file and its declared options. Submission runs
+a fixed probe in the locally pinned image as a non-root user, without the
+checkout. Provision Node, Playwright and its matching full Chromium channel
+in that image. The probe checks sandbox status and two distinct renders.
+On a failure, check the image and user namespace support before resubmitting.
+This probe consumes no candidate execution and produces no acceptance receipt.
+The frozen checker must still run under its own authorization, provide the
+required output and media, and be reviewed against the candidate criteria.
+
+Run `python -m pytest tests/test_browser_verification_container.py -m host -q --no-cov`
+for an isolated real render. Keep a non-browser delivery and a rejected
+checker as controls. Confirm a blocked submission never invokes a workflow.
+
 ## Cross-module acceptance and owner waits
 
 Run `bash scripts/dev-premerge-gate.sh` first. It includes the filtered-test,
@@ -112,3 +161,32 @@ Keep the standard optional dependency list for the authorized browser run.
 A fresh run that does not enter a negative branch cannot prove recovery from that
 branch. Report recorded-event replay, simulated process interruption, browser
 fixtures and real-model delivery separately. Keep the original blocked runs.
+
+## PRD review and delivery recovery
+
+1. Replay a Plan with a container-only browser command and bound task checks
+   outside the host allowlist for the same Candidate Reader. Expect
+   `candidate_container_coverage_incomplete` before approval. Check that the
+   response names the Reader and missing command IDs. Retest with complete
+   authorization and with a valid split across independent Readers. If a
+   short-lived container also backs an independent local preview, check for
+   `independent_preview_owner_unconfirmed` until the entrypoint identifies
+   its approved `start_owner`. This warning grants no permission to start
+   services.
+2. Freeze the candidate. Replay a diagnosis-only Plan with one admitted
+   Planner and no Critic twice. Expect a single diagnostic aggregate, no
+   Writer dispatch, and a live independent reassessment. Reject an unbound
+   trigger or changed admission. Keep the ordinary Plan and Critic paths.
+3. Use a declared loopback browser URL for the independent product check.
+   After dispatch, test both a stopped preview and a delayed QA-owned service.
+   Run the bounded listener check from the Reader card. Inspect the actual
+   interaction and downloaded output with agent-browser even when the port
+   responds. A blocked dependency requires evidence. Restore the service and
+   request an authenticated child rebuild on the same frozen target. Reject
+   a stale attempt, changed Plan package or unresolved product finding.
+4. In Workflow Studio, check an active planning root with a matching operation
+   before any child starts. Check supersession and dead-letter terminals with
+   distinct outcomes. A causal failure followed by a matching kernel
+   dead-letter escalation should display one failure. Preserve the
+   incomplete-data warning on conflicting
+   leases, reused terminals or an unproven pending root.

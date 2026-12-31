@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import gc
 import multiprocessing
 from multiprocessing.connection import Connection
+import os
 from pathlib import Path
 import sqlite3
 
@@ -50,15 +52,22 @@ def test_idle_projection_worker_releases_projects_before_first_registration(tmp_
             process.join(timeout=5)
 
 
+def _projection_database(database: str | Path, tmp_path: Path) -> bool:
+    # Writers use local paths, readers use file: URIs. Ignore unrelated SQLite users.
+    directory = tmp_path / "projections"
+    return str(database).startswith((str(directory) + os.sep, directory.resolve().as_uri() + "/"))
+
+
 @pytest.fixture
-def connections(monkeypatch: pytest.MonkeyPatch) -> list[sqlite3.Connection]:
+def connections(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[sqlite3.Connection]:
     """Keep real connections alive so a finalizer cannot mask a missing close."""
     opened = []
     connect = sqlite3.connect
 
-    def track(*args, **kwargs):
-        conn = connect(*args, **kwargs)
-        opened.append(conn)
+    def track(database, *args, **kwargs):
+        conn = connect(database, *args, **kwargs)
+        if _projection_database(database, tmp_path):
+            opened.append(conn)
         return conn
 
     monkeypatch.setattr(sqlite3, "connect", track)
@@ -68,8 +77,31 @@ def connections(monkeypatch: pytest.MonkeyPatch) -> list[sqlite3.Connection]:
 def assert_closed(connections: list[sqlite3.Connection]) -> None:
     assert connections
     for conn in connections:
-        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
-            conn.execute("SELECT 1")
+        try:
+            # SQL execution can fail a thread check even on a closed connection.
+            _ = conn.in_transaction
+        except sqlite3.ProgrammingError as exc:
+            assert "closed" in str(exc)
+        else:
+            raise AssertionError("projection connection still open")
+
+
+def test_tracking_isolates_foreign_sqlite_and_detects_unclosed_projection(tmp_path, connections):
+    def unrelated_query() -> None:
+        other = sqlite3.connect(":memory:")
+        other.close()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(unrelated_query).result()
+
+    conn = read_model._connect(read_model.db_path(tmp_path))
+    try:
+        assert connections == [conn]
+        with pytest.raises(AssertionError, match="still open"):
+            assert_closed(connections)
+    finally:
+        conn.close()
+    assert_closed(connections)
 
 
 def test_cached_projection_persists_then_releases(tmp_path, connections):
@@ -113,7 +145,13 @@ def test_connection_setup_failure_releases_file(tmp_path, monkeypatch, connectio
     path.parent.mkdir()
     path.touch()
     connect = sqlite3.connect
-    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, **kw, factory=FailPragma))
+
+    def inject_failure(database, *args, **kwargs):
+        if _projection_database(database, tmp_path):
+            kwargs["factory"] = FailPragma
+        return connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", inject_failure)
     with pytest.raises(sqlite3.OperationalError, match="interrupted setup"):
         if readonly:
             with connect_readonly(path):

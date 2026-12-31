@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
 import os
 from pathlib import Path
 import re
@@ -10,6 +9,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 
+from zf.core.config.host_verification import host_policy_snapshot
 from zf.core.events.model import ZfEvent
 from zf.core.state.locks import locked_path
 from zf.core.workflow.run_program_schema import RunProgramError, digest
@@ -23,7 +23,7 @@ from zf.runtime.workflow_operation import WorkflowOperationService, load_workflo
 
 
 def _authorize(runtime, payload, step, spec, policy, run_id, events):
-    if (not policy.enabled or digest(asdict(policy)) != step["host_policy_digest"]
+    if (not policy.enabled or digest(host_policy_snapshot(policy)) != step["host_policy_digest"]
             or spec.get("command") not in policy.commands):
         raise RunProgramError("host.probe command or frozen policy is not authorized")
     request = step["request"]

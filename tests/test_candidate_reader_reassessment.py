@@ -99,7 +99,39 @@ def setup_scope(evidence, monkeypatch, *, frozen=True, native=False, next_action
     return runtime, marker, original, original_request, original_payload, receipt
 
 
-@pytest.mark.parametrize("fault", ["", "disabled", "changed_policy", "wrong_marker", "no_request"])
+def _break_reuse(runtime, fault):
+    import json
+
+    from zf.runtime.task_host_manifest import git
+
+    root = runtime.state_dir / "candidates" / "FLOW-ANCHOR" / "worktree"
+    slot = runtime.state_dir / "workdirs" / "reader-1"
+    if fault == "dependency":
+        (root / "node_modules/tool.js").write_text("different")
+    elif fault == "dirty":
+        (root / "unexpected.txt").write_text("untracked")
+    elif fault == "stale":
+        git(root, "update-ref", "-d", "refs/heads/candidate/FLOW-ANCHOR")
+    elif fault == "wrong_owner":
+        (slot / ".zf-workdir-owner.json").unlink()
+    elif fault == "alias":
+        other = root.with_name("other")
+        root.rename(other)
+        root.symlink_to(other)
+    else:
+        meta = slot / "meta.json"
+        values = json.loads(meta.read_text())
+        values.update({"wrong_root": {"reused_workspace_path": str(runtime.project_root)},
+                       "wrong_role": {"instance_id": "unrelated"},
+                       "wrong_head": {"source_commit": "f" * 40}}[fault])
+        meta.write_text(json.dumps(values))
+
+
+@pytest.mark.parametrize("evidence,fault", [
+    *[("late", fault) for fault in ("", "disabled", "changed_policy", "wrong_marker", "no_request")],
+    *[("reused-candidate", fault) for fault in ("", "changed_policy", "dependency", "dirty", "stale",
+                                                "wrong_root", "wrong_role", "wrong_head", "wrong_owner", "alias")],
+], indirect=["evidence"])
 def test_late_host_receipt_is_frozen_only_for_the_authorized_supplemental_reader(evidence, monkeypatch, fault):
     from zf.runtime.candidate_obligation_followup import (
         execute_reader_obligation, pending_reader_obligations, UNAVAILABLE,
@@ -108,11 +140,6 @@ def test_late_host_receipt_is_frozen_only_for_the_authorized_supplemental_reader
     runtime, _, _, _, _, completion = evidence
     # Delay the container's completion until after the immutable first Reader input.
     log = runtime.event_log
-    events = log.read_all()
-    assert events[-1].id == completion.id
-    log.path.write_text("")
-    for event in events[:-1]:
-        runtime.event_writer.append(event)
     runtime, marker, op, request, _, _ = setup_scope(evidence, monkeypatch,
         next_action="" if fault == "no_request" else "reassess_host_evidence")
     assert not request.get("candidate_host_evidence_ref")
@@ -122,6 +149,8 @@ def test_late_host_receipt_is_frozen_only_for_the_authorized_supplemental_reader
         policy.enabled = False
     if fault == "changed_policy":
         policy.commands = ["echo unrelated"]
+    if fault and fault not in {"disabled", "changed_policy", "wrong_marker", "no_request"}:
+        _break_reuse(runtime, fault)
     action, = pending_reader_obligations(runtime.state_dir, log.read_all())
     if fault == "wrong_marker":
         with pytest.raises(ValueError, match="marker"):
@@ -169,11 +198,18 @@ def test_no_retroactive_authorization_and_revocation(evidence, monkeypatch):
         )
 
 
-@pytest.mark.parametrize("evidence", ["", "reassessment-package"], indirect=True, ids=["legacy", "bound"])
+@pytest.mark.parametrize("evidence,late", [
+    ("", False), ("reassessment-package", False), ("reused-candidate", True)
+], indirect=["evidence"], ids=["legacy", "bound", "late-reused-worktree"])
 def test_single_supplemental_reader_admits_exact_results_without_host_execution(
-    evidence, monkeypatch
+    evidence, late, monkeypatch
 ):
-    runtime, marker, old, req, _, receipt = setup_scope(evidence, monkeypatch)
+    runtime, marker, old, req, _, receipt = setup_scope(
+        evidence, monkeypatch, next_action="reassess_host_evidence" if late else ""
+    )
+    if late:
+        assert not req.get("candidate_host_evidence_ref")
+        runtime.event_writer.append(receipt)
     assert req["candidate_reader_reassessment"] is True
     token = (
         provision_role_submit_credential(runtime.state_dir, role_instance="reader-1")

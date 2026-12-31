@@ -581,7 +581,7 @@ def apply_flow_submit(
     handoff = {}
     if preview["status"] != "STOP":
         from zf.runtime.execution_preflight import environment_blockers
-        if missing := environment_blockers(config, check_tools=True):
+        if missing := environment_blockers(config, project_root=config_path.resolve().parent, check_tools=True):
             return {**preview, "status": "STOP", "reason": missing[0]["message"], "blockers": missing}
         handoff = prepare_workflow_consumer(config_path=config_path, state_dir=state_dir, writer=writer, payload=payload)
         if handoff.get("status") == "STOP":

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getEventsPage, getLoopView, getTraceEventRaw, getTraceSpans } from "../../api/client";
 import type { EventRecord, TraceLifecycleSpan } from "../../api/types";
-import type { StudioGraph } from "./sdlcGraphModel";
-import { extraAdmission, loopAttempts, type AttemptRef, planHistory, unique, type PlanHistory } from "./studioModel";
+import { activeStatus, type StudioGraph } from "./sdlcGraphModel";
+import {
+  attemptEnd, extraAdmission, loopAttempts, planHistory, record, studioTaskId, text, unique, type AttemptRef, type PlanHistory,
+} from "./studioModel";
 
 async function eventsOfType(project: string, type: string, first: number, signal: AbortSignal) {
   const rows: EventRecord[] = [];
@@ -42,7 +44,11 @@ const empty: { spans: AttemptRef[]; endings: EventRecord[]; loading: boolean; li
 
 // Never infer attempt identity from timestamps or task order. Incomplete
 // snapshots and older servers still use the independent Loop/trace readers.
-function pairedAttempts(events: StudioGraph["timeline"], run: string, root: string): typeof empty | undefined {
+function pairedAttempts(
+  events: StudioGraph["timeline"], graph: StudioGraph, parent: string, hasChildren: boolean,
+): typeof empty | undefined {
+  const run = graph.scope.run_id;
+  const latestByTask = new Map<string, string>();
   const starts = new Map<string, (typeof events)[number] | null>();
   const expiries = new Map<string, (typeof events)[number]>();
   const spans: AttemptRef[] = [], endings: EventRecord[] = [];
@@ -54,6 +60,7 @@ function pairedAttempts(events: StudioGraph["timeline"], run: string, root: stri
     }
     if (!run || e.workflow_run_id !== run || !e.task_id || !e.attempt_id || !e.id ||
         (e.origin !== "" && e.origin !== "kernel")) return;
+    latestByTask.set(e.task_id, e.id);
     const key = e.attempt_id;
     if (e.type === "task.attempt.started") {
       if (starts.has(key)) return;
@@ -90,9 +97,26 @@ function pairedAttempts(events: StudioGraph["timeline"], run: string, root: stri
       });
     }
   }
-  // A live parent often stays open across all of its child deliveries.
-  const hasChildren = spans.some(s => s.task_id !== root);
-  limited ||= expiries.size > 0 || [...starts.values()].some(e => e && (e.task_id !== root || !hasChildren));
+  const statuses = new Map(graph.nodes.filter(n => n.kind === "task").map(n =>
+    [studioTaskId(n), text(record(n.data.actual).status) || n.status],
+  ));
+  // The root may stay in todo during planning and parallel reviews. Each open
+  // attempt needs its own kernel-bound, still-running operation in this run.
+  const reviews = new Set(graph.nodes.filter(n => n.kind === "operation" && n.status === "running"
+    && n.data.workflow_run_id === run && n.data.task_id === parent).map(n => text(n.data.started_event_id)));
+  const open = [...starts.values()].filter(e => e !== null);
+  const parallel = open.filter(e => e.task_id === parent).length > 1;
+  limited ||= expiries.size > 0 || open.some(e => {
+    if (!e.task_id) return true;
+    const status = statuses.get(e.task_id);
+    if (status === undefined && (!hasChildren || e.task_id !== parent)) return true;
+    if (e.task_id === parent && (parallel || e.running_operation_start_id)) {
+      return !e.running_operation_start_id || (status !== undefined && status !== "todo" && !activeStatus(status))
+        || !reviews.delete(e.running_operation_start_id);
+    }
+    if (latestByTask.get(e.task_id) !== e.id) return true;
+    return status !== undefined && !activeStatus(status);
+  });
   return { spans, endings, loading: false, limited };
 }
 
@@ -107,21 +131,23 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
   const timeline = graph.timeline;
   const run = graph.scope.run_id;
   const first = timeline[0]?.seq || 0;
-  const { latest, childStarts, terminalTypes, paired, requireTrace, conflicts } = useMemo(() => {
-    const attempts = timeline.filter(e => /^task\.attempt\.(started|succeeded|failed|cancelled|completed)$/.test(e.type));
+  const { latest, childStarts, terminalTypes, paired, requireTrace, conflicts, expiries } = useMemo(() => {
+    const attempts = timeline.filter(e => e.type === "task.attempt.started" || attemptEnd(e.type));
     const hasChildren = attempts.some(e => e.task_id !== root);
     return {
-      paired: pairedAttempts(attempts, run, root),
+      paired: pairedAttempts(attempts, graph, root, hasChildren),
       // Older Studio headers carried attempt IDs but no binding proof. A
       // timestamp-only Loop entry cannot independently verify their leases.
       requireTrace: attempts.some(e => e.attempt_id || e.attempt_conflict),
+      // Legacy traces can still close the span at an expiry the kernel has since reconciled.
+      expiries: new Set(attempts.filter(e => e.attempt_reconciled_by !== undefined).map(e => e.id)),
       conflicts: new Set(attempts.filter(e => e.attempt_conflict || (e.workflow_run_id && e.workflow_run_id !== run))
         .map(e => e.id)),
       latest: attempts.at(-1)?.id,
       childStarts: attempts.filter(e => (!hasChildren || e.task_id !== root) && e.type === "task.attempt.started"),
       terminalTypes: unique(attempts.filter(e => e.type !== "task.attempt.started").map(e => e.type)).sort().join(","),
     };
-  }, [timeline, root, run]);
+  }, [graph, root, run, timeline]);
   const fallback = !paired;
   useEffect(() => {
     if (!fallback) return;
@@ -150,7 +176,7 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
     void Promise.allSettled([attempts(), Promise.all(ends)] as const).then(([a, b]) => {
       if (signal.aborted) return;
       const spans = a.status === "fulfilled"
-        ? a.value.filter(s => !s.source_event_ids.some(id => conflicts.has(id))) : [];
+        ? a.value.filter(s => !s.source_event_ids.some(id => conflicts.has(id) || expiries.has(id))) : [];
       const refs = new Set(
         spans.filter((s) => s.trace_id === run && s.kind === "task.attempt").flatMap((s) => s.source_event_ids),
       );
@@ -162,7 +188,7 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
       });
     });
     return () => controller.abort();
-  }, [project, run, root, latest, terminalTypes, retry, first, fallback, requireTrace, conflicts]);
+  }, [project, run, root, latest, terminalTypes, retry, first, fallback, requireTrace, conflicts, expiries]);
 
   // Prefer the scoped graph's plan fields. Raw event reads remain available
   // for older headers, independent admissions and on-demand evidence.

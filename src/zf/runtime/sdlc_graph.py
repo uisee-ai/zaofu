@@ -524,7 +524,7 @@ def build_sdlc_graph(source: dict[str, Any], *, execution_only: bool = False, te
                            for d in goal_coverage.get("diagnostics", []))
     if studio:
         from zf.runtime.sdlc_studio import studio_graph
-        bind_studio_attempts(timeline, event_rows)
+        bind_studio_attempts(timeline, event_rows, operations)
         return studio_graph(scope, nodes, edges, timeline, source["versions"])
     # Missing external integration is a capability, not a manufactured lifecycle node.
     capabilities = {"production": {"status": "unconnected", "reason": "未绑定部署环境与生产健康数据源"},

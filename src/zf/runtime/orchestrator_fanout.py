@@ -5736,10 +5736,10 @@ class FanoutCoordinationMixin(
             )
 
         all_failed_without_reports = (
-            all_terminal
-            and all(status == "failed" for status in statuses)
+            all_terminal and all(status == "failed" for status in statuses)
             and not any(_child_has_findings(child) for child in children)
         )
+        from zf.runtime.candidate_diagnosis_review import settle_direct_diagnosis
         from zf.runtime.plan_reader_preregistration import needs_preregistration_verdict
 
         if synth_role and (not all_failed_without_reports or needs_preregistration_verdict(self, manifest, synth_role)):
@@ -5765,10 +5765,10 @@ class FanoutCoordinationMixin(
         failure_event = str(config.get("failure_event") or "")
         artifact_payload: dict = {}
         if final_status == "completed":
+            if success_event == "task_map.ready" and settle_direct_diagnosis(self, manifest):
+                return
             artifact_projection = self._project_refactor_success_artifacts(
-                manifest=manifest,
-                success_event=success_event,
-            )
+                manifest=manifest, success_event=success_event)
             if artifact_projection is not None:
                 artifact_payload = artifact_projection.payload
                 if not artifact_projection.ok:

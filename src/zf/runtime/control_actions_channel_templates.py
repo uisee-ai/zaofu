@@ -37,6 +37,30 @@ from zf.runtime.control_actions_helpers import (
     _stable_control_id,
     _task_id_from_payload,
 )
+from zf.runtime.kanban_plan_requests import PLAN_REQUESTED_EVENT
+
+
+def _deferred_setup_receipt(
+    events: list[ZfEvent], created: ZfEvent, channel_id: str, existing: dict, payload: dict, template: dict,
+) -> dict | None:
+    """A crash after setup may leave the mode event durable but the Plan unanswered."""
+    mode = str(payload.get("mode") or "")
+    thread = str(payload.get("thread_id") or "main")
+    if (created.payload.get("channel_id") != channel_id or created.payload.get("thread_id") != thread
+            or created.payload.get("name") != str(payload.get("name") or template["name"])
+            or created.payload.get("task_id") != str(payload.get("task_id") or "")
+            or existing.get("status") != "open" or existing.get("discussion", {}).get("mode") != mode):
+        return None
+    related = [e for e in events if e.causation_id == created.id and e.payload.get("channel_id") == channel_id]
+    invited = [e.payload.get("member_id") for e in related if e.type == "channel.member.invited"]
+    members = {m["member_id"] for m in template["members"]}
+    if (len(invited) != len(members) or set(invited) != members
+            or {m["member_id"] for m in existing["members"]} != members):
+        return None
+    modes = [e for e in related if e.type == "channel.discussion.mode.set"]
+    if len(modes) != 1 or modes[0].payload.get("mode") != mode:
+        return None
+    return {"mode": mode, "engine_mode": discussion_engine_mode(mode), "event_id": modes[0].id}
 
 
 class ChannelTemplateActionsMixin:
@@ -82,96 +106,52 @@ class ChannelTemplateActionsMixin:
         template_id: str,
         channel_id: str,
     ) -> dict:
-        materialized, error = materialize_channel_template(
-            template_id,
-            overrides=payload.get("overrides"),
-        )
+        def reject(status: str, reason: str, status_code: int = 422) -> dict:
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=_task_id_from_payload(payload), status_code=status_code, status=status, reason=reason,
+            )
+
+        materialized, error = materialize_channel_template(template_id, overrides=payload.get("overrides"))
         if error or materialized is None:
-            return self._failed(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                task_id=_task_id_from_payload(payload),
-                reason=error or "channel template preflight failed",
-                status_code=422,
-                status="invalid_template",
+            return reject("invalid_template", error or "channel template preflight failed")
+        expected_digest = str(payload.get("expected_materialization_digest") or "").strip()
+        if expected_digest and expected_digest != materialized["materialization_digest"]:
+            return reject(
+                "template_superseded", "channel template materialization changed after Plan selection was presented", 409,
             )
-        expected_digest = str(
-            payload.get("expected_materialization_digest") or ""
-        ).strip()
-        if (
-            expected_digest
-            and expected_digest != materialized["materialization_digest"]
-        ):
-            return self._failed(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                task_id=_task_id_from_payload(payload),
-                reason=(
-                    "channel template materialization changed after Plan "
-                    "selection was presented"
-                ),
-                status_code=409,
-                status="template_superseded",
-            )
-        expected_profile_selection_digest = str(
-            payload.get("expected_profile_selection_digest") or ""
-        ).strip()
-        _, profile_selection_digest, profile_error = (
-            channel_profile_selection_manifest(
-                self.config,
-                template_id=template_id,
-                members=list(materialized.get("members") or []),
-            )
+        expected_profiles = str(payload.get("expected_profile_selection_digest") or "").strip()
+        _, profile_selection_digest, profile_error = channel_profile_selection_manifest(
+            self.config, template_id=template_id, members=list(materialized.get("members") or []),
         )
         if profile_error:
-            return self._failed(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                task_id=_task_id_from_payload(payload),
-                reason=profile_error,
-                status_code=422,
-                status="invalid_template",
+            return reject("invalid_template", profile_error)
+        if expected_profiles and expected_profiles != profile_selection_digest:
+            return reject(
+                "profile_selection_superseded", "channel Profile selection changed after Plan selection was presented", 409,
             )
-        if (
-            expected_profile_selection_digest
-            and expected_profile_selection_digest != profile_selection_digest
-        ):
-            return self._failed(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                task_id=_task_id_from_payload(payload),
-                reason=(
-                    "channel Profile selection changed after Plan selection was "
-                    "presented"
-                ),
-                status_code=409,
-                status="profile_selection_superseded",
-            )
+
         name = str(payload.get("name") or materialized["name"])
-        existing = project_channel(self.state_dir, channel_id) or {}
+        # Resolve both the canonical ID and the Plan's original selection under
+        # the creation lock. A different option can name another channel.
+        deferred = requested.type == PLAN_REQUESTED_EVENT and action == "channel-create-from-template"
+        events = self.writer.event_log.read_all() if deferred else None
+        existing = project_channel(self.state_dir, channel_id, events=events) or {}
+        receipt = {}
+        if events is not None:
+            prior = [e for e in events if e.type == "channel.created" and e.causation_id == requested.id]
+            if prior or existing.get("created_by_event"):
+                receipt = _deferred_setup_receipt(
+                    events, prior[0], channel_id, existing, payload, materialized,
+                ) if len(prior) == 1 else None
+                if not receipt:
+                    return reject("conflict", "Channel already exists or the original Plan setup is incomplete", 409)
         existing_template: dict = {}
         if existing.get("created_by_event"):
             scope = existing.get("scope") if isinstance(existing.get("scope"), dict) else {}
-            existing_template = (
-                scope.get("template") if isinstance(scope.get("template"), dict) else {}
-            )
-            if (
-                existing_template.get("materialization_digest")
-                != materialized["materialization_digest"]
-            ):
-                return self._failed(
-                    requested=requested,
-                    action=action,
-                    requested_action=requested_action,
-                    task_id=_task_id_from_payload(payload),
-                    reason="channel_id already exists with a different template",
-                    status_code=409,
-                    status="conflict",
-                )
+            existing_template = scope.get("template") if isinstance(scope.get("template"), dict) else {}
+            if existing_template.get("materialization_digest") != materialized["materialization_digest"]:
+                return reject("conflict", "channel_id already exists with a different template", 409)
 
         unresolved_skill_refs: list[str] = []
         bound_members: list[dict] = []
@@ -238,6 +218,7 @@ class ChannelTemplateActionsMixin:
                 "_status_code": 200,
                 "ok": True,
                 "status": "existing",
+                **receipt,
                 "action": action,
                 "requested_action": requested_action,
                 "channel_id": channel_id,

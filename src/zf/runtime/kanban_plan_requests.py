@@ -17,7 +17,7 @@ PLAN_REPAIR_COMPLETED_EVENT = "kanban.agent.plan.repair.completed"
 PLAN_REPAIR_EXHAUSTED_EVENT = "kanban.agent.plan.repair.exhausted"
 PLAN_REQUEST_SCHEMA_VERSION = "kanban-plan-request.v3"
 PLAN_RESPONSE_SCHEMA_VERSION = "kanban-plan-response.v2"
-PLAN_DIRECT_APPLY_ACTIONS = frozenset({"channel-create-and-start"})
+PLAN_DIRECT_APPLY_ACTIONS = frozenset({"channel-create-from-template", "channel-create-and-start"})
 PLAN_CHANNEL_MODES = frozenset({
     "conversation",
     "clarification",
@@ -274,6 +274,7 @@ def plan_response_gate(
     option_id: str,
     answer: str,
     answers: object = None,
+    skipped: bool = False,
 ) -> dict[str, Any]:
     """Validate a response against one exact, current Plan request."""
     event_list = list(events)
@@ -307,6 +308,7 @@ def plan_response_gate(
                 option_id=option_id,
                 answer=answer,
                 answers=answers,
+                skipped=skipped,
             )
             if historical_gate.get("status") == "already_answered":
                 return historical_gate
@@ -316,6 +318,13 @@ def plan_response_gate(
     source_request_id = str(request_gate["request_id"])
     source_revision = int(request_gate["revision"])
     questions = _request_questions(request)
+    if skipped:
+        # Skipping closes only the bound setup. It cannot carry a selection or
+        # inherit the default action, even when the first option was recommended.
+        if (request.get("subject_type") != "channel_setup" or len(questions) != 1
+                or option_id or answer or answers not in (None, [])):
+            return {"ok": False, "status": "plan_skip_invalid"}
+        answers = None
     response_rows = _response_answer_rows(
         answers,
         question_id=question_id,
@@ -324,6 +333,12 @@ def plan_response_gate(
     )
     if len(response_rows) != len(questions):
         return {"ok": False, "status": "plan_answers_incomplete"}
+    if request.get("subject_type") == "channel_setup" and len(questions) == 1 and isinstance(answers, list):
+        # The flat and nested forms represent the same choice on a setup card.
+        row = response_rows[0]
+        if ((question_id and str(question_id).strip() != row["question_id"])
+                or (option_id and str(option_id).strip() != row["option_id"])):
+            return {"ok": False, "status": "plan_channel_selection_mismatch"}
     by_question_id = {
         str(row.get("question_id") or ""): row
         for row in response_rows
@@ -339,6 +354,10 @@ def plan_response_gate(
         row = by_question_id.get(current_question_id)
         if row is None:
             return {"ok": False, "status": "plan_question_id_mismatch"}
+        if skipped:
+            canonical_answers.append(row)
+            selected_options.append(None)
+            continue
         canonical, selected, error = _canonical_plan_answer(
             question, row,
             allow_revision=bool(request.get("submit_action") or any(
@@ -388,7 +407,7 @@ def plan_response_gate(
     )
     # Other answers revise the request; they never approve an inherited action,
     # including when another question selected an executable option.
-    if any(row["option_id"] == "other" for row in canonical_answers):
+    if skipped or any(row["option_id"] == "other" for row in canonical_answers):
         selected_submit_action = ""
         selected_submit_mode = "continue"
         selected_submit_payload = {}
@@ -409,7 +428,7 @@ def plan_response_gate(
                 option_id=str(payload.get("option_id") or ""),
                 answer=str(payload.get("answer") or ""),
             )
-            same_answer = prior_answers == canonical_answers
+            same_answer = prior_answers == canonical_answers and skipped == bool(payload.get("skipped"))
             return {
                 "ok": same_answer,
                 "status": (
@@ -423,7 +442,16 @@ def plan_response_gate(
                 "answers": canonical_answers,
             }
 
-    if selected_submit_action == "channel-create-and-start":
+    # The child may have committed before the answer was persisted. Only
+    # retrying its selection can finish this setup without hiding side effects.
+    if skipped and any(e.type == "channel.created" and e.causation_id == request_event_id for e in event_list):
+        return {"ok": False, "status": "plan_channel_already_created"}
+
+    if selected_submit_action in PLAN_DIRECT_APPLY_ACTIONS:
+        if selected_submit_action == "channel-create-from-template" and (
+            request.get("subject_type") != "channel_setup" or request.get("discussion_seed")
+        ):
+            return {"ok": False, "status": "plan_channel_setup_conflict"}
         channel_mode = str(
             selected_submit_payload.get("mode") or ""
         ).strip()
@@ -444,6 +472,7 @@ def plan_response_gate(
         "option_id": normalized_option_id,
         "answer": normalized_answer,
         "answers": canonical_answers,
+        **({"skipped": True} if skipped else {}),
         "submit_action": selected_submit_action,
         "submit_mode": selected_submit_mode,
         "submit_payload": selected_submit_payload,

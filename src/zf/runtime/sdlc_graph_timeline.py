@@ -70,9 +70,9 @@ def _ids(value: object) -> list[str]:
     return [key for key in value if isinstance(key, str)] if isinstance(value, list) else []
 
 
-_ATTEMPT_EVENTS = {
+STUDIO_ATTEMPT_EVENTS = {
     "task.attempt.started", "task.attempt.failed", "task.attempt.succeeded",
-    "task.attempt.completed", "task.attempt.cancelled",
+    "task.attempt.completed", "task.attempt.cancelled", "task.attempt.superseded", "task.attempt.deadlettered",
 }
 
 
@@ -130,17 +130,74 @@ def _reconciled_expiry(
     )
 
 
-def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]]) -> None:
+def _running_attempt(start: ZfEvent, sent: ZfEvent, op: dict) -> bool:
+    """Bind a pending attempt to its live operation without publishing lease or dispatch IDs."""
+    p = start.payload
+    if (op.get("status") != "running" or start.origin != "kernel" or sent.origin != "kernel"
+            or sent.task_id != start.task_id or not p.get("instance_id")
+            or not p["instance_id"] == sent.payload.get("role_instance") == op.get("role_instance")):
+        return False
+    for field in ("workflow_run_id", "task_id", "operation_id", "dispatch_id", "lease_id", "attempt_id"):
+        value = p.get(field)
+        if not value or value != sent.payload.get(field):
+            return False
+        if field not in {"lease_id", "attempt_id"} and value != op.get(field):
+            return False
+    # Fanout operations use the dispatch as their attempt and lease. The kernel's
+    # sent record above still has to match both original attempt credentials.
+    binding = op.get("active_attempt_id"), op.get("lease_id")
+    return binding in ((p["attempt_id"], p["lease_id"]), (p["dispatch_id"], p["dispatch_id"]))
+
+
+def _failure_deadletter(group: list[tuple[dict, ZfEvent]]) -> bool:
+    """The scheduler escalates an exhausted failure without starting a second attempt."""
+    (first, start), (middle, failed), (last, dead) = group
+    if (failed.type != "task.attempt.failed" or dead.type != "task.attempt.deadlettered"
+            or not first["seq"] < middle["seq"] < last["seq"] or len({start.id, failed.id, dead.id}) != 3
+            or dead.causation_id != failed.id):
+        return False
+    identity = start.payload
+    keys = ("workflow_run_id", "task_id", "attempt_id", "operation_id", "lease_id", "dispatch_id")
+    if not all(isinstance(identity.get(key), str) and identity[key].strip() for key in keys):
+        return False
+    for row, event in group:
+        if (event.origin != "kernel" or event.actor != "orchestrator" or not row.get("attempt_id")
+                or event.payload.get("reconciled_shadow_expiry")
+                or event.task_id != identity["task_id"] or event.correlation_id != identity["workflow_run_id"]
+                or event.payload.get("run_id") != identity["workflow_run_id"]
+                or event.payload.get("schema_version") != "task-attempt.v1"
+                or any(event.payload.get(k) != identity.get(k)
+                       for k in (*keys, "identity_version", "placement_epoch", "parent_task_id"))):
+            return False
+    failure, escalation = failed.payload, dead.payload
+    return (failure.get("mode") == "enforce" and failure.get("shadow_only") is False
+            and failure.get("retryable") is False and escalation.get("retryable") is False
+            and escalation.get("recovery_owner") == "human" and type(escalation.get("max_attempts")) is int
+            and escalation["max_attempts"] > 0 and bool(failure.get("failure_class"))
+            and failure["failure_class"] == escalation.get("failure_class"))
+
+
+def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]], operations: dict) -> None:
     """Publish event references only. Group first so late duplicates invalidate earlier pairs."""
     groups: dict[str, list[tuple[dict, ZfEvent]]] = {}
+    latest: dict[str, ZfEvent] = {}
+    sent: dict[str, ZfEvent | None] = {}
+    started: dict[str, str] = {}
     admissions: dict[str, tuple[int, ZfEvent]] = {}
     for row, (seq, event) in zip(timeline, events, strict=True):
         if event.type == "workflow.operation.settled":
             admissions[event.id] = (seq, event)
             continue
+        if event.type == "task.attempt.started":
+            latest[str(event.payload.get("operation_id") or "")] = event
+        elif event.type == "task.attempt.sent":
+            key = str(event.payload.get("attempt_id") or "")
+            sent[key] = event if key in groups and key not in sent else None
+        elif event.type == "workflow.operation.started" and event.origin == "kernel":
+            started[event.id] = str(event.payload.get("operation_id") or "")
         # Trace also closes attempts on supersession or dead-lettering. A
         # later success must not take the place of either terminal event.
-        if event.type not in _ATTEMPT_EVENTS and event.type not in {"task.attempt.superseded", "task.attempt.deadlettered"}:
+        if event.type not in STUDIO_ATTEMPT_EVENTS:
             continue
         attempt = str(event.payload.get("attempt_id") or "").strip()
         if not attempt or event.origin not in {"", "kernel"}:
@@ -153,6 +210,18 @@ def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]]
         last, terminal = group[-1]
         if first.get("attempt_id") and start.type == "task.attempt.started":
             if len(group) == 1:
+                key = str(start.payload.get("operation_id") or "")
+                op = operations.get(key, {})
+                delivery = sent.get(first["attempt_id"])
+                if (latest.get(key) is start and delivery and started.get(op.get("started_event_id")) == key
+                        and _running_attempt(start, delivery, op)):
+                    first["running_operation_start_id"] = op["started_event_id"]
+                continue
+            if len(group) == 3 and _failure_deadletter(group):
+                failure = group[1][0]
+                failure["attempt_start_id"] = first["id"]
+                failure["deadletter_event_id"] = last["id"]
+                last["supplements_failure"] = True
                 continue
             if len(group) == 3 and _reconciled_expiry(group, admissions):
                 group[1][0]["attempt_reconciled_by"] = last["id"]
@@ -172,7 +241,7 @@ def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]]
 def studio_header(event: ZfEvent, run_id: str) -> dict:
     """Expose only the facts needed to pair attempts and reconstruct plan changes."""
     p = event.payload
-    if event.type in _ATTEMPT_EVENTS:
+    if event.type in STUDIO_ATTEMPT_EVENTS:
         attempt = p.get("attempt_id")
         if (event.origin in {"", "kernel"} and run_id and p.get("workflow_run_id") == run_id
                 and event.task_id and p.get("task_id", event.task_id) == event.task_id

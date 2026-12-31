@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from dataclasses import asdict
 from typing import Any
 
+from zf.core.config.host_verification import host_policy_snapshot
 from zf.runtime.artifact_access import require_artifact_access
 from zf.runtime.artifact_query.extractors import _intersect_access_scopes
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
@@ -114,10 +114,10 @@ def _collect_evidence(runtime, payload, operation_id, attempt_id, source_event_i
                     target_snapshot_ref=payload.get('target_snapshot_ref'))
     policy = getattr(getattr(runtime.config, 'runtime', None), 'host_verification', None)
     if policy is not None:
-        consumer['host_policy_snapshot'] = asdict(policy)
+        consumer['host_policy_snapshot'] = host_policy_snapshot(policy)
     from zf.runtime.candidate_execution_equivalence import consumer_dependency_digest
     try:
-        consumer['dependency_digest'] = consumer_dependency_digest(runtime, payload)
+        consumer['dependency_digest'] = consumer_dependency_digest(runtime, payload, events=events)
     except (ValueError, OSError, KeyError, TypeError):
         consumer['dependency_digest'] = None
     contract = hydrate_sidecar_ref(runtime.state_dir, {

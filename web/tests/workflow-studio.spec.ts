@@ -379,6 +379,48 @@ function projectedStudio() {
   return fixture;
 }
 
+test("an open child attempt is pending until its terminal arrives", async ({ page }) => {
+  const fixture = projectedStudio();
+  const { graph, ending } = fixture;
+  const child = graph.nodes.find(n => n.id === "task:C-R1")!;
+  const timeline = graph.timeline;
+  graph.timeline = timeline.filter(e => e.id !== ending.id);
+  child.status = "in_progress";
+  await openStudio(page, { fixture });
+  const retry = page.getByTitle("Incomplete data, retry");
+  await expect(page.getByTestId("workflow-studio")).toBeVisible();
+  await expect(page.getByText("Loading evidence")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator(".ws-failure-history")).toHaveCount(0);
+
+  // An actual terminal task status takes precedence over the display status.
+  child.data.actual = { status: "done" };
+  await page.reload();
+  await expect(retry).toBeVisible();
+  graph.timeline = timeline;
+  await retry.click();
+  await expect(page.locator(".ws-failure-history")).toContainText("Past failures · 1");
+  await expect(retry).toHaveCount(0);
+});
+
+test("a terminal parent missing its own end cannot borrow a child's completion", async ({ page }) => {
+  const fixture = projectedStudio();
+  fixture.graph.nodes.push({ id: "task:ROOT", label: "Parent", kind: "task", status: "done", views: [], data: {} });
+  await openStudio(page, { fixture });
+  await expect(page.getByTitle("Incomplete data, retry")).toBeVisible();
+});
+
+test("a new open child attempt does not excuse an older missing terminal", async ({ page }) => {
+  const fixture = projectedStudio();
+  const { graph, ending } = fixture;
+  const first = graph.timeline.find(e => e.id === "evt-11")!;
+  graph.timeline = graph.timeline.filter(e => e.id !== ending.id);
+  graph.timeline.push({ ...first, seq: 19, id: "retry", attempt_id: "try2" });
+  graph.nodes.find(n => n.id === "task:C-R1")!.status = "in_progress";
+  await openStudio(page, { fixture });
+  await expect(page.getByTitle("Incomplete data, retry")).toBeVisible();
+});
+
 test("a scoped graph supplies attempts and plan changes without global reads until proof is opened", async ({ page }) => {
   const reads: string[] = [];
   page.on("request", request => {
@@ -400,6 +442,26 @@ test("a scoped graph supplies attempts and plan changes without global reads unt
   await expect(page.getByRole("dialog")).toContainText("task.attempt.failed");
   expect(reads).toEqual(["/api/projects/ui-review/events/evt-15"]);
   expect(errors).toEqual([]);
+});
+
+test("a legacy root cannot turn a reconciled shadow expiry into a past failure", async ({ page }) => {
+  const fixture = projectedStudio();
+  const { graph } = fixture;
+  delete graph.timeline[0].attempt_id;
+  const expiry = graph.timeline.find(e => e.id === "evt-15")!;
+  delete expiry.attempt_start_id;
+  expiry.attempt_reconciled_by = "settled";
+  graph.timeline.push({ ...graph.timeline.find(e => e.id === "evt-13")!, id: "admission", seq: 19 },
+    { ...expiry, id: "settled", seq: 20, causation_id: "admission", type: "task.attempt.succeeded",
+      attempt_start_id: "evt-11", attempt_reconciled_by: undefined });
+  graph.scope.head_seq = graph.scope.source_seq = 20;
+  const trace = page.waitForResponse(r => r.url().includes("/traces/run-42/spans"));
+  await openStudio(page, { fixture, tracePair: true });
+  await trace;
+  await page.locator('.ws-node [data-task="C-R1"]').click();
+  await expect(page.getByText("Loading evidence")).toHaveCount(0);
+  await expect(page.locator(".ws-failure-history")).toHaveCount(0);
+  await expect(page.getByTitle("Incomplete data, retry")).toBeVisible();
 });
 
 for (const mode of ["settled", "missing", "wrong"]) {
@@ -545,5 +607,86 @@ for (const foreign of [false, true]) {
     expect(reads).toBe(1);
     expect(errors).toEqual([]);
     expect(writes).toEqual([]);
+  });
+}
+
+test("parallel parent reviews need distinct running operations in the same run", async ({ page }) => {
+  const fixture = projectedStudio();
+  const { graph, run } = fixture;
+  const parent = { id: "task:ROOT", label: "Parent", kind: "task", status: "todo", views: [], data: {} };
+  graph.nodes.push(parent);
+  const start = graph.timeline.shift()!;
+  for (const lane of ["a", "b", "c"]) {
+    graph.nodes.push({
+      id: "operation:" + lane, kind: "operation", label: lane, status: "running", views: [],
+      data: { workflow_run_id: run, task_id: "ROOT", started_event_id: "op-" + lane },
+    });
+    graph.timeline.push({
+      ...start, seq: ++graph.scope.source_seq, id: "start-" + lane,
+      attempt_id: "attempt-" + lane, running_operation_start_id: "op-" + lane,
+    });
+  }
+  graph.scope.head_seq = graph.scope.source_seq;
+  await openStudio(page, { fixture });
+  const retry = page.getByTitle("Incomplete data, retry");
+  await expect(page.getByTestId("workflow-studio")).toBeVisible();
+  await expect(page.getByText("Loading evidence")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  const last = graph.timeline.at(-1)!;
+  parent.status = "running";
+  delete last.running_operation_start_id;
+  await page.reload();
+  await expect(retry).toBeVisible();
+  last.running_operation_start_id = "op-a";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  last.running_operation_start_id = "op-c";
+  graph.nodes.at(-1)!.data.workflow_run_id = "other";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  graph.nodes.at(-1)!.data.workflow_run_id = run;
+  parent.status = "done";
+  await page.reload();
+  await expect(retry).toBeVisible();
+});
+
+test("a lone planning root needs live proof for a todo task", async ({ page }) => {
+  const fixture = projectedStudio();
+  const { graph, run } = fixture;
+  const root = { id: "task:ROOT", label: "Plan", kind: "task", status: "todo", views: [], data: {} };
+  const op = { id: "operation:plan", kind: "operation", label: "Planner", status: "running", views: [],
+    data: { workflow_run_id: run, task_id: "ROOT", started_event_id: "op-plan" } };
+  graph.nodes = [root, op];
+  graph.versions = [];
+  graph.timeline = [graph.timeline[0]];
+  const first = graph.timeline[0];
+  first.running_operation_start_id = "op-plan";
+  await openStudio(page, { fixture });
+  const retry = page.getByTitle("Incomplete data, retry");
+  await expect(page.getByTestId("workflow-studio")).toBeVisible();
+  await expect(page.getByText("Loading evidence")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  op.data.workflow_run_id = "foreign";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  op.data.workflow_run_id = run;
+  op.status = "settled";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  op.status = "running";
+  delete first.running_operation_start_id;
+  await page.reload();
+  await expect(retry).toBeVisible();
+});
+
+for (const terminal of ["superseded", "deadlettered"]) {
+  test("a matched attempt closes on " + terminal, async ({ page }) => {
+    const fixture = projectedStudio();
+    fixture.graph.timeline.find(e => e.id === fixture.ending.id)!.type = "task.attempt." + terminal;
+    await openStudio(page, { fixture });
+    await page.locator('.ws-node [data-task="C-R1"]').click();
+    await expect(page.locator(".ws-dots i")).toHaveAttribute("title", terminal);
+    await expect(page.locator(".ws-failure-history")).toHaveCount(terminal === "deadlettered" ? 1 : 0);
+    await expect(page.getByTitle("Incomplete data, retry")).toHaveCount(0);
   });
 }

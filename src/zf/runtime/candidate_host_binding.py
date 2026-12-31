@@ -2,13 +2,14 @@
 import json
 from pathlib import Path
 
+from zf.core.events import ZfEvent
 from zf.core.safety import assert_owned_workdir
 from zf.runtime.candidate_plan_recovery import candidate_recovery_superseded
 from zf.runtime.candidate_verification_authority import _latest_frozen_candidate
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_contract_snapshot import descriptor_from_payload, hydrate_task_contract_snapshot, hydrate_target_snapshot
-from zf.runtime.workdirs import WorkdirManager
+from zf.runtime.workdirs import WorkdirManager, WorkdirPlan
 
 
 def _validate_dispatch_lineage(dispatches, op, identity, target):
@@ -36,8 +37,6 @@ def _validate_dispatch_lineage(dispatches, op, identity, target):
 
 
 def binding(service, op, request, events, operations):
-    from zf.runtime.task_host_manifest import git
-
     if (op.get('status') != 'settled' or not op.get('call_result_admitted_event_id')
             or op.get('semantic_verdict') not in {'blocked', 'failed', 'abstained'}):
         raise ValueError('candidate host probe requires a settled admitted unavailable verification')
@@ -59,26 +58,9 @@ def binding(service, op, request, events, operations):
            for other in operations.values()):
         raise ValueError('candidate reader is still owned by another operation')
     identity = request['result_identity']
-    expected = {k: op[k] for k in ('workflow_run_id', 'task_id', 'task_map_generation')}
-    contract = hydrate_task_contract_snapshot(service.state_dir, descriptor_from_payload(identity), expected=expected)
-    target = hydrate_target_snapshot(service.state_dir,
-        {'ref': identity['target_snapshot_ref'], 'sha256': identity['target_snapshot_digest']},
-        expected={**expected, 'contract_snapshot_digest': identity['contract_snapshot_digest']})
-    freeze = _latest_frozen_candidate(events, op['workflow_run_id'])
-    if (contract.get('authority_scope') != 'candidate' or target.get('authority_scope') != 'candidate'
-            or freeze is None or freeze.payload.get('task_map_generation') != op['task_map_generation']
-            or freeze.payload.get('candidate_head_commit') != target.get('target_commit')
-            or freeze.payload.get('candidate_ref') != target.get('candidate_ref')
-            or request.get('target_commit') != target.get('target_commit')
-            or result.get('target_commit') != target.get('target_commit')):
+    contract, target, freeze, receipt = _frozen_target(service, events, op, identity, request.get('target_commit'))
+    if result.get('target_commit') != target.get('target_commit'):
         raise ValueError('candidate freeze or target is no longer current')
-    if candidate_recovery_superseded(events, freeze, op['workflow_run_id']):
-        raise ValueError('candidate recovery target superseded')
-    descriptor = freeze.payload.get('freeze_receipt_ref') or {}
-    if (descriptor.get('ref') != target.get('freeze_receipt_ref')
-            or descriptor.get('sha256') != target.get('freeze_receipt_digest')):
-        raise ValueError('candidate freeze receipt differs from dispatched target')
-    receipt = hydrate_sidecar_ref(service.state_dir, descriptor).payload
     dispatches = [e for e in events if e.type == 'fanout.child.dispatched'
                   and e.payload.get('operation_id') == op['operation_id']]
     _validate_dispatch_lineage(dispatches, op, identity, target)
@@ -113,7 +95,6 @@ def binding(service, op, request, events, operations):
             # Reader activation can reuse a detached candidate. Never trust a
             # metadata override or fall back to the operator's checkout.
             pdd = receipt.get('pdd_id')
-            ref = str(target.get('candidate_ref') or '')
             # Boot can reset the role slot while a pinned reader retry retains
             # the detached candidate. Never probe the project checkout.
             if root == service.project_root and len(dispatches) > 1 and not dispatched_workdir:
@@ -130,22 +111,96 @@ def binding(service, op, request, events, operations):
                                for d in dispatches)):
                     raise ValueError('candidate reader slot is not an unbound restart slot')
                 root = service.state_dir / 'candidates' / str(pdd) / 'worktree'
-            if (not isinstance(pdd, str) or pdd in ('', '.', '..') or Path(pdd).name != pdd
-                    or freeze.payload.get('pdd_id') != pdd or op['task_id'] != pdd
-                    or ref != f'refs/heads/{service.config.runtime.git.candidate_branch_prefix}/{pdd}'
-                    or receipt.get('candidate_ref') != ref or receipt.get('candidate_head_commit') != target['target_commit']
-                    or dispatches[-1].payload.get('target_ref') != ref
-                    or root != service.state_dir / 'candidates' / pdd / 'worktree'
-                    or git(service.project_root, 'rev-parse', '--verify', ref) != target['target_commit']):
-                raise ValueError('candidate reuse differs from frozen workspace')
+            _validate_reuse(service, op, target, freeze, receipt, root, dispatches[-1].payload.get('target_ref'))
         if dispatched_workdir and Path(dispatched_workdir) != root:
             raise ValueError('candidate dispatch workspace differs from reader checkout')
+    _validate_checkout(service, root, target['target_commit'])
+    return op, request, contract, root
+
+
+def _frozen_target(service, events: list[ZfEvent], op: dict, identity: dict,
+                   target_commit: str) -> tuple[dict, dict, ZfEvent, dict]:
+    expected = {k: op[k] for k in ('workflow_run_id', 'task_id', 'task_map_generation')}
+    contract = hydrate_task_contract_snapshot(service.state_dir, descriptor_from_payload(identity), expected=expected)
+    target = hydrate_target_snapshot(service.state_dir,
+        {'ref': identity['target_snapshot_ref'], 'sha256': identity['target_snapshot_digest']},
+        expected={**expected, 'contract_snapshot_digest': identity['contract_snapshot_digest']})
+    freeze = _latest_frozen_candidate(events, op['workflow_run_id'])
+    if (contract.get('authority_scope') != 'candidate' or target.get('authority_scope') != 'candidate'
+            or freeze is None or freeze.payload.get('task_map_generation') != op['task_map_generation']
+            or freeze.payload.get('candidate_head_commit') != target.get('target_commit')
+            or freeze.payload.get('candidate_ref') != target.get('candidate_ref')
+            or target_commit != target.get('target_commit')):
+        raise ValueError('candidate freeze or target is no longer current')
+    if candidate_recovery_superseded(events, freeze, op['workflow_run_id']):
+        raise ValueError('candidate recovery target superseded')
+    descriptor = freeze.payload.get('freeze_receipt_ref') or {}
+    if (descriptor.get('ref') != target.get('freeze_receipt_ref')
+            or descriptor.get('sha256') != target.get('freeze_receipt_digest')):
+        raise ValueError('candidate freeze receipt differs from dispatched target')
+    receipt = hydrate_sidecar_ref(service.state_dir, descriptor).payload
+    return contract, target, freeze, receipt
+
+
+def _validate_reuse(service, op: dict, target: dict, freeze: ZfEvent, receipt: dict,
+                    root: Path, target_ref: str) -> None:
+    from zf.runtime.task_host_manifest import git
+
+    pdd = receipt.get('pdd_id')
+    ref = str(target.get('candidate_ref') or '')
+    if (not isinstance(pdd, str) or pdd in ('', '.', '..') or Path(pdd).name != pdd
+            or freeze.payload.get('pdd_id') != pdd or op['task_id'] != pdd
+            or ref != f'refs/heads/{service.config.runtime.git.candidate_branch_prefix}/{pdd}'
+            or receipt.get('candidate_ref') != ref or receipt.get('candidate_head_commit') != target['target_commit']
+            or target_ref != ref
+            or root != service.state_dir / 'candidates' / pdd / 'worktree'
+            or git(service.project_root, 'rev-parse', '--verify', ref) != target['target_commit']):
+        raise ValueError('candidate reuse differs from frozen workspace')
+
+
+def _validate_checkout(service, root: Path, target_commit: str) -> None:
+    from zf.runtime.task_host_manifest import git
+
     if root.resolve() != root or not root.is_relative_to(service.state_dir.resolve()):
         raise ValueError('candidate worktree path is not owned')
     if (Path(git(root, 'rev-parse', '--show-toplevel')).resolve() != root
             or git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir') != git(
                 service.project_root, 'rev-parse', '--path-format=absolute', '--git-common-dir')
-            or git(root, 'rev-parse', 'HEAD') != target['target_commit']
+            or git(root, 'rev-parse', 'HEAD') != target_commit
             or git(root, 'rev-parse', '--abbrev-ref', 'HEAD') != 'HEAD'):
         raise ValueError('candidate reader must be detached at the exact frozen repository target')
-    return op, request, contract, root
+
+
+def reader_dependency_checkout(service, events: list[ZfEvent], payload: dict, plan: WorkdirPlan) -> Path:
+    """Resolve a declared Reader reuse from the current freeze, never from a metadata path alone."""
+    from zf.runtime.task_host_manifest import git
+
+    slot = Path(plan.workdir)
+    metadata = slot / 'meta.json'
+    if slot.resolve() != slot or not slot.is_relative_to(service.state_dir.resolve()) or metadata.is_symlink():
+        raise ValueError('unsafe Reader workspace metadata')
+    meta = json.loads(metadata.read_text(encoding='utf-8')) if metadata.is_file() else {}
+    if not isinstance(meta, dict):
+        raise ValueError('invalid Reader workspace metadata')
+    if not meta.get('reused_workspace_path') and meta.get('checkout_policy') != 'reuse_candidate_worktree':
+        return Path(plan.project_path)
+
+    _, target, freeze, receipt = _frozen_target(service, events, payload, payload, payload['target_commit'])
+    role = payload['role_instance']
+    marker = assert_owned_workdir(slot, state_dir=service.state_dir)
+    root = service.state_dir / 'candidates' / payload['task_id'] / 'worktree'
+    if (marker.instance_id != role or marker.project_root != str(service.project_root.resolve())
+            or meta.get('instance_id') != role or meta.get('role_kind') != 'reader'
+            or meta.get('checkout_policy') != 'reuse_candidate_worktree'
+            or meta.get('git_worktree_created') is not False
+            or meta.get('source_commit') != target['target_commit']
+            or meta.get('project_path') != str(root) or meta.get('reused_workspace_path') != str(root)
+            or target.get('candidate_event_id') != freeze.id or receipt.get('status') != 'frozen'
+            or any(receipt.get(k) != freeze.payload.get(k) for k in ('freeze_id', 'workflow_run_id', 'task_map_generation'))
+            or (payload.get('target_ref') and payload['target_ref'] != target['candidate_ref'])):
+        raise ValueError('candidate dependency checkout differs from the pinned Reader')
+    _validate_reuse(service, payload, target, freeze, receipt, root, meta.get('target_ref'))
+    _validate_checkout(service, root, target['target_commit'])
+    if git(root, 'status', '--porcelain', '--untracked-files=all'):
+        raise ValueError('candidate dependency checkout is dirty')
+    return root

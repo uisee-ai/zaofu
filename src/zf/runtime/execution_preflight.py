@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Collection
+from pathlib import Path
 from typing import Any
 
 from zf.runtime.verification_commands import verification_command_required_for_stage
@@ -19,8 +21,8 @@ def _blocker(phase: str, detail: str) -> dict[str, Any]:
     }
 
 
-def environment_blockers(config, *, check_tools: bool = False) -> list[dict[str, Any]]:
-    """Preview checks host PATH and local image presence. Only submission starts a tool probe."""
+def environment_blockers(config, *, project_root: Path | None = None, check_tools: bool = False) -> list[dict[str, Any]]:
+    """Preview checks paths, protected scripts and local images. Only submission runs probes."""
     runtime = config.runtime
     policy = runtime.execution_preflight
     blockers = []
@@ -28,9 +30,27 @@ def environment_blockers(config, *, check_tools: bool = False) -> list[dict[str,
         missing = [name for name in getattr(policy, phase) if not shutil.which(name)]
         if missing:
             blockers.append(_blocker(phase, f"{phase} PATH is missing: " + ", ".join(missing)))
+    host = runtime.host_verification
+    if host.browser_commands:
+        from zf.runtime.browser_checker import validate_browser_checker
+
+        try:
+            if project_root is None:
+                raise ValueError("Browser checker preflight requires the selected project root")
+            for command in host.browser_commands:
+                validate_browser_checker(host, project_root, command)
+            if check_tools and not blockers:
+                from zf.runtime.browser_container import probe_browser_container
+                probe_browser_container(host)
+        except ValueError as exc:
+            blockers.append({
+                **_blocker("browser", str(exc)),
+                "fix_it": "Review the pinned checker and image. Keep the Chromium sandbox enabled.",
+            })
+            return blockers
     if not (policy.verification or policy.container_commands):
         return blockers
-    image = runtime.host_verification.image
+    image = host.image
     if check_tools and policy.verification:
         # Never mount the checkout or run its scripts. Pass validated names as positional arguments.
         argv = ["docker", "run", "--rm", "--pull=never", "--network=none", "--read-only",
@@ -53,6 +73,19 @@ def environment_blockers(config, *, check_tools: bool = False) -> list[dict[str,
     return blockers
 
 
+def reader_container_coverage(
+    commands: list[dict], *, container_commands: Collection[str], host_commands: Collection[str],
+    verification_owner: str = "candidate_verify", task_id: str = "",
+) -> tuple[list[dict], list[dict]]:
+    """A container-only check requires receipts for this Reader's entire command set."""
+    required = [cmd for cmd in commands if verification_command_required_for_stage(
+        cmd, verification_owner=verification_owner, task_id=task_id,
+    )]
+    routed = [cmd for cmd in required if cmd.get("command") in container_commands]
+    missing = [cmd for cmd in required if cmd.get("command") not in host_commands]
+    return routed, missing
+
+
 def reader_execution_route(config, contract: dict, payload: dict, *, candidate: bool) -> list[str]:
     """Select the existing quiescent host handoff only for a fully authorized frozen command set."""
     runtime = getattr(config, "runtime", None)
@@ -61,17 +94,16 @@ def reader_execution_route(config, contract: dict, payload: dict, *, candidate: 
     if not policy or not policy.container_commands or not host or not host.enabled:
         return []
     owner = "candidate_verify" if candidate else str(contract.get("verification_owner") or "task_verify")
-    required = [cmd for cmd in contract.get("verification_commands") or []
-                if verification_command_required_for_stage(
-                    cmd, verification_owner=owner, task_id=str(payload.get("task_id") or ""))]
-    if not required or any(cmd.get("command") not in host.commands for cmd in required):
-        return []
-    routed = [cmd["command_id"] for cmd in required if cmd.get("command") in policy.container_commands]
-    if not routed:
+    routed, missing = reader_container_coverage(
+        contract.get("verification_commands") or [], container_commands=policy.container_commands,
+        host_commands=host.commands, verification_owner=owner, task_id=str(payload.get("task_id") or ""),
+    )
+    if not routed or missing:
         return []
     lines = [
         "## Execution environment",
-        f"Container-only checks: {', '.join(routed)}. Use the pinned host verification container. "
+        f"Container-only checks: {', '.join(cmd['command_id'] for cmd in routed)}. "
+        "Use the pinned host verification container. "
         "Do not launch these commands in the provider sandbox, start Docker, or change permissions.",
         "Consume all mandatory inputs and check the exact target. Independently evaluate any bound "
         "execution receipts, output and required media before deciding. Report real findings normally.",

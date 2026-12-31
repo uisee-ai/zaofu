@@ -5,7 +5,6 @@ snapshot and declared dependencies, no credentials, Git metadata or Docker socke
 """
 from __future__ import annotations
 
-from dataclasses import asdict
 import hashlib
 import os
 from pathlib import Path
@@ -13,6 +12,8 @@ import shutil
 import subprocess
 import tempfile
 
+from zf.core.config.host_verification import host_policy_snapshot
+from zf.runtime.browser_container import verification_container_prefix
 from zf.runtime.verification_command_safety import empty_test_run
 from zf.core.state.locks import locked_path
 from zf.runtime.pause_lifecycle import is_dispatch_paused
@@ -27,18 +28,11 @@ def container_command(policy, source: Path, output: Path, command: str, name: st
         raise ValueError('command is not preauthorized')
     if any(',' in str(path) for path in (source, output)):
         raise ValueError('container mount paths may not contain commas')
-    # Writable tmpfs contains the disposable build; only evidence leaves it.
-    return ['docker', 'run', '--pull=never', '--rm', '--name', name,
-        '--network', policy.network, '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-        '--pids-limit=256', '--memory=2g', '--cpus=2',
-        '--user', f'{os.getuid()}:{os.getgid()}',
-        '--tmpfs', '/tmp:rw,nosuid,nodev,size=1073741824,mode=1777',
-        # Docker tmpfs defaults to noexec; provisioned build tools need execution
-        # only in this disposable container workspace, never on the host.
-        '--tmpfs', '/work:rw,nosuid,nodev,exec,size=1073741824,mode=1777',
+    prefix = verification_container_prefix(policy, name, browser=command in policy.browser_commands)
+    return [*prefix,
         '--mount', f'type=bind,src={source},dst=/source,readonly',
         '--mount', f'type=bind,src={output},dst=/evidence',
-        '-e', 'HOME=/tmp', '-e', 'ZF_EVIDENCE_DIR=/evidence', '-e', 'NODE_PATH=/app/node_modules',
+        '-e', 'ZF_EVIDENCE_DIR=/evidence',
         '--entrypoint', '/bin/sh', policy.image, '-c',
         'mkdir /work/project && cp -a /source/. /work/project/ && cd /work/project && exec /bin/sh -c "$1"', 'zf-probe', command]
 
@@ -89,6 +83,10 @@ def verify_in_container(service, root: Path, manifest: dict, policy) -> tuple[di
             # Dereferenced links have a different digest; preserving relative,
             # internal symlinks is required for an identical dependency snapshot.
             raise ValueError('dependency snapshot differs from authorized input')
+        if command['command'] in policy.browser_commands:
+            from zf.runtime.browser_checker import validate_browser_checker
+
+            validate_browser_checker(policy, source, command['command'])
         argv = container_command(policy, source, output, command['command'], name)
         image_index = argv.index(policy.image)
         argv[image_index:image_index] = ['-e', 'ZF_CANDIDATE_COMMIT=' + manifest['head'],
@@ -116,6 +114,7 @@ def verify_in_container(service, root: Path, manifest: dict, policy) -> tuple[di
     if empty:
         text += "\nVerification failed: selected zero tests.\n"
     raw_output = text.encode('utf-8')
+    snapshot = host_policy_snapshot(policy)
     return {'status': 'completed' if code == 0 and stable and not empty and collection_error is None else 'failed',
         'evidence_status': 'collection_failed' if collection_error else 'collected',
         'collection_error': collection_error,
@@ -123,8 +122,8 @@ def verify_in_container(service, root: Path, manifest: dict, policy) -> tuple[di
         'exit_code': code, 'source_stable': stable, 'target_commit': manifest['head'],
         'command_id': command['command_id'], 'command': command['command'],
         'command_digest': command['command_digest'], 'execution_origin': 'preauthorized_container',
-        'image': policy.image, 'policy_digest': digest(asdict(policy)),
-        'policy_snapshot': asdict(policy), 'evidence_ref': evidence_ref}, raw_output[:output_limit].decode('utf-8', errors='replace')
+        'image': policy.image, 'policy_digest': digest(snapshot),
+        'policy_snapshot': snapshot, 'evidence_ref': evidence_ref}, raw_output[:output_limit].decode('utf-8', errors='replace')
 
 
 def reconcile_host_verification(service, *, allow_execution: bool = True,

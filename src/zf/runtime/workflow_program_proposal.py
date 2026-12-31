@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.config.host_verification import host_policy_snapshot
 from zf.core.workflow.run_program import (
     COMPILER,
     INTERFACE,
@@ -23,14 +24,13 @@ DRAFT_REF = "result.returned_program"
 
 
 def program_policy(catalog: Mapping[str, Any], config: Any) -> dict:
-    from dataclasses import asdict
     ops = {key: effect for key, effect in READ_OPERATIONS.items() if key in catalog["operations"]}
     for readonly_tool in sorted(READONLY_HOST_TOOLS):
         ops[readonly_tool] = "read_only"
     host = config.runtime.host_verification
     probe = {}
     if host.enabled:
-        probe = asdict(host)
+        probe = host_policy_snapshot(host)
         ops["host.probe"] = "read_only"
     return {"interface": INTERFACE, "compiler": COMPILER, "operations": ops, "host_verification": probe,
             "reader_roles": sorted(catalog["reader_roles"]), "policy_digest": catalog["effective_policy_digest"]}

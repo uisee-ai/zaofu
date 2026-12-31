@@ -159,7 +159,7 @@ def test_product_gaps_cannot_pass_discovery(tmp_path, fault):
 
 
 
-def _product_reader(tmp_path, observed):
+def _product_reader(tmp_path, observed, *, plan=None):
     from tests.test_module_gap_plan_runtime import _RecordingTransport
     from tests.test_candidate_verification_authority import _seed_frozen_candidate
     from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package, package_event_payload
@@ -183,7 +183,7 @@ def _product_reader(tmp_path, observed):
             "artifact_package": {"mode": "blocking"},
         }),
     )
-    approved = current_spec()
+    approved = plan or current_spec()
     approved["independent_checks"]["boundary_cases"][0]["expected"] = observed
     package, descriptor = _package(state, spec=approved)
     task_map = state / "artifacts/task_map.json"
@@ -263,7 +263,8 @@ def test_published_product_reader_observations_reach_discovery(tmp_path, observe
     assert evidence.payload["independent_checks"]["p95_ms"] == 505
 
 
-def test_blocked_product_reassessment_requires_operator_and_preserves_abstention(tmp_path, monkeypatch):
+@pytest.mark.parametrize("verdict, bound", [("abstained", False), ("blocked", True), ("blocked", False)])
+def test_blocked_product_reassessment_requires_operator_and_preserves_abstention(tmp_path, monkeypatch, verdict, bound):
     from dataclasses import replace
     from fastapi.testclient import TestClient
     from tests.test_web_workflow_proposals import _action_body
@@ -272,8 +273,14 @@ def test_blocked_product_reassessment_requires_operator_and_preserves_abstention
     from zf.runtime.workflow_operation import reduce_workflow_operations
     from zf.web.server import create_app
 
-    runtime, token, op, descriptor, checks = _product_reader(tmp_path, "Answer 42")
+    plan = current_spec()
+    if bound:
+        url = "http://127.0.0.1:48153/app"
+        plan["independent_checks"]["browser_url"] = plan["entrypoints"][0]["browser_url"] = url
+    runtime, token, op, descriptor, checks = _product_reader(tmp_path, "Answer 42", plan=plan)
     state, log = runtime.state_dir, runtime.event_log
+    briefing, = (state / "briefings").glob("product-acceptance*.md")
+    assert ("product_preview.py" in briefing.read_text()) == bound
     runtime.event_writer.emit("run.started", payload={"workflow_run_id": RUN_ID})
     report = _report(descriptor)
     report.update(verdict="blocked", independent_checks=checks)
@@ -283,13 +290,14 @@ def test_blocked_product_reassessment_requires_operator_and_preserves_abstention
     service = SemanticResultSubmitService(state_dir=state, event_log=log, event_writer=runtime.event_writer)
     result = service.submit(operation_id=op["operation_id"], role_instance=PRODUCT_AGENT, credential=token,
         semantic_result={"execution_status": "completed", "status": "failed", "recommendation": "abstain",
-                         "summary": "Cannot publish observations", "findings": [{"message": "Evidence blocked"}],
+                         **({"verdict": "blocked"} if verdict == "blocked" else {}),
+                         "summary": "Preview unavailable", "findings": [{"message": "Evidence blocked"}],
                          "open_p0_p1_gap_count": 0, "gap_tasks": [], "product_acceptance_report": report})
     assert result.admitted_event_id
     runtime.run_once(events=[])
     failed = next(e for e in reversed(log.read_all()) if e.type == "fanout.child.failed")
     old = reduce_workflow_operations(log.read_all())[op["operation_id"]]
-    assert old["semantic_verdict"] == "abstained"
+    assert old["semantic_verdict"] == verdict
     scope = dict(workflow_run_id=RUN_ID, fanout_id=failed.payload["fanout_id"], fanout_child_id=PRODUCT_AGENT,
                  target_operation_id=op["operation_id"], active_attempt_id=op["active_attempt_id"],
                  source_event_id=failed.id, reason="Retry the blocked independent product report")
@@ -301,6 +309,10 @@ def test_blocked_product_reassessment_requires_operator_and_preserves_abstention
     assert client.post(url, json=body).status_code == 403
     headers = {"X-ZF-Web-Token": "test-token"}
     reply = client.post(url, json=body, headers=headers)
+    if verdict == "blocked" and not bound:
+        assert reply.status_code == 409
+        assert not any(e.type == "repair.action.requested" for e in log.read_all())
+        return
     assert reply.status_code == 200, reply.text
     intent, = [e for e in log.read_all() if e.type == "repair.action.requested"]
     assert reader_request_error(state, log.read_all(), replace(intent, actor="run-manager"), runtime.config)
@@ -309,12 +321,21 @@ def test_blocked_product_reassessment_requires_operator_and_preserves_abstention
     original = next(e for e in events if e.type == "candidate.ready")
     changed = replace(original, payload={**original.payload, "target_commit": "f" * 40})
     assert reader_request_error(state, [changed if e is original else e for e in events], intent, runtime.config)
+    if verdict == "blocked":
+        # The same commit and task map may be reapproved with a different preview or acceptance spec.
+        for field in ("plan_artifact_package_ref", "plan_artifact_package_digest", "plan_artifact_package_id"):
+            for value in ("a" * 64, ""):
+                stale = replace(original, payload={**original.payload, field: value})
+                assert reader_request_error(
+                    state, [stale if e is original else e for e in events], intent, runtime.config,
+                ), field
     cancelled = ZfEvent(type="fanout.cancelled", origin="kernel", payload={"fanout_id": scope["fanout_id"]})
     assert reader_request_error(state, [*events, cancelled], intent, runtime.config)
     control = hydrate_sidecar_ref(state, old["admitted_control_result_ref"]).payload
     from zf.runtime.product_acceptance_recovery import blocked_product_retry
 
     for change in ({"product_acceptance_verdict": "rejected"}, {"verdict": "passed"},
+                   {"failure_class": "semantic_rejection"}, {"subject_verdict": "rejected"},
                    {"open_p0_p1_gap_count": 1}, {"gap_tasks": ["unresolved"]}, {"target_commit": "other"}):
         assert not blocked_product_retry(state, events, old, failed, intent.causation_id, {**control, **change})
     path = state / control["product_acceptance_report_ref"]

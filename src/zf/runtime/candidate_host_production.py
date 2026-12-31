@@ -1,7 +1,8 @@
 """Identify still-unproduced, mandatory Candidate outputs after an admitted abstention."""
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
+from zf.core.config.host_verification import host_policy_snapshot
 from zf.core.events.model import ZfEvent
 from zf.runtime.artifact_read_ledger_validation import validate_required_reads
 from zf.runtime.host_evidence_media import required_media_paths
@@ -79,7 +80,7 @@ def sibling_host_outputs(service, operation: dict, request: dict, contract: dict
 
     state = service.state_dir
     policy = service.config.runtime.host_verification
-    consumer = {**request, 'host_policy_snapshot': asdict(policy)}
+    consumer = {**request, 'host_policy_snapshot': host_policy_snapshot(policy)}
     specs = {cmd['command_id']: cmd for cmd in contract['verification_commands'] if cmd['command_id'] in command_ids}
     owned, receipts = set(), {}
     for event in events:

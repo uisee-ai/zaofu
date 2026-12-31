@@ -49,9 +49,12 @@ def execution_policy(config: Any) -> dict[str, Any]:
     from zf.runtime.workflow_route_policy import effective_execution_policy_digest
 
     workflow = getattr(config, "workflow", None)
-    host = getattr(getattr(config, "runtime", None), "host_verification", None)
+    runtime = getattr(config, "runtime", None)
+    host = getattr(runtime, "host_verification", None)
+    preflight = getattr(runtime, "execution_preflight", None)
     return {
         "host_verification_commands": list(host.commands) if host and host.enabled else [],
+        "container_commands": list(getattr(preflight, "container_commands", []) or []),
         "effective_policy_digest": effective_execution_policy_digest(config),
         "setup_declared": bool(str(getattr(getattr(config, "project", None),
                                          "setup_script", "") or "").strip()),
@@ -97,6 +100,15 @@ def planning_execution_context(config: Any, *, flow_kind: str = "") -> list[str]
             "acceptance_ids of its owning task in both validation.commands and test_matrix.commands. "
             "Include the command ID in the matching verification_command_ids in both the Task Map and "
             "acceptance_matrix. Keep task-local checks. A full suite cannot have empty acceptance_ids."
+        )
+    if policy["container_commands"]:
+        reader_guidance.append(
+            "A Candidate Reader assigned a container-only command needs host_verification_commands "
+            "coverage for its entire frozen command set, including bound task checks. Keep every "
+            "criterion and check. Separate local work across eligible Readers when permitted. "
+            "For an independent browser journey confirm who will serve the frozen preview after the "
+            "container exits. Record the approved entrypoint start_owner and resolve any conflict "
+            "with startup restrictions before approval."
         )
     policy.update({
         "plan_review": metadata.get("plan_review", {}),

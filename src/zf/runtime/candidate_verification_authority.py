@@ -541,20 +541,10 @@ def _candidate_snapshot_commands(snapshot: Mapping[str, Any]) -> list[dict[str, 
     return commands
 
 
-def _aggregate_contract_snapshot(
+def candidate_verification_rows(
     snapshots: list[dict[str, Any]],
-    *,
-    workflow_run_id: str,
-    task_id: str,
-    contract_revision: str,
-    task_map_generation: str,
-    base_commit: str,
-    task_ref: str,
-    candidate_event_id: str,
-    freeze_descriptor: Mapping[str, Any],
-    child_authorities: list[dict[str, Any]],
-    package_identity: Mapping[str, str],
-) -> dict[str, Any]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Project the same criteria and command identities at Plan preflight and freeze."""
     criteria: list[dict[str, Any]] = []
     try:
         aggregate_ids = candidate_command_ids(
@@ -563,10 +553,6 @@ def _aggregate_contract_snapshot(
     except ValueError as exc:
         raise CandidateVerificationAuthorityError(str(exc)) from exc
     commands_by_id: dict[str, dict[str, Any]] = {}
-    allowed_paths: list[str] = []
-    protected_paths: list[str] = []
-    required_source_outputs: list[str] = []
-    required_contract_tests: list[str] = []
 
     for snapshot in snapshots:
         child_task_id = str(snapshot.get("task_id") or "")
@@ -645,6 +631,35 @@ def _aggregate_contract_snapshot(
                 "source_acceptance_id": child_acceptance_id,
             })
 
+    commands = sorted(
+        commands_by_id.values(),
+        key=lambda item: str(item.get("command_id") or ""),
+    )
+    criteria.sort(key=lambda item: str(item.get("acceptance_id") or ""))
+    return criteria, commands
+
+
+def _aggregate_contract_snapshot(
+    snapshots: list[dict[str, Any]],
+    *,
+    workflow_run_id: str,
+    task_id: str,
+    contract_revision: str,
+    task_map_generation: str,
+    base_commit: str,
+    task_ref: str,
+    candidate_event_id: str,
+    freeze_descriptor: Mapping[str, Any],
+    child_authorities: list[dict[str, Any]],
+    package_identity: Mapping[str, str],
+) -> dict[str, Any]:
+    criteria, commands = candidate_verification_rows(snapshots)
+    allowed_paths: list[str] = []
+    protected_paths: list[str] = []
+    required_source_outputs: list[str] = []
+    required_contract_tests: list[str] = []
+
+    for snapshot in snapshots:
         allowed_paths.extend(str(item) for item in snapshot.get("allowed_paths") or [])
         protected_paths.extend(str(item) for item in snapshot.get("protected_paths") or [])
         required_source_outputs.extend(
@@ -654,11 +669,6 @@ def _aggregate_contract_snapshot(
             str(item) for item in snapshot.get("required_contract_tests") or []
         )
 
-    commands = sorted(
-        commands_by_id.values(),
-        key=lambda item: str(item.get("command_id") or ""),
-    )
-    criteria.sort(key=lambda item: str(item.get("acceptance_id") or ""))
     return {
         "schema_version": "task-contract-snapshot.v1",
         "workflow_run_id": workflow_run_id,

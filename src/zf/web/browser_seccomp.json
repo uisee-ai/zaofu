@@ -697,12 +697,8 @@
 			],
 			"action": "SCMP_ACT_ALLOW",
 			"args": [],
-			"comment": "",
-			"includes": {
-				"caps": [
-					"CAP_SYS_CHROOT"
-				]
-			},
+			"comment": "Chromium uses chroot inside its user namespace even when Docker drops all outer capabilities.",
+			"includes": {},
 			"excludes": {}
 		},
 		{
