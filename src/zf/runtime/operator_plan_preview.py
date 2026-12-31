@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from zf.core.events import ZfEvent
 from zf.runtime.plan_preview_sources import plan_authority_refs, plan_source_payload
 from zf.runtime.plan_canonical_content import _plan_markdown, _bound_plan_refs
 from zf.runtime.plan_review_packet import build_review_packet, render_human_review_dossier
@@ -38,6 +39,7 @@ def _plan_events(events: Iterable[Any], plan_id: str) -> tuple[Any | None, Any |
         if (
             _etype(event) == "approval.resolved"
             and requested is not None
+            and payload.get("approval_ref")
             and str(payload.get("approval_ref") or "")
             == str(_payload(requested).get("approval_ref") or "")
         ):
@@ -67,25 +69,54 @@ def _plan_events(events: Iterable[Any], plan_id: str) -> tuple[Any | None, Any |
               and requested is not None and _etype(requested) == PLAN_APPROVAL_REQUESTED):
             continue
         elif _etype(event) in {PLAN_APPROVED, PLAN_REJECTED}:
+            if requested is not None and payload.get("request_event_id", _event_id(requested)) != _event_id(requested):
+                continue
             resolved = event
     return requested, resolved
+
+
+def pending_plan_review_ids(events: Iterable[ZfEvent]) -> set[str]:
+    """Apply Plan retirement and the legacy explicit approval receipt in event order."""
+    from zf.runtime.plan_approval_replay import pending_plan_requests
+
+    scoped = [event for event in events if event.origin in ("", "kernel") and isinstance(event.payload, dict)]
+    pending = {event.id for event in pending_plan_requests(scoped)}
+    if not pending:
+        return pending
+    refs: dict[str, ZfEvent] = {}
+    for event in scoped:
+        ref = event.payload.get("approval_ref")
+        if not isinstance(ref, str) or not ref:
+            continue
+        if event.type == PLAN_APPROVAL_REQUESTED and event.id in pending:
+            refs[ref] = event
+        elif event.type == "approval.resolved" and ref in refs:
+            request = refs[ref]
+            if (event.payload.get("request_event_id", request.id) == request.id
+                    and (not request.origin or event.origin == request.origin)
+                    and all(not event.payload.get(k) or not request.payload.get(k)
+                            or event.payload[k] == request.payload[k] for k in ("request_id", "workflow_run_id"))):
+                pending.discard(request.id)
+    return pending
 
 
 def pending_plan_ids(events: Iterable[Any]) -> list[str]:
     """Return pending Plan identities without opening any artifact bodies."""
     events = list(events)
-    identities = []
+    typed = (ZfEvent.from_dict(event) if isinstance(event, dict) else event for event in events)
+    pending = pending_plan_review_ids(typed)
+    identities: dict[str, None] = {}
     for event in events:
         payload = _payload(event)
-        if _etype(event) == PLAN_APPROVAL_REQUESTED or (
-            _etype(event) == "approval.requested"
-            and str(payload.get("owner_route") or "") == "plan_synth_owner_decision"
-            and payload.get("plan_preview")
-        ):
+        if _etype(event) == PLAN_APPROVAL_REQUESTED and _event_id(event) in pending:
+            identities[str(payload.get("plan_id"))] = None
+        elif (_etype(event) == "approval.requested" and payload.get("owner_route") == "plan_synth_owner_decision"
+              and payload.get("plan_preview")):
             identity = str(payload.get("plan_id") or _event_id(event))
-            if identity not in identities:
-                identities.append(identity)
-    return [identity for identity in identities if (pair := _plan_events(events, identity))[0] is not None and pair[1] is None]
+            request, resolution = _plan_events(events, identity)
+            if request is not None and resolution is None:
+                identities[identity] = None
+    return list(identities)
 
 
 def build_plan_preview(

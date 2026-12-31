@@ -17,6 +17,22 @@ from zf.web.projections.workflow_request_state import workflow_request_state
 
 def workflow_archive(context, project_id: str) -> dict:
     """Serve only the historical root bindings used by the workflow index."""
+    from zf.web.projections.source_cache import read_source_projection, task_paths
+
+    state = context.state_dir
+    # Active tasks can change fanout membership independently of the ledger.
+    # Only terminal history has a closed set of file and event dependencies.
+    if TaskStore(state / "kanban.json").list_all():
+        return _build_workflow_archive(context, project_id)
+    monthly = state / "kanban" / "archive"
+    paths = [*task_paths(state), monthly, *monthly.glob("*.json")]
+    return read_source_projection(
+        state, f"workflow-archive.v1:{project_id}", paths,
+        lambda: _build_workflow_archive(context, project_id), config=context.config,
+    )
+
+
+def _build_workflow_archive(context, project_id: str) -> dict:
     from zf.runtime.run_scope import run_aliases
     from zf.web.projections.board_execution import board_executions
     from zf.web.projections.tasks import _latest_task_fanout_runtimes
@@ -29,7 +45,7 @@ def workflow_archive(context, project_id: str) -> dict:
              and (task.id in active or task.status in {"done", "cancelled"})]
     events = page_events(context) if roots else ()
     rows = list(enumerate(events, 1))
-    children = _latest_task_fanout_runtimes(state, active, include_report=False, rows=rows) if roots else {}
+    children = _latest_task_fanout_runtimes(state, active, include_report=False, rows=rows) if roots and active else {}
     roots = [task for task in roots if not children.get(task.id, {}).get("child_id")]
     tasks, archive = [], []
     if roots:

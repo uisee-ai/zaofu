@@ -19,6 +19,55 @@ def _message(value: object) -> str:
     return redact_text(str(value or ""))[:600]
 
 
+# The Inbox index and in-memory cards must invalidate the same held judgment.
+JUDGE_WAIT_EVENTS = {
+    "goal.closure.synthesized", "goal.closure.superseded", "goal.closure.blocked",
+    "goal.closure.rejected", "flow.goal.closed", "task_map.ready", "candidate.ready",
+    "task.pipeline.generation.admitted", "plan.artifact_package.admitted",
+}
+
+
+def _judge_waits(events: list[ZfEvent], run_id: str, admission) -> list[dict[str, Any]]:
+    """Show only human review notices bound to the currently held kernel judgment."""
+    requests: dict[str, str] = {}
+    holds: dict[str, ZfEvent] = {}
+    waiting: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if event.origin != "kernel":
+            continue
+        run = run_of(event)
+        if not run or (run_id and run != run_id):
+            continue
+        body = event.payload
+        if event.type == "workflow.invoke.accepted":
+            requests[run] = str(body.get("request_id") or "")
+        elif event.type in JUDGE_WAIT_EVENTS:
+            holds.pop(run, None)
+            waiting.pop(run, None)
+            if (event.type == "goal.closure.blocked" and requests.get(run)
+                    and event.actor == "zf-cli" and body.get("recommended_action") == "human"):
+                holds[run] = event
+        elif event.type == "runtime.attention.needed" and run in holds:
+            hold = holds[run]
+            entry = admission.runs.get(run)
+            if (not entry or entry.status not in {"running", "paused"}
+                    or event.causation_id != hold.id or event.actor != "zf-cli"
+                    or body.get("failure_class") != "goal_closure_blocked"
+                    or body.get("human_action_required") is not True
+                    or body.get("owner_route") != "run_manager"
+                    or any(not body.get(k) or body[k] != hold.payload.get(k)
+                           for k in ("target_commit", "task_map_generation", "workflow_run_id"))):
+                continue
+            waiting[run] = {
+                "run_id": run, "request_id": requests[run], "event_id": event.id,
+                "task_id": str(hold.payload.get("pdd_id") or hold.task_id or ""),
+                "owner": "run_manager", "scope": "verification", "created_at": event.ts,
+                "reason": _message(hold.payload.get("summary") or hold.payload.get("reason")),
+                "next_step": "inspect_evidence",
+            }
+    return list(waiting.values())
+
+
 def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> list[dict[str, Any]]:
     """Resolve pending decisions to accepted requests, excluding unrelated and terminal runs."""
     from zf.runtime.run_manager import _blocking_human_decisions
@@ -27,10 +76,14 @@ def owner_waits(events: list[ZfEvent], *, run_id: str = "", admission=None) -> l
 
     human = any(e.type == "human.escalate" and (not run_id or run_of(e) == run_id) for e in events)
     provider = any(e.type == "provider.failure.detected" and (not run_id or run_of(e) == run_id) for e in events)
-    if not human and not provider:
+    judge = any(e.type == "runtime.attention.needed" and e.payload.get("human_action_required") is True
+                and (not run_id or run_of(e) == run_id) for e in events)
+    if not human and not provider and not judge:
         return []
     admission = admission or build_run_admission_projection(events)
     result = provider_waits(events, run_id, admission) if provider else []
+    if judge:
+        result.extend(_judge_waits(events, run_id, admission))
     if not human:
         return result
     pending = {row["event_id"]: row for row in _blocking_human_decisions(events)}

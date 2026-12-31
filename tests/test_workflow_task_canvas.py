@@ -196,3 +196,13 @@ def test_task_canvas_verifies_the_immutable_request_manifest_when_the_root_is_in
     assert read_task_canvas(context, "project", "req-apply")["root_task_id"] == "root"
     manifest.write_text(manifest.read_text().replace("root", "foreign"))
     assert read_task_canvas(context, "project", "req-apply") is None
+
+
+def test_task_canvas_resolves_only_the_server_default_alias(canvas):
+    context, req, _ = canvas
+    workflow_request_path(context.state_dir, "req-apply").write_text(json.dumps({**req, "project_id": "default"}))
+    assert read_task_canvas(context, "project", "req-apply") is None
+    assert read_task_canvas(context, "other", "req-apply", default_project_id="project") is None
+    result = read_task_canvas(context, "project", "req-apply", default_project_id="project")
+    assert result["project_id"] == "project"
+    assert result["proposal_digest"] == req["proposal_digest"]

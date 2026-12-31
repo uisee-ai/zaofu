@@ -28,6 +28,7 @@ _OBSERVATION_EVENT_TYPES = {
     "worker.drift.detected",
     "worker.evidence.recorded",
     "worker.heartbeat",
+    "worker.progress",
     "worker.refresh.triggered",
     "worker.state.changed",
     "worker.runtime.observed",  # Process telemetry is not an agent decision.

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 
-def _container_commands(policy: Mapping, trigger: Mapping, state_dir: Path) -> list[str]:
+def bound_container_commands(policy: Mapping, trigger: Mapping, state_dir: Path) -> list[str]:
     """Older validation requests pinned the route only in the approved config snapshot."""
     execution = policy.get("execution") or {}
     if "container_commands" in execution:
@@ -23,7 +23,8 @@ def _container_commands(policy: Mapping, trigger: Mapping, state_dir: Path) -> l
     if (not resolved.ok or not isinstance(snapshot, dict)
             or snapshot.get("schema_version") != "effective-config-snapshot.v1"):
         raise ValueError("Candidate routing requires a valid effective configuration snapshot")
-    runtime = snapshot["config"]["runtime"]
+    config = snapshot.get("config")
+    runtime = config.get("runtime") if isinstance(config, dict) else None
     if not isinstance(runtime, dict) or not isinstance(runtime.get("execution_preflight", {}), dict):
         raise ValueError("Invalid execution preflight policy in the effective configuration")
     commands = runtime.get("execution_preflight", {}).get("container_commands", [])
@@ -37,8 +38,22 @@ def review_candidate_container_coverage(
     warnings: list[dict[str, str]],
 ) -> list[dict[str, str]]:
     """Check the exact command set of each Reader requiring a container handoff."""
-    host = policy.get("host_verification_commands")
-    if not host or not policy.get("frozen_candidate_reader"):
+    if not policy.get("frozen_candidate_reader"):
+        return []
+    host = policy.get("host_verification_commands") or []
+    checks = spec.get("independent_checks")
+    # A URL describes an acceptance journey, not permission to run a browser.
+    # Local verification can still be valid, so request confirmation rather than
+    # inventing a container requirement or dispatching an unapproved command.
+    if (isinstance(checks, Mapping) and checks.get("browser_url")
+            and not (policy.get("execution") or {}).get("reader_browser_enabled")
+            and not any(row.get("command") in host for task in tasks for row in _command_rows(task)
+                        if row.get("tier") == "e2e" and row.get("owner") == "candidate_verify")):
+        _error(warnings, "browser_execution_unconfirmed", "plan_ports.product_acceptance_spec.independent_checks",
+               "Confirm a sandboxed browser and preview owner before approval. No Reader browser or "
+               "host-authorized Candidate e2e command was identified. For a protected container check, "
+               "run zf doctor execution --require-browser and bind the exact approved command.")
+    if not host:
         return []
     from zf.runtime.candidate_reader_assignments import candidate_acceptance_id
     from zf.runtime.candidate_verification_authority import candidate_verification_rows
@@ -48,7 +63,7 @@ def review_candidate_container_coverage(
 
     errors: list[dict[str, str]] = []
     try:
-        container = _container_commands(policy, trigger, state_dir)
+        container = bound_container_commands(policy, trigger, state_dir)
         if not container:
             return []
         snapshots = []
@@ -92,9 +107,12 @@ def review_candidate_container_coverage(
                    "Keep every criterion and check. Assign local criteria to a separate eligible Reader "
                    "if permitted, or request explicit owner authorization for the exact missing commands.")
     if needs_container and not errors:
-        from zf.runtime.product_preview import preview_owner_warning
+        from zf.runtime.product_preview import preview_owner_warning, preview_scope_conflict
 
-        if warning := preview_owner_warning(spec):
+        if conflict := preview_scope_conflict(spec, container_commands=container):
+            _error(errors, "independent_preview_scope_conflict", "plan_ports.product_acceptance_spec.entrypoints",
+                   conflict)
+        elif warning := preview_owner_warning(spec):
             _error(warnings, "independent_preview_owner_unconfirmed", "plan_ports.product_acceptance_spec.entrypoints",
                    warning)
     return errors

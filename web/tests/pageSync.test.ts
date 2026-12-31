@@ -47,9 +47,15 @@ try {
   clearGetCache(); globalThis.fetch = saved;
 }
 
-for (const type of ["channel.question.opened", "channel.archived", "run.delivery.reviewed", "kanban.agent.plan.answered"]) {
+for (const type of ["channel.question.opened", "channel.archived", "run.delivery.reviewed", "kanban.agent.plan.answered", "agent.session.interaction.answered"]) {
   assert(changesPage("inbox", type), type + " must reconcile inbox");
 }
+for (const type of ["plan.approval.requested", "plan.approved", "plan.rejected", "approval.resolved",
+  "fanout.cancelled", "plan.artifact_package.superseded", "plan.artifact_package.admitted",
+  "goal.closure.blocked", "runtime.attention.needed"]) {
+  assert(changesPage("workflow", type) && changesPage("inbox", type), type + " must refresh both review views");
+}
+assert(!changesPage("workflow", "plan.progress.delta"), "streaming plan text is not a decision");
 assert(!changesPage("inbox", "channel.message.stream.delta"), "streaming text does not affect approvals");
 assert(isTaskBusinessEvent("worker.progress") && !isTaskBusinessEvent("worker.heartbeat"), "refresh focused task progress");
 assert(changesPage("board", "run.completed"), "run completion must refresh the board");

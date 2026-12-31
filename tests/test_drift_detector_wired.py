@@ -351,3 +351,27 @@ class TestRunOnceTriggersDriftCheck:
 
         events = EventLog(state_dir / "events.jsonl").read_all()
         assert any(e.type == "worker.drift.detected" for e in events)
+
+
+@pytest.mark.parametrize("event_type,origin", [
+    ("worker.progress", "worker"),
+    ("worker.work_record.published", "kernel"),
+])
+def test_progress_and_kernel_records_do_not_trigger_repeat_decisions(
+    state_dir, config, transport, event_type, origin,
+):
+    orch = Orchestrator(state_dir, config, transport)
+    for index in range(6):
+        _emit(state_dir, ZfEvent(type=event_type, actor="dev-lane-0", origin=origin,
+                                 payload={"message": f"Step {index}"}))
+    orch._check_drift()
+
+    def repeats():
+        return [e for e in EventLog(state_dir / "events.jsonl").read_all()
+                if e.type == "worker.drift.detected" and e.payload.get("signal") == "repeat_decisions"]
+
+    assert not repeats()
+    for _ in range(3):
+        _emit(state_dir, ZfEvent(type="dev.build.done", actor="dev-lane-0", origin="worker"))
+    orch._check_drift()
+    assert len(repeats()) == 1

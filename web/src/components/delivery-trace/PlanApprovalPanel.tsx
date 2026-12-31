@@ -593,7 +593,9 @@ function InboxRow({
   const { t, language } = useUiPreferences();
   const Icon = kindIcon(item.kind);
   const disabled = Boolean(busy);
-  if (!detail) return <InboxQueueItem item={item} selected={selected} kind={t(kindLabel(item.kind))} primaryRef={item.source_role==="agent" || item.source_role==="channel" ? "" : inboxItemPrimaryRef(item)} onSelect={onSelect} onRead={onRead} disabled={disabled} />;
+  const kind = item.kind === "plan_approval" && item.status !== "pending"
+    ? (language === "zh-CN" ? "计划审批" : "Plan review") : t(kindLabel(item.kind));
+  if (!detail) return <InboxQueueItem item={item} selected={selected} kind={kind} primaryRef={item.source_role==="agent" || item.source_role==="channel" ? "" : inboxItemPrimaryRef(item)} onSelect={onSelect} onRead={onRead} disabled={disabled} />;
   return (
     <article
       className={`operator-inbox-row inbox-reading-card ${selected ? "selected" : ""} ${item.status === "pending" ? "pending" : "resolved"}`}
@@ -608,16 +610,17 @@ function InboxRow({
         </div>
         <div className="operator-inbox-row-main">
           <div className="operator-inbox-title-line">
-            <span className="operator-inbox-kind">{t(kindLabel(item.kind))}</span>
-            <strong className="operator-inbox-title">{item.title || kindLabel(item.kind)}</strong>
+            <span className="operator-inbox-kind">{kind}</span>
+            <strong className="operator-inbox-title">{item.kind === "plan_approval" && item.title === "Plan Ready" ? kind : item.title || kind}</strong>
             <span className={`badge ${item.status === "pending" ? "badge-warn" : ""}`}>{t(inboxStatusLabel(item))}</span>
-            <time className="muted">{formatDateTime(item.created_ts || item.resolved_ts)}</time>
+            <time className="muted">{formatDateTime(item.resolved_ts || item.created_ts)}</time>
           </div>
           <p>{item.summary || inboxItemPrimaryRef(item) || "Operator action requested."}</p>
           {item.verification_required && item.status === "pending" ? (
             <p className="muted">{t("Review the original context to determine the available action.")}</p>
           ) : null}
           {item.reject_reason && <p><strong>{t("Rejection reason")}</strong>　{item.reject_reason}</p>}
+          {item.resolved_event_id && <small className="muted">{language === "zh-CN" ? "回执" : "Receipt"} · {item.resolved_event_id}</small>}
           {item.resolution ? <p>{t("Decision result")}: {item.resolution}</p> : null}
           {item.execution_status ? <p>{language === "zh-CN"
             ? `${item.execution_status === "running" ? "执行已启动。" : "启动请求已提交。"}授权通过不代表任务完成，请在工作流中查看最新结果。`

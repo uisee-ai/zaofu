@@ -342,3 +342,19 @@ for (const changed of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("startup exit shows a safe diagnostic before retry", async ({ page }, info) => {
+  const { detail, errors } = await setupReview(page);
+  detail.result.status = "requested";
+  detail.links = { intake_ref: "artifacts/intake/REQ-UI.json", run_id: "REQ-UI" };
+  detail.lifecycle = { submitted: true, runtime_start_failed: true, runtime_start_failure_event_id: "failure-2",
+    runtime_start_exit_code: 23, reason: "sensitive runtime log", log_ref: "/private/project/logs/start.log" };
+  await page.reload();
+  const failure = page.getByTestId("workflow-runtime-start-failure");
+  await expect(failure).toContainText(/退出码\s*23|Exit code\s*23/);
+  await expect(failure).toContainText("logs/workflow-runtime-start.log");
+  await expect(failure).not.toContainText(/sensitive|private/);
+  await expect(failure.getByRole("button", { name: /重试原请求|Retry original request/ })).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("startup-exit.png"), animations: "disabled" });
+  expect(errors).toEqual([]);
+});

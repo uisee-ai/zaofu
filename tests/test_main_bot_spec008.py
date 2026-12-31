@@ -7,6 +7,7 @@ import os
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
@@ -519,6 +520,36 @@ def test_live_codex_fixes_permission_rotation_and_btw_sidebar_filtering(tmp_path
     r3 = agent.run_turn(backend="codex-headless", message="edit2", thread_key="t-perm", permission_profile="workspace_writer")
     assert r3.ok
     assert seen_resumed_sids == ["", "", "codex-sid-2"]
+
+
+def test_main_bot_table_creation_preserves_thread_write_lock(tmp_path: Path) -> None:
+    from zf.web.agent_runtime_db import transaction
+    from zf.web.main_bot_threads import _ensure_main_bot_tables
+
+    # Both the first DDL and a later schema check must leave BEGIN IMMEDIATE intact.
+    for _ in range(2):
+        with transaction(tmp_path) as conn:
+            _ensure_main_bot_tables(conn)
+            assert conn.in_transaction
+
+
+def test_main_bot_overview_concurrent_first_visit_creates_one_thread(tmp_path: Path) -> None:
+    root, state = _setup_state(tmp_path)
+    start = threading.Barrier(6, timeout=10)
+    url = "/api/projects/default/main-bot/overview?include_needs_you=false"
+    with TestClient(create_app(state, project_root=root)) as client:
+        def first_visit() -> None:
+            start.wait()
+            response = client.get(url)
+            assert response.status_code == 200, response.text
+            payload = response.json()
+            assert payload["default_thread_id"] == "kanban:default"
+            assert [row["thread_id"] for row in payload["threads"]] == ["kanban:default"]
+
+        with ThreadPoolExecutor(max_workers=start.parties) as pool:
+            visits = [pool.submit(first_visit) for _ in range(start.parties)]
+            for visit in visits:
+                visit.result()
 
 
 def test_main_bot_overview_tracks_latest_visible_turn_per_thread(tmp_path: Path) -> None:

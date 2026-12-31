@@ -55,6 +55,8 @@ def execution_policy(config: Any) -> dict[str, Any]:
     return {
         "host_verification_commands": list(host.commands) if host and host.enabled else [],
         "container_commands": list(getattr(preflight, "container_commands", []) or []),
+        **({"reader_browser_enabled": True}
+           if getattr(getattr(runtime, "reader_browser", None), "enabled", False) else {}),
         "effective_policy_digest": effective_execution_policy_digest(config),
         "setup_declared": bool(str(getattr(getattr(config, "project", None),
                                          "setup_script", "") or "").strip()),

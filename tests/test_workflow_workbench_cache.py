@@ -435,3 +435,45 @@ def test_studio_cache_contention_does_not_block_a_canonical_response(setup):
         response = client.get(url(binding), params={"view": "studio"})
         assert response.status_code == 200
         assert response.json()["scope"]["run_id"] == "run-a"
+
+
+def test_default_alias_workbench_follows_the_resolved_route_without_rewriting_origin(setup, tmp_path, monkeypatch):
+    from zf.core.config.project_context import resolve_project_context
+    from zf.core.workspace import WorkspaceRegistry
+    from zf.web.server import create_app
+
+    client, service, binding = setup
+    submit(service, binding)
+    config = load_config(service.config_path)
+    monkeypatch.setenv("ZF_WORKSPACE_HOME", str(tmp_path / "workspace-home"))
+    context = resolve_project_context(cwd=service.project_root, require_config=True)
+    canonical = WorkspaceRegistry().upsert_context(context).project_id
+    assert canonical == client.get("/api/workspace/projects").json()["server_default_project_id"]
+    alias = url(binding)
+    path = alias.replace("/default/", f"/{canonical}/")
+    previous = client.get(alias).json()["scope"]
+    assert previous["project_id"] == "default"
+    expected = {**previous, "project_id": canonical}
+    structure = client.get(path + "/structure")
+    assert structure.json()["scope"]["project_id"] == canonical
+    for route, headers in ((path, {}), (path + "?view=studio", {}),
+                           (path + "/execution", {"X-ZF-Structure-Generation": structure.headers["etag"]})):
+        response = client.get(route, headers=headers)
+        assert response.status_code == 200, response.text
+        scope = response.json()["scope"]
+        for key in ("project_id", "request_id", "run_id", "revision", "proposal_digest"):
+            assert scope[key] == expected[key]
+    assert client.get(path, params={"as_of": previous["source_seq"]}).json()["scope"]["project_id"] == canonical
+    assert client.get(alias.removesuffix("/graph")).json()["result"]["project_id"] == "default"
+    assert client.get(alias).json()["scope"] == previous
+    assert client.get(path).json()["scope"] == expected
+
+    # A different server default must not inherit an alias mapping from the SQLite cache.
+    other = TestClient(create_app(service.state_dir, config=config, project_root=service.project_root,
+                                  default_project_enabled=False))
+    assert other.get(path).json()["scope"]["project_id"] == "default"
+    assert other.get(path + "/structure").json()["scope"]["project_id"] == "default"
+    assert other.get(path + "/execution", headers={
+        "X-ZF-Structure-Generation": structure.headers["etag"],
+    }).status_code == 409
+    assert client.get(path).json()["scope"] == expected

@@ -185,3 +185,70 @@ test("localized overview adapts to narrow displays and dark mode", async ({ page
   expect(errors).toEqual([]);
   expect(writes).toEqual([]);
 });
+
+test("overview reconciles remote decisions and same-count replacements without focus", async ({ page }, info) => {
+  const { writes, errors } = await installWorkspacePages(page);
+  let ids = ["A", "B"];
+  let full = 0, counts = 0;
+  let deny = false;
+  let resume!: () => void;
+  const delayed = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/main-bot/decision-links", async route => {
+    const count = route.request().headers()["x-zf-view"] === "count";
+    if (count) counts++; else full++;
+    if (deny) return route.fulfill({ status: 403, json: {} });
+    const pending = ids;
+    if (!count && pending[0] === "D") await delayed;
+    return route.fulfill({ json: { pending: pending.map(id => count ? { id } : {
+      id, title: "Review " + id, summary: "Read in the parent chat", deep_link: "/?project=ui-review&page=chat&decision=" + id,
+    }), recent: [] } });
+  });
+  await page.clock.install();
+  await page.goto(url);
+  const panel = page.getByTestId("project-decisions");
+  await expect(panel.locator("a")).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath("pending.png") });
+  const first = full;
+  const send = (type: string, start: number) => page.evaluate(({ type, start }) => {
+    for (let seq = start; seq < start + 6; seq++) window.dispatchEvent(new CustomEvent("fixture:sse", {
+      detail: { id: "e-" + seq, seq, type, payload: {} },
+    }));
+  }, { type, start });
+  ids = [];
+  await send("agent.session.interaction.answered", 2);
+  await page.clock.runFor(550);
+  await page.screenshot({ path: info.outputPath("remote-answer.png") });
+  await expect(panel).toHaveCount(0);
+  expect(full).toBe(first + 1);
+
+  // Creation can precede a decision event. The existing count poll includes identities.
+  ids = ["C"];
+  await page.clock.fastForward(15_100);
+  await expect(panel).toContainText("Review C");
+  ids = ["D"];
+  await page.clock.fastForward(15_100);
+  await expect.poll(() => full).toBe(first + 3);
+  await expect(panel).toHaveCount(0);
+  // A late response for D cannot resurrect the old list after E is observed.
+  ids = ["E"];
+  const before = counts;
+  await page.clock.fastForward(15_100);
+  await expect.poll(() => counts).toBeGreaterThan(before);
+  resume();
+  await expect(panel).toContainText("Review E");
+  await expect(panel).not.toContainText("Review D");
+  await page.screenshot({ path: info.outputPath("replaced.png") });
+  await send("agent.session.part.delta", 8);
+  await page.clock.fastForward(15_100);
+  expect(full).toBe(first + 4);
+
+  deny = true;
+  await page.clock.fastForward(15_100);
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByText("Authorize this session to view personal decisions.")).toBeVisible();
+  const denied = { counts, full };
+  await send("agent.session.interaction.answered", 14);
+  await page.clock.fastForward(16_000);
+  expect({ counts, full }).toEqual(denied);
+  expect({ writes, errors }).toEqual({ writes: [], errors: [] });
+});

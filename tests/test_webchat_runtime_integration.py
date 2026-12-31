@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -12,6 +13,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
 
+from tests.headless_provider_fixtures import install_fake_claude_cli
 from zf.core.events import EventLog, ZfEvent
 from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_conversation_store import AgentConversationStore
@@ -214,6 +216,33 @@ def test_queued_turn_preserves_model_and_effort(tmp_path: Path, monkeypatch: pyt
     _wait(lambda: ("model-a", "high") in settings)
 
 
+def test_custom_cli_refuses_to_launch_without_project_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _state(tmp_path)
+    script = tmp_path / "forbidden_provider.py"
+    marker = tmp_path / "ran"
+    script.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()", encoding="utf-8")
+
+    def unavailable(*args, **kwargs):
+        raise OSError("test namespace unavailable")
+
+    # Exercise the production launcher without the streaming tests' substitute.
+    monkeypatch.setattr("zf.web.project_sandbox.sandbox_argv", unavailable)
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", shlex.join([sys.executable, str(script)]))
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
+    with TestClient(create_app(state, project_root=tmp_path)) as client:
+        response = client.post(
+            "/api/actions/chat-orchestrator",
+            headers={"x-zf-web-token": "test-token"},
+            json={"backend": "claude-headless", "project_id": "default", "sync": True,
+                  "thread_key": "main", "message": "inspect", "permission_profile": "read_only"},
+        )
+    assert response.status_code == 503, response.text
+    assert "test namespace unavailable" in response.json()["reason"]
+    assert not marker.exists()
+
+
 def test_terminal_turn_claims_and_dispatches_one_durable_queue_item(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -230,7 +259,7 @@ def test_terminal_turn_claims_and_dispatches_one_durable_queue_item(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     store = AgentTurnStore(state)
     store.enqueue(
         project_id="default", conversation_id="conversation-a", thread_id="main",
@@ -273,7 +302,7 @@ def test_queue_posted_after_source_turn_terminal_dispatches_immediately(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state, project_root=tmp_path))
     first = client.post(
         "/api/actions/chat-orchestrator",
@@ -337,7 +366,7 @@ def test_durable_question_answer_starts_new_attempt_on_same_turn(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state, project_root=tmp_path))
     first = client.post(
         "/api/actions/chat-orchestrator",
@@ -432,7 +461,7 @@ def test_rollout_switch_uses_legacy_execution_without_mutating_durable_turns(
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
     monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "legacy")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state, project_root=tmp_path))
     response = client.post(
         "/api/actions/chat-orchestrator",
@@ -453,18 +482,6 @@ def test_startup_recovery_creates_one_new_fenced_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     state = _state(tmp_path)
-    # Count launches on the host. A recovered read-only provider cannot create a marker.
-    from zf.web import project_sandbox
-
-    launches = []
-    launch = project_sandbox.launch_cli
-
-    def observe(*args, **kwargs):
-        process = launch(*args, **kwargs)
-        launches.append(process.pid)
-        return process
-
-    monkeypatch.setattr(project_sandbox, "launch_cli", observe)
     script = tmp_path / "fake_recovery_provider.py"
     script.write_text(
         "\n".join([
@@ -476,7 +493,7 @@ def test_startup_recovery_creates_one_new_fenced_attempt(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    launches = install_fake_claude_cli(monkeypatch, script)
     store = AgentTurnStore(state)
     turn = store.submit(
         project_id="default", conversation_id="conversation-a", thread_id="main",
@@ -716,7 +733,7 @@ def test_interrupt_starts_one_new_fenced_attempt_on_same_turn(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state, project_root=tmp_path))
     started = client.post(
         "/api/actions/chat-orchestrator",

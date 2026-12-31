@@ -19,12 +19,15 @@ class HostVerificationConfig:
     browser_commands: list[str] = field(default_factory=list)
 
 
-def host_policy_snapshot(policy: HostVerificationConfig) -> dict:
+def canonical_host_policy(fields: dict) -> dict:
     """Keep pre-browser digests stable unless the owner opts into browser execution."""
-    snapshot = asdict(policy)
-    if snapshot.get("browser_commands") == []:
-        del snapshot["browser_commands"]
-    return snapshot
+    if fields.get("browser_commands") == []:
+        return {name: value for name, value in fields.items() if name != "browser_commands"}
+    return fields
+
+
+def host_policy_snapshot(policy: HostVerificationConfig) -> dict:
+    return canonical_host_policy(asdict(policy))
 
 
 def browser_script_path(command: str) -> str:

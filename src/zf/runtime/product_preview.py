@@ -1,11 +1,12 @@
-"""Transport-only readiness check for an independent Reader's declared local preview."""
+"""Independent Reader preview ownership and transport-only readiness checks."""
+import ipaddress
 import re
 import shlex
 import socket
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 def _preview_binding(spec: dict) -> tuple[dict, str, int] | None:
@@ -33,6 +34,56 @@ def _preview_binding(spec: dict) -> tuple[dict, str, int] | None:
     return None
 
 
+def _local_preview_host(host: str) -> bool:
+    """Recognize local browser aliases without DNS or expanding the listener allowlist."""
+    host = unquote(host).strip()
+    try:
+        if ":" in host:
+            address = ipaddress.IPv6Address(host)
+            return (address.ipv4_mapped or address).is_loopback
+        host = host.encode("idna").decode("ascii").rstrip(".").lower()
+        if host == "localhost" or host.endswith(".localhost"):
+            return True
+        # Browsers also interpret abbreviated, octal and integer IPv4 literals.
+        return ipaddress.IPv4Address(socket.inet_aton(host)).is_loopback
+    except (ValueError, OSError):
+        return False
+
+
+def preview_scope_conflict(spec: dict, *, container_commands: tuple[str, ...] | list[str] = ()) -> str:
+    """A short-lived Verify process cannot also serve a later independent Reader."""
+    checks = spec.get("independent_checks")
+    if not isinstance(checks, dict) or not isinstance(checks.get("browser_url"), str) or not checks["browser_url"]:
+        return ""
+    for entry in spec.get("entrypoints", []):
+        if not isinstance(entry, dict) or entry.get("entrypoint_id") != checks.get("entrypoint_id"):
+            continue
+        owner = entry.get("start_owner")
+        owner = owner.strip().casefold() if isinstance(owner, str) else ""
+        if owner == "container_check" or entry.get("start_command") in container_commands:
+            return (
+                "The protected Verify command ends before independent browser acceptance. "
+                "Keep that command on Candidate Verify. Declare a separate authorized start_owner, "
+                "start_command and matching browser_url for a live preview of the same frozen Candidate "
+                "through independent acceptance. Confirm how two isolated resources can be checked "
+                "within the approved scope. If extra previews are prohibited, request an owner decision "
+                "before approval. Do not repeat the protected command or start extra services."
+            )
+        try:
+            host = urlsplit(checks["browser_url"]).hostname
+        except ValueError:
+            return "Fix the malformed independent_checks.browser_url before approval."
+        if (container_commands and host and _local_preview_host(host)
+                and (not _preview_binding(spec) or (checks.get("resource_scope") and not owner))):
+            return (
+                "Independent local acceptance after a protected check requires an explicit start_owner "
+                "and a matching entrypoint browser_url and independent_checks.browser_url. Use "
+                "127.0.0.1 or [::1] with an explicit port from 1024 to 65535, or confirm an authorized "
+                "external preview with its owner before approval."
+            )
+    return ""
+
+
 def preview_endpoint(spec: dict) -> tuple[str, int] | None:
     binding = _preview_binding(spec)
     return binding[1:] if binding else None
@@ -51,6 +102,8 @@ def preview_owner_warning(spec: dict) -> str:
 
 
 def preview_guidance(spec: dict) -> list[str]:
+    if conflict := preview_scope_conflict(spec):
+        return [f"- {conflict} Return verdict=blocked and recommendation=abstain (dependency_blocked)."]
     endpoint = preview_endpoint(spec)
     if endpoint is None:
         return []
@@ -58,6 +111,8 @@ def preview_guidance(spec: dict) -> list[str]:
     return [
         "- During independent acceptance, follow the approved entrypoint ownership and health checks. "
         "If QA owns startup, wait for QA. Never launch a container-only service or repeat a frozen probe. "
+        "A two-resource isolation check grants no authority to start another service. "
+        "Report blocked if the approved scope cannot support it. "
         "After dispatch, check the preview listener once using this bounded command:",
         "```bash",
         shlex.join([sys.executable, "-I", "-S", str(Path(__file__).resolve()), host, str(port)]),

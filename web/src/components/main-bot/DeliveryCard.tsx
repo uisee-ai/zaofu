@@ -311,6 +311,18 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
       {versionDetails}
       {verification}
     </details>}
+    {!stale && !!item.plan_reviews?.length && <details data-testid="mb-plan-reviews">
+      <summary>{l("计划审批", "Plan reviews")} · {item.plan_reviews.length}</summary>
+      {item.plan_reviews.map(review => <p key={review.plan_id}>
+        <a className="mb-run-link" href={`/?${new URLSearchParams({
+          project: projectId, page: "inbox", plan: review.plan_id,
+        })}`}>
+          {review.status === "approved" ? l("已批准", "Approved") : review.status === "rejected"
+            ? l("已退回", "Returned") : l("待审批", "Pending")} · {review.plan_id} <ArrowUpRight size={14}/>
+        </a>
+        {review.resolved_event_id && <small> {l("回执", "Receipt")} · {review.resolved_event_id}</small>}
+      </p>)}
+    </details>}
     <DeliveryHistory item={item}/>
     <details>
       <summary><FileCheck2 size={14}/>{t("Changes and evidence")}{item.files?.length ? " · " + item.files.length : ""}</summary>

@@ -256,6 +256,7 @@ function WorkflowProposalWorkbench({
   const projected = detail ? executionState(detail) : "unknown";
   const phase = receipt === receiptKey && projected === "review" ? "submitted" : projected;
   const recovery = detail && workflowRecoveryPayload(detail);
+  const exitCode = detail?.lifecycle.runtime_start_exit_code;
   const resources = asStringArray(detail?.lifecycle.runtime_start_resources);
   const holders = asStringArray(detail?.lifecycle.runtime_start_holder_pids);
   const submitted = Boolean(detail?.lifecycle.submitted || detail?.links.run_id || current?.run_id
@@ -492,7 +493,10 @@ function WorkflowProposalWorkbench({
         <span>{t("审批已保留", "Approval saved")} · {selectedId}</span>
         {resources.length > 0 ? <span>{t("资源被占用", "Resource in use")} · {resources.join(", ")}
           {holders.length > 0 && " · PID " + holders.join(", ")} · {t("请等占用结束后重试。", "Retry after the resource is released.")}</span>
-          : <span>{t("请先检查项目的启动日志，修复环境后再恢复运行。", "Check the project startup log and resolve the failure before resuming.")}</span>}
+          : <span>{typeof exitCode === "number" && Number.isInteger(exitCode) &&
+              <strong>{t("退出码", "Exit code")} {exitCode} · </strong>}
+            {t("请检查项目状态目录下的", "In the project state directory, check")} <code>logs/workflow-runtime-start.log</code>
+            {t("，修复后重试。", " and resolve the failure before retrying.")}</span>}
         {recovery && <button type="button" className="icon-button" disabled={!actionReady || !!busyAction || !!error}
           onClick={() => void execute("workflow-submit", recovery)}>{t("重试原请求", "Retry original request")}</button>}
       </div>}

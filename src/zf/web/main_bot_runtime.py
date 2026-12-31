@@ -28,7 +28,7 @@ from zf.core.security.redaction import redact_obj, redact_text
 from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_runtime_db import connect, digest_json, transaction, utc_now
 from zf.web.agent_turn_contract import TURN_TERMINAL_STATES, lease_expiry, new_runtime_id
-from zf.web.agent_turn_store import AgentTurnStore
+from zf.web.agent_turn_store import AgentTurnNotFound, AgentTurnStore
 from zf.web.main_bot_threads import (
     MainBotThreadMetaStore,
     execute_thread_clear,
@@ -374,17 +374,25 @@ class ToolApprovalBroker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._slots: dict[str, _PendingApprovalSlot] = {}
-        self._session_allows: dict[str, set[str]] = {}
+        self._session_allows: dict[str, dict[str, tuple[str, int, str]]] = {}
 
-    def is_allowed_for_session(self, session_scope: str, tool_key: str) -> bool:
+    def _session_granted(self, store: AgentTurnStore, scope: str, key: str) -> bool:
+        # A provider can reuse its session ID after a project at the same path
+        # is rebuilt. A process-local grant needs its original durable receipt.
         with self._lock:
-            return tool_key in self._session_allows.get(session_scope, set())
-
-    def remember_session_allow(self, session_scope: str, tool_key: str) -> None:
-        if not session_scope or not tool_key:
-            return
+            grant = self._session_allows.get(scope, {}).get(key)
+        if grant is None:
+            return False
+        iid, revision, turn = grant
+        try:
+            item = store.get_interaction(iid, revision=revision)
+        except AgentTurnNotFound:
+            return False
+        if (item["turn_id"] != turn or item["kind"] != "tool_approval" or item["status"] != "answered"
+                or item["response"].get("decision") != "allow_session"):
+            return False
         with self._lock:
-            self._session_allows.setdefault(session_scope, set()).add(tool_key)
+            return self._session_allows.get(scope, {}).get(key) == grant
 
     def clear_session(self, session_scope: str) -> None:
         with self._lock:
@@ -426,7 +434,7 @@ class ToolApprovalBroker:
 
         if not live():
             return {"decision": "deny", "reason": "inactive provider attempt"}
-        if session_scope and self.is_allowed_for_session(session_scope, tool_key):
+        if session_scope and self._session_granted(store, session_scope, tool_key):
             return {"decision": "allow", "scope": "session_cached"}
         sanitized_input = redact_obj(tool_input)
         interaction_id = new_runtime_id("interaction")
@@ -477,7 +485,10 @@ class ToolApprovalBroker:
             resp = dict(current["response"])
             decision = str(resp.get("decision") or resp.get("option_id") or "deny").strip().lower()
             if decision == "allow_session" and session_scope:
-                self.remember_session_allow(session_scope, tool_key)
+                with self._lock:
+                    self._session_allows.setdefault(session_scope, {})[tool_key] = (
+                        interaction_id, current["revision"], turn_id,
+                    )
                 resp["decision"] = "allow"
             elif decision == "allow_once":
                 resp["decision"] = "allow"

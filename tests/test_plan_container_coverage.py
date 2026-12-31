@@ -198,3 +198,24 @@ def test_independent_preview_owner_is_reviewed_before_the_container_exits(tmp_pa
     del entry["start_owner"]
     harness.config.runtime.execution_preflight.container_commands.clear()
     assert not _preflight(harness).get("warnings")
+
+
+def test_browser_journey_without_a_configured_reader_or_host_warns_before_approval(tmp_path):
+    harness = _plan(tmp_path)
+    runtime = harness.config.runtime
+    runtime.host_verification.enabled = False
+    runtime.execution_preflight.container_commands.clear()
+    assert not _preflight(harness).get("warnings")
+    spec = _product_acceptance_spec()
+    entry = spec["entrypoints"][0]
+    spec["independent_checks"] = {
+        "entrypoint_id": entry["entrypoint_id"], "browser_url": "http://127.0.0.1:19748/attention",
+    }
+    harness.reports[0]["report"]["plan_ports"] = [{"logical_name": "product_acceptance_spec", "body": spec}]
+    result = _preflight(harness)
+    assert result["status"] == "passed", result["errors"]
+    warning, = result["warnings"]
+    assert warning["code"] == "browser_execution_unconfirmed"
+    assert "doctor execution" in warning["message"]
+    runtime.reader_browser.enabled = True
+    assert not _preflight(harness).get("warnings")

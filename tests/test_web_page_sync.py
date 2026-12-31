@@ -260,3 +260,48 @@ def test_inbox_panel_and_count_keep_approvals_after_legacy_null_payload(tmp_path
     assert [row["plan_id"] for row in panel.json()["pending"]] == ["first"]
     assert panel.json()["summary"] == badge.json()["summary"]
     assert badge.json()["summary"]["pending"] == 1
+
+
+def test_workflow_archive_reuses_only_an_unchanged_archive_generation(tmp_path, monkeypatch):
+    from zf.web.projections import workflow_list
+
+    state = tmp_path / "custom"
+    state.mkdir()
+    client = client_for(state)
+    store = TaskStore(state / "kanban.json")
+    store.add(Task(id="old", title="First", status="done",
+                   execution_binding=TaskExecutionBinding(workflow_run_id="archived")))
+    assert store.archive_to_monthly_shard(["old"]) == ["old"]
+    path = "/api/projects/default/workflow-archive"
+    calls = []
+    original = workflow_list.page_events
+
+    def track(context):
+        calls.append(context.state_dir)
+        return original(context)
+
+    monkeypatch.setattr(workflow_list, "page_events", track)
+    first = client.get(path, headers={"X-ZF-View": "v1"})
+    assert first.json()["archive_tasks"][0]["title"] == "First"
+    assert client.get(path).json() == first.json()
+    assert len(calls) == 1
+    EventLog(state / "events.jsonl").append(ZfEvent(
+        type="workflow.invoke.accepted", actor="kernel", origin="kernel",
+        payload={"workflow_run_id": "archived", "request_id": "new-binding"},
+    ))
+    changed = client.get(path, headers=resume(first))
+    binding = apply(first, changed)["archive_tasks"][0]["task_card"]["execution"]
+    assert binding == {"workflow_run_id": "archived", "request_id": "new-binding"}
+    assert len(calls) == 2
+    store.add(Task(id="another", title="Second", status="done"))
+    assert store.archive_to_monthly_shard(["another"]) == ["another"]
+    assert {t["id"] for t in client.get(path).json()["archive_tasks"]} == {"old", "another"}
+    assert len(calls) == 3
+    store.add(Task(id="active", title="Now"))
+    assert [t["id"] for t in client.get(path).json()["tasks"]] == ["active"]
+    # Fanout membership can change with no change to archived task files.
+    manifest = state / "fanouts" / "current" / "manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"children": [{"task_id": "active", "child_id": "child"}]}))
+    assert client.get(path).json()["tasks"] == []
+    assert len(calls) == 5

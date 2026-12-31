@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +10,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
 
+from tests.headless_provider_fixtures import install_fake_claude_cli
 from zf.core.config.loader import load_config
 from zf.core.events import EventWriter
 from zf.core.events.log import EventLog
@@ -70,10 +70,7 @@ def test_plan_answer_resumes_original_intent_then_approves_exact_proposal(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv(
-        "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
-        f"{sys.executable} {script}",
-    )
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state_dir, project_root=tmp_path))
     headers = {"x-zf-web-token": "test-token"}
     chat_route = "/api/actions/chat-orchestrator"
@@ -283,10 +280,7 @@ def test_channel_prd_context_enters_task_workflow_plan_before_ignition(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv(
-        "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
-        f"{sys.executable} {script}",
-    )
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(
         state_dir,
         config=load_config(tmp_path / "zf.yaml"),

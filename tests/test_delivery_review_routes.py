@@ -125,3 +125,24 @@ def test_review_wakes_completion_once_without_shipping_again(tmp_path):
     types = [e.type for e in log.read_all()]
     assert types.count("run.delivery.requested") == types.count("run.goal.completed") == 1
     assert service.snapshot(RUN) == {}
+
+
+def test_signoff_history_is_bound_to_the_reviewed_delivery(tmp_path):
+    from zf.runtime.operator_inbox import build_operator_inbox
+
+    ctx, log, gate = _settled(tmp_path)
+    client = _client(ctx)
+    view = client.get(URL, params={"run_id": RUN}).json()
+    reply = client.post(URL, json={**view, "evidence": "checked", "acknowledged": True,
+                                  "reviewed_claim_ids": ["DEL"]}, headers=HEADERS)
+    assert reply.status_code == 200
+    invoke = ZfEvent(type="workflow.invoke.accepted", origin="kernel",
+                     payload={"workflow_run_id": RUN, "request_id": "original"})
+    events = [invoke, *log.read_all(), gate()]
+    inbox = build_operator_inbox(ctx.state_dir, events)
+    item, = [v for v in inbox["items"] if v.get("owner_route") == "delivery_review"]
+    assert item["resolved_event_id"] == reply.json()["review_event_id"]
+    assert item["status"] == "approved" and not item["actions"] and not inbox["pending"]
+    events[-2].payload["delivery_operation_id"] = "different"
+    assert not any(v.get("owner_route") == "delivery_review"
+                   for v in build_operator_inbox(ctx.state_dir, events)["items"])

@@ -1,4 +1,5 @@
 import { workflowWaitLabel } from "./mainBotWorkflowModel";
+import { changesReview } from "../../app/pageChanges";
 import { useChatAccess } from "../../app/navigationReads";
 import type { AgentTeam } from "./useAgentTeam";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
@@ -14,6 +15,8 @@ export interface Delivery {
   id: string; thread_id: string; run_id: string; request_id: string; task_id: string; event_id: string;
   ts: string; status: "running" | "paused" | "blocked" | "cancelled" | "failed" | "completed" | "unconfirmed";
   detail_deferred?: boolean;
+  plan_reviews?: Array<{plan_id: string; status: "pending" | "approved" | "rejected"; created_event_id: string;
+    resolved_event_id?: string; resolved_ts?: string}>;
   verified: boolean; stage: string; summary: string; reason: string; next_action: string;
   commit: string; files: string[]; evidence_refs: string[]; verification_summary: string; unverified: string[];
   preview: { status: string; digest: string; entry: string; reason: string };
@@ -104,7 +107,8 @@ export function useThreadDelivery(project: string, thread: string, events: Recen
     }
   }, [project, thread, access]);
 
-  const signal = events.find(ev => /^(run\.goal\.|workflow\.|candidate\.|owner\.|task\.|repair\.)/.test(ev.type || ""));
+  const signal = events.find(ev => changesReview(ev.type || "") ||
+    /^(run\.goal\.|workflow\.|candidate\.|owner\.|task\.|repair\.)/.test(ev.type || ""));
   const change = signal?.id || signal?.seq || signal?.ts;
   useEffect(() => {
     if (!change || !access.allows("deliveries")) return;

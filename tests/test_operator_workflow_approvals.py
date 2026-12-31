@@ -60,6 +60,9 @@ def test_original_workflow_decision_closes_inbox_without_claiming_completion(tmp
     assert inbox["items"][0]["actions"] == []
     if decision == "approved":
         assert inbox["items"][0]["execution_status"] == "submitted"
+        decision_event = next(e for e in log.read_all() if e.type == "workflow.request.approved")
+        assert inbox["items"][0]["resolved_event_id"] == decision_event.id
+        assert inbox["items"][0]["resolved_ts"] == decision_event.ts
     assert inbox["items"] == read_model.operator_inbox(state)["items"]
 
 

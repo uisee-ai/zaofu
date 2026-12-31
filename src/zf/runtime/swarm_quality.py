@@ -10,16 +10,13 @@ SCOPE = (
     "ask @coordinator; the coordinator must block for the operator."
 )
 DECISION = (
-    ' Include a required JSON field "clarify":""; put one question there ONLY if the operator '
-    'must choose a missing rule to deliver the goal. Max 500 characters. Revise invented policy. '
-    'A brief or candidate cannot confirm new business rules.'
+    ' Set "clarify":"" unless the goal lacks a required rule. Then ask one operator question (max 500 chars). '
+    'Only the goal confirms rules. Revise invented policy.'
 )
 PROBE = (
-    ' Add "probes":[{"input":"specific edge","expected":"contract or unspecified",'
-    '"observed":"reasoned outcome or cited result","status":"match|mismatch|unspecified"}]. '
-    'Give 1-3 independent probes beyond supplied examples. Try negative indices, empty input, '
-    'exact thresholds or off-by-one where relevant. Use one literal status. Revise a mismatch. '
-    'Mark undefined behavior unspecified, never impose a rule. Distinguish inference from execution.'
+    ' Add "probes":[{"input":"edge","expected":"contract","observed":"inference or cited result",'
+    '"status":"match|mismatch|unspecified"}]. Use one literal for verdict and status. Give 1-3 new probes '
+    '(negative indices, empty input, thresholds). Revise mismatches. Mark undefined cases unspecified.'
 )
 DRAFT = (
     "Give the full deliverable in the requested format from the current evidence. Preserve examples "
@@ -45,7 +42,7 @@ def rule(run: dict, stage: str, base: str) -> str:
     if not run.get("quality"):
         return base
     if stage in ("verify", "team_verify"):
-        return base + PROBE + DECISION
+        return "No tools. Use only supplied evidence. " + base + PROBE + DECISION
     if stage == "design_review":
         return (base if run.get("design") else REVIEW) + DECISION
     if stage in ("plan", "coordinate"):

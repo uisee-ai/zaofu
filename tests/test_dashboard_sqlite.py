@@ -83,6 +83,43 @@ def test_rows_survive_new_reader_and_failed_generation(tmp_path):
     assert dashboard.read_dashboard(tmp_path, tmp_path.parent, None, "board", lambda: pytest.fail("warm read rebuilt"))["metrics_snapshot"] == payload["metrics_snapshot"]
 
 
+@pytest.mark.parametrize("with_empty_list", [False, True])
+def test_board_upgrade_reuses_compatible_scope_only_for_unchanged_policy(tmp_path, with_empty_list):
+    from dataclasses import asdict
+    from hashlib import sha256
+    from unittest.mock import Mock
+
+    from zf.core.config.schema import ZfConfig
+
+    cfg = ZfConfig()
+    legacy = asdict(cfg)
+    if not with_empty_list:
+        assert legacy["runtime"]["host_verification"].pop("browser_commands") == []
+    prefix = f"{store.VERSION}\0{tmp_path.resolve()}\0{tmp_path.parent.resolve()}"
+    scope = sha256((prefix + json.dumps(legacy, sort_keys=True, default=str)).encode()).hexdigest()
+    cards = [{"id": "existing"}]
+    store.write_group(tmp_path, "board", {"cards": cards}, fingerprint="old", cursor={},
+                      source_changed=False, scope=scope, trigger="stale")
+    worker = Mock()
+    worker.request.return_value = {}
+
+    def read():
+        return dashboard.read_dashboard(tmp_path, tmp_path.parent, cfg, "board",
+                                        lambda: pytest.fail("request rebuilt the board"), worker=worker)
+
+    result = read()
+    assert result["cards"] == cards and result["read_projection"]["state"] == "refreshing"
+    worker.request.assert_called_once()
+    policy = cfg.runtime.host_verification
+    policy.browser_commands = ["node qa.mjs"]
+    with pytest.raises(dashboard.ProjectionPending):
+        read()
+    policy.browser_commands = []
+    policy.timeout_seconds += 1
+    with pytest.raises(dashboard.ProjectionPending):
+        read()
+
+
 def test_non_event_changes_and_cross_project_identity_invalidate(tmp_path):
     seed(tmp_path)
     baseline = store.source_fingerprint(tmp_path, tmp_path.parent, None)

@@ -56,12 +56,15 @@ def pending_decisions(ctx: Any, events, project_id: str) -> list[dict]:
         if item.get("expires_at") and item["expires_at"] < utc_now():
             continue
         request = item["request"]
-        linked.update(filter(None, [request.get("proposal_event_id"), request.get("request_event_id")]))
+        if not isinstance(request, dict):
+            continue
+        linked.update(key for key in (request.get("proposal_event_id"), request.get("request_event_id"))
+                      if isinstance(key, str) and key)
         rows.append(_decision(
             request, item_id=item["interaction_id"], kind=item["kind"], thread=turn["thread_id"],
             revision=item["revision"], digest=item["request_digest"], created=item["created_at"], turn=turn,
         ))
-    scoped = [e for e in events if e.payload.get("project_id") in (None, "", project_id)
+    scoped = [e for e in events if isinstance(e.payload, dict) and e.payload.get("project_id") in (None, "", project_id)
               and e.payload.get("conversation_id") in (None, "", conversation)]
     for request in [*pending_kanban_plan_requests(scoped), *pending_kanban_proposals(scoped)]:
         proposal = request.get("proposal_event_id")
@@ -140,11 +143,14 @@ def build_recovery_router(*, resolve_ctx, mutation_auth_error, session_cookie) -
         for row in decision_receipts(ctx, events, project_id):
             params = urlencode({"project": project_id, "page": "chat", "focusThread": row["thread_id"],
                                 "decision": row["id"], "rev": row["revision"], "proof": row["digest"]})
+            title = "自定义方向已记录" if row["custom"] else "决定已记录"
+            if row["subject_type"] == "channel-profile-register" and row.get("decision"):
+                title = "频道成员档案已登记" if row["decision"] == "approved" else "频道成员登记已拒绝"
             recent.append({
                 "id": f"agent-receipt:{row['id']}:{row['revision']}", "kind": "decision_receipt",
                 "status": "answered", "category": "resolved", "actionability": "resolved", "actions": [],
                 "source_role": "agent", "subject_type": row["subject_type"], "created_ts": row["created_at"],
-                "title": "自定义方向已记录" if row["custom"] else "决定已记录",
+                "title": title,
                 "summary": f"v{row['revision']} · {row['id'][-8:]}", "deep_link": f"/?{params}",
                 "deep_link_label": "查看原对话回执",
             })
