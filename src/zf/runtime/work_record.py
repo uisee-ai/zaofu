@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zf.core.config.product_acceptance_agent import PRODUCT_AGENT
 from zf.core.events import EventWriter, ZfEvent
 from zf.core.state.locks import locked_path
 from zf.core.task.store import TaskStore
@@ -162,7 +163,7 @@ def _operation_workdir(events, operation, request, *, identity=None) -> Path:
     return Path(raw).resolve()
 
 
-def _read_scoped(workdir: Path, file: Path, limit: int) -> bytes:
+def _read_scoped(workdir: Path, file: Path, limit: int, *, product_observations: bool = False) -> bytes:
     import os
     import stat
     path = file.absolute()
@@ -189,7 +190,7 @@ def _read_scoped(workdir: Path, file: Path, limit: int) -> bytes:
         raise ValueError('work record payload exceeds byte budget')
     from zf.core.security.redaction import redact_text
     text = raw.decode('utf-8')
-    if redact_text(text) != text:
+    if redact_text(text, product_observations=product_observations) != text:
         raise ValueError('work record contains sensitive material')
     return raw
 
@@ -203,16 +204,17 @@ def publish_work_record(*, state_dir: Path, event_log, operation_id: str, role: 
     with locked_path(state_dir / 'work-records' / hashlib.sha256(operation_id.encode()).hexdigest()):
         binding, manifest, workdir = authorize_work_record(service, operation_id, role, credential)
         reader = binding.get('record_scope') == 'reader_result_scratch'
+        observations = reader and role == PRODUCT_AGENT
         if (record_file is None) == (record_body is None):
             raise ValueError('work record requires exactly one file or JSON body')
         if record_file is not None:
             if reader and record_file.absolute() != workdir / binding['result_scratch_ref']:
                 raise ValueError('Reader work record must use its signed result scratch')
-            body = json.loads(_read_scoped(workdir, record_file, 16384))
+            body = json.loads(_read_scoped(workdir, record_file, 16384, product_observations=observations))
         else:
             from zf.core.security.redaction import redact_text
             raw = json.dumps(record_body, ensure_ascii=False)
-            if len(raw.encode('utf-8')) > 16384 or redact_text(raw) != raw:
+            if len(raw.encode('utf-8')) > 16384 or redact_text(raw, product_observations=observations) != raw:
                 raise ValueError('work record body exceeds byte budget or contains sensitive material')
             body = json.loads(raw)
         if (not isinstance(body, dict) or set(body) - {'report_draft'} !=

@@ -159,7 +159,11 @@ def test_product_gaps_cannot_pass_discovery(tmp_path, fault):
 
 
 
-def test_published_product_reader_observations_reach_discovery(tmp_path):
+@pytest.mark.parametrize("observed", [
+    "Answer 42",
+    "openai_api_key_in_sandbox_env=false, exported_secrets_leases_pending_approvals=0",
+])
+def test_published_product_reader_observations_reach_discovery(tmp_path, observed):
     from tests.test_module_gap_plan_runtime import _RecordingTransport
     from tests.test_candidate_verification_authority import _seed_frozen_candidate
     from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package, package_event_payload
@@ -184,7 +188,9 @@ def test_published_product_reader_observations_reach_discovery(tmp_path):
             "artifact_package": {"mode": "blocking"},
         }),
     )
-    package, descriptor = _package(state, spec=current_spec())
+    approved = current_spec()
+    approved["independent_checks"]["boundary_cases"][0]["expected"] = observed
+    package, descriptor = _package(state, spec=approved)
     task_map = state / "artifacts/task_map.json"
     task_map.parent.mkdir(exist_ok=True)
     task_map.write_text(json.dumps({"schema_version": "task-map.v1", "tasks": []}))
@@ -218,11 +224,11 @@ def test_published_product_reader_observations_reach_discovery(tmp_path):
     checks = scratch["product_acceptance_report"]["independent_checks"]
     _observe(checks)
     assert checks["boundary_results"] == [{"case_id": "last-item", "actual": ""}]
-    checks["boundary_results"][0]["actual"] = "Answer 42"
+    checks["boundary_results"][0]["actual"] = observed
     receipt = publish_work_record(
         state_dir=state, event_log=log, operation_id=op["operation_id"], role=PRODUCT_AGENT,
         credential=token, request_id="proof", record_body={
-            "completed_actions": ["agent-browser snapshot [last-item] Answer 42"], "pending": [], "next_step": "submit",
+            "completed_actions": [f"agent-browser snapshot [last-item] {observed}"], "pending": [], "next_step": "submit",
             "evidence_files": [], "report_draft": json.dumps(checks)},
     )
     report = _report(descriptor)

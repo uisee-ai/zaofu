@@ -117,3 +117,54 @@ def test_production_package_admission_enforces_task_boundaries(tmp_path):
     checks.pop("boundary_cases")
     with pytest.raises(PlanArtifactPackageError, match="boundary_cases"):
         admit_plan_artifact_package_for_payload(events=[], **kwargs)
+
+
+@pytest.mark.parametrize("value", [
+    "API_KEY=private-value", "shared_secret=0", "password=false",
+    "OPENAI_API_KEY_IN_SANDBOX_ENV=real-value", "exported_secrets_leases_pending_approvals=0extra",
+    "openai_api_key_in_sandbox_env=false, OTHER_TOKEN=private-value",
+    "openai_api_key_in_sandbox_env='false'", "Bearer private-value", "sk-" + "A" * 26,
+])
+def test_new_plan_rejects_unpublishable_expectations_without_echoing_them(value):
+    policy = planned()
+    policy["independent_checks"]["boundary_cases"][0]["expected"] = value
+    errors = preflight(policy, _task_map())
+    assert errors and "json-order" in str(errors)
+    assert value not in str(errors)
+
+
+def test_safe_boundary_measurements_do_not_change_diagnostic_redaction():
+    from zf.core.security.redaction import redact_text
+
+    policy = planned()
+    for case, metric in zip(policy["independent_checks"]["boundary_cases"], [
+        "openai_api_key_in_sandbox_env=false", "exported_secrets_leases_pending_approvals=0",
+    ], strict=True):
+        case["expected"] = metric
+        assert redact_text(metric) != metric
+    assert not preflight(policy, _task_map())
+
+
+def test_observation_must_fit_a_completed_action():
+    policy = planned()
+    policy["independent_checks"]["boundary_cases"][0]["expected"] = "x" * 1024
+    assert "publishable" in str(preflight(policy, _task_map()))
+
+
+def test_product_file_and_nested_report_keep_only_derived_measurements(tmp_path):
+    import json
+
+    from zf.runtime.work_record import _read_scoped
+
+    path = tmp_path / "record.json"
+    metric = "session_api_key_in_worker_env=false, exported_secrets_leases_pending_approvals=0"
+    body = {"completed_actions": [f"[example] {metric}"], "report_draft": json.dumps({"actual": metric})}
+    path.write_text(json.dumps(body))
+    with pytest.raises(ValueError, match="sensitive"):
+        _read_scoped(tmp_path, path, 16384)
+    assert json.loads(_read_scoped(tmp_path, path, 16384, product_observations=True)) == body
+    for secret in ("password=false", "api_key=0", "access_token=0", "real_token_value=private",
+                   "session_api_key_in_worker_env=false-positive", "session_api_key_in_worker_env='true'"):
+        path.write_text(json.dumps({**body, "completed_actions": [f"[example] {metric}, {secret}"]}))
+        with pytest.raises(ValueError, match="sensitive"):
+            _read_scoped(tmp_path, path, 16384, product_observations=True)
