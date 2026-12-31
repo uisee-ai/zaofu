@@ -204,6 +204,15 @@ test("directory permission identifies the read-only path and requires session co
   expect(JSON.stringify(answers[0])).toContain("allow_session");
 });
 
+test("a new PRD discloses folder creation before requesting one-time approval", async ({ page }) => {
+  const input = proposal("docs/design/requirement.md", "# Product requirement");
+  const { card, answers, allow } = await setup(page, input);
+  await expect(card).toContainText(input.path);
+  await expect(card).toContainText("批准后也会为此文档创建缺失的目录");
+  await expect(allow).toBeEnabled();
+  expect(answers).toEqual([]);
+});
+
 test("local edits show exact changed lines and bind a one-time approval without reading the file", async ({ page }) => {
   const before = "\treturn 1;  \r\n\n";
   const after = "\treturn '<img src=/trap>';";

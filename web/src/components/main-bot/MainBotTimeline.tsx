@@ -16,7 +16,6 @@ import {
   CircleStop,
   Copy,
   CornerUpLeft,
-  Eye,
   FilePlus2,
   GitFork, GitCompareArrows,
   History,
@@ -29,7 +28,8 @@ import {
   getMainBotTurnDiagnostics,
   type MainBotTurnDiagnostics,
 } from "../../api/mainBotClient";
-import { MarkdownText } from "../agent-session/MarkdownText";
+import { ArtifactMessage } from "./ArtifactMessage";
+import type { OpenArtifact } from "./htmlArtifacts";
 import {
   relativeTimeShort,
   MAIN_BOT_PROVIDERS,
@@ -51,65 +51,9 @@ interface MainBotTimelineProps {
   onCompare: (turn: MainBotRenderedTurn) => void;
   onForkTurn: (turn: MainBotRenderedTurn) => void;
   onEditRewindTurn: (turn: MainBotRenderedTurn) => void;
-  onPreviewHtml: (html: string) => void;
+  onPreviewHtml: OpenArtifact;
   onAddPromptToDraft: (prompt: string) => void;
   onReviewPermissions?: () => void;
-}
-
-const HTML_FENCE_RE = /```(html|htm|svg)\s*\n([\s\S]*?)```/gi;
-
-function extractPreviewableHtmlBlocks(text: string): Array<{ lang: string; code: string }> {
-  const blocks: Array<{ lang: string; code: string }> = [];
-  HTML_FENCE_RE.lastIndex = 0;
-  let match: RegExpExecArray | null = null;
-  while ((match = HTML_FENCE_RE.exec(text)) !== null) {
-    const lang = (match[1] || "html").toLowerCase();
-    const code = (match[2] || "").replace(/\n$/, "");
-    if (code.trim()) blocks.push({ lang, code });
-  }
-  return blocks;
-}
-
-function RichMessageBody({
-  text,
-  isStreaming = false,
-  onPreviewHtml,
-}: {
-  text: string;
-  isStreaming?: boolean;
-  onPreviewHtml: (html: string) => void;
-}) {
-  const htmlBlocks = useMemo(() => extractPreviewableHtmlBlocks(text), [text]);
-
-  return (
-    <div className="mb-markdown-host">
-      <MarkdownText
-        className="mb-markdown"
-        content={text}
-        isStreaming={isStreaming}
-      />
-      {htmlBlocks.length > 0 && (
-        <div className="mb-html-preview-strip">
-          {htmlBlocks.map((block, idx) => (
-            <button
-              key={idx}
-              type="button"
-              className="mb-btn-ghost mb-btn-xs"
-              data-testid="mb-preview-html-btn"
-              onClick={() => onPreviewHtml(block.code)}
-            >
-              <Eye size={12} />
-              <span>
-                {htmlBlocks.length > 1
-                  ? `Preview ${block.lang.toUpperCase()} #${idx + 1}`
-                  : `Preview ${block.lang === "svg" ? "SVG" : "HTML"}`}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function handoffProvider(backend: string) {
@@ -466,7 +410,7 @@ export function MainBotTimeline({
 
                     {turn.content && (
                       <ReplyFiles turnId={turn.turnId}>
-                        <RichMessageBody text={turn.content} isStreaming={isStreaming} onPreviewHtml={onPreviewHtml} />
+                        <ArtifactMessage turn={turn} isStreaming={isStreaming} onPreviewHtml={onPreviewHtml} />
                       </ReplyFiles>
                     )}
 

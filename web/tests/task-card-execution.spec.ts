@@ -87,7 +87,7 @@ test("board cards identify active attempts, meaningful progress, waiting conditi
 });
 
 test("the normal dashboard keeps the run pin while opening an attempt link", async ({ page }) => {
-  await installWorkspacePages(page);
+  await installWorkspacePages(page, { runId: "current-run" });
   // The detail still matches the link when the graph has already advanced.
   let detailRun = "previous-run";
   await page.route("**/workflow-requests/REQ-UI", route => route.fulfill({ json: {
@@ -110,6 +110,10 @@ test("the normal dashboard keeps the run pin while opening an attempt link", asy
   await expect(page.getByTestId("workflow-graph-canvas")).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get("expected_run")).toBe("previous-run");
   detailRun = "current-run";
+  await page.reload();
+  await expect(page.getByRole("alert").filter({ hasText: "The linked run no longer matches this request" })).toBeVisible();
+  await expect(page.getByTestId("workflow-graph-canvas")).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.get("expected_run")).toBe("previous-run");
   await page.goto(url + "current-run");
   await expect(page.getByTestId("workflow-graph-canvas")).toBeVisible();
   expect(new URL(page.url()).searchParams.get("expected_run")).toBe("current-run");

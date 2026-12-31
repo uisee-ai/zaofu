@@ -111,8 +111,6 @@ git status --short
 
 ## 3. Review the behavior in one conversation
 
-> Step 1 installs `dev_nightly_1225`. If your Dashboard shows a **Team** panel, use **Team → Assign** in step 4 below and check **Team progress** for replies. The `/swarm lite` and HTML comparison examples use the version installed in step 1.
-
 1. Refresh the Dashboard and open **Notes → Chat**. Check that the branch is `main`, choose an available Codex model and select **Plan**.
 2. Type `@READ` and select `README.md`. Ask “How should Undo work? Summarize the rules in one line. Leave the files unchanged.”
 3. Check the answer against the file. Undo restores the note to its original position before ten seconds, never duplicates it and expires at exactly ten seconds.

@@ -47,20 +47,20 @@ export function ChannelSwarm({feed,open,enabled}:{
   const {project,rows,error,swarm,select,refresh}=feed;
   if (!enabled) return <p>{l("请先解锁操作会话","Unlock the operator session first.")}</p>;
   if (error) return <p role="alert">{error}</p>;
-  if (!rows) return <p>{l("正在读取成员…","Loading Team…")}</p>;
+  if (!rows) return <p>{l("正在读取成员…","Loading agents…")}</p>;
   if (!rows.length) return <div className="zs-drawer">
-    <strong>{l("此话题还没有团队","No team in this topic")}</strong>
-    <p>{l("在 Agent 的团队面板中派工，再选择「关联频道」。","Assign in Agent → Team, then choose Link to Channel.")}</p>
+    <strong>{l("此话题尚未关联助手","No agents linked to this topic")}</strong>
+    <p>{l("在主对话用 /assign 委托后关联频道，或用 /swarm 选择此话题。","Link a subagent from chat or choose this topic when starting /swarm.")}</p>
   </div>;
   return <section className="zs-drawer" data-testid="channel-swarm">
-    {(rows.length>1 || !swarm) && <select aria-label={l("选择团队","Select team")} value={swarm?.id || ""} onChange={e=>{
+    {(rows.length>1 || !swarm) && <select aria-label={l("选择协作","Select collaboration")} value={swarm?.id || ""} onChange={e=>{
       select(e.target.value);
       const url=new URL(window.location.href);
       url.searchParams.delete("member");
       url.searchParams.set("swarm",e.target.value);
       window.history.replaceState(window.history.state,"",url);
     }}>
-      {!swarm && <option disabled value="">{l("请选择团队","Select a team")}</option>}
+      {!swarm && <option disabled value="">{l("请选择协作","Select a collaboration")}</option>}
       {rows.map(s=><option key={s.id} value={s.id}>{s.label} · {s.id.slice(-6)}{s.archived && l(" · 已归档"," · Archived")}</option>)}
     </select>}
     {swarm && <Roster key={swarm.id} drafts={feed.drafts} {...{project,swarm,open,enabled,refresh}}/>}

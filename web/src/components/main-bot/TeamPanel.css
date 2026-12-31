@@ -1,5 +1,7 @@
-.mb-header-right .zt-trigger {width:auto; display:inline-flex; align-items:center; gap:5px; padding:4px 7px}
-.zt-trigger b {color:var(--brand)}
+.mb-header-right .zt-trigger {width:auto; display:inline-flex; align-items:center; gap:5px; padding:4px 7px;
+  color:var(--text-secondary);font-size:var(--text-12);white-space:nowrap}
+.mb-header-right .zt-trigger::before {content:"";width:6px;height:6px;border-radius:50%;background:var(--accent-teal)}
+.mb-header-right .zt-trigger[data-pending=true]::before {background:var(--accent-orange,var(--brand))}
 .zt-team,.zt-walk {color:var(--text-primary); line-height:1.55; overflow-wrap:anywhere; font-size:var(--font-size-sm, .875rem)}
 .zt-team {display:block; padding:14px}
 .zt-walk {width:min(1080px,96vw); max-width:96vw; max-height:94dvh; padding:clamp(14px,3vw,34px);
@@ -25,8 +27,8 @@
 .zt-team .zt-tabs {margin-top:14px}
 .zt-tabs button {flex:1; white-space:nowrap; padding:4px 10px; border-color:transparent; background:transparent; color:var(--text-secondary)}
 .zt-tabs button[aria-pressed=true] {background:var(--surface-1); color:var(--text-primary); box-shadow:0 1px 4px #0002; border-color:var(--border)}
-.zt-block,.zt-history,.zt-message,.zt-pair {display:grid; gap:10px; margin-top:14px; grid-template-columns:minmax(0,1fr)}
-.zt-block,.zt-history article,.zt-message,.zt-code {border:1px solid var(--border); background:var(--surface-1); padding:14px; border-radius:12px}
+.zt-block,.zt-history,.zt-pair {display:grid; gap:10px; margin-top:14px; grid-template-columns:minmax(0,1fr)}
+.zt-block,.zt-history article,.zt-code {border:1px solid var(--border); background:var(--surface-1); padding:14px; border-radius:12px}
 .zt-team .zt-link {border-color:color-mix(in srgb,var(--brand) 40%,var(--border)); background:color-mix(in srgb,var(--brand) 6%,var(--surface-1))}
 .zt-team .zt-link {color:var(--brand)}
 .zt-grow {flex:1; min-width:0}
@@ -43,7 +45,6 @@
 .zt-tree button {position:relative}
 .zt-tree button::before {content:""; position:absolute; width:17px; height:1px; background:var(--border); left:-18px}
 .zt-pair {grid-template-columns:1fr 1fr; margin:0}
-.zt-message textarea {border:0; padding:2px; margin:0}
 .zt-answer {border-left:3px solid var(--brand); padding:6px 10px; background:var(--surface-2)}
 .zt-walk h2 {font-size:1.5em; margin:0}
 .zt-walk>.zt-heading {margin-top:24px}

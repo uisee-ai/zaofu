@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import tempfile
 from zf.runtime.result_workspace_guidance import result_workspace_guidance
 
 from pathlib import Path
@@ -626,6 +627,18 @@ def prepare_profiled_stage_result(
         lines.append("- Semantic progress checkpoint: `artifact recover` (role skill).")
     if profile_id in {"task-verify", "candidate-verify"}:
         from zf.runtime.reader_submission_guidance import verifier_failure_schema_guidance
+
+        # Keep outputs outside the checkout, signed result and any prior attempt.
+        output = Path(tempfile.mkdtemp(prefix="probe-", dir=scratch.parent))
+        lines.extend([
+            "- Local verification output only: before a permitted local probe that declares "
+            "ZF_EVIDENCE_DIR, run this export in the same shell as the unchanged command. "
+            "Use this fresh directory only for the declared outputs. Retain exact evidence references. "
+            "It does not authorize a host command, replace container evidence, or change the input contract.",
+            "```bash",
+            "export ZF_EVIDENCE_DIR=" + shlex.quote(str(output)),
+            "```",
+        ])
         lines.append(verifier_failure_schema_guidance(
             owner=str(semantic_body.get("verification_owner") or "task_verify"),
             tier=str(semantic_body.get("verification_tier") or "runtime"),

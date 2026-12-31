@@ -84,7 +84,7 @@ test("a board shares only its goal and confirms the exact writer check", async (
   });
   await page.route("**/main-bot/threads/Dev/review/checks",r=>{
     requests.push(r.request().postDataJSON());
-    return r.fulfill({json:{check:{status:"failed"}}});
+    return r.fulfill({json:{check:{status:"passed",tree:check.tree,head:check.head}}});
   });
   await page.goto("/?project=ui-review&page=channels&channel=ch-search&thread=main&preview=swarm&swarm=bound");
   const byId=(id:string)=>page.getByTestId(id);
@@ -112,6 +112,13 @@ test("a board shares only its goal and confirms the exact writer check", async (
   await byId("board-confirm-test").click();
   await expect.poll(()=>requests.length).toBe(2);
   expect(requests[1]).toEqual({...check,confirmed:true});
+  await expect(byId("swarm-board")).toContainText("Check recorded");
+  await expect(byId("board-confirm-test")).toHaveCount(0);
+  board.posts[0]={...board.posts[0],check:{...check,tree:"changed-tree",request_id:"needs-new-confirmation"}};
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await expect(byId("swarm-board")).toContainText("changed-tree");
+  await expect(byId("board-confirm-test")).toBeEnabled();
+  expect(requests).toHaveLength(2);
   const combined = {...check,checkout_id:board.id,tree:"combined-tree",request_id:"combined-request",
     path:"test_combined.py",command:"python -m pytest -- test_combined.py",version:"v2"};
   board.posts[0] = {...board.posts[0],stage:"team_verify",sender:"PM",check:combined};
@@ -190,7 +197,8 @@ for (const format of ["inline", "markdown", "bare", "missing", "invalid"]) test(
     return r.fulfill({json:{ok:false,reason:"Stale route"}});
   });
   await page.goto("/?project=ui-review&page=chat");
-  await id("team-open").click();
+  await id("mb-header-more-btn").click();
+  await id("mb-menu-team").click();
   await id("main-swarm-open").click();
   await expect(id("board-progress")).toContainText("1/1");
   await id("board-play").click();
@@ -380,7 +388,10 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
   await send("/clear");
   await expect(id("mb-divider-clear")).toBeVisible();
   await send("/swarm Investigate with 3 authors");
+  await expect(id("launch-destination")).toHaveValue("chat");
   await expect(id("launch-count")).toHaveValue("3");
+  await expect(id("swarm-launch").locator("select:visible")).toHaveCount(1);
+  await expect(id("swarm-launch").locator('[name="lead"]')).toBeHidden();
   await expect(id("launch-quality")).toBeChecked();
   await id("launch-writers").check();
   await expect(id("launch-confirm")).toBeDisabled();
@@ -389,7 +400,7 @@ test("Main Agent commands keep Swarm sharing opt-in and preserve thread dividers
   expect(requests).toHaveLength(0);
   await id("launch-confirm").click();
   await expect.poll(()=>requests.length).toBe(1);
-  expect(requests[0]).toMatchObject({action:"swarm_launch",confirmed:true,quality:true,mode:"ask",goal:"Check retention",
+  expect(requests[0]).toMatchObject({action:"swarm_launch",confirmed:true,destination:"chat",quality:true,mode:"ask",goal:"Check retention",
     lead:"PM",qa:"QA",head:"1234567",workers:[{name:"Worker-1"},{name:"Worker-2"},{name:"Worker-3"}]});
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
@@ -513,6 +524,7 @@ test("Team opens a scoped board, its handoffs and a member without submitting a 
   await id("main-swarm-open").click();
   await expect(id("board-posts")).toBeVisible();
   await id("swarm-back").click();
+  await id("team-add").click();
   await id("team-new-swarm").click();
   await expect(id("launch-writers")).not.toBeChecked();
   await expect(id("launch-confirm")).toBeDisabled();
@@ -569,4 +581,326 @@ test("narrow Channel follows new board posts locally and keeps private history s
   await expect(id("channel-swarm")).not.toContainText("Private Dev");
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("the chat decision is unique, scoped, and waits for explicit confirmation", async ({page},testInfo)=>{
+  const {errors}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const link={id:"rule",parent:"parent",channel:"ch-csv",topic:"main",archived:"",phase:"pending",
+    label:"CSV import",roster:["PM","Rows","QA"]};
+  const board={id:"rule-review",phase:"pending",mode:"ask",quality:true,revision:2,armed:true,
+    names:{PM:"PM",Rows:"Rows",QA:"QA"},coordinator:"PM",verifier:"QA",goal:"Check CSV error locations",
+    summary:"",reason:"",rework_author:"Rows",clarification:{number:2,version:"rule-v2",
+      question:"Which line should be shown?\nA. File line\nB. Data row"},
+    posts:[{number:1,sender:"PM",target:"Rows",stage:"work",state:"answered",body:"Offsets",answer:"Check row offsets"}]};
+  const members=link.roster.map(name=>({id:name,name,role:"review",checkout_id:"primary",backend:"codex-headless",branch:"csv",
+    turns:[{turn_id:name,created:"2026-12-30T09:00:00Z",active:false,state:"completed",message:"private message",area:"board:run",answer:"",interactions:[]}]}));
+  const requests:Record<string,unknown>[]=[];
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{default_thread_id:"parent",project_id:"ui-review",
+    conversation_id:"kanban-agent:ui-review",threads:[{thread_id:"parent",title:"Import",has_team:true,bucket:"active"}],
+    counts:{},child_activities:[]}}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    if(r.request().method()==="GET")return r.fulfill({json:{members,swarms:[link]}});
+    requests.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true}});
+  });
+  const reviewed={...board,phase:"reviewed",round:2,version:"delivery-2",summary:"Import ready",clarification:undefined,posts:[...board.posts,
+    {number:2,sender:"Rows",target:"QA",stage:"verify",state:"answered",answer:"Individual check passed"},
+    {number:3,sender:"PM",target:"QA",stage:"design_review",state:"answered",answer:"Final report verified"}]};
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{...link,
+    members:members.map(m=>({...m,history:m.turns})),boards:requests.length ? [
+      requests.length>1 ? {...reviewed, acceptance:{version:"delivery-2",at:"2026-12-30T09:05:00Z"}} : reviewed,
+      {...reviewed,id:"old",version:"delivery-1",round:1,summary:"Superseded report"},
+    ] : [board]}]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await id("summary-swarm-open").click();
+  await expect(id("swarm-graph")).toBeVisible();
+  await expect(id("swarm-clarification")).toHaveCount(1);
+  await expect(id("swarm-resolve-author")).toBeDisabled();
+  await page.getByRole("button",{name:"File line",exact:true}).click();
+  await expect(id("swarm-goal-change")).toHaveValue("File line");
+  expect(requests).toEqual([]);
+  await id("swarm-resolve-author").scrollIntoViewIfNeeded();
+  await testInfo.attach("decision",{body:await page.screenshot(),contentType:"image/png"});
+  await id("swarm-resolve-author").click();
+  await expect.poll(()=>requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({action:"swarm_board_change",id:board.id,swarm:"rule",
+    goal:board.goal+"\nFile line",resolution:"rule-v2",revision:2,affected:["Rows"],confirmed:true});
+  await expect(id("swarm-digest")).toContainText("Final report verified");
+  await expect(id("swarm-digest")).not.toContainText("Individual check passed");
+  await expect(id("swarm-clarification")).toHaveCount(0);
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole("button",{name:"Close context panel"}).click();
+  await id("mb-composer-textarea").fill("Unsent question");
+  await id("summary-swarm-open").click();
+  await page.getByRole("button",{name:"Graph",exact:true}).click();
+  await testInfo.attach("compactGraph",{body:await page.screenshot(),contentType:"image/png"});
+  await id("swarm-graph").getByRole("button",{name:"Rows Answered"}).click();
+  await expect(page.locator(".zt-inspector")).toContainText("Rows");
+  await page.getByRole("button",{name:"Close context panel"}).click();
+  await expect(id("mb-composer-textarea")).toHaveValue("Unsent question");
+  expect(requests).toHaveLength(1);
+  await id("team-review").click();
+  await id("swarm-digest").getByText("History · Read only · v1").click();
+  await expect(id("swarm-digest")).toContainText("Superseded report");
+  await expect(id("team-accept")).toHaveCount(1);
+  await expect(id("team-accept")).toHaveText("Accept v2");
+  expect(requests).toHaveLength(1);
+  await id("team-accept").click();
+  await expect(id("team-receipt")).toContainText("Not merged");
+  await expect(id("team-accept")).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({action:"swarm_board_accept",id:board.id,swarm:"rule",
+    topic:"main",channel:"ch-csv",version:"delivery-2",confirmed:true});
+  expect(errors).toEqual([]);
+});
+
+test("a compact chat opens a new read-only draft and rejects overlapping worker scopes", async ({page},testInfo)=>{
+  await page.setViewportSize({width:390,height:844});
+  const {errors}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const writes:unknown[]=[];
+  await page.route("**/main-bot/providers",r=>r.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{team:""}},
+  ]}}));
+  await page.route("**/main-bot/threads/*/team**",r=>{
+    if(r.request().method()!=="GET")writes.push(r.request().postDataJSON());
+    return r.fulfill({json:{members:[],swarms:[]}});
+  });
+  await page.route("**/main-bot/checkouts*",r=>r.fulfill({json:{host:"local",default_id:"primary",branches:["main"],
+    worktrees:["primary","messages","rows"].map(name=>({id:name,branch:name==="primary"?"main":"dev/"+name,
+      name,path:"/sample/"+name,linked:name!=="primary",head:"1234567"}))}}));
+  await page.route("**/main-bot/files?**",r=>r.fulfill({json:{items:["rows.py","messages.py","test_rows.py","test_messages.py",
+    "test_combined.py"].map(path=>({path,kind:"text",size:20}))}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await id("mb-composer-textarea").fill("Keep this private draft");
+  await expect(id("swarm-open-draft")).toHaveCount(0);
+  await id("mb-header-more-btn").click();
+  await id("mb-menu-team").click();
+  await id("team-add").click();
+  await expect(id("single-goal")).toHaveValue("");
+  await expect(id("single-launch").locator('[name="checkout"]')).toHaveCount(0);
+  await id("single-goal").fill("Check invitations");
+  await id("team-new-swarm").click();
+  await expect(id("launch-goal")).toHaveValue("Check invitations");
+  await id("launch-goal").fill("");
+  await expect(id("launch-goal")).toHaveValue("");
+  await expect(id("launch-writers")).not.toBeChecked();
+  await id("launch-goal").fill("Edit rows.py and messages.py with 2 workers");
+  await expect(id("swarm-launch").locator("select:visible")).toHaveCount(1);
+  await expect(id("swarm-launch").getByLabel("Review checkout")).toHaveCount(0);
+  await testInfo.attach("simple",{body:await page.screenshot(),contentType:"image/png"});
+  await id("launch-writers").check();
+  await expect(id("launch-confirm")).toBeEnabled();
+  const launch=id("swarm-launch");
+  await expect(launch.locator('[name="tree0"]')).toHaveValue("rows");
+  await expect(launch.locator('[name="tree1"]')).toHaveValue("messages");
+  await expect(launch.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).resolves.toBe(true);
+  await testInfo.attach("compact",{body:await page.screenshot(),contentType:"image/png"});
+  await launch.locator(".zs-scopes summary").first().click();
+  await launch.locator('[name="files0"]').fill("messages.py");
+  await expect(id("launch-confirm")).toBeDisabled();
+  await expect(launch).toContainText("Allowed files must be distinct");
+  await id("swarm-back").click();
+  await expect(id("mb-composer-textarea")).toHaveValue("Keep this private draft");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("an individual Channel follow-up keeps the chat-only receipt and counts only independent work", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const solo={id:"copy",parent:"parent",channel:"ch-copy",topic:"main",archived:"",label:"Copy",roster:["Writer"]};
+  const link={...solo,id:"shared",channel:"",topic:"shared",label:"Archive",phase:"accepted",roster:["PM","Worker","QA"]};
+  const members=[...link.roster,"Writer"].map(name=>({
+    id:name,name,role:"review",checkout_id:"linked",backend:"codex-headless",branch:"orders",
+    turns:[{turn_id:"seed-"+name,active:false,area:name==="Writer"?"copy":"board:run",created:"2026-12-15T01:00:00Z",
+      state:"completed",answer:"Answer "+name,message:"Prompt",interactions:[]}],
+  }));
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/threads/parent/team**",r=>r.fulfill({json:{members,swarms:[solo,link]}}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{...link,members:[],boards:[{
+    id:"review",phase:"reviewed",round:1,mode:"ask",version:"result",summary:"Reviewed archive",goal:"Test",
+    names:{PM:"PM",Worker:"Worker",QA:"QA"},posts:[],acceptance:{at:"2026-12-30T21:30:00Z",version:"result"},
+  }]}]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await expect(id("team-receipt")).toContainText("Accepted");
+  await expect(id("team-summary").locator("article")).toHaveCount(1);
+  await expect(id("team-summary")).toContainText("Answer Writer");
+  await expect(id("team-summary").getByRole("link",{name:/Channel/})).toHaveAttribute("href",/channel=ch-copy/);
+  await expect(id("active-agents")).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test("Lite is read-only, skips QA and reserves names even before the first worker starts", async ({page})=>{
+  const {errors}=await installUiFixture(page);
+  const id=(key:string)=>page.getByTestId(key);
+  const calls:Record<string,unknown>[]=[];
+  await page.route("**/main-bot/providers",r=>r.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{team:""}},
+  ]}}));
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{default_thread_id:"parent",project_id:"ui-review",
+    threads:[{thread_id:"parent",title:"Notes",bucket:"active",has_team:true}],counts:{},child_activities:[]}}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    if(r.request().method()==="POST")calls.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,members:[],swarms:[{id:"prior",parent:"parent",roster:[],names:["PM","Worker-1"],phase:"pending",topic:"prior"}]}});
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  await id("mb-composer-textarea").fill("/swarm lite Assess Undo");
+  await id("mb-send-btn").click();
+  await expect(id("launch-lite")).toHaveAttribute("aria-pressed","true");
+  await expect(id("launch-goal")).toHaveValue("Assess Undo");
+  await expect(id("launch-quality")).toHaveCount(0);
+  await expect(id("swarm-launch").locator('[name="lead"]')).toHaveValue("PM-2");
+  await id("launch-confirm").click();
+  await expect.poll(()=>calls.length).toBe(1);
+  expect(calls[0]).toMatchObject({action:"swarm_launch",mode:"ask",lite:true,quality:false,destination:"chat",
+    workers:[{name:"Worker-1-2"},{name:"Worker-2"}]});
+  expect(calls[0].qa).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+test("accepted handoff stays optional and revalidates the exact version before sending", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(key:string)=>page.getByTestId(key);
+  const receipt={checkout_id:"primary",head:"1234567",source:"swarm-one",version:"sha256:receipt",label:"Undo"};
+  let stale=true;
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{default_thread_id:"parent",project_id:"ui-review",
+    threads:[{thread_id:"parent",title:"Notes",bucket:"active",has_team:true}],counts:{},child_activities:[]}}));
+  await page.route("**/main-bot/threads/parent/team**",r=>{
+    if(new URL(r.request().url()).searchParams.has("accepted"))
+      return r.fulfill({json:{accepted:{...receipt,version:stale?"old":receipt.version,summary:"Restore once"}}});
+    return r.fulfill({json:{members:[],accepted:receipt}});
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  const input=id("mb-composer-textarea");
+  await input.fill("Hello");
+  await expect(id("accepted-delivery")).toHaveCount(0);
+  await input.fill("Use the accepted plan");
+  await id("accepted-delivery").getByRole("button").click();
+  await expect(id("accepted-delivery")).toHaveCount(0);
+  await input.fill("Use the accepted plan please");
+  await expect(id("accepted-delivery")).toHaveCount(0);
+  await input.fill("");
+  await input.fill("按刚才验收的方案实现");
+  await expect(id("accepted-delivery")).toContainText("Undo");
+  await id("mb-send-btn").click();
+  await expect(page.getByText(/Could not verify the accepted version/)).toBeVisible();
+  expect(writes).toHaveLength(0);
+  stale=false;
+  await id("mb-send-btn").click();
+  await expect.poll(()=>JSON.stringify(writes)).toContain("Restore once");
+  expect(writes).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+test("host test preflight never launches and changing the goal invalidates approval", async ({page},testInfo)=>{
+  const {errors}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const calls:Record<string,unknown>[]=[];
+  const until=Math.floor(Date.now()/1000)+900;
+  await page.route("**/main-bot/providers",r=>r.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{team:""}},
+  ]}}));
+  await page.route("**/main-bot/threads/*/team**",r=>{
+    if(r.request().method()==="GET")return r.fulfill({json:{members:[],swarms:[]}});
+    const body=r.request().postDataJSON();
+    calls.push(body);
+    if(body.action==="swarm_scope")return r.fulfill({json:{ok:true,scope:{
+      version:"scope-"+calls.length,until,writers:[{name:"Rows",checkout:"rows",head:"1234567",tree:"abc",
+        files:["rows.py"],test:{command:"python -I -B -m pytest -- ./test_rows.py",path:"test_rows.py",blob:"b1"}}]}}});
+    return r.fulfill({json:{ok:true,link:{swarm:"approved"}}});
+  });
+  await page.route("**/main-bot/checkouts*",r=>r.fulfill({json:{host:"local",default_id:"primary",branches:["main"],
+    worktrees:["primary","rows"].map(name=>({id:name,branch:name==="primary"?"main":"dev/rows",
+      name,path:"/sample/"+name,linked:name!=="primary",head:"1234567"}))}}));
+  await page.route("**/main-bot/files?**",r=>r.fulfill({json:{items:["rows.py","test_rows.py"].map(path=>({path,kind:"text",size:20}))}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await id("mb-composer-textarea").fill("/swarm Edit rows.py with 1 worker");
+  await id("mb-send-btn").click();
+  await id("launch-writers").check();
+  await expect(id("launch-batch")).not.toBeChecked();
+  await id("launch-batch").check();
+  await id("launch-confirm").click();
+  await expect(id("test-scope")).toContainText("pytest -- ./test_rows.py");
+  expect(calls.map(c=>c.action)).toEqual(["swarm_scope"]);
+  await id("launch-goal").fill("Adjust rows.py with 1 worker");
+  await expect(id("test-scope")).toHaveCount(0);
+  await id("launch-confirm").click();
+  await expect(id("test-scope")).toBeVisible();
+  await testInfo.attach("scope",{body:await page.screenshot(),contentType:"image/png"});
+  await id("launch-confirm").click();
+  await expect.poll(()=>calls.length).toBe(3);
+  expect(calls[2]).toMatchObject({action:"swarm_launch",request_id:calls[1].request_id,test_scope:{version:"scope-2",until,confirmed:true}});
+  expect(errors).toEqual([]);
+});
+
+test("read-only drafts follow the chat worktree without requesting a second selection", async ({page})=>{
+  const {errors}=await installUiFixture(page);
+  const calls:Record<string,unknown>[]=[];
+  const id=(key:string)=>page.getByTestId(key);
+  await page.route("**/main-bot/providers",r=>r.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{team:""}},
+  ]}}));
+  await page.route("**/main-bot/threads/*/team**",r=>{
+    if(r.request().method()==="POST")calls.push(r.request().postDataJSON());
+    return r.fulfill({json:{ok:true,members:[],swarms:[],link:{swarm:"new"}}});
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  await id("mb-composer-textarea").fill("/swarm lite Check Undo");
+  await id("mb-send-btn").click();
+  await expect(id("launch-settings")).toContainText("main");
+  await page.getByRole("group",{name:"Git workspace"}).getByRole("combobox",{name:"Worktree"}).selectOption("linked");
+  await expect(id("launch-settings")).toContainText("feature");
+  await expect(id("launch-goal")).toHaveValue("Check Undo");
+  await expect(id("swarm-launch").getByLabel("Review checkout")).toHaveCount(0);
+  expect(calls).toEqual([]);
+  await id("launch-confirm").click();
+  await expect.poll(()=>calls.length).toBe(1);
+  expect(calls[0]).toMatchObject({lite:true,mode:"ask",checkout_id:"linked",head:"7654321"});
+  expect(errors).toEqual([]);
+});
+
+test("a later chat prompt folds finished boards but never hides an active decision", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const link={id:"review",parent:"parent",channel:"ch-csv",topic:"main",archived:"",phase:"summarized",
+    label:"CSV import",roster:["PM"],attention:false};
+  const date="2026-12-30T09:01:00Z";
+  const board={id:"csv",phase:"summarized",mode:"ask",lite:true,armed:true,round:1,
+    names:{PM:"PM"},coordinator:"PM",goal:"Review imports",summary:"Skip duplicates",reason:"",
+    posts:[],timeline:[{at:Date.parse(date)/1000,state:"answered",number:2}]};
+  const members=[{id:"PM",name:"PM",role:"review",checkout_id:"primary",backend:"codex-headless",branch:"csv",
+    turns:[{turn_id:"turn",created:date,updated_at:date,active:false,state:"completed",message:"Review",area:"board:csv",answer:"",interactions:[]}]}];
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{default_thread_id:"parent",project_id:"ui-review",
+    threads:[{thread_id:"parent",title:"Notes",bucket:"active",has_team:true}],counts:{},child_activities:[]}}));
+  await page.route("**/main-bot/threads/parent/team**",r=>r.fulfill({json:{members,swarms:[link]}}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{...link,
+    members:members.map(m=>({...m,history:m.turns})),boards:[board]}]}}));
+  let prompt="2026-12-30T09:00:00Z";
+  await page.route("**/webchat/runtime?**",r=>r.fulfill({json:{project_id:"ui-review",thread_id:"parent",
+    conversation_id:new URL(r.request().url()).searchParams.get("conversation_id"),capabilities:{},
+    interactions:[],queue:[],threads:[],turns:[],artifacts:[],messages:[
+      {role:"user",message_id:"prompt",created_at:prompt,content:"Which rows?"}]} }));
+  await page.goto("/?project=ui-review&page=chat");
+  const digest=page.getByTestId("swarm-digest");
+  await expect(digest).toBeVisible();
+  prompt="2026-12-30T09:02:00Z";
+  await page.reload();
+  const summary=page.getByText("Swarm · 1 board · 1 awaiting acceptance");
+  await expect(summary).toBeVisible();
+  await expect(digest).toBeHidden();
+  await summary.click();
+  await expect(digest).toBeVisible();
+  link.phase=board.phase="pending";
+  link.attention=true;
+  Object.assign(board,{clarification:{number:2,version:"v2",question:"Which row?"},summary:""});
+  await page.reload();
+  await expect(page.getByTestId("swarm-clarification")).toBeVisible();
+  await expect(summary).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
 });

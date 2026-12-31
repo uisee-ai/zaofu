@@ -163,9 +163,13 @@ export function useFilePreview(project: string, thread: string, checkout: string
   const [target] = useState(tab);
   useEffect(() => {
     const controller = new AbortController();
-    void load(project, thread, checkout, target, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setData(result); })
-      .catch(e => { if (!controller.signal.aborted) setData({ error: errorText(e) }); });
+    // A tab can unmount during the same turn, including StrictMode's effect probe.
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void load(project, thread, checkout, target, controller.signal)
+        .then(result => { if (!controller.signal.aborted) setData(result); })
+        .catch(e => { if (!controller.signal.aborted) setData({ error: errorText(e) }); });
+    });
     return () => controller.abort();
   }, [project, thread, checkout, target]);
 

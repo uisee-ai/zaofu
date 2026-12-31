@@ -26,6 +26,8 @@ def plan_artifact_contract_lines() -> list[str]:
 
 def _plan_execution_contract_lines() -> list[str]:
     return [
+        "For a retry of the same task-map generation, reuse the admitted source_index content exactly. "
+        "Keep requirement_spec bound to its supplied artifact reference, never a Git revision or an invented path.",
         "When implementation must start from a non-default existing target, put its immutable git commit in top-level `task_map.target_commit`; do not leave the only baseline binding under metadata or prose.",
         "If the plan splits work across more than one parallel bundle of writers (exclude verify-only tasks with write_free=true and empty write scope), it MUST include one separate task with `root_owner_class: \"assembly\"` that owns the shared entrypoint/wiring and merges the bundles. The writer fanout admission rejects a multi-bundle task_map lacking it and forces a replan — declare the assembly task up front.",
         "Set task_map.workspace_root_owner_required=true only when this delivery must change or validate a root-level scaffold/entrypoint; then assign that root path to one task. Do not infer it from a local leaf patch.",

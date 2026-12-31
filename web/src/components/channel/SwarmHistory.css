@@ -102,3 +102,36 @@
 @media (pointer:coarse) {
   .zs-history button,.zs-history .zs-search {min-height:40px}
 }
+
+.zs-map {
+  position:relative;isolation:isolate;overflow:hidden;border-radius:13px;margin-bottom:14px;
+  background:radial-gradient(var(--border) .8px,transparent 1px) center / 15px 15px var(--zs-soft)
+}
+.zs-graph .zs-map svg[role=img] {position:absolute;inset:0;height:100%;max-height:none;background:none;margin:0}
+.zs-drawer .zs-graph .zs-node {
+  position:absolute;transform:translate(-50%,-50%);width:43%;max-width:182px;box-sizing:border-box;
+  height:62px;background:var(--surface-1);border:1px solid var(--border);border-radius:12px;
+  padding:8px 10px;justify-content:flex-start;gap:10px;text-align:left;color:var(--text-primary);
+  box-shadow:0 2px 5px #21223908;opacity:1
+}
+.zs-drawer .zs-node>svg {
+  color:var(--accent-violet);background:color-mix(in srgb,currentColor 12%,transparent);
+  padding:7px;border-radius:10px;box-sizing:content-box
+}
+.zs-drawer .zs-node[data-role="1"]>svg {color:var(--brand)}
+.zs-drawer .zs-node[data-role="2"]>svg {color:var(--warn-strong)}
+.zs-drawer .zs-node[data-role="3"]>svg {color:var(--accent-teal)}
+.zs-drawer .zs-node[data-role="4"]>svg {color:var(--text-secondary)}
+.zs-drawer .zs-node span {min-width:0;display:block}
+.zs-drawer .zs-node :is(b,small) {display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.zs-drawer .zs-graph .zs-node:is([data-active=true],:hover:enabled) {border-color:var(--brand);box-shadow:0 0 0 3px var(--zs-wash)}
+.zs-graph .zs-recent {padding:10px 0;line-height:1.55;border-bottom:1px solid var(--border)}
+.zs-graph .zs-recent small {display:inline;margin-left:8px}
+.zs-graph .zs-recent p {font-size:var(--text-13);color:var(--text-secondary);margin:4px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.zs-graph .zs-recent+.zs-line {margin-top:16px}
+@container (max-width:340px) {
+  .zs-drawer .zs-graph .zs-node {gap:5px;padding:6px}
+  .zs-drawer .zs-node>svg {padding:4px;width:15px}
+}
+.zs-history .zs-replay input[type=range] {height:3px;accent-color:var(--text-secondary)}
+.zs-history .zs-replay:has(input) {padding:3px 0}

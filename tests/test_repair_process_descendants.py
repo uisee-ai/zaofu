@@ -148,3 +148,14 @@ def test_stale_parent_link_cannot_signal_an_unrelated_process(monkeypatch):
     monkeypatch.setattr(supervisor.os, 'close', closed.append)
     assert supervisor._signal(456,123,signal.SIGTERM) is False
     assert not sent and closed == [99]
+
+
+def test_pidfd_fallback_refuses_unknown_syscall_abi(monkeypatch):
+    import errno
+    from types import SimpleNamespace
+    from zf.runtime import repair_process_supervisor as supervisor
+
+    monkeypatch.setattr(supervisor, "os", SimpleNamespace(uname=lambda: SimpleNamespace(machine="unknown")))
+    with pytest.raises(OSError) as err:
+        supervisor._pidfd_syscall(SimpleNamespace(syscall=None), 434, 123, 0)
+    assert err.value.errno == errno.ENOTSUP

@@ -20,6 +20,8 @@ Persisted to .zf/role_sessions.yaml with three per-instance records:
 from __future__ import annotations
 
 import glob
+from copy import deepcopy
+from functools import lru_cache
 import hashlib
 import os
 import time
@@ -65,6 +67,13 @@ def _uuid5_seed(
     return uuid.uuid5(uuid.NAMESPACE_DNS, seed)
 
 
+@lru_cache(maxsize=1)
+def _parse_registry(path: Path, text: str) -> dict:
+    """Share one immutable-by-convention parse across short-lived readers of the same file."""
+    data = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    return data if isinstance(data, dict) else {}
+
+
 class RoleSessionRegistry:
     def __init__(self, path: Path, project_root: str | Path) -> None:
         self.path = path
@@ -82,24 +91,15 @@ class RoleSessionRegistry:
         self._task_stage_bindings = {}
         if not self.path.exists():
             return
-        data = yaml.load(self.path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
-        if not isinstance(data, dict):
-            return
-        roles = data.get("roles", {}) or {}
-        self._entries = {str(k): str(v) for k, v in roles.items()}
-        meta = data.get("instance_meta", {}) or {}
+        # Keep every disk read and isolate nested mutable values from the cached parse.
+        data = deepcopy(_parse_registry(self.path.resolve(), self.path.read_text(encoding="utf-8")))
+        self._entries = {str(k): str(v) for k, v in (data.get("roles") or {}).items()}
+        meta = data.get("instance_meta")
         if isinstance(meta, dict):
-            self._meta = {
-                str(k): dict(v) if isinstance(v, dict) else {}
-                for k, v in meta.items()
-            }
-        bindings = data.get("task_stage_bindings", {}) or {}
+            self._meta = {str(k): dict(v) if isinstance(v, dict) else {} for k, v in meta.items()}
+        bindings = data.get("task_stage_bindings")
         if isinstance(bindings, dict):
-            self._task_stage_bindings = {
-                str(key): dict(value)
-                for key, value in bindings.items()
-                if isinstance(value, dict)
-            }
+            self._task_stage_bindings = {str(k): dict(v) for k, v in bindings.items() if isinstance(v, dict)}
 
     def _save(self) -> None:
         atomic_write_text(

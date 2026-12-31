@@ -96,14 +96,26 @@ export function turnPreview(turn:TeamTurn,l:ReturnType<typeof useTeamText>) {
   if (!turn.area?.startsWith("board:")) {
     return messagePreview(turn.answer || (turn.purpose==="lesson" ? l("提炼已验收的经验","Extract a lesson") : turn.message));
   }
-  const fallback=l("查看 Swarm 协作记录","See Swarm activity");
+  const fallback=l("查看协作记录","See activity");
   const text=turn.answer?.trim();
   if (!text) return fallback;
   if (text.startsWith("{")) {
     try {
       const data=JSON.parse(text);
-      return typeof data?.evidence==="string" && data.evidence.trim() ? data.evidence : fallback;
+      const verdict=data?.verdict==="pass" ? l("通过","Passed") : data?.verdict==="revise" ? l("需修改","Needs revision") : "";
+      const detail=[data?.evidence,data?.question,data?.summary,data?.reason].find(v=>typeof v==="string" && v.trim());
+      return [verdict,detail].filter(Boolean).join(" · ") || fallback;
     } catch { return fallback; }
   }
   return messagePreview(text).replace(/^#+\s+[^\n]+\n+/, "").split("\n")[0].replaceAll("`","");
+}
+
+export function replyText(turn:TeamTurn,l:ReturnType<typeof useTeamText>) {
+  return turn.area?.startsWith("board:") && turn.answer.trim().startsWith("{")
+    ? turnPreview(turn,l) : messagePreview(turn.answer);
+}
+
+export function quoteReply(member:Member,turn:TeamTurn,l:ReturnType<typeof useTeamText>) {
+  const version=member.turns.filter(t=>t.state==="completed").indexOf(turn)+1;
+  return l("引用","Quote")+" @"+member.name+" · v"+version+"\n> "+replyText(turn,l).replaceAll("\n","\n> ");
 }

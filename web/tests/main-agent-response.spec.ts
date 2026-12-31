@@ -1,53 +1,8 @@
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { installUiFixture } from "./ui-alignment.fixture";
+import { conversation } from "./main-agent-conversation.fixture";
 
 test.use({ locale: "en-US" });
-
-async function conversation(page: Page, state: string, handedOff = false, plain = false, answer = "Discounts are correct.", beforeOpen?: () => Promise<void>) {
-  const fixture = await installUiFixture(page);
-  const thread = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review", thread_id: "orders" };
-  let parts: object[] | undefined;
-  const started = Date.now() - 12_000;
-  const iso = (offset: number) => new Date(started + offset).toISOString();
-  await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
-    ...thread, default_thread_id: thread.thread_id, counts: {},
-    threads: handedOff ? [{ ...thread, l1_read_only_lock: { read_only: true, task_id: "FEAT-1" } }] : [],
-    child_activities: [], git_hooks: {},
-  } }));
-  await page.route("**/main-bot/threads/orders/checkpoints", route => route.fulfill({ json: {
-    checkpoints: [{ ...thread, message_id: "question", turn_id: "current", checkpoint_id: "before" }],
-  } }));
-  await page.route("**/main-bot/turns/current/diagnostics", route => route.fulfill({ json: {
-    turn_id: "current", tokens_in: 12, tokens_out: 0, token_scope: "last_request",
-  } }));
-  await page.route("**/webchat/runtime?**", route => {
-    const finished = ["completed", "cancelled", "failed"].includes(state);
-    return route.fulfill({ json: {
-      ...thread, capabilities: {}, interactions: [], queue: [], threads: [], artifacts: [],
-      turns: [{ ...thread, turn_id: "current", state, permission_profile: "project_writer", backend: "codex-headless", request: { payload: { model: "example-model" } },
-        created_at: iso(-4000), updated_at: iso(8000), started_at: iso(0), ended_at: finished ? iso(8000) : undefined,
-        terminal_reason: state === "failed" ? "Check failed" : "" }],
-      messages: [
-        { role: "user", message_id: "question", created_at: iso(-4000), content: "Check order discounts" },
-        ...(state === "completed" ? [{ role: "assistant", message_id: "answer", attachment_refs: [{turn_id: "current"}],
-          content: answer, created_at: iso(8000) }] : []),
-      ],
-      context_dividers: plain ? [
-        { id: "handoff", kind: "handoff", message_id: "question", sources: ["claude-headless"], target: "codex-headless" },
-      ] : [],
-      turn_parts: { current: parts ?? (plain ? [] : [
-        {kind: "tool", state: "committed", refs: { tool_name: "Read", file_path: "cart.ts" }},
-        {kind: "tool", state: "committed", refs: { tool_name: "Shell", command: "/bin/zsh -lc 'npm test'", tool_call_id: "test" }},
-        ...(finished ? [{ kind: "tool_result", preview: "Checked cart totals", refs: { tool_call_id: "test" } }] : []),
-      ]) },
-    } });
-  });
-  await beforeOpen?.();
-  await page.goto("/?project=ui-review&page=chat");
-  await expect(page.getByTestId("mb-turn-user")).toHaveCount(1);
-  return { ...fixture, iso, update(next: string, steps?: object[]) { state = next; parts = steps; } };
-}
 
 test("legacy in-flight access changes require one explicit follow-up and survive no reload", async ({page}, info) => {
   const {writes, update} = await conversation(page, "running");
@@ -80,6 +35,65 @@ test("cancelled run clears a pending permission increase", async ({page}) => {
   update("cancelled");
   await expect(shield).toHaveAccessibleName("Permissions · Ask");
   await expect(page.getByText(/Continue previous task/)).toHaveCount(0);
+});
+
+test("inline HTML uses the panel viewport without rewriting CSS or resizing to its content", async ({page}) => {
+  const html = [
+    "<style>body{margin:0} main{margin:10vh auto;height:100vh}",
+    "@media(max-width:600px){main{margin:5vh auto}}</style>",
+    "<main>Papertrail</main><button onclick=\"this.textContent='Archived'\">Archive</button>",
+  ].join("\n");
+  const requests: unknown[] = [];
+  await conversation(page, "completed", false, false, "```html\n" + html + "\n```", async () => {
+    await page.route("**/main-bot/html-preview", route => {
+      const body = route.request().postDataJSON();
+      requests.push(body);
+      if (body.viewport !== "fixed" || body.html !== html)
+        return route.fulfill({status:400, json:{detail:"Preview blocked"}});
+      return route.fulfill({json:{ok:true, html, csp:"default-src 'none'", sandbox:"allow-scripts"}});
+    });
+  });
+  expect(requests).toHaveLength(0);
+  await page.getByRole("button", {name:"Preview HTML",exact:true}).click();
+  await expect.poll(() => requests).toEqual([{html, viewport:"fixed"}]);
+  const pane = page.getByTestId("mb-pane-preview");
+  const frame = pane.getByTestId("mb-html-preview-iframe");
+  await expect(frame).toHaveAttribute("sandbox","allow-scripts");
+  await expect(frame).toHaveAttribute("referrerpolicy","no-referrer");
+  const app = pane.frameLocator("iframe");
+  await expect(app.getByRole("main")).toHaveText("Papertrail");
+  const size = () => frame.evaluate(el => el.clientHeight);
+  const height = await size();
+  const checkViewport = async () => {
+    const layout = await app.getByRole("main").evaluate(el => ({
+      height: el.getBoundingClientRect().height, margin: parseFloat(getComputedStyle(el).marginTop),
+      ratio: matchMedia("(max-width:600px)").matches ? 0.05 : 0.1,
+    }));
+    expect(layout.height).toBeCloseTo(await size(), 0);
+    expect(layout.margin).toBeCloseTo(layout.height * layout.ratio, 0);
+  };
+  await checkViewport();
+  await app.getByRole("button", {name:"Archive"}).click();
+  await expect(app.getByRole("button")).toHaveText("Archived");
+  expect(await size()).toBe(height);
+  await page.setViewportSize({width:1280, height:height+500});
+  await expect.poll(size).not.toBe(height);
+  await checkViewport();
+  expect(requests).toHaveLength(1);
+
+  await pane.getByRole("button", {name:"Source", exact:true}).click();
+  await pane.getByRole("button", {name:"Preview", exact:true}).click();
+  await expect(app.getByRole("button")).toHaveText("Archived");
+  expect(requests).toHaveLength(1);
+  await pane.getByRole("button", {name:"Source", exact:true}).click();
+  await pane.getByRole("button", {name:"Edit copy"}).click();
+  const source = pane.getByTestId("mb-html-preview-source");
+  await expect(source).toHaveValue(html);
+  await source.fill("<div>Rejected by server</div>");
+  await pane.getByRole("button", {name:"Preview changes"}).click();
+  await expect(pane.getByRole("alert")).toBeVisible();
+  await expect(frame).toHaveCount(0);
+  await expect(pane.getByText("sandbox=allow-scripts")).toHaveCount(0);
 });
 
 test("reply and change pill open the same version, scoped evidence and isolated page", async ({page},info) => {
@@ -128,7 +142,7 @@ test("reply and change pill open the same version, scoped evidence and isolated 
     await play.hover();
     await play.click();
     await expect(play).toHaveText("42");
-    await dialog.getByRole("button",{name:"Source"}).click();
+    await dialog.getByRole("button",{name:"Source",exact:true}).click();
     await expect(dialog.locator("code")).toHaveText(content);
     await dialog.getByRole("button",{name:"Preview",exact:true}).click();
     await expect(play).toHaveText("42");
@@ -724,7 +738,7 @@ test("inline dependencies are previewed while Source preserves the entry", async
   const reader=page.getByTestId("mb-file-reader");
   await expect(reader.frameLocator("iframe").getByRole("main")).toHaveText("ok");
   await expect(reader).toContainText("Standalone build · dist/game.html");
-  await reader.getByRole("button",{name:"Source"}).click();
+  await reader.getByRole("button",{name:"Source",exact:true}).click();
   await expect(reader.locator("code")).toHaveText(source);
   broken=true;
   await reader.getByRole("button",{name:"Refresh",exact:true}).click();
@@ -774,6 +788,146 @@ test("image and PDF links use passive media views with zoom and pagination",asyn
   await expect(reader.locator("canvas")).toHaveAttribute("height","400");
   await expect(reader).toContainText("2 / 2");
   await expect(reader.locator("iframe, object, embed")).toHaveCount(0);
+});
+
+test("delivery cards keep raw files separate, compare validated copies and quote only on request", async ({ page, context }) => {
+  const fence = "\x60\x60\x60";
+  const raw = "<title>Papertrail</title>\n<h1>Files</h1>\n<p>" + fence + " sample</p>  ";
+  const copy = raw.replace("Files", "Library");
+  const requests: string[] = [];
+  await conversation(page, "completed", false, false, [
+    "Start of reply", fence + "html", raw, fence, "Between documents",
+    fence + "svg", "<svg/>", fence, "End of reply", fence + "html", "incomplete",
+  ].join("\n"), async () => {
+    await page.route("**/main-bot/html-preview", route => {
+      const {html} = route.request().postDataJSON();
+      requests.push(html);
+      return route.fulfill({json:{ok:true, html:"<!--isolated-->" + html, csp:"default-src 'none'", sandbox:"allow-scripts"}});
+    });
+  });
+  await expect(page.getByTestId("mb-preview-html-btn")).toHaveCount(2);
+  await expect(page.getByText("Between documents")).toBeVisible();
+  await page.getByRole("button", {name:"View source", exact:true}).first().click();
+  const pane = page.getByTestId("mb-pane-preview");
+  const button = (name: string) => pane.getByRole("button", {name, exact:true});
+  await expect(pane.locator(".mb-source-line")).toHaveCount(3);
+  await expect(pane.locator(".hljs-name").first()).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await button("Copy source").click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(raw);
+  const download = page.waitForEvent("download");
+  await button("Download source").click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("index.html");
+  expect((await import("node:fs")).readFileSync(await file.path(), "utf8")).toBe(raw);
+  await button("Edit copy").click();
+  await pane.getByRole("textbox").fill(copy);
+  await button("Preview changes").click();
+  await expect(pane.frameLocator("iframe").getByRole("heading")).toHaveText("Library");
+  await button("Phone width · 390 px").click();
+  await expect(pane.locator("iframe")).toHaveCSS("width","390px");
+  await button("Expand panel").click();
+  await expect(page.locator(".mb-center-column")).toBeHidden();
+  await button("Restore panel").click();
+  await button("Fit width").click();
+  await button("Compare previews").click();
+  await expect(pane.frameLocator("iframe").first().getByRole("heading")).toHaveText("Files");
+  await expect(pane.frameLocator("iframe").last().getByRole("heading")).toHaveText("Library");
+  expect(requests).toEqual([copy,raw]);
+  await button("Changes").click();
+  await expect(pane.locator(".mb-source-line.del")).toHaveText("2- <h1>Files</h1>");
+  await expect(pane.locator(".mb-source-line.add")).toHaveText("2+ <h1>Library</h1>");
+  const draft = page.getByTestId("mb-composer-textarea");
+  await draft.fill("Review this");
+  await button("Feedback").click();
+  await expect(draft).toHaveValue("Review this");
+  await expect(page.locator(".mb-chip-label")).toHaveAttribute("title", /v2[\s\S]*Library/);
+  await expect(page.locator(".mb-chip-label")).not.toHaveAttribute("title", /answer#1/);
+  await button("Source").click();
+  await pane.getByLabel("Current version").selectOption("0");
+  await button("Edit copy").click();
+  await expect(pane.getByRole("textbox")).toHaveValue(raw);
+  await button("Cancel").click();
+  await page.getByRole("button",{name:"View source",exact:true}).last().click();
+  await expect(button("Changes")).toHaveCount(0);
+  await expect(pane.locator(".mb-source-line")).toContainText("<svg/>");
+  await page.getByRole("button",{name:"View source",exact:true}).first().click();
+  await expect(pane.getByLabel("Current version")).toHaveValue("0");
+  expect(requests).toEqual([copy,raw]);
+});
+
+test("manual HTML starts inert and fails closed on an incomplete validation response", async ({ page }) => {
+  await conversation(page, "completed", false, false, "No attachment", async () => {
+    await page.route("**/main-bot/html-preview", route => route.fulfill({json:{ok:true, html:"<b>Invalid</b>"}}));
+  });
+  await page.getByTestId("mb-header-more-btn").click();
+  await page.getByTestId("mb-menu-preview").click();
+  const pane = page.getByTestId("mb-pane-preview");
+  await pane.getByRole("textbox").fill("<h1>Manual</h1>");
+  await expect(pane.locator("iframe")).toHaveCount(0);
+  await pane.getByRole("button",{name:"Preview",exact:true}).click();
+  await expect(pane.getByRole("alert")).toBeVisible();
+  await expect(pane.getByRole("textbox")).toHaveValue("<h1>Manual</h1>");
+  await expect(pane.locator("iframe")).toHaveCount(0);
+});
+
+test("worktree switch isolates copies and feedback and invalidates a late response", async ({page}) => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const original = "<h1>First</h1>";
+  const fence = "\x60\x60\x60";
+  const primary = { id: "primary", path: "/workspace/studio", name: "studio", branch: "main", head: "1234567" };
+  const linked = { id: "linked", path: "/workspace/linked", name: "linked", branch: "feature", head: "7654321" };
+  await conversation(page, "completed", false, false, fence + "html\n" + original + "\n" + fence, async () => {
+    await page.route("**/main-bot/checkouts*", route => route.fulfill({json:{
+      host:"test-host", default_id:"primary", worktrees:[primary,linked], branches:["main","feature"],
+    }}));
+    await page.route("**/main-bot/html-preview", async route => {
+      const {html} = route.request().postDataJSON();
+      if (html === original) await pending;
+      return route.fulfill({json:{ok:true, html, csp:"default-src 'none'", sandbox:"allow-scripts"}});
+    });
+  });
+  const tree = page.getByRole("combobox", {name:"Worktree"});
+  await expect(tree).toHaveValue("primary");
+  await page.getByRole("button", {name:"View source"}).click();
+  const pane = page.getByTestId("mb-pane-preview");
+  await pane.getByRole("button", {name:"Edit copy"}).click();
+  await pane.getByRole("textbox").fill("<h1>Second</h1>");
+  await pane.getByRole("button", {name:"Preview changes"}).click();
+  await pane.getByRole("button", {name:"Feedback"}).click();
+  await expect(page.locator(".mb-chip-label")).toContainText("v2");
+  const late = page.waitForResponse("**/main-bot/html-preview");
+  await pane.getByLabel("Current version").selectOption("0");
+  await tree.selectOption("linked");
+  await expect(page.locator(".mb-chip-label")).toHaveCount(0);
+  release();
+  await late;
+  await expect(pane.locator("iframe")).toHaveCount(0);
+  await page.getByRole("button", {name:"View source"}).click();
+  await expect(pane.getByLabel("Current version")).toHaveCount(0);
+  await expect(pane.locator("code")).toHaveText(original);
+});
+
+test("compact chat returns from mobile preview with a removable line quote", async ({page}) => {
+  await page.setViewportSize({width:390,height:780});
+  const answer = "File \x60sample.html\x60\n\n~~~html\n<h1>Small</h1>\n~~~";
+  await conversation(page, "completed", false, false, answer, async () => {
+    await page.route("**/main-bot/html-preview", r => r.fulfill({json:{
+      ok:true, html:"<h1>Small</h1>", csp:"default-src 'none'", sandbox:"allow-scripts",
+    }}));
+  });
+  await page.getByRole("button", {name:"Preview HTML"}).click();
+  const pane = page.getByTestId("mb-pane-preview");
+  await expect(pane.frameLocator("iframe").getByRole("heading")).toHaveText("Small");
+  await expect(pane.getByRole("button",{name:"Feedback"})).toBeInViewport();
+  await pane.getByRole("button",{name:"Source",exact:true}).click();
+  await pane.getByRole("button",{name:"Line 1"}).click();
+  await pane.getByRole("button",{name:"Quote selection"}).click();
+  await expect(pane).toHaveCount(0);
+  await expect(page.locator(".mb-chip-label")).toHaveText("sample.html · v1 · L1");
+  await expect(page.getByTestId("mb-composer-textarea")).toBeFocused();
 });
 
 test("only a confirmed project tool retry resolves an earlier attempt", async ({page}) => {

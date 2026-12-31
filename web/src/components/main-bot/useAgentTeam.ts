@@ -7,10 +7,11 @@ import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export type SwarmLink = {
+  names?:string[]; armed?:boolean; attention?:boolean; board_id?:string;
   id:string; label:string; topic:string; channel:string; parent:string; roster:string[]; archived:string; phase?:string;
 };
 export type SwarmTarget = {project:string; parent:string; member:string; turn:string; approval?:string};
-export type TeamSection = "members" | "agenda" | "browser" | "feed";
+export type TeamSection = "members" | "agenda" | "browser" | "feed" | "links";
 export type Comparison = {group: string} | {message_id: string; checkout_id: string; excerpt: string};
 export type Schedule = {
   id:string; phase:string; armed:boolean; related?:string; related_turn?:string; message:string; branch:string; checkout_id:string;
@@ -22,6 +23,7 @@ export type RepairGoal = {
   id:string; source:string; checkout_id:string; brief:string; member:string; turn:string; phase:string;
   reason?:string; paused:boolean; expires:number; replay?:string; report_digest?:string;
 };
+type Receipt = {at:string;source:string;label:string;version:string;checkout_id:string;head:string};
 type Group = {id: string; winner: string; created: string};
 export type TeamTurn = {
   purpose?:string; changed_files?: number | null; turn_id: string; current_attempt_id: string; created: string; updated_at: string; state: string;
@@ -47,8 +49,8 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const scope = JSON.stringify([project, parent, access.revision]);
   const current = useRef(scope);
   current.current = scope;
-  const [feed, setFeed] = useState<{scope: string; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
-  const [proposal, propose] = useState<{scope:string; text:string; nonce:string; intent:"review"|"launch"|"update"}>();
+  const [feed, setFeed] = useState<{scope: string; accepted?:Receipt; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
+  const [proposal, propose] = useState<{scope:string; text:string; lite?:boolean; nonce:string; intent:"review"|"launch"|"update"|"single"}>();
   const [opened, openSwarm] = useState<{scope:string; id:string}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [page, navigate] = useState<{scope:string; section:TeamSection}>({scope,section:"members"});
@@ -61,6 +63,15 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const [focus, pin] = useState({scope, member: "", turn: ""});
   const compare = (value?: Comparison) => {
     if (current.current === scope) show(value && {scope, value});
+  };
+  const [recipient, setRecipient] = useState<{scope:string; id:string}>();
+  const [drafts, setDrafts] = useState<Record<string,string>>({});
+  const draftKey=(id:string)=>JSON.stringify([scope,id]);
+  const address=(id:string, note?:string)=>{
+    if(current.current!==scope) return;
+    setRecipient(id ? {scope,id} : undefined);
+    const key=draftKey(id);
+    if(note) setDrafts(prev=>({...prev,[key]:[prev[key],note].filter(Boolean).join("\n\n")}));
   };
   const [problem, setProblem] = useState({ scope, message: "" });
   const [busy, setBusy] = useState("");
@@ -82,9 +93,9 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const read = useCallback(async (signal: AbortSignal) => {
     if (!access.allows("team") || current.current !== scope) return;
     try {
-      const data = await mbFetch<{members: Member[]; swarms?:SwarmLink[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path, { signal });
+      const data = await mbFetch<{accepted?:Receipt; members: Member[]; swarms?:SwarmLink[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path, { signal });
       if (!signal.aborted && Array.isArray(data.members)) {
-        setFeed({ scope, members: data.members, swarms:data.swarms || [], groups: data.groups || [], goals:data.goals || [], agenda:data.agenda || [] });
+        setFeed({ scope, accepted:data.accepted, members: data.members, swarms:data.swarms || [], groups: data.groups || [], goals:data.goals || [], agenda:data.agenda || [] });
         setFetchError({ scope, message: "" });
       }
     } catch (e) {
@@ -141,29 +152,35 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     const key = JSON.stringify([scope, body]);
     if (request.current?.key !== key) request.current = { key, id: teamRequestId() };
     const reply = await mbFetch<{ok: boolean; reason?: string; member?:string; link?:{swarm:string}}>(project, path, {
-      method: "POST", body: { ...body, request_id: request.current.id },
+      method: "POST", body: { request_id: request.current.id, ...body },
     });
     request.current = undefined;
-    if (!reply.ok) throw new Error(reply.reason || "Team action failed.");
+    if (!reply.ok) throw new Error(reply.reason || "Collaboration action failed.");
     if (body.action==="swarm_launch" && reply.link && current.current===scope) {
       openSwarm({scope,id:reply.link.swarm});
       propose(undefined);
     }
     if ((body.action==="interview" || body.action==="dispatch") && reply.member && current.current===scope) {
       pin({scope,member:reply.member,turn:""});
+      if (body.action==="dispatch") propose(undefined);
       visit("members");
     }
   });
   const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
-  return { loaded: feed?.scope === scope, members, swarms, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+  return { loaded: feed?.scope === scope, members, swarms, accepted:feed?.scope===scope ? feed.accepted : undefined, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+    address, recipient: recipient?.scope===scope ? recipient.id : "",
+    draftFor: (id:string) => drafts[draftKey(id)] || "",
+    writeDraft: (id:string, text:string) => setDrafts(prev=>({...prev,[draftKey(id)]:text})),
     swarmDraft: proposal?.scope === scope ? proposal : undefined,
     openedSwarm: opened?.scope===scope ? opened.id : undefined,
-    suggestSwarm: (text:string, intent:"review"|"launch"|"update"="review") => {
+    suggestSwarm: (text:string, intent:"review"|"launch"|"update"|"single"="review") => {
       if (current.current !== scope) return;
       openSwarm(undefined);
-      propose({scope, intent, text:text.trim().replace(/^[@/]swarm\s+/i,""), nonce:teamRequestId()});
+      const goal=text.trim().replace(/^[@/]swarm\s+/i,"");
+      const lite=intent==="launch" && /^lite(\s|$)/i.test(goal);
+      propose({scope,intent,lite,text:lite ? goal.slice(4).trim() : goal,nonce:teamRequestId()});
       visit("members");
     },
     viewSwarm: (id:string,keepDraft=false) => {
@@ -173,6 +190,8 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
       openSwarm(id ? {scope,id} : undefined);
       visit("members");
     },
+    editAssignment: (text:string, intent?:"single"|"launch") => propose(prev =>
+      prev?.scope===scope ? {...prev, text, intent:intent || prev.intent} : prev),
     clearSwarmDraft: () => propose(undefined),
     compare, comparison: modal?.scope === scope ? modal.value : undefined,
     groups: feed?.scope === scope ? feed.groups : [], selection: focus.scope === scope ? focus : undefined,
@@ -186,6 +205,12 @@ export type AgentTeam = ReturnType<typeof useAgentTeam>;
 
 // Parse a local draft only. Sharing and dispatch require a separate confirmation.
 export function swarmCommand(team:AgentTeam, text:string) {
+  const explicit=text.match(/^\/(assign|team)(?:\s+([\s\S]+))?$/i);
+  if (explicit) return {text:explicit[2] || "", intent:explicit[1].toLowerCase()==="assign" ? "single" as const : "launch" as const};
+  if (/^(?:请|帮我|请帮我)?(?:让|安排|派)?(?:一[位名个]成员|单人派工)(?:检查|评审|修改|优化|完成|设计|实现|分析|验证|处理|[\s，,:：])/.test(text))
+    return {text,intent:"single" as const};
+  if (/^(?:请|帮我|请帮我)?(?:让|安排)?(?:团队一起|团队协作|多人协作|团队并行)(?:检查|评审|修改|优化|完成|设计|实现|分析|验证|处理|[\s，,:：])/.test(text))
+    return {text,intent:"launch" as const};
   const command = text.match(/^\/swarm(?:\s+(update|change|调整|更新))?(?:\s+([\s\S]+))?$/i);
   if (command) return {text:command[2] || "", intent:command[1] ? "update" as const : "launch" as const};
   if (team.swarms.some(s=>s.phase==="pending") && /swarm/i.test(text)

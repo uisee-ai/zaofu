@@ -39,6 +39,8 @@
 }
 .zt-summary>.zt-row,.zt-foot {padding:9px 15px;gap:8px}
 .zt-summary>.zt-row {background:var(--zt-soft)}
+.zt-finished>summary {cursor:pointer;padding:11px 16px;font-size:13px;color:var(--text-secondary)}
+.zt-finished>summary:hover,.zt-finished>summary:focus-visible {background:var(--zt-soft);color:var(--zt-accent)}
 .zt-summary .zt-title {font-size:14px;gap:8px}
 .zt-summary .zt-title span,.zt-toolbar strong span {color:var(--text-secondary);font-size:12px;font-weight:500}
 .zt-summary .zt-quiet,.zt-summary .zt-primary {font-size:12px}
@@ -50,6 +52,9 @@
 .zt-summary .zt-peek article:hover {background:var(--zt-soft)}
 .zt-summary .zt-jump {background:transparent;border:0;padding:3px 0;text-align:left;gap:10px}
 .zt-summary .zt-jump:hover b {color:var(--zt-accent)}
+.zt-agent-actions {display:flex;gap:6px;align-items:center;font-size:var(--text-12)}
+.zt-agent-actions a {display:inline-flex;align-items:center;gap:3px;text-decoration:none;color:var(--text-secondary)}
+.zt-agent-actions a:hover {color:var(--brand)}
 .zt-preview {min-width:0;font-size:13px}
 .zt-preview span {color:var(--text-primary);line-height:1.65}
 .zt-summary .zt-preview .zt-outcome {font-size:12px;color:var(--text-secondary)}
@@ -60,6 +65,7 @@
   .zt-summary .zt-peek article {grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:9px 12px}
   .zt-summary .zt-jump {grid-column:1/-1}
   .zt-preview {padding-left:41px}
+  .zt-agent-actions {flex-direction:column;align-items:end}
   .zt-summary .zt-title {font-size:13px}
   .zt-summary .zt-status {font-size:11px}
 }
@@ -117,10 +123,6 @@
 .zt-inspector details,.zt-inspector .zt-outcome {margin:8px 0;color:var(--text-secondary)}
 .zt-inspector details summary,.zt-history details summary {color:var(--text-secondary);cursor:pointer}
 .zt-history article[aria-current] {border-color:var(--brand);background:var(--zt-tint)}
-.zt-panel .zt-message {margin-top:12px;padding:10px 11px;gap:5px}
-.zt-message:focus-within {border-color:var(--brand)}
-.zt-panel .zt-message textarea {outline:0;box-shadow:none;margin:0;min-height:58px}
-.zt-panel .zt-message button {padding:4px 9px}
 .zt-panel .zt-form {display:grid;gap:13px}
 .zt-panel form.zt-block {padding:0;border:0}
 .zt-form label,.zt-recipients {display:block;min-width:0;font-weight:500}
@@ -178,3 +180,27 @@
   .zt-delivery .zt-doc {grid-template-columns:minmax(0,1fr)}
   .zt-delivery .zt-reply {max-height:none}
 }
+
+.zt-nav .zt-more {position:relative;flex:none;margin:0}
+.zt-nav .zt-more summary {display:flex;align-items:center;gap:3px;padding:7px 3px;color:var(--text-secondary)}
+.zt-more>div {position:absolute;top:100%;right:0;padding:5px;border:1px solid var(--border);border-radius:10px;background:var(--surface-1);box-shadow:0 6px 24px #12182712}
+.zt-nav .zt-more button {display:flex;width:100%;padding:6px 10px;justify-content:flex-start;gap:8px}
+.zt-reply-tools {margin-top:10px}
+.zt-direct .zt-row {justify-content:space-between;font-size:13px;color:var(--text-secondary)}
+.zt-direct .zt-row b {margin-right:auto;color:var(--brand);overflow-wrap:anywhere}
+.zt-direct .zt-row button {display:inline-flex;gap:6px;align-items:center;border:none;background:none;font:inherit;color:inherit;cursor:pointer}
+.zt-direct .zt-row button[type=submit] {padding:7px;border-radius:50%;background:var(--brand);color:var(--brand-foreground)}
+.zt-direct .zt-row button:disabled {opacity:.45;cursor:default}
+.zt-direct textarea {margin:8px 0}
+.zt-previous {margin:10px 0;padding:8px 12px;background:var(--surface-2);border-radius:8px}
+.zt-signoff {margin:9px 0}
+.zt-signoff>section {margin:10px 0;padding:14px;border-radius:12px;background:var(--surface-1);border:1px solid var(--border)}
+.zt-signoff>section small {margin:10px 0}
+.zt-summary:has(.zt-peek article) .zs-digest {padding:14px}
+.zt-team .zt-signoff section p {display:block;overflow:visible;white-space:pre-wrap}
+.zt-team .zt-signoff section pre {overflow:auto;max-height:280px}
+
+.zt-summary .zt-brief {color:var(--text-secondary);font-size:var(--text-13);line-height:1.65}
+.zt-brief summary {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.zt-brief p {padding:8px 12px;border-radius:10px;background:var(--surface-2)}
+.zt-summary .zt-signoff section .markdown-body {max-height:45dvh;overflow:auto}
