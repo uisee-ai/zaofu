@@ -402,6 +402,39 @@ test("a scoped graph supplies attempts and plan changes without global reads unt
   expect(errors).toEqual([]);
 });
 
+for (const mode of ["settled", "missing", "wrong"]) {
+  test(`shadow lease expiry waits for its exact kernel receipt: ${mode}`, async ({ page }) => {
+    const fixture = projectedStudio();
+    const timeline = fixture.graph.timeline;
+    const expiry = timeline.find(e => e.id === "evt-15")!;
+    delete expiry.attempt_start_id;
+    expiry.attempt_reconciled_by = "settled";
+    if (mode !== "missing") {
+      timeline.push({ ...timeline.find(e => e.id === "evt-13")!, id: "admission", seq: 19 },
+        { ...expiry, id: mode === "settled" ? "settled" : "other", seq: 20, causation_id: "admission",
+          type: "task.attempt.succeeded", attempt_start_id: "evt-11", attempt_reconciled_by: undefined });
+      fixture.graph.scope.head_seq = fixture.graph.scope.source_seq = 20;
+    }
+    const reads: string[] = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (/\/(loop-view|events|traces)(\/|$)/.test(path)) reads.push(path);
+    });
+    const { errors } = await openStudio(page, { fixture });
+    await page.locator('.ws-node [data-task="C-R1"]').click();
+    const inspector = page.getByTestId("studio-inspector");
+    if (mode === "settled") {
+      await expect(inspector.locator("a").last()).toHaveAttribute("href", /from_attempt_event=settled/);
+      await expect(page.getByTitle("Incomplete data, retry")).toHaveCount(0);
+    } else {
+      await expect(page.getByTitle("Incomplete data, retry")).toBeVisible();
+    }
+    await expect(page.locator(".ws-failure-history")).toHaveCount(0);
+    expect(reads).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
 test("a late conflicting terminal cannot hide a successful redispatch or reappear via Loop", async ({ page }) => {
   const fixture = projectedStudio();
   const timeline = fixture.graph.timeline;

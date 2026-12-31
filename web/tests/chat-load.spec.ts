@@ -1,6 +1,34 @@
 import { expect, test } from "@playwright/test";
 import { installUiFixture } from "./ui-alignment.fixture";
 
+test("the checkout catalog and thread overview can load together before the first scoped history", async ({ page }) => {
+  const { errors } = await installUiFixture(page);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/main-bot/overview*", async route => {
+    await held;
+    await route.fallback();
+  });
+  const requests: URL[] = [];
+  page.on("request", request => requests.push(new URL(request.url())));
+  const reads = (suffix: string) => requests.filter(url => url.pathname.endsWith(suffix));
+  await page.goto("/?project=ui-review&page=chat");
+  try {
+    await expect.poll(() => reads("/main-bot/overview").length).toBe(1);
+    await expect.poll(() => reads("/main-bot/checkouts").length).toBe(1);
+    expect(reads("/webchat/runtime")).toHaveLength(0);
+  } finally {
+    release();
+  }
+  await expect.poll(() => reads("/webchat/runtime").length).toBe(1);
+  const scope = reads("/webchat/runtime")[0].searchParams;
+  expect(scope.get("thread_id")).toBe("kanban:ui-review");
+  expect(scope.get("checkout_id")).toBe("primary");
+  expect(scope.get("include_context_dividers")).toBe("true");
+  expect(reads("/main-bot/checkouts")).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
 test("restoring a chat reads only the selected runtime and loads tasks on demand", async ({ page }) => {
   const { errors } = await installUiFixture(page);
   await page.addInitScript(() => {
@@ -116,6 +144,13 @@ test("a slow Swarm read survives intervening polls and the next poll still runs"
 test("a failed overview retries the saved conversation without opening a different chat", async ({ page }) => {
   const { errors } = await installUiFixture(page);
   await page.addInitScript(() => sessionStorage.setItem("zf.chat.thread.v1:ui-review", "saved"));
+  let catalogs = 0;
+  await page.route("**/main-bot/checkouts*", route => {
+    if (++catalogs > 1) return route.fallback();
+    return route.fulfill({ json: { host: "test-host", default_id: "retired", branches: [], worktrees: [
+      { id: "retired", path: "/workspace/old", name: "old", branch: "main", head: "abcdef0" },
+    ] } });
+  });
   let attempts = 0;
   await page.route("**/main-bot/overview*", route => {
     attempts++;
@@ -128,14 +163,17 @@ test("a failed overview retries the saved conversation without opening a differe
   const history: string[] = [];
   page.on("request", request => {
     const url = new URL(request.url());
-    if (url.pathname.endsWith("/webchat/runtime")) history.push(url.searchParams.get("thread_id")!);
+    if (url.pathname.endsWith("/webchat/runtime")) {
+      history.push([url.searchParams.get("thread_id"), url.searchParams.get("checkout_id")].join("/"));
+    }
   });
   await page.goto("/?project=ui-review&page=chat");
   const retry = page.getByRole("button", { name: "Retry connection" });
   await expect(retry).toBeVisible();
   expect(history).toEqual([]);
   await retry.click();
-  await expect.poll(() => history).toEqual(["saved"]);
+  await expect.poll(() => history).toEqual(["saved/primary"]);
+  expect(catalogs).toBe(2);
   expect(errors).toEqual([]);
 });
 

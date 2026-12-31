@@ -99,7 +99,7 @@ def _cache_key(context, project_id, request_id, request, as_of, *,
     elif structure_only:
         identity_parts.append("structure-v1")
     elif studio:
-        identity_parts.append("studio-v1")
+        identity_parts.append("studio-v2-shadow-expiry")
     identity = json.dumps(identity_parts, sort_keys=True)
     return CACHE_VERSION + ":" + hashlib.sha256(identity.encode()).hexdigest()
 

@@ -80,8 +80,10 @@ def _fleet_stats_projection(state_dir: Path, *, config: ZfConfig | None = None) 
 def _event_log_run_summary(
     state_dir: Path,
     config: ZfConfig | None = None,
+    *,
+    rows: list[tuple[int, ZfEvent]] | None = None,
 ) -> dict[str, Any] | None:
-    events = _events_with_seq(state_dir, config=config)
+    events = rows if rows is not None else _events_with_seq(state_dir, config=config)
     task_events = [
         (seq, event) for seq, event in events
         if getattr(event, "task_id", None)
@@ -860,6 +862,39 @@ def _recent_events(
     return [_event_to_dict(seq, event) for seq, event in tail]
 
 
+def _stream_replay(path: Path, log: EventLog, cursor: int | None):
+    """Bind replay and the next live offset to one active segment generation."""
+    while True:
+        try:
+            before = path.stat()
+        except FileNotFoundError:
+            before = None
+        try:
+            base, current, end = _active_event_seq_window(path.parent, path)
+        except FileNotFoundError:
+            continue
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            if before is not None or path.exists():
+                continue
+            return -1, 0, current, [] if cursor in (None, current) else None
+        if before is None or not os.path.samestat(before, stat) or stat.st_size < before.st_size:
+            continue
+        after = base if cursor is None else cursor
+        if after == current and before.st_ctime_ns == stat.st_ctime_ns and before.st_size == stat.st_size:
+            return stat.st_ino, end, current, []
+        if after < base or after > current:
+            return stat.st_ino, end, current, None
+        try:
+            inode, size, consumed, rows = _read_events_with_seq(path, log, after - base)
+        except FileNotFoundError:
+            continue
+        if inode != stat.st_ino or size < end:
+            continue
+        return inode, size, base + consumed, [(base + n, event) for n, event in rows]
+
+
 async def _tail_events(
     state_dir: Path,
     request: Request,
@@ -883,46 +918,13 @@ async def _tail_events(
     live_bus.sweep()
     # Send initial heartbeat so EventSource onopen fires deterministically
     yield b": connected\n\n"
-    last_size = 0
-    last_inode = -1
-    last_seq = 0
-
-    active_seq_base, last_seq = await asyncio.get_running_loop().run_in_executor(
-        None,
-        _active_event_seq_window,
-        state_dir,
-        path,
-    )
-    try:
-        stat = path.stat()
-        last_inode = stat.st_ino
-        last_size = stat.st_size
-        replay_from = cursor if cursor is not None else active_seq_base
-        if cursor is not None and (
-            cursor < active_seq_base or cursor > last_seq
-        ):
-            _record_sse_gap_projection(state_dir, cursor=cursor, current=last_seq)
-            yield _sse_gap(cursor=cursor, current=last_seq)
-        else:
-            # P1-8 (2026-07-09): the replay read (_read_events_with_seq) does a
-            # full read_text() + per-line decode (incl. signature verify) with no
-            # cache. Running it inline on the asyncio event loop froze *every*
-            # SSE/HTTP client for its duration on a large log — and a
-            # reconnecting EventSource re-triggered it every ~3s. Offload to a
-            # thread so a heavy replay only delays the connecting client, not the
-            # shared event loop.
-            replay = await asyncio.get_running_loop().run_in_executor(
-                None, _read_events_with_seq, path, event_log
-            )
-            for seq, event in replay:
-                global_seq = active_seq_base + seq
-                if global_seq <= replay_from:
-                    continue
-                yield _sse_event(global_seq, event)
-    except FileNotFoundError:
-        if cursor is not None and cursor != last_seq:
-            _record_sse_gap_projection(state_dir, cursor=cursor, current=last_seq)
-            yield _sse_gap(cursor=cursor, current=last_seq)
+    last_inode, last_size, last_seq, replay = await asyncio.to_thread(_stream_replay, path, event_log, cursor)
+    if replay is None:
+        _record_sse_gap_projection(state_dir, cursor=cursor, current=last_seq)
+        yield _sse_gap(cursor=cursor, current=last_seq)
+    else:
+        for seq, event in replay:
+            yield _sse_event(seq, event)
 
     while True:
         if await request.is_disconnected():
@@ -932,28 +934,28 @@ async def _tail_events(
         except FileNotFoundError:
             await asyncio.sleep(0.5)
             continue
-        # Detect rotation/truncation and rebase the new active file after all
-        # archived segments. SSE ids share the same global sequence space as
-        # /events; resetting to the active-file line count permanently marks
-        # every post-rotation browser cursor as degraded.
         if stat.st_ino != last_inode or stat.st_size < last_size:
-            last_inode = stat.st_ino
-            last_size = 0
-            active_seq_base, _current_seq = (
-                await asyncio.get_running_loop().run_in_executor(
-                    None,
-                    _active_event_seq_window,
-                    state_dir,
-                    path,
-                )
+            # A rotation can archive rows the client has not seen yet.
+            previous = last_seq
+            last_inode, last_size, last_seq, replay = await asyncio.to_thread(
+                _stream_replay, path, event_log, previous
             )
-            last_seq = active_seq_base
+            if replay is None:
+                _record_sse_gap_projection(state_dir, cursor=previous, current=last_seq)
+                yield _sse_gap(cursor=previous, current=last_seq)
+            else:
+                for seq, event in replay:
+                    yield _sse_event(seq, event)
+            continue
         if stat.st_size > last_size:
             try:
                 with path.open("rb") as f:
+                    if not os.path.samestat(stat, os.fstat(f.fileno())):
+                        continue
                     f.seek(last_size)
                     chunk = f.read(stat.st_size - last_size)
-                last_size = stat.st_size
+                chunk = chunk[:chunk.rfind(b"\n") + 1]
+                last_size += len(chunk)
             except OSError:
                 await asyncio.sleep(0.5)
                 continue

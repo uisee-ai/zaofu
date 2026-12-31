@@ -9,7 +9,7 @@ function savedCheckout(key: string) {
   try { return localStorage.getItem(key) || ""; } catch { return ""; }
 }
 
-export function useChatCheckout(project: string, thread: string) {
+export function useChatCheckout(project: string, thread: string, readCheckouts: () => Promise<ChatCheckoutCatalog>) {
   const key = `zf.chat.checkout.v1:${JSON.stringify([project, thread])}`;
   const revision = useRef(0);
   const selecting = useRef(false);
@@ -28,7 +28,7 @@ export function useChatCheckout(project: string, thread: string) {
     if (selecting.current) return;
     const ticket = ++revision.current;
     try {
-      const next = await getChatCheckouts(project);
+      const next = await readCheckouts();
       if (ticket !== revision.current) return;
       if (!Array.isArray(next.worktrees)) throw new Error("Git checkout information is unavailable.");
       setData((old) => ({
@@ -39,7 +39,7 @@ export function useChatCheckout(project: string, thread: string) {
     } catch (err) {
       if (ticket === revision.current) setError(err instanceof Error ? err.message : "Git is unavailable.");
     }
-  }, [key, project]);
+  }, [key, readCheckouts]);
 
   useEffect(() => {
     selecting.current = false;

@@ -1084,55 +1084,74 @@ def _matches_event_filters(event: object, filters: dict[str, str]) -> bool:
 
 
 def _read_events_with_seq(
-    path: Path,
-    event_log: EventLog,
-) -> list[tuple[int, object]]:
+    path: Path, event_log: EventLog, after: int = 0,
+) -> tuple[int, int, int, list[tuple[int, object]]]:
+    """Return the inode, byte boundary, sequence and replay from the same read."""
     out = []
     seq = 0
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        seq += 1
-        event = event_log.decode_line(line)
-        if event is None or event.type == "event.malformed":
-            continue
-        out.append((seq, event))
-    return out
+    with path.open("rb", buffering=1024 * 1024) as handle:
+        stat = os.fstat(handle.fileno())
+        remaining = stat.st_size
+        while remaining:
+            raw = handle.readline(remaining)
+            if not raw.endswith(b"\n"):
+                break
+            remaining -= len(raw)
+            if not raw.startswith(b"{") and not raw.decode("utf-8", errors="replace").strip():
+                continue
+            seq += 1
+            if seq <= after:
+                continue
+            event = event_log.decode_line(raw.decode("utf-8", errors="replace").strip())
+            if event is not None and event.type != "event.malformed":
+                out.append((seq, event))
+    return stat.st_ino, stat.st_size - remaining, seq, out
 
 
-# Cache non-blank line counts by (mtime_ns, size) so a single snapshot request
-# that asks for the seq several times (snapshot light calls it 2x, plus the
-# runtime sub-projection) re-reads the 15MB+ events.jsonl at most once, and a
-# steady (non-appending) project pays nothing on repeat requests. Keyed by path
-# string; bounded by the number of distinct event logs (≈ project count).
-_LINE_COUNT_CACHE: dict[str, tuple[int, int, int]] = {}
+# Keep the last committed byte alongside the physical count. Only general
+# line-count callers include a nonblank, unterminated final line.
+_LINE_COUNT_CACHE: dict[str, tuple[tuple[int, ...], tuple[int, int, int]]] = {}
+
+
+def _line_stats(path: Path) -> tuple[int, int, int]:
+    """Return complete nonblank lines, committed bytes and a partial-line count."""
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return 0, 0, 0
+    key = str(path)
+    stamp = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+    cached = _LINE_COUNT_CACHE.get(key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    count = partial = 0
+    end = stat.st_size
+    with path.open("rb", buffering=1024 * 1024) as handle:
+        remaining = end
+        while remaining:
+            line = handle.readline(remaining)
+            # Normal JSON rows need no payload decoding on a health check.
+            nonblank = line.startswith(b"{") or bool(line.decode("utf-8", errors="replace").strip())
+            if not line.endswith(b"\n"):
+                end -= remaining
+                partial = int(nonblank)
+                break
+            remaining -= len(line)
+            count += int(nonblank)
+    result = (count, end, partial)
+    _LINE_COUNT_CACHE[key] = (stamp, result)
+    return result
 
 
 def _line_count(path: Path) -> int:
-    if not path.exists():
-        return 0
     try:
-        stat = path.stat()
+        count, _, partial = _line_stats(path)
+        return count + partial
     except OSError:
         return 0
-    key = str(path)
-    cached = _LINE_COUNT_CACHE.get(key)
-    if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
-        return cached[2]
-    # Stream line-by-line instead of read_text().splitlines(): same non-blank
-    # line semantics (a final line without a trailing newline still counts) but
-    # O(1) memory — no 15MB string + 10k-element list per call.
-    count = 0
-    with path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            if line.strip():
-                count += 1
-    _LINE_COUNT_CACHE[key] = (stat.st_mtime_ns, stat.st_size, count)
-    return count
 
 
 def _event_global_seq(state_dir: Path) -> int:
     """Return the committed sequence across archived and active segments."""
 
-    return sum(_line_count(segment.path) for segment in list_event_segments(state_dir))
+    return sum(_line_stats(segment.path)[0] for segment in list_event_segments(state_dir))

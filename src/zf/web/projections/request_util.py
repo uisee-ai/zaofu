@@ -15,7 +15,7 @@ from zf.core.state.locks import locked_path
 import json
 import os
 import secrets
-from zf.web.projections.common import _append_jsonl, _line_count, _read_jsonl_dicts
+from zf.web.projections.common import _append_jsonl, _line_stats, _read_jsonl_dicts
 
 _CORS_SAFELISTED_MEDIA_TYPES = frozenset({
     "text/plain",
@@ -302,15 +302,16 @@ def _record_sse_gap_projection(state_dir: Path, *, cursor: int, current: int) ->
         return
 
 
-def _active_event_seq_window(state_dir: Path, active_path: Path) -> tuple[int, int]:
-    """Return ``(active_base, current_global_seq)`` for the SSE active file."""
+def _active_event_seq_window(state_dir: Path, active_path: Path) -> tuple[int, int, int]:
+    """Return archived count, current sequence and active committed byte offset."""
 
     active_base = sum(
-        _line_count(segment.path)
+        _line_stats(segment.path)[0]
         for segment in list_event_segments(state_dir)
         if segment.kind == "archive"
     )
-    return active_base, active_base + _line_count(active_path)
+    count, end, _ = _line_stats(active_path)
+    return active_base, active_base + count, end
 
 
 def _parse_cursor(value: str | None) -> int | None:

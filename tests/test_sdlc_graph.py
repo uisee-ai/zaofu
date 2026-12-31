@@ -794,3 +794,86 @@ def test_studio_ambiguous_attempts_are_never_paired(kinds):
                     payload={"attempt_id": "A", "workflow_run_id": "run-a"}) for kind in kinds]
     timeline = build_sdlc_graph(sources(events=list(enumerate(rows, 1))), studio=True)["timeline"]
     assert all(row.get("attempt_conflict") and "attempt_start_id" not in row for row in timeline)
+
+
+def shadow_expiry_rows():
+    identity = {"attempt_id": "A", "workflow_run_id": "run-a", "run_id": "run-a", "task_id": "T",
+                "operation_id": "op", "lease_id": "private-lease", "dispatch_id": "private-dispatch"}
+    return [
+        (38834, ZfEvent(id="start", type="task.attempt.started", origin="kernel", task_id="T",
+                        payload=identity)),
+        (40295, ZfEvent(id="expiry", type="task.attempt.failed", origin="kernel", task_id="T",
+                        payload={**identity, "mode": "shadow", "shadow_only": True,
+                                 "failure_class": "lease_expired"})),
+        (40750, ZfEvent(id="admission", type="workflow.operation.settled", origin="kernel", task_id="T",
+                        payload={"workflow_run_id": "run-a", "operation_id": "op", "task_id": "T",
+                                 "admitted_call_result_ref": {"source_event_id": "source"}})),
+        (40792, ZfEvent(id="receipt", type="task.attempt.succeeded", origin="kernel", task_id="T",
+                        causation_id="admission", payload={
+                            **identity, "reconciled_shadow_expiry": True, "status": "succeeded",
+                            "source_event_type": "flow.discovery.child.completed", "source_event_id": "source",
+                            "admission_event_id": "admission", "failure_class": ""})),
+    ]
+
+
+def test_studio_preserves_shadow_expiry_but_pairs_the_admitted_result_only_after_its_receipt():
+    rows = shadow_expiry_rows()
+    before = build_sdlc_graph(sources(events=rows[:3]), studio=True)["timeline"]
+    assert before[1]["attempt_start_id"] == "start"
+    assert "attempt_reconciled_by" not in before[1]
+    timeline = build_sdlc_graph(sources(events=rows), studio=True)["timeline"]
+    assert [r["id"] for r in timeline] == ["start", "expiry", "admission", "receipt"]
+    assert timeline[1]["attempt_reconciled_by"] == "receipt"
+    assert "attempt_start_id" not in timeline[1]
+    assert timeline[-1]["attempt_start_id"] == "start"
+    assert not any(r.get("attempt_conflict") for r in timeline)
+    assert "private-" not in repr(timeline)
+
+
+def test_studio_does_not_turn_an_admitted_semantic_failure_into_success():
+    rows = shadow_expiry_rows()
+    receipt = rows[-1][1]
+    receipt.type = "task.attempt.failed"
+    receipt.payload.update(status="failed", source_event_type="flow.discovery.child.failed",
+                           failure_class="semantic_result_failed")
+    timeline = build_sdlc_graph(sources(events=rows), studio=True)["timeline"]
+    assert timeline[1]["attempt_reconciled_by"] == "receipt"
+    assert timeline[-1]["type"] == "task.attempt.failed"
+    assert timeline[-1]["attempt_start_id"] == "start"
+
+
+@pytest.mark.parametrize("index,field,value", [
+    (0, "dispatch_id", "other"), (1, "mode", "enforce"), (1, "shadow_only", 1),
+    (1, "failure_class", "semantic_result_failed"), (1, "lease_id", "other"),
+    (1, "workflow_run_id", "other"), (1, "task_id", "other"), (1, "operation_id", ""),
+    (2, "admitted_call_result_ref", {"source_event_id": "other"}), (2, "operation_id", "other"),
+    (3, "status", "failed"), (3, "reconciled_shadow_expiry", False),
+    (3, "admission_event_id", "other"), (3, "dispatch_id", "other"),
+    (3, "source_event_type", "flow.discovery.child.failed"), (3, "run_id", "other"),
+])
+def test_studio_rejects_unproven_expiry_reconciliation(index, field, value):
+    rows = shadow_expiry_rows()
+    rows[index][1].payload[field] = value
+    timeline = build_sdlc_graph(sources(events=rows), studio=True)["timeline"]
+    assert all(r.get("attempt_conflict") and "attempt_start_id" not in r
+               and "attempt_reconciled_by" not in r for r in timeline if r["type"].startswith("task.attempt."))
+
+
+@pytest.mark.parametrize("fault", ["missing_admission", "missing_expiry", "foreign", "early", "duplicate"])
+def test_studio_rejects_incomplete_or_ambiguous_expiry_evidence(fault):
+    rows = shadow_expiry_rows()
+    if fault == "missing_admission":
+        rows.pop(2)
+    elif fault == "missing_expiry":
+        rows.pop(1)
+    elif fault == "foreign":
+        rows[2][1].origin = "worker"
+    elif fault == "early":
+        rows[2] = (40793, rows[2][1])
+    else:
+        duplicate = deepcopy(rows[3][1])
+        duplicate.id = "other"
+        rows.append((40793, duplicate))
+    timeline = build_sdlc_graph(sources(events=rows), studio=True)["timeline"]
+    assert all(r.get("attempt_conflict") and "attempt_start_id" not in r
+               and "attempt_reconciled_by" not in r for r in timeline if r["type"].startswith("task.attempt."))
