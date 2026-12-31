@@ -19,3 +19,10 @@
 - dev-verify.py plan/run --base ac253e2439d5d9a9ab7abd19bded58f98552fea9 选择 238 个文件。整批本机命令退出 1，2931 项通过，缺少 controller 依赖的 4 个文件安装后 42 项通过。其余 25 项本机受 bubblewrap 限制，基线同样失败。38 节点的独立临时目录核对 8 个后端文件后复跑，25 项通过。本机宿主隔离仍未就绪。
 - npm run build、npm run typecheck、npm run test:unit 和 Docker 浏览器 23 项工作流、17 项主对话测试通过。原项目最终页面检查 14 步通过，访客 Team 仅验证权限提示，频道仅验证空态。未调用真实模型、未做写操作或部署。任务详情、冷启动和循环页仍有秒级延迟。
 - 内网报告 http://10.9.100.142:8051/ ，证据位于主工作区 reports/zaofu-kite-response-20261231-0624/proof/ 。实现说明位于本工作树忽略的 docs/impl/142-kite-response.md 。
+
+## 合并复核补充
+
+> 实现 commit: a4bd1bc6 fix: keep inbox approvals visible after events with null payloads
+
+- 旧 run.completed 事件的 payload 显式为 null 时，原基线的面板和角标均返回 200，此轮加速后均为 500。补上来源引用的对象类型检查后，两个入口均返回 200，保留 1 条待审批项。新增调用方回归先失败后通过，页面同步测试 11 项全过。
+- 首次合并后的 238 个文件验证中，本机 2973 项通过。增量修正复核 205 个测试文件，本机 2412 项通过。两轮自动命令均因同一组 25 项主机沙箱限制退出 1，失败清单与基线相同。38 节点核对 13 个改动文件后，25 项和新增回归合计 26 项全过。前端生产构建、40 项浏览器测试、类型检查及单元测试通过。未调用真实模型。
