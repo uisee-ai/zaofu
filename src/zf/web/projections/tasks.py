@@ -189,6 +189,8 @@ def _workflow_events_with_candidate_context(
     all_events: list[tuple[int, ZfEvent]] | None = None,
     state_dir: Path | None = None,
     config: ZfConfig | None = None,
+    *,
+    task_refs: dict[str, Any] | None = None,
 ) -> list[tuple[int, ZfEvent]]:
     """Add projection-only workflow hints from candidate-level fanout events.
 
@@ -200,11 +202,11 @@ def _workflow_events_with_candidate_context(
     task_id = task.id if isinstance(task, Task) else str(task)
     if not task_id:
         return task_events
-    context_refs = (
-        _task_failure_context_refs(task, task_events, state_dir=state_dir, config=config)
-        if isinstance(task, Task) and all_events
-        else set()
-    )
+    context_refs = set()
+    if isinstance(task, Task) and all_events:
+        if task_refs is None:
+            task_refs = _refs_from_events(task_events, task=task, state_dir=state_dir, config=config)
+        context_refs = _task_failure_context_refs(task, task_refs)
     projected: list[tuple[int, ZfEvent]] = []
     superseded_task_event_ids: set[str] = set()
     for seq, event in task_events:
@@ -336,17 +338,8 @@ def _workflow_events_with_candidate_context(
     return sorted(projected, key=lambda item: item[0])
 
 
-def _task_failure_context_refs(
-    task: Task,
-    task_events: list[tuple[int, ZfEvent]],
-    state_dir: Path | None = None,
-    config: ZfConfig | None = None,
-) -> set[str]:
-    refs = {
-        str(value).strip()
-        for value in _refs_from_events(task_events, task=task, state_dir=state_dir, config=config).values()
-        if _usable_failure_ref(value)
-    }
+def _task_failure_context_refs(task: Task, task_refs: dict[str, Any]) -> set[str]:
+    refs = {str(value).strip() for value in task_refs.values() if _usable_failure_ref(value)}
     contract = task.contract
     for attr in (
         "feature_id",
@@ -612,7 +605,7 @@ def _latest_task_fanout_runtime(
     if not task_id:
         return {}
     return _latest_task_fanout_runtimes(
-        state_dir, {task_id}, include_report=include_report,
+        state_dir, {task_id}, include_report=include_report, rows=all_events,
     ).get(task_id, {})
 
 
@@ -884,7 +877,10 @@ def _task_detail(
     task_events = _task_mentions(state_dir, config, all_events, task_id)
     latest_fanout = _latest_task_fanout_runtime(state_dir, task.id, all_events)
     trace_id = _trace_id_from_events(task_events)
-    refs = _refs_from_events(task_events, task=task, state_dir=state_dir, config=config)
+    # A large ledger can fit only one derived view. Keep the incremental
+    # mentions view and extract references once from its matching rows.
+    task_refs = _refs_from_events(task_events, task=task)
+    refs = task_refs
     if latest_fanout:
         refs = {**refs, **{
             key: latest_fanout.get(key, "")
@@ -919,7 +915,7 @@ def _task_detail(
     phase = _fanout_phase_override(latest_fanout) or phase
     workflow = workflow_projection(
         task,
-        _workflow_events_with_candidate_context(task, task_events, all_events, state_dir=state_dir, config=config),
+        _workflow_events_with_candidate_context(task, task_events, all_events, task_refs=task_refs),
         phase=phase,
         judge_configured=_workflow_judge_configured(config),
         terminal_success_event=_workflow_terminal_success_event(config),
@@ -938,7 +934,7 @@ def _task_detail(
             state_dir,
             project_root=_resolve_project_root_for_state(state_dir, project_root),
             task_id=task_id,
-            events=(event for _, event in all_events),
+            rows=all_events,
         ).get("runs", [])
     except Exception:
         runs = []
@@ -976,9 +972,10 @@ def _task_detail(
         task_id=task_id,
         trace_id=str(trace_id or ""),
     )
-    from zf.web.projections.events import task_event_index
+    from zf.runtime.long_horizon import TaskEventIndex
 
-    lh_index = task_event_index(state_dir, config=config)
+    # Handoff needs all events, including run bindings outside the task.
+    lh_index = TaskEventIndex(event for _, event in all_events)
     handoff_summary = _safe_handoff_summary_projection(
         state_dir,
         task_id,
@@ -1888,13 +1885,17 @@ def _task_fanout_projection(
     return projection
 
 
-def _task_runs(state_dir: Path, *, project_root: Path, task_id: str, events=None) -> dict:
+def _task_runs(
+    state_dir: Path, *, project_root: Path, task_id: str,
+    rows: list[tuple[int, ZfEvent]] | None = None,
+) -> dict:
     runs = redact_obj(read_task_runs(
         project_root=project_root,
         state_dir=state_dir,
-        task_id=task_id, events=events,
+        task_id=task_id,
+        events=(event for _, event in rows) if rows is not None else None,
     ))
-    fallback = _event_log_run_summary(state_dir)
+    fallback = _event_log_run_summary(state_dir, rows=rows)
     if (
         fallback is not None
         and task_id in set(fallback.get("summary", {}).get("task_ids", []) or [])

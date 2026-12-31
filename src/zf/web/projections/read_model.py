@@ -1216,12 +1216,7 @@ def channel_summary(
     return projected
 
 
-def operator_inbox(
-    state_dir: Path,
-    *,
-    config: ZfConfig | None = None,
-    project_root: Path | None = None,
-) -> dict[str, Any] | None:
+def _operator_inbox_filters() -> tuple[list[str], tuple[str, ...]]:
     from zf.runtime.channel_prd_inbox import PRD_EVENT_PREFIXES, PRD_EVENT_TYPES
     from zf.runtime.provider_gate_projection import PROVIDER_GATE_EVENTS
     from zf.runtime.delivery_review import DELIVERY_CHECKPOINTS
@@ -1239,7 +1234,6 @@ def operator_inbox(
         OWNER_VISIBLE_MESSAGE_REQUESTED,
         RUN_MANAGER_HUMAN_DECISION_APPLIED,
         RUN_MANAGER_HUMAN_DECISION_REJECTED,
-        build_operator_inbox,
     )
     from zf.runtime.operator_plan_preview import (
         PLAN_APPROVAL_REQUESTED,
@@ -1287,10 +1281,37 @@ def operator_inbox(
 
     types.extend([*RUN_ADMISSION_EVENT_TYPES, "run.paused", "run.resumed", "workflow.invoke.requested",
                   RUN_COMPLETED, "run.goal.updated", *_POST_TERMINAL_WORK_EVENTS, *_PROGRESS_SUCCESS_EVENTS])
+    return types, ("runtime.attention.", *PRD_EVENT_PREFIXES, "workflow.request.", "main_bot.prd.")
+
+
+def inbox_snapshot_events(snapshot: Sequence[ZfEvent]) -> list[ZfEvent]:
+    """Select the indexed inbox's inputs from one already decoded snapshot."""
+    types, prefixes = _operator_inbox_filters()
+    exact = set(types)
+    selected = [e for e in snapshot if e.type in exact or e.type.startswith(prefixes)]
+    # Plan synthesis can point at an event outside the inbox types. Keep
+    # that evidence in its original position without duplicating it.
+    sources = {str(e.payload.get("source_event_id") or "").strip() for e in selected
+               if e.payload.get("owner_route") == "plan_synth_owner_decision"}
+    sources.discard("")
+    if sources:
+        return [e for e in snapshot if e.id in sources or e.type in exact or e.type.startswith(prefixes)]
+    return selected
+
+
+def operator_inbox(
+    state_dir: Path,
+    *,
+    config: ZfConfig | None = None,
+    project_root: Path | None = None,
+) -> dict[str, Any] | None:
+    from zf.runtime.operator_inbox import build_operator_inbox
+
+    types, prefixes = _operator_inbox_filters()
     events = hydrate_events(
         state_dir,
         types=types,
-        type_prefixes=["runtime.attention.", *PRD_EVENT_PREFIXES, "workflow.request.", "main_bot.prd."],
+        type_prefixes=prefixes,
         config=config,
         require_fresh=True,
         slim=False,

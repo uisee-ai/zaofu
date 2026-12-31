@@ -352,3 +352,138 @@ async def test_sse_omits_private_worker_bodies_during_replay_and_live_append(sta
     finally:
         await stream.aclose()
     assert [event.payload["text"] for event in log.read_all()] == [prior, following]
+
+
+@pytest.mark.asyncio
+async def test_reconnect_only_decodes_rows_after_cursor(state_dir, monkeypatch):
+    log = EventLog(state_dir / "events.jsonl")
+    for task in ["first", "second", "third"]:
+        log.append(ZfEvent(type="task.created", task_id=task))
+    decoded = []
+    original = log.decode_line
+
+    def record(line):
+        event = original(line)
+        decoded.append(event.task_id)
+        return event
+
+    monkeypatch.setattr(log, "decode_line", record)
+    await _collect(state_dir, disconnect_after=0, cursor=3, event_log=log)
+    assert decoded == []
+    out = await _collect(state_dir, disconnect_after=0, cursor=2, event_log=log)
+    assert decoded == ["third"]
+    assert b"id: 3" in out
+
+
+@pytest.mark.asyncio
+async def test_reconnect_sees_append_between_count_and_tail(state_dir, monkeypatch):
+    from zf.web.projections import events
+
+    log = EventLog(state_dir / "events.jsonl")
+    log.append(ZfEvent(type="task.created", task_id="before"))
+    original = events._active_event_seq_window
+
+    def append_after_count(*args):
+        window = original(*args)
+        log.append(ZfEvent(type="task.created", task_id="during"))
+        return window
+
+    monkeypatch.setattr(events, "_active_event_seq_window", append_after_count)
+    stream = _tail_events(state_dir, _FakeRequest(disconnect_after=2), event_log=log, cursor=1)
+    try:
+        assert b": connected" in await anext(stream)
+        row = await asyncio.wait_for(anext(stream), timeout=2)
+        assert b"id: 2" in row and b"during" in row
+        log.append(ZfEvent(type="task.created", task_id="after"))
+        row = await asyncio.wait_for(anext(stream), timeout=2)
+        assert b"id: 3" in row and b"after" in row
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["count", "replay"])
+async def test_reconnect_rebases_if_rotation_races_initial_read(state_dir, monkeypatch, phase):
+    from zf.web.projections import events
+
+    path = state_dir / "events.jsonl"
+    log = EventLog(path)
+    log.append(ZfEvent(type="task.created", task_id="before"))
+    original_count = events._active_event_seq_window
+    original_read = events._read_events_with_seq
+
+    def rotate():
+        archive = state_dir / "events"
+        archive.mkdir()
+        path.rename(archive / "2026-07-12.jsonl")
+        log.append(ZfEvent(type="task.created", task_id="during"))
+
+    def count(*args):
+        window = original_count(*args)
+        monkeypatch.setattr(events, "_active_event_seq_window", original_count)
+        if phase == "count":
+            rotate()
+        else:
+            log.append(ZfEvent(type="task.created", task_id="before-rotation"))
+        return window
+
+    def replay(*args):
+        monkeypatch.setattr(events, "_read_events_with_seq", original_read)
+        if phase == "replay":
+            rotate()
+        return original_read(*args)
+
+    monkeypatch.setattr(events, "_active_event_seq_window", count)
+    monkeypatch.setattr(events, "_read_events_with_seq", replay)
+    stream = _tail_events(state_dir, _FakeRequest(disconnect_after=2), event_log=log, cursor=1)
+    try:
+        assert b": connected" in await anext(stream)
+        row = await asyncio.wait_for(anext(stream), timeout=3)
+        if phase == "count":
+            assert b"id: 2" in row and b"during" in row
+        else:
+            assert b"stream.gap" in row and b'"current": 3' in row
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.asyncio
+async def test_reconnect_does_not_consume_an_uncommitted_tail(state_dir):
+    from zf.web.projections.common import _event_global_seq
+
+    path = state_dir / "events.jsonl"
+    log = EventLog(path)
+    log.append(ZfEvent(type="task.created", task_id="committed"))
+    with path.open("ab") as handle:
+        handle.write(b'{"type":"task.created","id":"partial","task_id":"later"')
+    assert _event_global_seq(state_dir) == 1
+    stream = _tail_events(state_dir, _FakeRequest(disconnect_after=5), event_log=log, cursor=1)
+    try:
+        assert b": connected" in await anext(stream)
+        with path.open("ab") as handle:
+            handle.write(b',"ts":"2026-07-12T00:00:00Z","payload":{}}\n')
+        row = await asyncio.wait_for(anext(stream), timeout=3)
+        assert b"id: 2" in row and b"later" in row
+        assert _event_global_seq(state_dir) == 2
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.asyncio
+async def test_unread_archived_event_forces_resync(state_dir):
+    path = state_dir / "events.jsonl"
+    log = EventLog(path)
+    log.append(ZfEvent(type="task.created", task_id="before"))
+    stream = _tail_events(state_dir, _FakeRequest(disconnect_after=5), event_log=log, cursor=1)
+    try:
+        assert b": connected" in await anext(stream)
+        assert b": ping" in await anext(stream)
+        log.append(ZfEvent(type="task.created", task_id="missed"))
+        archive = state_dir / "events"
+        archive.mkdir()
+        path.rename(archive / "2026-07-12.jsonl")
+        log.append(ZfEvent(type="task.created", task_id="current"))
+        row = await asyncio.wait_for(anext(stream), timeout=3)
+        assert b"stream.gap" in row and b'"current": 3' in row
+    finally:
+        await stream.aclose()

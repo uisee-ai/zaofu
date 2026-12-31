@@ -79,27 +79,32 @@ def build_plan_health_router(
     def operator_inbox(ctx, *, foreground: bool = False) -> dict:
         if ctx is None:
             raise HTTPException(status_code=404, detail="unknown project")
-        try:
-            from zf.web.projections import read_model
+        from zf.web.projections import read_model
 
-            # A first visit must not serialize all other panels behind a
-            # synchronous event-index rebuild. Cold reads use the same
-            # canonical fallback as a missing projection.
-            status = read_model.projection_status(ctx.state_dir) if foreground else None
-            if status is None or (status["projection_state"] == "ready" and not status["tail_behind"]):
-                projected = read_model.operator_inbox(
-                    ctx.state_dir, config=ctx.config, project_root=getattr(ctx, "project_root", None),
-                )
-                if projected is not None:
-                    return projected
-        except Exception:
-            pass
+        # A badge poll and a panel read can overlap a large task projection.
+        # Reuse the canonical read-only snapshot instead of hydrating thousands
+        # of SQLite rows and seeking into the same ledger on each request.
+        # Signed logs verify every byte on a full read, so keep indexed reads
+        # for them when the index is current.
+        signing = getattr(getattr(ctx.config, "security", None), "event_signing", None)
+        if not foreground or (signing and signing.enabled):
+            try:
+                status = read_model.projection_status(ctx.state_dir) if foreground else None
+                if status is None or (status["projection_state"] == "ready" and not status["tail_behind"]):
+                    projected = read_model.operator_inbox(
+                        ctx.state_dir, config=ctx.config, project_root=getattr(ctx, "project_root", None),
+                    )
+                    if projected is not None:
+                        return projected
+            except Exception:
+                pass
         from zf.web.projections.page_sync import page_events
         from zf.runtime.operator_inbox import build_operator_inbox
 
+        snapshot = page_events(ctx)
         return build_operator_inbox(
             ctx.state_dir,
-            page_events(ctx),
+            read_model.inbox_snapshot_events(snapshot) if foreground else snapshot,
             project_root=getattr(ctx, "project_root", None),
         )
 

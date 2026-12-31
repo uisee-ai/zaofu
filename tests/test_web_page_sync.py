@@ -202,3 +202,45 @@ def test_only_projected_times_move_without_retransmitting_operation_evidence():
     assert not patch["changed"]
     modified = task("c", "other")
     assert _patch(modified, _manifest(modified), base)["changed"] == modified
+
+
+def test_inbox_panel_and_count_do_not_rehydrate_index_rows(tmp_path, monkeypatch):
+    state = tmp_path / "custom"
+    state.mkdir()
+    log = EventLog(state / "events.jsonl")
+    log.append(ZfEvent(type="plan.approval.requested", payload={"plan_id": "first"}))
+    client = client_for(state)
+    read_model.rebuild(state)
+    assert not read_model.projection_status(state)["tail_behind"]
+    calls = []
+    original = read_model.hydrate_events
+
+    def record(*args, **kwargs):
+        calls.append(args[0])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(read_model, "hydrate_events", record)
+    path = "/api/projects/default/operator/inbox"
+    panel = client.get(path, headers={"X-ZF-View": "v1"})
+    badge = client.get(path, headers={"X-ZF-View": "count"})
+    assert panel.json()["summary"] == badge.json()["summary"]
+    assert badge.json()["summary"]["pending"] == 1
+    log.append(ZfEvent(type="plan.rejected", payload={"plan_id": "first"}))
+    log.append(ZfEvent(type="plan.approval.requested", payload={"plan_id": "second"}))
+    updated = apply(panel, client.get(path, headers=resume(panel)))
+    assert [row["plan_id"] for row in updated["pending"]] == ["second"]
+    assert not calls
+
+
+def test_inbox_snapshot_keeps_synthesis_sources_in_order_once():
+    noise = ZfEvent(type="unrelated.message")
+    evidence = ZfEvent(type="external.preview.created")
+    approval = ZfEvent(type="approval.requested", payload={
+        "owner_route": "plan_synth_owner_decision", "source_event_id": evidence.id,
+    })
+    workflow = ZfEvent(type="workflow.request.submitted")
+    known = ZfEvent(type="approval.requested", payload={
+        "owner_route": "plan_synth_owner_decision", "source_event_id": workflow.id,
+    })
+    events = (noise, evidence, approval, workflow, known)
+    assert read_model.inbox_snapshot_events(events) == [evidence, approval, workflow, known]

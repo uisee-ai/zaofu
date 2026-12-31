@@ -44,6 +44,7 @@ const empty: { spans: AttemptRef[]; endings: EventRecord[]; loading: boolean; li
 // snapshots and older servers still use the independent Loop/trace readers.
 function pairedAttempts(events: StudioGraph["timeline"], run: string, root: string): typeof empty | undefined {
   const starts = new Map<string, (typeof events)[number] | null>();
+  const expiries = new Map<string, (typeof events)[number]>();
   const spans: AttemptRef[] = [], endings: EventRecord[] = [];
   let limited = false;
   for (const e of events) {
@@ -59,8 +60,28 @@ function pairedAttempts(events: StudioGraph["timeline"], run: string, root: stri
       starts.set(key, e);
     } else {
       const first = starts.get(key);
-      if (!first || first.task_id !== e.task_id || first.seq >= e.seq ||
-          first.id !== e.attempt_start_id || e.causation_id === undefined) return;
+      if (!first || first.task_id !== e.task_id || first.seq >= e.seq) return;
+      // A proven shadow expiry stays in the timeline. Only its named receipt closes the interval.
+      const expiry = expiries.get(key);
+      if (e.attempt_reconciled_by !== undefined) {
+        if (expiry || e.type !== "task.attempt.failed" || !e.attempt_reconciled_by || e.attempt_start_id ||
+            first.origin !== "kernel" || e.origin !== "kernel") {
+          limited = true;
+          starts.set(key, null);
+        } else expiries.set(key, e);
+        continue;
+      }
+      if (expiry) {
+        expiries.delete(key);
+        if (e.id !== expiry.attempt_reconciled_by || e.seq <= expiry.seq || first.id !== e.attempt_start_id ||
+            e.origin !== "kernel" || !e.causation_id ||
+            (e.type !== "task.attempt.succeeded" && e.type !== "task.attempt.failed")) {
+          limited = true;
+          starts.set(key, null);
+          continue;
+        }
+      }
+      if (first.id !== e.attempt_start_id || e.causation_id === undefined) return;
       starts.set(key, null);
       endings.push(e);
       spans.push({
@@ -71,7 +92,7 @@ function pairedAttempts(events: StudioGraph["timeline"], run: string, root: stri
   }
   // A live parent often stays open across all of its child deliveries.
   const hasChildren = spans.some(s => s.task_id !== root);
-  limited ||= [...starts.values()].some(e => e && (e.task_id !== root || !hasChildren));
+  limited ||= expiries.size > 0 || [...starts.values()].some(e => e && (e.task_id !== root || !hasChildren));
   return { spans, endings, loading: false, limited };
 }
 
