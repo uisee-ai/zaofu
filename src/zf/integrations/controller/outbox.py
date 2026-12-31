@@ -226,6 +226,16 @@ class Outbox:
         with self.connect() as db:
             db.execute('DELETE FROM capacity WHERE id=?', (identifier,))
 
+    def retry_drained_heartbeat(self, origin_id: str) -> None:
+        if origin_id == self.config.deployment_id:
+            return
+        with self.connect() as db:
+            db.execute(
+                "UPDATE messages SET status='pending',reason=NULL WHERE origin_id=? "
+                "AND status='quarantined' AND reason='receipts_only' "
+                "AND json_extract(body,'$.payload.kind')='heartbeat'", (origin_id,),
+            )
+
     def quarantined_ids(self, origin_id):
         with self.connect() as db:
             return [row[0] for row in db.execute("SELECT message_id FROM messages WHERE origin_id=? AND status='quarantined'", (origin_id,))]

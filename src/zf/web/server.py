@@ -1567,7 +1567,14 @@ def create_app(
                     "restart `zf web` (or use --workspace-only) to drop it"
                 ),
             }, status_code=409)
-        removed = WorkspaceRegistry().remove(project_id)
+        from zf.integrations.controller.project_admission import remove_registered_project
+        try:
+            removed = remove_registered_project(project_id)
+        except (RuntimeError, ValueError, OSError):
+            return JSONResponse({
+                "ok": False, "status": "project_removal_pending",
+                "reason": "Project removal could not be confirmed. Retry after active work finishes.",
+            }, status_code=409)
         return JSONResponse({
             "ok": removed,
             "status": "removed" if removed else "not_found",
