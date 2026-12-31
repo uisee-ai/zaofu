@@ -91,6 +91,9 @@ class ProviderApprovals:
             session_scope=scope, tool_name=str(title or "tool"), tool_input=data,
             timeout_s=self.timeout_s, backend=self.backend, workspace=self.workspace,
         )
+        if title == "project_edit" and self.project_tools is not None and response["decision"] == "deny":
+            # Only a durable operator answer counts as a decline. Do not infer intent from free text.
+            return {"behavior": "deny", "reason": response.get("reason") or "declined"}
         return {
             "behavior": response["decision"],
             "message": str(response.get("decline_words") or response.get("reason") or "Declined by operator"),

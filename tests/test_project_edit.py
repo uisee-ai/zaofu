@@ -49,7 +49,8 @@ def test_single_review_saved_bytes_and_next_change_declined(tmp_path, monkeypatc
     }
     assert [opt["id"] for opt in cards[0]["options"]] == ["allow_once", "deny"]
     revert = {**EDIT, "old_text": EDIT["new_text"], "new_text": EDIT["old_text"]}
-    assert not call("project_edit", revert)[0]
+    ok, reason = call("project_edit", revert)
+    assert not ok and "Operator declined" in reason and "expired" not in reason
     assert not call("project_edit", revert)[0]
     assert len(cards) == 2 and cards[1]["input"]["before_sha256"] == cards[0]["input"]["sha256"]
     assert target.read_bytes() == saved
@@ -103,7 +104,10 @@ def test_require_active_project_attempt(tmp_path, monkeypatch, case):
         tools.approve.checkout_id = "changed"
     elif case == "unbound":
         tools.approve.project_tools = None
-    assert not tools.execute("project_edit", EDIT)[0] and target.read_bytes() == BEFORE
+    ok, reason = tools.execute("project_edit", EDIT)
+    assert not ok and target.read_bytes() == BEFORE
+    if case == "timeout":
+        assert "timed out" in reason and "declined" not in reason
 
 
 def test_reject_unsafe_or_ambiguous_before_request(tmp_path, monkeypatch):

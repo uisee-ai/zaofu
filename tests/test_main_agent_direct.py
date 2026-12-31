@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -143,6 +144,8 @@ def test_ask_delivers_routing_rules_and_preserves_approval_gates(tmp_path, monke
     }[kind]
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
     monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
+    # Mock the executable boundary as well as inference. This test needs no host Codex login.
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD", sys.executable)
     monkeypatch.setattr(CodexHeadlessBackend, "available", lambda self: True)
     monkeypatch.setattr(CodexHeadlessBackend, "run_turn", staticmethod(_capture("codex-headless", calls, reply)))
     client = TestClient(create_app(state, project_root=tmp_path))

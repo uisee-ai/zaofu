@@ -103,7 +103,11 @@ def review_edit(tools: ProjectCommandTools, args: dict[str, str]) -> tuple[bool,
             return False, "Approval is no longer available. Edit not applied. Do not retry."
         if answer.get("behavior") != "allow":
             tools.edit_declined = True
-            return False, "Source edit declined or expired. Do not retry."
+            if answer.get("reason") == "declined":
+                return False, "Operator declined this source edit. No write was made. Do not retry."
+            if answer.get("reason") == "approval timed out":
+                return False, "Approval timed out. No write was made. Do not retry."
+            return False, "Approval is no longer active. No write was made. Do not retry."
         try:
             if checkout != _checkout(tools):
                 raise ValueError

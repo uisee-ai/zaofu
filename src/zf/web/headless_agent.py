@@ -1721,6 +1721,13 @@ class KanbanHeadlessAgent:
     ) -> str:
         profile = normalize_kanban_permission_profile(permission_profile)
         cli_command = _headless_zf_cli_cmd()
+        review_request = (
+            'For an explicit request for a reviewable Workflow proposal '
+            'on a new idea without task creation, return a pending idea-to-product action_proposal. '
+            'Preserve the requested route and approval gates in payload.objective. Never apply it. '
+            'If the owner asks for prose only or forbids proposals, omit the action. '
+            if reviewed_edits else ""
+        )
         return (
             "Your name is zaofu agent. Use this exact lowercase name when referring to yourself in any language. "
             "You explain runtime projections and "
@@ -1766,10 +1773,8 @@ class KanbanHeadlessAgent:
             'prose. For every action proposal, including workflow-config-propose, intent must be {"decision": '
             '"propose_action", "source_quote": "<exact verbatim substring from the user semantic context that '
             'supports this proposal>"}. Never leave source_quote empty or use a paraphrase. If the user\'s intent '
-            'is unclear, ask a clarification. For an explicit request for a reviewable Workflow proposal '
-            'on a new idea without task creation, return a pending idea-to-product action_proposal. '
-            'Preserve the requested route and approval gates in payload.objective. Never apply it. '
-            'If the owner asks for prose only or forbids proposals, omit the action. For product delivery prefer '
+            'is unclear, ask a clarification. '
+            f'{review_request}For product delivery prefer '
             'action=idea-to-product with payload.objective. Owner confirmation prepares a visible Workflow '
             'Request for semantic selection, questions and YAML Preview; it does not start execution. Describe '
             'this as preparation and require separate approval of the assembled Preview before starting. For '
