@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="564" height="28" viewBox="0 0 564 28" role="img" aria-labelledby="title">
+  <title id="title">Apache 2.0 · Python 3.11+ · Linux and macOS · Local Standalone</title>
+  <style>
+    rect { fill: #f6f7fb; stroke: #dfe2ec }
+    text { fill: #393f55 }
+    path { stroke: #574cc9 }
+    .local { fill: #f1faf7; stroke: #cde8df }
+    .status { fill: #106958 }
+    @media (prefers-color-scheme: dark) {
+      rect { fill: #191f2f; stroke: #323c54 }
+      text { fill: #d8dff5 }
+      path { stroke: #a9a7ff }
+      .local { fill: #112e2b; stroke: #23544b }
+      .status { fill: #8fe9d0 }
+    }
+  </style>
+  <g font-family="Arial,'Liberation Sans',sans-serif" font-size="14" font-weight="600" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="1" y="1" width="114" height="26" rx="7"/>
+    <path d="m18 6 7 3v5q0 5-7 8-7-3-7-8V9z M15 14l2 2 4-5"/>
+    <text x="32" y="19" textLength="73" lengthAdjust="spacingAndGlyphs">Apache 2.0</text>
+    <g transform="translate(5)">
+      <rect x="119" y="1" width="130" height="26" rx="7"/>
+      <path d="m134 10-4 4 4 4m9-8 4 4-4 4m-3-11-4 14"/>
+      <text x="153" y="19" textLength="85" lengthAdjust="spacingAndGlyphs">Python 3.11+</text>
+    </g>
+    <g transform="translate(19)">
+      <rect x="244" y="1" width="142" height="26" rx="7"/>
+      <path d="M255 8h15v10h-15z M263 18v3m-5 0h10"/>
+      <text x="278" y="19" textLength="96" lengthAdjust="spacingAndGlyphs">Linux · macOS</text>
+    </g>
+    <g transform="translate(32)">
+      <rect class="local" x="382" y="1" width="149" height="26" rx="7"/>
+      <circle cx="395" cy="14" r="4" fill="#1dab89"/>
+      <text class="status" x="405" y="19" textLength="115" lengthAdjust="spacingAndGlyphs">Local Standalone</text>
+    </g>
+  </g>
+</svg>

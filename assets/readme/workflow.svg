@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="282" viewBox="0 0 1040 282" role="img" aria-labelledby="title description">
+  <title id="title">A ZaoFu workflow with parallel development</title>
+  <desc id="description">Main Agent helps plan the work. Swarm splits it among three agents. An independent reviewer checks the combined result before delivery.</desc>
+  <style>
+    .canvas { fill: #f6f8ff }
+    .tile { fill: #fff; stroke: #cecefa }
+    .route { stroke: #8583e9 }
+    .glyph { stroke: #5247d4 }
+    .result { fill: #e0f8f1; stroke: #8bd6c6 }
+    .check { stroke: #087d67 }
+    text { fill: #232744 }
+    @media (prefers-color-scheme: dark) {
+      .canvas { fill: #10152c }
+      .tile { fill: #20294b; stroke: #525d9b }
+      .route { stroke: #8f94e8 }
+      .glyph { stroke: #b0b4ff }
+      .result { fill: #123e40; stroke: #267f79 }
+      .check { stroke: #69ecd0 }
+      text { fill: #eef0ff }
+    }
+  </style>
+  <defs>
+    <rect id="tile" x="-46" y="-46" width="92" height="92" rx="24" stroke-width="2"/>
+    <rect id="worker" x="-48" y="-26" width="96" height="52" rx="14" fill="#5448d8"/>
+    <path id="arrow" d="m-10-8 10 8-10 8"/>
+    <g id="fork"><path d="M0 0C42 0 34-67 82-67H109M0 0C42 0 34 67 82 67H109"/></g>
+  </defs>
+  <rect class="canvas" width="1040" height="282" rx="22"/>
+  <g transform="translate(0 119)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke-width="3" class="route">
+      <path d="M148 0h106 M354 0h115 M571 0h115 M786 0h105"/>
+      <use href="#fork" x="360"/>
+      <use href="#fork" transform="translate(680) scale(-1 1)"/>
+      <use href="#arrow" x="238"/><use href="#arrow" x="450"/>
+      <use href="#arrow" x="450" y="-67"/><use href="#arrow" x="450" y="67"/>
+      <use href="#arrow" x="671"/><use href="#arrow" x="876"/>
+    </g>
+    <g stroke-width="4.5" class="glyph">
+      <g transform="translate(102)">
+        <use href="#tile" class="tile"/>
+        <path d="M-24-10q0-12 12-12h24q12 0 12 12V6q0 12-12 12H-6l-14 9v-12q-4-3-4-9Z"/>
+        <path d="M-12-2h.5M0-2h.5M12-2h.5" stroke-width="6"/>
+      </g>
+      <g transform="translate(304)">
+        <use href="#tile" class="tile"/>
+        <path d="M-22-16l4 4 7-9M-22 1l4 4 7-9M-22 18l4 4 7-9M0-16h21M0 1h21M0 18h15"/>
+      </g>
+      <g transform="translate(520)" stroke="none">
+        <use href="#worker" y="-67"/><use href="#worker"/><use href="#worker" y="67"/>
+        <g stroke="white" stroke-width="3.5">
+          <path d="m-12-75-9 8 9 8m24-16 9 8-9 8M4-79l-8 24"/>
+          <rect x="-16" y="-12" width="32" height="24" rx="4"/>
+          <path d="M-16-4h32M-5-4v16"/>
+          <path d="m-16 58 9 9-9 9M1 76h16"/>
+        </g>
+      </g>
+      <g transform="translate(736)">
+        <use href="#tile" class="tile"/>
+        <circle cx="-4" cy="-4" r="20"/><path d="M11 11l14 14M-13-4l6 6 12-13"/>
+      </g>
+      <g transform="translate(938)">
+        <use href="#tile" class="result"/>
+        <path d="m-22 0 15 15 30-31" class="check" stroke-width="7"/>
+      </g>
+    </g>
+  </g>
+  <g font-family="Arial,'Liberation Sans',sans-serif" font-size="30" font-weight="bold" letter-spacing="-1" text-anchor="middle">
+    <text x="102" y="249">Main Agent</text>
+    <text x="304" y="249">Plan</text>
+    <text x="520" y="249">Swarm</text>
+    <text x="736" y="249">Review</text>
+    <text x="938" y="249">Delivery</text>
+  </g>
+</svg>
