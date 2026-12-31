@@ -205,8 +205,9 @@ function AskUserPlanCard({
   const currentAns = questionAnswer(draft, currentQuestion.id);
   const pickedId = currentAns.optionIds[0] || "";
   const pickedMeta = optionRouteMeta(req, pickedId);
+  const createOnly = subjectType === "channel_setup" && pickedMeta.submitAction === "channel-create-from-template";
   const createsChannel = subjectType === "channel_setup" && !!pickedId && pickedId !== "other"
-    && pickedMeta.submitAction === "channel-create-and-start";
+    && (createOnly || pickedMeta.submitAction === "channel-create-and-start");
   const question = prdTitle ? t("Choose a workflow for {title}").replace("{title}", prdTitle)
     : currentQuestion.question || heading;
   const fullReason = prdTitle ? t("Previewing a route does not start it. You can switch routes or decide later.") : text(req.reason);
@@ -217,8 +218,10 @@ function AskUserPlanCard({
   const canPrepare = workflowPreview && planScope && questions.length === 1 && !currentQuestion.multiSelect
     && !!taskId && pickedMeta.taskId === taskId && /^delivery:prd(?::|$)/.test(pickedMeta.routeId)
     && !prepareError;
-  const reason = canPrepare
-    ? l("先生成方案，审核后再启动。", "Review the generated plan before starting.") : fullReason;
+  const reason = createOnly
+    ? l("确认后只创建群组并添加成员。稍后在群里发送需求，开始讨论。",
+        "Create the channel and add members only. Send your requirement in the channel when ready.")
+    : canPrepare ? l("先生成方案，审核后再启动。", "Review the generated plan before starting.") : fullReason;
   async function prepare() {
     if (!planScope || !onPreviewWorkflow || !canPrepare || busy || flight.current) return;
     const control = new AbortController();

@@ -117,7 +117,7 @@ def _collect_evidence(runtime, payload, operation_id, attempt_id, source_event_i
         consumer['host_policy_snapshot'] = asdict(policy)
     from zf.runtime.candidate_execution_equivalence import consumer_dependency_digest
     try:
-        consumer['dependency_digest'] = consumer_dependency_digest(runtime, payload)
+        consumer['dependency_digest'] = consumer_dependency_digest(runtime, payload, events=events)
     except (ValueError, OSError, KeyError, TypeError):
         consumer['dependency_digest'] = None
     contract = hydrate_sidecar_ref(runtime.state_dir, {

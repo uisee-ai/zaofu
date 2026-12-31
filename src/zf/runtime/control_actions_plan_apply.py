@@ -118,6 +118,7 @@ class PlanApplyActionsMixin:
             option_id=str(response.get("option_id") or ""),
             answer=str(response.get("answer") or ""),
             answers=response.get("answers"),
+            skipped=response.get("skipped") is True,
         )
         if not gate.get("ok"):
             gate_status = str(
@@ -157,12 +158,7 @@ class PlanApplyActionsMixin:
                 ),
                 None,
             )
-            answer_payload = (
-                answer_event.payload
-                if answer_event is not None
-                and isinstance(answer_event.payload, dict)
-                else {}
-            )
+            answer_payload = answer_event.payload if answer_event and isinstance(answer_event.payload, dict) else {}
             applied_result = (
                 answer_payload.get("applied_result")
                 if isinstance(answer_payload.get("applied_result"), dict)
@@ -193,6 +189,11 @@ class PlanApplyActionsMixin:
                 status="plan_request_not_found",
             )
 
+        if gate.get("skipped"):
+            return self._finish_channel_selection(
+                requested, action, requested_action, request_event, gate, request_event.task_id, {},
+            )
+
         submit_action = str(gate.get("submit_action") or "")
         submit_mode = str(gate.get("submit_mode") or "")
         if submit_action not in PLAN_APPLY_ALLOWED_ACTIONS:
@@ -205,26 +206,10 @@ class PlanApplyActionsMixin:
                 status_code=409,
                 status="plan_action_not_bound",
             )
-        submit_payload = (
-            dict(gate.get("submit_payload"))
-            if isinstance(gate.get("submit_payload"), dict)
-            else {}
-        )
-        submit_details = (
-            dict(gate.get("submit_details"))
-            if isinstance(gate.get("submit_details"), dict)
-            else {}
-        )
-        request = (
-            gate.get("request")
-            if isinstance(gate.get("request"), dict)
-            else {}
-        )
-        request_event_payload = (
-            request_event.payload
-            if isinstance(request_event.payload, dict)
-            else {}
-        )
+        submit_payload = dict(gate["submit_payload"])
+        submit_details = gate["submit_details"]
+        request = gate["request"]
+        request_event_payload = request_event.payload
         # A Plan may create a durable proposal that is approved later from a
         # fresh Web, Feishu, or CLI session. Preserve its transport context in
         # the bound action payload so a follow-on Task workflow Plan remains
@@ -298,23 +283,6 @@ class PlanApplyActionsMixin:
                 status_code=409,
                 status="plan_origin_missing",
             )
-        discussion_seed, legacy_seed_fallback, seed_error = (
-            channel_plan_discussion_seed(
-                request,
-                origin_message,
-            )
-        )
-        if seed_error:
-            return self._failed(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                task_id=request_event.task_id,
-                reason=seed_error,
-                status_code=409,
-                status="plan_discussion_seed_missing",
-            )
-
         request_id = str(gate.get("request_id") or "")
         template_id = str(submit_payload.get("template_id") or "")
         child_channel_id = str(
@@ -333,9 +301,6 @@ class PlanApplyActionsMixin:
             **submit_payload,
             "channel_id": child_channel_id,
             "thread_id": child_thread_id,
-            "message_id": f"msg-{request_id}",
-            # Keep the original setup exchange bound by the event IDs and digest below.
-            "message": discussion_seed,
             **({"origin_binding": origin_binding} if origin_binding else {}),
             "expected_materialization_digest": str(
                 submit_details.get("materialization_digest") or ""
@@ -350,30 +315,52 @@ class PlanApplyActionsMixin:
                 or ""
             ),
             "created_by": str(payload.get("created_by") or self.actor),
-            "refs": {
-                **(
-                    submit_payload.get("refs")
-                    if isinstance(submit_payload.get("refs"), dict)
-                    else {}
-                ),
-                **external_refs,
-                "discussion_seed": discussion_seed,
-                "plan_requirement_event_ids": [
-                    str(item)
-                    for item in request.get(
-                        "originating_message_event_ids", []
-                    )
-                    if str(item)
-                ],
-                "plan_requirement_digest": str(
-                    request.get("requirement_digest") or ""
-                ),
-                "discussion_seed_digest": channel_plan_discussion_seed_digest(
-                    discussion_seed
-                ),
-                "discussion_seed_legacy_fallback": legacy_seed_fallback,
-            },
         }
+        if submit_action == "channel-create-and-start":
+            discussion_seed, legacy_seed_fallback, seed_error = (
+                channel_plan_discussion_seed(
+                    request,
+                    origin_message,
+                )
+            )
+            if seed_error:
+                return self._failed(
+                    requested=requested,
+                    action=action,
+                    requested_action=requested_action,
+                    task_id=request_event.task_id,
+                    reason=seed_error,
+                    status_code=409,
+                    status="plan_discussion_seed_missing",
+                )
+            child_payload.update({
+                "message_id": f"msg-{request_id}",
+                # Keep the original setup exchange bound by the event IDs and digest below.
+                "message": discussion_seed,
+                "refs": {
+                    **(
+                        submit_payload.get("refs")
+                        if isinstance(submit_payload.get("refs"), dict)
+                        else {}
+                    ),
+                    **external_refs,
+                    "discussion_seed": discussion_seed,
+                    "plan_requirement_event_ids": [
+                        str(item)
+                        for item in request.get(
+                            "originating_message_event_ids", []
+                        )
+                        if str(item)
+                    ],
+                    "plan_requirement_digest": str(
+                        request.get("requirement_digest") or ""
+                    ),
+                    "discussion_seed_digest": channel_plan_discussion_seed_digest(
+                        discussion_seed
+                    ),
+                    "discussion_seed_legacy_fallback": legacy_seed_fallback,
+                },
+            })
         validation_error = validate_shared_action_payload(
             submit_action,
             child_payload,
@@ -415,6 +402,19 @@ class PlanApplyActionsMixin:
             failed["child_result"] = redact_obj(child_result)
             return failed
 
+        return self._finish_channel_selection(
+            requested, action, requested_action, request_event, gate, _task_id_from_payload(child_payload), child_result,
+        )
+
+    def _finish_channel_selection(
+        self, requested: ZfEvent, action: str, requested_action: str, request_event: ZfEvent,
+        gate: dict, task_id: str | None, child_result: dict,
+    ) -> dict:
+        request = gate["request"]
+        request_event_id = request_event.id
+        request_id = gate["request_id"]
+        submit_action = gate["submit_action"]
+        status = "skipped" if gate.get("skipped") else "applied"
         applied_result = {
             key: child_result[key]
             for key in (
@@ -433,6 +433,7 @@ class PlanApplyActionsMixin:
             if key in child_result
         }
         answer_payload = {
+            **({"skipped": True, "status": status} if gate.get("skipped") else {}),
             "schema_version": PLAN_RESPONSE_SCHEMA_VERSION,
             "request_event_id": request_event_id,
             "request_id": request_id,
@@ -452,7 +453,7 @@ class PlanApplyActionsMixin:
         answered = self.writer.emit(
             PLAN_ANSWERED_EVENT,
             actor=self.actor,
-            task_id=_task_id_from_payload(child_payload),
+            task_id=task_id,
             causation_id=requested.id,
             correlation_id=(
                 request_event.correlation_id
@@ -465,8 +466,8 @@ class PlanApplyActionsMixin:
             event=answered,
             action=action,
             requested_action=requested_action,
-            status="applied",
-            task_id=_task_id_from_payload(child_payload),
+            status=status,
+            task_id=task_id,
             extra={
                 "request_event_id": request_event_id,
                 "request_id": request_id,
@@ -477,7 +478,7 @@ class PlanApplyActionsMixin:
         return {
             "_status_code": int(child_result.get("_status_code") or 202),
             "ok": True,
-            "status": "applied",
+            "status": status,
             "action": action,
             "requested_action": requested_action,
             "applied_action": submit_action,

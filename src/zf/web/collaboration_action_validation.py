@@ -20,10 +20,11 @@ def validate_collaboration_action_payload(
             "request_id",
             "revision",
             "question_id",
-            "option_id",
         ):
             if not str(plan_response.get(field) or "").strip():
                 return f"plan_response.{field} is required"
+        if plan_response.get("skipped") is not True and not str(plan_response.get("option_id") or "").strip():
+            return "plan_response.option_id is required"
     if action in {
         "chat-orchestrator",
         "provider-dev-chat-start",

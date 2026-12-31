@@ -379,6 +379,48 @@ function projectedStudio() {
   return fixture;
 }
 
+test("an open child attempt is pending until its terminal arrives", async ({ page }) => {
+  const fixture = projectedStudio();
+  const { graph, ending } = fixture;
+  const child = graph.nodes.find(n => n.id === "task:C-R1")!;
+  const timeline = graph.timeline;
+  graph.timeline = timeline.filter(e => e.id !== ending.id);
+  child.status = "in_progress";
+  await openStudio(page, { fixture });
+  const retry = page.getByTitle("Incomplete data, retry");
+  await expect(page.getByTestId("workflow-studio")).toBeVisible();
+  await expect(page.getByText("Loading evidence")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator(".ws-failure-history")).toHaveCount(0);
+
+  // An actual terminal task status takes precedence over the display status.
+  child.data.actual = { status: "done" };
+  await page.reload();
+  await expect(retry).toBeVisible();
+  graph.timeline = timeline;
+  await retry.click();
+  await expect(page.locator(".ws-failure-history")).toContainText("Past failures · 1");
+  await expect(retry).toHaveCount(0);
+});
+
+test("a terminal parent missing its own end cannot borrow a child's completion", async ({ page }) => {
+  const fixture = projectedStudio();
+  fixture.graph.nodes.push({ id: "task:ROOT", label: "Parent", kind: "task", status: "done", views: [], data: {} });
+  await openStudio(page, { fixture });
+  await expect(page.getByTitle("Incomplete data, retry")).toBeVisible();
+});
+
+test("a new open child attempt does not excuse an older missing terminal", async ({ page }) => {
+  const fixture = projectedStudio();
+  const { graph, ending } = fixture;
+  const first = graph.timeline.find(e => e.id === "evt-11")!;
+  graph.timeline = graph.timeline.filter(e => e.id !== ending.id);
+  graph.timeline.push({ ...first, seq: 19, id: "retry", attempt_id: "try2" });
+  graph.nodes.find(n => n.id === "task:C-R1")!.status = "in_progress";
+  await openStudio(page, { fixture });
+  await expect(page.getByTitle("Incomplete data, retry")).toBeVisible();
+});
+
 test("a scoped graph supplies attempts and plan changes without global reads until proof is opened", async ({ page }) => {
   const reads: string[] = [];
   page.on("request", request => {
@@ -514,3 +556,43 @@ for (const foreign of [false, true]) {
     expect(writes).toEqual([]);
   });
 }
+
+test("parallel parent reviews need distinct running operations in the same run", async ({ page }) => {
+  const fixture = projectedStudio();
+  const { graph, run } = fixture;
+  const parent = { id: "task:ROOT", label: "Parent", kind: "task", status: "todo", views: [], data: {} };
+  graph.nodes.push(parent);
+  const start = graph.timeline.shift()!;
+  for (const lane of ["a", "b", "c"]) {
+    graph.nodes.push({
+      id: "operation:" + lane, kind: "operation", label: lane, status: "running", views: [],
+      data: { workflow_run_id: run, task_id: "ROOT", started_event_id: "op-" + lane },
+    });
+    graph.timeline.push({
+      ...start, seq: ++graph.scope.source_seq, id: "start-" + lane,
+      attempt_id: "attempt-" + lane, running_operation_start_id: "op-" + lane,
+    });
+  }
+  graph.scope.head_seq = graph.scope.source_seq;
+  await openStudio(page, { fixture });
+  const retry = page.getByTitle("Incomplete data, retry");
+  await expect(page.getByTestId("workflow-studio")).toBeVisible();
+  await expect(page.getByText("Loading evidence")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  const last = graph.timeline.at(-1)!;
+  parent.status = "running";
+  delete last.running_operation_start_id;
+  await page.reload();
+  await expect(retry).toBeVisible();
+  last.running_operation_start_id = "op-a";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  last.running_operation_start_id = "op-c";
+  graph.nodes.at(-1)!.data.workflow_run_id = "other";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  graph.nodes.at(-1)!.data.workflow_run_id = run;
+  parent.status = "done";
+  await page.reload();
+  await expect(retry).toBeVisible();
+});

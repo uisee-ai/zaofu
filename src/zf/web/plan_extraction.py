@@ -246,10 +246,17 @@ def normalize_plan_request(
                 if isinstance(path, str) and path and path in source and path not in requirement
             )])
     discussion_seed = seed.strip() if isinstance(seed, str) else ""
-    if subject_type == "channel_setup" and not discussion_seed:
-        validation_errors.append(
-            "channel_setup requires a clean discussion_seed"
-        )
+    create_only = subject_type == "channel_setup" and not discussion_seed
+    if create_only:
+        # Bind the narrower action before signing the request. A malformed
+        # structured requirement must still fail validation.
+        if not isinstance(raw.get("discussion_seed", ""), str):
+            validation_errors.append("channel_setup requires a clean discussion_seed")
+        if submit_action in PLAN_DIRECT_APPLY_ACTIONS:
+            submit_action = "channel-create-from-template"
+            submit_label = "Create channel"
+    elif submit_action == "channel-create-from-template":
+        validation_errors.append("create-only setup cannot carry a discussion_seed")
     if len(discussion_seed) > 8000:
         validation_errors.append("discussion_seed exceeds 8000 characters")
 
@@ -319,6 +326,10 @@ def normalize_plan_request(
                     and not explicit_option_action
                     else explicit_option_action or submit_action
                 )
+                if create_only and option_submit_action in PLAN_DIRECT_APPLY_ACTIONS:
+                    option_submit_action = "channel-create-from-template"
+                elif discussion_seed and option_submit_action == "channel-create-from-template":
+                    validation_errors.append(f"option {index}: create-only setup cannot carry a discussion_seed")
                 if is_workflow_start_action(option_submit_action):
                     option_submit_action = "workflow-start"
                 option_submit_mode = str(
@@ -753,7 +764,7 @@ def _normalize_plan_submit_payload(
         )
     if action == "create-task":
         return normalize_channel_task_submit_payload(raw_payload)
-    if action == "channel-create-and-start":
+    if action in PLAN_DIRECT_APPLY_ACTIONS:
         return normalize_channel_setup_submit_payload(
             raw_payload, config=config, main_backend=main_backend, main_model=main_model,
         )
@@ -792,7 +803,7 @@ def _plan_subject_type(
                 return "task_workflow"
             if action == "create-task":
                 return "task_create"
-    if submit_action == "channel-create-and-start":
+    if submit_action in PLAN_DIRECT_APPLY_ACTIONS:
         return "channel_setup"
     if submit_action == "create-task":
         return "task_create"
@@ -816,8 +827,8 @@ def _subject_action_error(
     if subject_type == "channel_setup":
         if mode == "continue" and not action:
             return ""
-        if mode != "apply" or action != "channel-create-and-start":
-            return "channel_setup only allows direct channel-create-and-start"
+        if mode != "apply" or action not in PLAN_DIRECT_APPLY_ACTIONS:
+            return "channel_setup only allows direct template creation or creation with discussion"
     elif subject_type == "task_workflow":
         if mode == "continue" and not action:
             return ""

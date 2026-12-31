@@ -379,7 +379,9 @@ export function useMainBotInteractions({
 
         const requestEventId = text(req.request_event_id);
         const requestId = text(req.request_id);
+        const skipChannel = isSkipped && req.subject_type === "channel_setup";
         const planResponse = {
+          ...(skipChannel ? { skipped: true } : {}),
           request_event_id: requestEventId,
           request_id: requestId,
           revision: Number(req.revision || interaction.revision || 1),
@@ -396,7 +398,7 @@ export function useMainBotInteractions({
           }),
         };
 
-        if (submitAction && submitMode !== "continue" && requestEventId) {
+        if (requestEventId && (skipChannel || (submitAction && submitMode !== "continue"))) {
           const applyRes = await postAction(
             "kanban-plan-apply",
             {
@@ -421,14 +423,14 @@ export function useMainBotInteractions({
                 question_id: questionId,
                 answers: planResponse.answers,
                 plan_response: planResponse,
-                applied_action: submitAction,
+                ...(skipChannel ? { skipped: true } : { applied_action: submitAction }),
               },
               currentness: interaction.currentness || {},
               resume: false,
             });
           }
           onFlashStatus(
-            submitMode === "propose" && isWorkflowAction(submitAction)
+            skipChannel ? t("Skipped") : submitMode === "propose" && isWorkflowAction(submitAction)
               ? "Workflow route confirmed — approve launch proposal below"
               : submitMode === "propose"
                 ? `Proposal ready for ${submitAction} — review & approve below`
@@ -483,7 +485,7 @@ export function useMainBotInteractions({
         setBusyKey("");
       }
     },
-    [projectId, conversationId, effectiveThreadId, provider, onFlashStatus, onRefreshAll, loadPendingProposals],
+    [projectId, conversationId, effectiveThreadId, provider, onFlashStatus, onRefreshAll, loadPendingProposals, t],
   );
 
   const onApproveProposal = useCallback(

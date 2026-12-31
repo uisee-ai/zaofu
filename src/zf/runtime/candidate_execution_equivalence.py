@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 
+from zf.core.events import ZfEvent
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
 
@@ -57,7 +58,7 @@ def same_execution_contract(state_dir: Path, source: dict, consumer: dict, *, co
             and contract(source) == contract(consumer))
 
 
-def consumer_dependency_digest(runtime, payload: dict) -> str | None:
+def consumer_dependency_digest(runtime, payload: dict, *, events: list[ZfEvent] | None = None) -> str | None:
     """Pin declared dependency bytes from the actual consumer workspace."""
     from zf.runtime.task_host_manifest import dependency_digest, git
     from zf.runtime.workdirs import WorkdirManager
@@ -76,16 +77,19 @@ def consumer_dependency_digest(runtime, payload: dict) -> str | None:
         override = str(payload.get('workdir') or '').strip()
         from zf.runtime.reader_snapshots import ReaderSnapshotPool
 
+        root = None
         if override:
-            pool = ReaderSnapshotPool(state_dir=runtime.state_dir, project_root=root, config=runtime.config)
+            pool = ReaderSnapshotPool(state_dir=runtime.state_dir, project_root=runtime.project_root, config=runtime.config)
             if pool.find_snapshot_dir(Path(override)) is not None:
                 if pool.is_snapshot_tainted(Path(override)):
                     return None
                 root = Path(override)
-            else:
-                root = Path(plan.project_path)
-        else:
-            root = Path(plan.project_path)
+        if root is None:
+            from zf.runtime.candidate_host_binding import reader_dependency_checkout
+
+            root = reader_dependency_checkout(runtime, events or [], payload, plan)
+        if override and Path(override) != root:
+            return None
         if git(root, 'rev-parse', 'HEAD') != payload['target_commit']:
             return None
     return dependency_digest(runtime, root)

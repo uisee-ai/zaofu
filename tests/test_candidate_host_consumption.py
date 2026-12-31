@@ -30,6 +30,36 @@ def prepare(runtime, seeded, role, *, parent_operation_id=None):
     return prepared, payload
 
 
+def _pin_reused_candidate(runtime, reader_ids=('reader-1',)):
+    from zf.core.config.schema import WorkdirConfig, ZfConfig, RoleConfig
+    from zf.runtime.task_host_manifest import git
+    from zf.runtime.workdirs import WorkdirManager
+
+    root = runtime.project_root
+    git(root, 'init', '-q')
+    (root / '.gitignore').write_text('node_modules/\n')
+    git(root, 'add', '--', '.gitignore')
+    git(root, '-c', 'user.email=qa@example.test', '-c', 'user.name=QA', 'commit', '-qm', 'base')
+    head = git(root, 'rev-parse', 'HEAD')
+    ref = 'refs/heads/candidate/FLOW-ANCHOR'
+    git(root, 'update-ref', ref, head)
+    worktree = runtime.state_dir / 'candidates' / 'FLOW-ANCHOR' / 'worktree'
+    git(root, 'worktree', 'add', '--detach', str(worktree), head)
+    for checkout in (root, worktree):
+        (checkout / 'node_modules').mkdir()
+        (checkout / 'node_modules/tool.js').write_text('original dependency')
+    roles = [RoleConfig(name='verify', instance_id=name, role_kind='reader') for name in reader_ids]
+    config = ZfConfig(roles=roles)
+    config.runtime.workdirs = WorkdirConfig(enabled=True, mode='worktree',
+        root=str(runtime.state_dir / 'workdirs'), required_paths=['node_modules'])
+    runtime.config.runtime, runtime.config.roles = config.runtime, config.roles
+    manager = WorkdirManager(state_dir=runtime.state_dir, project_root=root, config=config)
+    for role in roles:
+        assert manager.pin_reader_target(role, ref) == head
+        assert manager.effective_project_path(role) == worktree
+    return dict(candidate_head=head, package_fields={'candidate_ref': ref, 'pdd_id': 'FLOW-ANCHOR'})
+
+
 @pytest.fixture
 def evidence(tmp_path, request, monkeypatch):
     fault = getattr(request, 'param', '')
@@ -62,19 +92,20 @@ def evidence(tmp_path, request, monkeypatch):
                      package_fields={"plan_artifact_package_id": package["package_id"],
                                      "plan_artifact_package_ref": package["ref"],
                                      "plan_artifact_package_digest": package["sha256"]})
+    if fault == 'reused-candidate':
+        extra = _pin_reused_candidate(runtime)
+    elif fault == 'declared-dependency':
+        extra = _pin_reused_candidate(runtime, ('consumer-dependency-before', 'consumer-dependency-after'))
     seeded = _seed_frozen_candidate(runtime, **extra, producer_paths={
         'output-root': ['ZF_EVIDENCE_DIR/artifacts/probe.json'],
         'directory-output': ['artifacts/evidence/browser/'],
     }.get(fault))
     configured = policy()
     configured.commands = [seeded['command']]
-    runtime.config.runtime = SimpleNamespace(host_verification=configured,
-        workdirs=SimpleNamespace(required_paths=[], provision_paths=[]))
-    if fault == 'declared-dependency':
-        dependency = runtime.project_root / 'node_modules' / 'tool.js'
-        dependency.parent.mkdir()
-        dependency.write_text('original dependency')
-        runtime.config.runtime.workdirs.required_paths = ['node_modules']
+    # The recovery fixture can replace the runtime config when seeding its Plan.
+    if fault not in {'reused-candidate', 'declared-dependency'}:
+        runtime.config.runtime = SimpleNamespace(workdirs=SimpleNamespace(required_paths=[], provision_paths=[]))
+    runtime.config.runtime.host_verification = configured
     prepared, payload = prepare(runtime, seeded, 'source-reader')
     mark_call_operation_started(runtime, prepared, task_id='FLOW-ANCHOR',
         dispatch_id='attempt-source-reader', causation_id='evt-candidate-ready')
@@ -127,9 +158,11 @@ def evidence(tmp_path, request, monkeypatch):
         'manifest': manifest, 'output_ref': output, 'evidence_ref': media,
         'product_verdict': 'not_evaluated'}, kind='task_host_receipt',
         schema_version='task-host-receipt.v1', created_by='run-manager', source_event_id=started.id)
-    completed = runtime.event_writer.append(ZfEvent(type='runtime.action.attempt.completed',
+    completed = ZfEvent(type='runtime.action.attempt.completed',
         origin='kernel', actor='run-manager', task_id='FLOW-ANCHOR', correlation_id=seeded['run_id'],
-        causation_id=started.id, payload={**action, 'status': 'completed', 'receipt_ref': receipt}))
+        causation_id=started.id, payload={**action, 'status': 'completed', 'receipt_ref': receipt})
+    if fault not in {'late', 'reused-candidate'}:
+        completed = runtime.event_writer.append(completed)
     return runtime, seeded, prepared, payload, receipt, completed
 
 
@@ -474,17 +507,12 @@ def test_changed_execution_environment_does_not_receive_old_fact(evidence):
 
 
 @pytest.mark.parametrize('evidence', ['declared-dependency'], indirect=True)
-def test_unchanged_commit_with_changed_dependency_bytes_cannot_reuse(evidence, monkeypatch):
+def test_unchanged_commit_with_changed_dependency_bytes_cannot_reuse(evidence):
     runtime, seeded, *_ = evidence
-    from zf.core.config.schema import RoleConfig
-    runtime.config.roles = [RoleConfig(name='verify', instance_id=name, role_kind='reader')
-        for name in ('consumer-dependency-before', 'consumer-dependency-after')]
-    plan = SimpleNamespace(enabled=True, mode='worktree', role_kind='reader', project_path=runtime.project_root)
-    monkeypatch.setattr('zf.runtime.workdirs.WorkdirManager', lambda **kw: SimpleNamespace(plan=lambda role: plan))
-    monkeypatch.setattr('zf.runtime.task_host_manifest.git', lambda *args: seeded['candidate_head'])
+    worktree = runtime.state_dir / 'candidates' / 'FLOW-ANCHOR' / 'worktree'
     _, before = prepare(runtime, seeded, 'consumer-dependency-before')
     assert before.get('candidate_host_evidence_ref')
-    (runtime.project_root / 'node_modules' / 'tool.js').write_text('changed dependency without commit')
+    (worktree / 'node_modules' / 'tool.js').write_text('changed dependency without commit')
     _, after = prepare(runtime, seeded, 'consumer-dependency-after')
     assert not after.get('candidate_host_evidence_ref')
 

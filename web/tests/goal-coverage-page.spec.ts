@@ -787,7 +787,7 @@ test("Graph keeps Coverage light and loads the Work tree on demand", async ({ pa
   });
   await page.goto("/?page=delivery-graph");
 
-  await expect(page.getByRole("heading", { name: "Graph", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Graph", exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole("tablist", { name: "Graph view" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Coverage" })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".delivery-cockpit-metric > span").filter({ hasText: /^Ship$/ })).toHaveCount(0);
@@ -1513,7 +1513,7 @@ test("legacy goal coverage deep link canonicalizes to the selected Delivery Grap
 
   await expect(page).toHaveURL(/page=delivery-graph/);
   await expect(page).toHaveURL(/feature=F-GOAL-EVAL/);
-  await expect(page.getByRole("heading", { name: "Graph", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Graph", exact: true, level: 1 })).toBeVisible();
   await expect(page.getByTestId("goal-coverage-goal-node")).toContainText("F-GOAL-EVAL");
 });
 

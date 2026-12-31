@@ -137,16 +137,28 @@ def _harness_source_summary(
         "branch": "",
         "dirty": None,
     }
-    root = _git_output(module_ref.parent, "rev-parse", "--show-toplevel")
-    if not root:
-        summary["kind"] = "installed"
-        return summary
+    # Read each launch afresh. HEAD, the branch or local edits can change between spawns.
+    identity = _git_output(
+        module_ref.parent, "rev-parse", "--show-toplevel", "--revs-only", "HEAD", "--abbrev-ref", "HEAD", "--",
+    ).rsplit("\n", 2)
+    if len(identity) == 3 and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", identity[1]):
+        root, commit, branch = identity
+        if branch == "HEAD":  # detached checkout
+            branch = ""
+    else:
+        # An unborn branch has a checkout root and a name, but no commit yet.
+        root = _git_output(module_ref.parent, "rev-parse", "--show-toplevel")
+        if not root:
+            summary["kind"] = "installed"
+            return summary
+        commit = _git_output(Path(root), "rev-parse", "HEAD")
+        branch = _git_output(Path(root), "symbolic-ref", "--short", "-q", "HEAD")
     git_root = Path(root).resolve()
     summary.update({
         "kind": "git_checkout",
         "git_root": str(git_root),
-        "commit": _git_output(git_root, "rev-parse", "HEAD"),
-        "branch": _git_output(git_root, "symbolic-ref", "--short", "-q", "HEAD"),
+        "commit": commit,
+        "branch": branch,
         "dirty": bool(_git_output(git_root, "status", "--porcelain")),
     })
     return summary

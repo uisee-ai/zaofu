@@ -8,6 +8,7 @@ export type Row = Record<string, unknown>;
 export const record = (v: unknown): Row => (v && typeof v === "object" && !Array.isArray(v) ? (v as Row) : {});
 export const strings = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s) : []);
 export const text = (v: unknown) => (typeof v === "string" ? v : "");
+export const studioTaskId = (n: SdlcNode) => text(n.data.task_id) || n.id.replace(/^task:/, "");
 export const stamp = (v: unknown) => Date.parse(text(v)) || 0;
 export const short = (id: string) => id.replace(/^TASK-(?=[a-zA-Z])/, "");
 export const bad = (s: string) => ["failed", "blocked", "rejected", "error"].includes(s);
@@ -146,7 +147,7 @@ export function buildStudio(
   }
   const tasks = new Map<string, StudioTask>();
   const nodes = graph.nodes.filter((n) => n.kind === "task");
-  const ids = new Map(nodes.map((n) => [n.id, text(n.data.task_id) || n.id.replace(/^task:/, "")]));
+  const ids = new Map(nodes.map((n) => [n.id, studioTaskId(n)]));
   const inputs = new Map<string, string[]>();
   const operations = new Map<string, Operation[]>();
   function append<T>(index: Map<string, T[]>, key: string, value: T) {
@@ -286,7 +287,7 @@ export function planHistory(graph: StudioGraph, root: string, records: EventReco
     events = new Map<string, EventRecord>();
   const sources = new Map(graph.timeline.map((e) => [e.id, e]));
   const allowed = new Set(
-    graph.nodes.filter((n) => n.kind === "task").map((n) => text(n.data.task_id) || n.id.replace(/^task:/, "")),
+    graph.nodes.filter((n) => n.kind === "task").map(studioTaskId),
   );
   const pending = new Map<string, PlanTask>();
   let incomplete = false;

@@ -85,10 +85,39 @@ def attempt_bindings_match(start: dict, end: dict) -> bool:
     return True
 
 
-def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]]) -> None:
+def _running_attempt(start: ZfEvent, sent: ZfEvent, op: dict) -> bool:
+    """Bind a pending attempt to its live operation without publishing lease or dispatch IDs."""
+    p = start.payload
+    if (op.get("status") != "running" or start.origin != "kernel" or sent.origin != "kernel"
+            or sent.task_id != start.task_id or not p.get("instance_id")
+            or not p["instance_id"] == sent.payload.get("role_instance") == op.get("role_instance")):
+        return False
+    for field in ("workflow_run_id", "task_id", "operation_id", "dispatch_id", "lease_id", "attempt_id"):
+        value = p.get(field)
+        if not value or value != sent.payload.get(field):
+            return False
+        if field not in {"lease_id", "attempt_id"} and value != op.get(field):
+            return False
+    # Fanout operations use the dispatch as their attempt and lease. The kernel's
+    # sent record above still has to match both original attempt credentials.
+    binding = op.get("active_attempt_id"), op.get("lease_id")
+    return binding in ((p["attempt_id"], p["lease_id"]), (p["dispatch_id"], p["dispatch_id"]))
+
+
+def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]], operations: dict) -> None:
     """Publish event references only. Group first so late duplicates invalidate earlier pairs."""
     groups: dict[str, list[tuple[dict, ZfEvent]]] = {}
+    latest: dict[str, ZfEvent] = {}
+    sent: dict[str, ZfEvent | None] = {}
+    started: dict[str, str] = {}
     for row, (_, event) in zip(timeline, events, strict=True):
+        if event.type == "task.attempt.started":
+            latest[str(event.payload.get("operation_id") or "")] = event
+        elif event.type == "task.attempt.sent":
+            key = str(event.payload.get("attempt_id") or "")
+            sent[key] = event if key in groups and key not in sent else None
+        elif event.type == "workflow.operation.started" and event.origin == "kernel":
+            started[event.id] = str(event.payload.get("operation_id") or "")
         # Trace also closes attempts on supersession or dead-lettering. A
         # later success must not take the place of either terminal event.
         if event.type not in _ATTEMPT_EVENTS and event.type not in {"task.attempt.superseded", "task.attempt.deadlettered"}:
@@ -104,6 +133,12 @@ def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]]
         last, terminal = group[-1]
         if first.get("attempt_id") and start.type == "task.attempt.started":
             if len(group) == 1:
+                key = str(start.payload.get("operation_id") or "")
+                op = operations.get(key, {})
+                delivery = sent.get(first["attempt_id"])
+                if (latest.get(key) is start and delivery and started.get(op.get("started_event_id")) == key
+                        and _running_attempt(start, delivery, op)):
+                    first["running_operation_start_id"] = op["started_event_id"]
                 continue
             if (len(group) == 2 and terminal.type != start.type and first["seq"] < last["seq"]
                     and first["id"] != last["id"] and first["task_id"] == last["task_id"]

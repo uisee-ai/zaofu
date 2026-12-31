@@ -794,3 +794,35 @@ def test_studio_ambiguous_attempts_are_never_paired(kinds):
                     payload={"attempt_id": "A", "workflow_run_id": "run-a"}) for kind in kinds]
     timeline = build_sdlc_graph(sources(events=list(enumerate(rows, 1))), studio=True)["timeline"]
     assert all(row.get("attempt_conflict") and "attempt_start_id" not in row for row in timeline)
+
+
+def test_studio_parallel_reviews_require_the_current_running_operation():
+    rows = []
+
+    def emit(kind, event_id, **payload):
+        rows.append(ZfEvent(type=kind, id=event_id, origin="kernel", task_id="P", payload=payload))
+
+    for lane in ("a", "b", "ended", "foreign", "stale", "wrong-lease", "dup", "missing", "premature"):
+        operation = dict(workflow_run_id="run-a", operation_id=lane, task_id="P", dispatch_id="dispatch-" + lane)
+        attempt = dict(**operation, attempt_id="attempt-" + lane, lease_id="private-" + lane)
+        if lane == "premature":
+            emit("task.attempt.sent", "early", **attempt, role_instance=lane)
+        emit("task.attempt.started", "start-" + lane, **attempt, instance_id=lane)
+        sent = {**attempt, "lease_id": "wrong"} if lane == "wrong-lease" else attempt
+        if lane not in {"missing", "premature"}:
+            emit("task.attempt.sent", "sent-" + lane, **sent, role_instance=lane)
+        if lane == "dup":
+            emit("task.attempt.sent", "repeated", **sent, role_instance=lane)
+        # Fanout operations use the dispatch as their own attempt and lease.
+        dispatch = operation["dispatch_id"]
+        emit("workflow.operation.started", "running-" + lane, **operation,
+             role_instance="other" if lane == "foreign" else lane, active_attempt_id=dispatch, lease_id=dispatch)
+        if lane == "ended":
+            emit("workflow.operation.failed", "failure", **operation)
+        if lane == "stale":
+            emit("task.attempt.started", "retry", **operation, attempt_id="new", instance_id=lane, lease_id="new")
+
+    timeline = build_sdlc_graph(sources(events=list(enumerate(rows, 1))), studio=True)["timeline"]
+    pending = {row["id"]: row["running_operation_start_id"] for row in timeline if "running_operation_start_id" in row}
+    assert pending == {"start-a": "running-a", "start-b": "running-b"}
+    assert "private-" not in repr(timeline)

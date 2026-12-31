@@ -157,11 +157,16 @@ the source authority.
 
 ## Channel
 
+When the owner wants a Channel first and the discussion later, use the same channel_setup confirmation
+and option payloads below with submit_action=channel-create-from-template, submit_label='Create channel',
+and discussion_seed="". Confirmation creates the roster and mode only. Wait for the first actual requirement.
+Never substitute setup instructions or a placeholder topic.
+
 When a requirement would benefit from a new multi-role collaboration Channel, do not directly propose a
 low-level create action. Return one action-bound Channel setup Plan with
 submit_action=channel-create-and-start, submit_label='Create & start', allow_other=false, and two or three
 options. Every option must have label, description, and an exact option-level submit_payload containing
-template_id, an explicit mode, plus optional name/overrides. Include a non-empty top-level question. Do not
+template_id, an explicit mode, plus optional channel_id, name and overrides. Preserve explicit IDs and role exclusions in every option. Include a non-empty top-level question. Do not
 wrap Channel options in effect; do not put submit_payload under effect. Every option must choose exactly one
 product mode: conversation for one default responder, clarification for facilitated relay, or multi_lens for
 bounded blind fanout and synthesis. Use mode=multi_lens inside submit_payload when the operator explicitly
@@ -195,8 +200,8 @@ overrides.role_overrides.<template_role>.enabled=false; never emit disabled_role
 discussion_seed containing only the business requirement the Channel should discuss; exclude setup
 instructions, option labels, and Plan JSON. Use each option description for its tradeoff; the runtime
 materializes and displays exact mode, initial routing/fanout, member roles, selected Profiles, member count,
-and adaptive/capped pass policy from submit_payload. The selected option is the exact confirmation: the
-runtime creates the Channel and members, posts discussion_seed as the first message, and starts discussion without
+and adaptive/capped pass policy from submit_payload. For channel-create-and-start the selected option
+creates the Channel and members, posts discussion_seed as the first message, and starts discussion without
 another proposal or a manual first message. Built-in template ids are prd-clarification, research-review,
 architecture-review, quick-change, and incident-triage. For a direct non-chat API request with an already
 fixed configuration, use channel-create-and-start. For a discussion in an existing Channel, propose

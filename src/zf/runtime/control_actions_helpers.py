@@ -442,10 +442,11 @@ def validate_shared_action_payload(
             "request_id",
             "revision",
             "question_id",
-            "option_id",
         ):
             if not str(response.get(field) or "").strip():
                 return f"plan_response.{field} is required"
+        if response.get("skipped") is not True and not str(response.get("option_id") or "").strip():
+            return "plan_response.option_id is required"
     if action == "channel-discussion-start":
         if not _required_text(payload, "channel_id"):
             return "channel_id is required"

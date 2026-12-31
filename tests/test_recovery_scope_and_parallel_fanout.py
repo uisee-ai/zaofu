@@ -6,8 +6,11 @@ import json
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from zf.core.config.schema import (
     GoalConfig,
@@ -22,6 +25,7 @@ from zf.core.config.schema import (
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
+from zf.runtime import fanout_parallel_dispatch
 from zf.runtime.orchestrator import Orchestrator
 from zf.runtime.recovery_signal_gate import (
     RECOVERY_SIGNAL_RECORDED,
@@ -385,8 +389,12 @@ def test_goal_idle_driver_scoped_to_active_run_and_global_pause_fails_closed(
 class _ParallelProbeTransport:
     """Thread-safe mock transport measuring concurrent wait_ready overlap."""
 
-    def __init__(self, *, wait_sleep_s: float = 0.25, fail_ready_roles: set[str] | None = None):
+    def __init__(
+        self, *, wait_sleep_s: float = 0.25, fail_ready_roles: set[str] | None = None,
+        ready_barrier: threading.Barrier | None = None,
+    ):
         self.wait_sleep_s = wait_sleep_s
+        self.ready_barrier = ready_barrier
         self.fail_ready_roles = set(fail_ready_roles or ())
         self._lock = threading.Lock()
         self.alive: set[str] = set()
@@ -413,7 +421,10 @@ class _ParallelProbeTransport:
             if self._inflight_ready > self.max_concurrent_ready:
                 self.max_concurrent_ready = self._inflight_ready
         try:
-            time.sleep(self.wait_sleep_s)
+            if self.ready_barrier is not None:
+                self.ready_barrier.wait()
+            else:
+                time.sleep(self.wait_sleep_s)
             return role_name not in self.fail_ready_roles
         finally:
             with self._lock:
@@ -480,34 +491,56 @@ def _build_reader_fanout_orchestrator(
     return orch, log, writer, state_dir
 
 
-def test_parallel_8lane_reader_fanout_prewarm_overlaps_readiness_and_preserves_order(
-    tmp_path: Path,
-) -> None:
-    transport = _ParallelProbeTransport(wait_sleep_s=0.25)
-    orch, log, writer, state_dir = _build_reader_fanout_orchestrator(
-        tmp_path,
-        lane_count=8,
-        transport=transport,
-    )
-    ev = writer.append(ZfEvent(
+def _candidate_ready(writer: EventWriter) -> ZfEvent:
+    return writer.append(ZfEvent(
         type="candidate.ready",
         actor="zf-cli",
         origin="kernel",
         payload={"workflow_run_id": "run-p8", "task_id": "TASK-CAND"},
     ))
 
-    t0 = time.monotonic()
+
+@pytest.mark.perf
+def test_parallel_8lane_reader_fanout_cold_start_budget(tmp_path: Path) -> None:
+    """Include launch artifacts, persistence and ordered dispatch in the end-to-end budget."""
+    transport = _ParallelProbeTransport(wait_sleep_s=0.25)
+    orch, _, writer, _ = _build_reader_fanout_orchestrator(tmp_path, transport=transport)
+    ev = _candidate_ready(writer)
+    started = time.monotonic()
     orch.run_once(events=[ev])
-    elapsed_s = time.monotonic() - t0
-
-    # Serial wait_ready + post_ready_delay across 8 lanes would take >= 6.0s; bounded parallel overlaps them.
-    assert transport.max_concurrent_ready >= 4, f"expected concurrent wait_ready, got {transport.max_concurrent_ready}"
-    assert elapsed_s < 2.5, f"expected overlapped parallel boot < 2.5s, took {elapsed_s:.2f}s"
-
-    # Exactly 1 spawn and 1 wait_ready per lane (no double activation in Phase 4).
-    assert len(transport.spawned) == 8
-    assert len(transport.wait_ready_calls) == 8
+    elapsed = time.monotonic() - started
     assert transport.sent == [f"verify-lane-{i}" for i in range(8)]
+    assert elapsed < 2.5, (elapsed, orch._last_fanout_dispatch_timing)
+
+
+def test_reader_prewarm_respects_single_worker_limit(tmp_path: Path, monkeypatch) -> None:
+    dispatch = fanout_parallel_dispatch.dispatch_reader_fanout_batch
+    monkeypatch.setattr(
+        fanout_parallel_dispatch, "dispatch_reader_fanout_batch", partial(dispatch, max_parallel_ready=1),
+    )
+    transport = _ParallelProbeTransport(wait_sleep_s=0.1)
+    orch, _, writer, _ = _build_reader_fanout_orchestrator(tmp_path, lane_count=2, transport=transport)
+    orch.run_once(events=[_candidate_ready(writer)])
+    assert transport.max_concurrent_ready == 1
+    assert transport.wait_ready_calls == transport.sent == ["verify-lane-0", "verify-lane-1"]
+
+
+def test_parallel_8lane_reader_fanout_prewarm_overlaps_readiness_and_preserves_order(
+    tmp_path: Path,
+) -> None:
+    # Each readiness poll must start before any can finish. A missing worker breaks
+    # the barrier for the entire batch instead of leaving the remaining lanes blocked.
+    ready = threading.Barrier(8, timeout=5)
+    transport = _ParallelProbeTransport(ready_barrier=ready)
+    orch, log, writer, state_dir = _build_reader_fanout_orchestrator(tmp_path, transport=transport)
+    orch.run_once(events=[_candidate_ready(writer)])
+    assert not ready.broken
+    assert transport.max_concurrent_ready == 8
+
+    expected = [f"verify-lane-{i}" for i in range(8)]
+    assert transport.spawned == expected
+    assert sorted(transport.wait_ready_calls) == expected
+    assert transport.sent == expected
 
     events = log.read_all()
     dispatched = [e for e in events if e.type == "fanout.child.dispatched"]
@@ -520,6 +553,9 @@ def test_parallel_8lane_reader_fanout_prewarm_overlaps_readiness_and_preserves_o
     assert timing["children_total"] == 8
     assert timing["roles_prewarmed"] == 8
     assert timing["roles_failed"] == 0
+    # The real provider settling delays still run after the barrier. Serializing
+    # those eight 500 ms waits would violate the original readiness budget.
+    assert 0 < timing["prewarm_ready_wait_ms"] < 2500, timing
     assert timing["first_child_latency_ms"] <= timing["last_child_latency_ms"]
     timing_file = state_dir / "projections" / "fanout-dispatch-timing.json"
     assert timing_file.is_file()
