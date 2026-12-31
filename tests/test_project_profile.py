@@ -142,7 +142,7 @@ def test_recommend_build_maps_to_prd_flow(tmp_path):
     assert r.archetype == "zaofu-prd-v5-production-claude"  # versioned flow (Claude default)
     assert r.catalog == "flow" and r.backend == "claude"
     assert r.harness_profile == "strict"
-    assert "ruff check ." in r.required_checks and "npm test" in r.required_checks
+    assert "ruff check ." in r.required_checks and "npm test --prefix web" in r.required_checks
 
 
 def test_recommend_backend_codex_flow(tmp_path):

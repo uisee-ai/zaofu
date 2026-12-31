@@ -16,6 +16,7 @@ from zf.runtime.workflow_request_concurrency import WorkflowRequestConflict
 from zf.runtime.workflow_requirement_specs import normalize_clarification_answers
 
 _FAMILIES = {"PrdFlow": "prd", "IssueFlow": "issue", "RefactorFlow": "refactor", "Workflow": "workflow"}
+_TARGET_PROMPT = "Please provide target_root for prd."
 _INPUT_PROMPT = "Confirm the requirements source for prd."
 
 
@@ -64,6 +65,15 @@ def merge_questions(questions: list[str], kind: str, missing: list[str] | None =
 def review_questions(request: dict[str, Any]) -> list[str]:
     kind = _FAMILIES.get(str(request.get("selected_flow_family")), request.get("kind", ""))
     return merge_questions(request.get("open_questions") or [], kind)
+
+
+def review_form_questions(state_dir: Path, root: Path, request: dict[str, Any]) -> list[str]:
+    """Leave the target pending for the structured source confirmation on the next revision."""
+    questions = review_questions(request)
+    if len(questions) > 1 and _TARGET_PROMPT in questions:
+        if input_offer(state_dir, root, {**request, "open_questions": [_TARGET_PROMPT]}):
+            return [q for q in questions if q != _TARGET_PROMPT]
+    return questions
 
 
 def continue_input_review(
@@ -132,7 +142,7 @@ def input_offer(state_dir: Path, root: Path, request: dict[str, Any]) -> dict[st
         return None
     # Only a mechanical binding decision can be replaced with a structured answer.
     # Questions containing extra decisions stay visible in the free-text form.
-    if question not in ("Please provide target_root for prd.", _INPUT_PROMPT) and not _is_binding_question(question, source):
+    if question not in (_TARGET_PROMPT, _INPUT_PROMPT) and not _is_binding_question(question, source):
         return None
     return {"source": source, "digest": hashlib.sha256(raw).hexdigest(),
             "target": str(target.resolve().relative_to(root)), "project": root.name}

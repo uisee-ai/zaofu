@@ -17,8 +17,7 @@ test("drafts and late attachments stay with their original thread", async ({ pag
       version_id: "v1", storage_uri: "artifact:v1", digest: "sha256:one", logical_name: "attachments/spec.txt",
     } } });
   });
-  await page.goto("/?project=ui-review&page=board");
-  await page.getByRole("button", { name: "Open zaofu" }).click();
+  await page.goto("/tests/kanban-agent.html?project=ui-review");
   const panel = page.getByRole("dialog", { name: "zaofu" });
   const input = panel.locator("textarea.headless-input");
   await panel.getByRole("button", { name: "Add to message" }).click();
@@ -46,7 +45,6 @@ test("drafts and late attachments stay with their original thread", async ({ pag
   await expect(input).toHaveValue("main draft");
   await expect(panel.getByText("spec.txt", { exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Open zaofu" }).click();
   await expect(page.locator("textarea.headless-input")).toHaveValue("main draft");
   await expect(page.getByText("spec.txt", { exact: true })).toBeVisible();
 });
@@ -62,8 +60,7 @@ test("Plan reference follows its draft across threads and reload", async ({ page
       },
     }));
   });
-  await page.goto("/?project=ui-review&page=board");
-  await page.getByRole("button", { name: "Open zaofu" }).click();
+  await page.goto("/tests/kanban-agent.html?project=ui-review");
   const panel = page.getByRole("dialog", { name: "zaofu" });
   await expect(panel.getByText("Delivery plan", { exact: true })).toBeVisible();
   await panel.getByRole("button", { name: "New zaofu chat" }).click();
@@ -71,7 +68,6 @@ test("Plan reference follows its draft across threads and reload", async ({ page
   await panel.locator(".agent-thread-chip").filter({ hasText: "main" }).click();
   await expect(panel.getByText("Delivery plan", { exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Open zaofu" }).click();
   await expect(page.getByText("Delivery plan", { exact: true })).toBeVisible();
   await expect(page.locator("textarea.headless-input")).toHaveValue("Question about plan");
 });
@@ -102,8 +98,7 @@ test("draft and delayed upload remain in their original project", async ({ page 
     await route.fulfill({ json: { artifact: { version_id: "project-v1", storage_uri: "artifact:v1", digest: "sha256:one", logical_name: "attachments/a.txt" } } });
   });
   try {
-    await page.goto("/?project=ui-review&page=board");
-    await page.getByRole("button", { name: "Open zaofu" }).click();
+    await page.goto("/tests/kanban-agent.html?project=ui-review");
     const panel = page.getByRole("dialog", { name: "zaofu" });
     const input = panel.locator("textarea.headless-input");
     await input.fill("project A draft");
@@ -137,8 +132,7 @@ test("partial upload failure preserves successful attachments", async ({ page })
       await route.fulfill({ status: 500, json: { reason: "upload failed" } });
     }
   });
-  await page.goto("/?project=ui-review&page=board");
-  await page.getByRole("button", { name: "Open zaofu" }).click();
+  await page.goto("/tests/kanban-agent.html?project=ui-review");
   const panel = page.getByRole("dialog", { name: "zaofu" });
   await panel.locator('input[type="file"]').setInputFiles([
     { name: "first.txt", mimeType: "text/plain", buffer: Buffer.from("one") },

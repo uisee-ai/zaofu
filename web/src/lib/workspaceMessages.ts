@@ -372,6 +372,7 @@ export const WORKSPACE_MESSAGES: Record<string, string> = {
   "Proposed content": "拟写入的内容",
   "This will replace the entire file.": "原文件的全部内容将被替换。",
   "This will erase all content in the file.": "原文件的内容将被全部清空。",
+  "Approval also creates any missing folders for this document.": "批准后也会为此文档创建缺失的目录。",
   "Saving does not run code. Further writes require approval.": "保存文件不会运行代码。再次写入仍需你批准。",
   "Saving does not run code. Opening this page may run its scripts.": "保存网页不会运行代码。打开网页时，浏览器可能会运行其中的脚本。",
   "Could not submit your decision. Check that the request is still current.": "决定未能提交，请确认这项请求是否仍然有效。",

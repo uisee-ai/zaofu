@@ -250,8 +250,16 @@ export function WorkflowClarificationPanel({
           })}
           questions={questionBatch.map((question, index) => ({
             id: `workflow-question-${index + 1}`,
-            header: "Clarification",
-            question,
+            header: t("确认需求", "Clarification"),
+            question: question === "Please provide target_root for prd."
+              ? t("在哪个项目目录开发？", "Which project folder should be used?")
+              : question === "Confirm the requirements source for prd."
+                ? t("请确认需求来源。", "Confirm the requirements source.")
+                : question.startsWith("独立产品验收需要对必测用户流程至少采样 3 次。")
+                  ? question.replace("（p95_budget_ms）", "")
+                  : question.startsWith("What p95 latency limit do you approve for the mandatory independent product journey ")
+                    ? question.replace(" (p95_budget_ms)", "")
+                    : question,
             inputPlaceholder: t("输入你的回答…", "Type a concrete answer."),
             required: true,
           }))}

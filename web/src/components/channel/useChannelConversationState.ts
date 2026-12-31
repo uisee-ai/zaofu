@@ -49,12 +49,19 @@ export function useChannelComposerDraft(
   const draft = record.draft;
   const currentKey = useRef(key);
   currentKey.current = key;
+  // The editor can mount after the channel list resolves. Restore once per node and scope.
+  const restored = useRef<{ key: string; node: HTMLDivElement } | null>(null);
   useLayoutEffect(() => {
-    if (editor.current) {
-      if (draft.html) editor.current.innerHTML = draft.html;
-      else editor.current.textContent = draft.text;
+    const node = editor.current;
+    if (!node) {
+      restored.current = null;
+      return;
     }
-  }, [key]);
+    if (restored.current?.key === key && restored.current.node === node) return;
+    restored.current = { key, node };
+    if (draft.html) node.innerHTML = draft.html;
+    else node.textContent = draft.text;
+  });
   useEffect(() => {
     if (record.key !== key) return;
     if (draft.text || draft.attachments.length || draft.clientMessageId) {

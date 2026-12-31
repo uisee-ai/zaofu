@@ -4,7 +4,7 @@ import { common, createLowlight } from "lowlight";
 const colors = createLowlight(common);
 const aliases: Record<string, string> = {
   tsx: "typescript", jsx: "javascript", cjs: "javascript", mjs: "javascript",
-  htm: "xml", html: "xml", vue: "xml", sh: "bash", toml: "ini", h: "cpp",
+  htm: "xml", html: "xml", svg: "xml", vue: "xml", sh: "bash", toml: "ini", h: "cpp",
 };
 
 export interface Token { text: string; style: string }

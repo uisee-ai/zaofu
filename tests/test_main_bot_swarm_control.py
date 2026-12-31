@@ -26,10 +26,12 @@ def swarm(lab, monkeypatch):
         stage, who = re.findall(r"Swarm board / (\w+)\. You are (\w+)\.", prompt)[-1]
         calls.append((stage, who, kw.get("model"), prompt))
         msg = "updated" if "new period" in prompt else "original"
+        if stage == "work" and who == "Writer":
+            (cwd / "a.txt").write_text("ok")
         if stage == "plan":
             names = json.loads(re.findall(r"Authors: (\[.*?\])", prompt)[-1])
             msg = json.dumps(dict(assignments={k: "Investigate " + k for k in names}))
-        if stage in ("verify", "design_review"):
+        if stage in ("verify", "design_review", "team_verify"):
             review = dict(version=re.findall(r"Version: (sha256:[a-f0-9]+)", prompt)[-1],
                           verdict="pass", evidence="Aligned")
             if '"clarify"' in prompt:
@@ -72,7 +74,7 @@ def swarm(lab, monkeypatch):
         while time.monotonic() < end:
             ticks[-1]()
             d = client.get(API + "/channel-teams", params=dict(channel=link["channel"],
-                                                              topic="main")).json()["swarms"][0]["boards"][0]
+                                                              topic=link["topic"])).json()["swarms"][0]["boards"][0]
             if until(d):
                 return d
             assert d["phase"] == "pending", d["reason"]
@@ -80,6 +82,43 @@ def swarm(lab, monkeypatch):
         pytest.fail("Board failed to make progress")
 
     return client, launch, post, advance, calls, cwd
+
+
+def test_chat_board_is_private_and_has_an_independent_receipt(swarm):
+    client, launch, post, advance, calls, _ = swarm
+    launch["destination"] = "chat"
+    link = post(launch)["link"]
+    assert not link["channel"] and link["topic"] == link["swarm"]
+    assert post(launch)["replayed"] and not calls
+    for channel, topic in [("", "main"), ("ch-" + link["swarm"], "main"), ("", "other")]:
+        assert not client.get(API + "/channel-teams", params=dict(channel=channel, topic=topic)).json()["swarms"]
+    board = advance(link)
+    assert board["phase"] == "reviewed"
+    accept = dict(link, action="swarm_board_accept", request_id="sign", id=board["id"],
+                  version=board["version"], confirmed=True)
+    assert client.post(TEAM, json=dict(accept, topic="main")).status_code == 409
+    assert client.get(TEAM, params={"accepted": board["version"]}).status_code == 409
+    assert post(accept)["ok"]
+    receipt = client.get(TEAM).json()["accepted"]
+    assert receipt["checkout_id"] == launch["checkout_id"] and "summary" not in receipt
+    assert client.get(TEAM, params={"accepted": "old"}).status_code == 409
+    quote = client.get(TEAM, params={"accepted": receipt["version"]}).json()["accepted"]
+    assert quote["summary"] == board["summary"] and "posts" not in quote
+    assert client.get(TEAM).json()["swarms"][0]["phase"] == "accepted"
+
+
+def test_launch_into_existing_topic_requires_a_live_channel(swarm):
+    client, launch, post, advance, calls, _ = swarm
+    link = post(launch)["link"]
+    advance(link)
+    linked = dict(launch, destination="existing", request_id="second", channel=link["channel"], topic="main",
+                  workers=[dict(name="Accessibility")], lead="Design", qa="Check")
+    assert client.post(TEAM, json=dict(linked, topic="wrong")).status_code == 409
+    assert client.post(TEAM, json=dict(linked, destination="chat")).status_code == 409
+    second = post(linked)["link"]
+    assert second["swarm"] != link["swarm"] and second["channel"] == link["channel"]
+    assert post(linked)["replayed"]
+    assert advance(second)["phase"] == "reviewed"
 
 
 def test_launch_and_redirect_while_summary_is_in_flight(swarm):
@@ -255,3 +294,169 @@ def test_scoped_operator_resolution_retains_only_the_other_verified_writer(swarm
     assert [who for stage, who, *_ in calls if stage == "work"] == ["Data", "Views", "Views"]
     assert [p["sender"] for p in final["posts"] if p["stage"] == "verify"].count(ids["Views"]) == 2
     assert final["final_review"]["versions"] == final["verified"]
+
+
+def test_lite_board_fans_out_once_and_has_no_qa_claim(swarm):
+    client, launch, post, advance, calls, _ = swarm
+    lite = dict(launch, lite=True, destination="chat", retry_read=True)
+    for extra in (dict(quality=True), dict(mode="execute"), dict(design="risk"),
+                  dict(workers=[dict(name="Write", files=["x"])])):
+        assert client.post(TEAM, json=dict(lite, **extra)).status_code == 409
+    link = post(lite)["link"]
+    assert post(lite)["replayed"]
+    board = advance(link)
+    assert board["phase"] == "summarized" and board["verified"] == {} and board["summary"]
+    assert sorted(c[0] for c in calls) == ["summary", "work", "work"]
+    assert board["verifier"] == "" and len(board["names"]) == 3
+    assert post(dict(link, action="swarm_board_accept", request_id="lite-sign", id=board["id"],
+                     version=board["version"], confirmed=True))["ok"]
+
+
+def test_pending_board_reserves_names_before_first_tick(swarm):
+    client, launch, post, advance, calls, _ = swarm
+    first = post(dict(launch, destination="chat"))["link"]
+    assert client.post(TEAM, json=dict(launch, request_id="overlap")).status_code == 409
+    second = post(dict(launch, destination="chat", lite=True, request_id="second", lead="Other",
+                       workers=[dict(name="Second")]))["link"]
+    assert first["swarm"] != second["swarm"]
+    result = advance(second)
+    assert result["phase"] == "summarized" and set(result["names"].values()) == {"Other", "Second"}
+    prior, = client.get(API + "/channel-teams", params=dict(channel="", topic=first["topic"])).json()["swarms"]
+    assert prior["boards"][0]["phase"] == "pending" and not any(c[1] == "PM" for c in calls)
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_only_the_confirmed_first_regression_runs_once(swarm, combined):
+    from zf.web.chat_checkout import checkout_catalog
+
+    client, launch, post, advance, calls, cwd = swarm
+    (cwd / "test_a.py").write_text('def test_a():\n    assert open("a.txt").read() == "ok"\n')
+    primary = next(t for t in checkout_catalog(cwd.parent / "repo")["worktrees"] if not t["linked"])
+    writer = dict(name="Writer", checkout_id=launch["checkout_id"], head=launch["head"],
+                  files=["a.txt"], test="test_a.py")
+    launch.update(mode="execute", checkout_id=primary["id"], destination="chat", workers=[writer])
+    if combined:
+        (cwd / "test_join.py").write_text((cwd / "test_a.py").read_text())
+        launch.update(integration_test="test_join.py")
+    scope = post(dict(launch, action="swarm_scope"))["scope"]
+    assert not client.get(TEAM).json()["swarms"] and not calls
+    assert "test_a.py" in scope["writers"][0]["test"]["command"]
+    launch["test_scope"] = dict(confirmed=True, version=scope["version"], until=scope["until"])
+    for drift in (dict(goal="different"), dict(request_id="other"), dict(test_scope={"confirmed": True})):
+        assert client.post(TEAM, json=dict(launch, **drift)).status_code == 409
+    link = post(launch)["link"]
+    assert post(launch)["replayed"]
+    board = advance(link)
+    assert board["phase"] == "reviewed", board["reason"]
+    assert board["test_grant"]["used"] == board["authors"] + (["combined"] if combined else [])
+    assert sum(bool(p.get("authorized_scope")) for p in board["posts"]) == 1 + combined
+    assert board["usage"]["turns"] == len(calls)
+
+
+@pytest.mark.parametrize("change", [
+    {"revision": 1}, {"pause": {"turn": "lost"}}, {"models": {"me": "other"}},
+    {"posts": [{"attempts": [{"turn": "t"}]}]}, {"expires": 0},
+])
+def test_test_scope_lapses_on_changes(change):
+    from zf.web.main_bot_swarm_consent import reserve
+
+    run = dict(phase="pending", expires=time.time() + 80, posts=[], test_grant={"until": time.time() + 20})
+    run.update(change)
+    assert reserve(run) is None and run["test_grant"]["closed"]
+
+
+def test_lost_read_retries_once_without_replaying_approvals(monkeypatch):
+    from zf.web.main_bot_swarm_control import pause_turn
+
+    monkeypatch.setattr("zf.web.main_bot_swarm_control._unchanged", lambda *_: None)
+    failed = dict(lost_lease=True, head="h", turn_id="t", current_attempt_id="a", interactions=[], state="failed")
+    for extra in ({}, {"interactions": [1]}, {"state": "cancelled"}, {"answer": "quota"}, {"lost_lease": False}):
+        run = dict(retry_read=True, posts=[], authors=[], binding={"m": {"head": "h"}})
+        post = dict(target="m", number=2, mode="ask", turn_id="t", action_id="id")
+        pause_turn(None, run, post, dict(failed, **extra))
+        if not extra:
+            assert post["state"] == "queued" and "turn_id" not in post and "action_id" not in post
+            pause_turn(None, run, post, dict(failed, turn_id="again"))
+        assert post["state"] == "paused" and run["pause"]["member"] == "m"
+
+
+def test_blocked_host_check_does_not_block_a_sibling_board():
+    from threading import Event
+
+    from zf.web.main_bot_agenda import AgendaRunner
+
+    runner = AgendaRunner()
+    started, unblock, second = Event(), Event(), Event()
+
+    def slow():
+        started.set()
+        unblock.wait(12)
+        return False
+
+    def quick():
+        started.wait(6)
+        second.set()
+        return False
+
+    try:
+        runner.bind("parent", {"board": {"phase": "pending", "id": "one"}}, slow)
+        runner.bind("parent", {"board": {"phase": "pending", "id": "two"}}, quick)
+        assert started.wait(6) and second.wait(4)
+    finally:
+        runner._stop.set()
+        unblock.set()
+        runner._thread.join(8)
+    assert not runner.armed("parent", "one") and not runner.armed("parent", "two")
+
+
+def test_lite_retry_dispatches_the_lost_reader_only(swarm, monkeypatch):
+    from zf.web import main_bot_team
+
+    _, launch, post, advance, calls, _ = swarm
+    actual = main_bot_team.team_view
+
+    def interrupted(*args, **kwargs):
+        result = actual(*args, **kwargs)
+        for member in result["members"]:
+            last = member["turns"][-1]
+            if member["name"] == "Paused" and last["state"] == "failed":
+                last.update(lost_lease=True, answer="lost_owner_lease_expired")
+        return result
+
+    monkeypatch.setattr(main_bot_team, "team_view", interrupted)
+    link = post(dict(launch, lite=True, destination="chat", retry_read=True,
+                     workers=[dict(name="Paused"), dict(name="Reader")]))["link"]
+    final = advance(link, lambda b: b["phase"] != "pending" or b.get("pause"))
+    assert final["phase"] == "summarized", final["reason"]
+    assert sorted(who for _, who, *_ in calls) == ["PM", "Paused", "Paused", "Reader"]
+    assert final["usage"]["turns"] == 4
+    assert final["posts"][0]["attempts"][0]["kind"] == "lost_lease"
+
+
+def test_revoke_consumes_no_test_and_rejects_a_different_grant():
+    from zf.web.main_bot_swarm_control import change
+    from zf.web.main_bot_swarm_consent import reserve
+
+    run = dict(binding={"author": {}}, phase="pending", posts=[], expires=time.time() + 700,
+               test_grant=dict(version="granted", until=time.time() + 500, used=[]))
+    link = dict(roster=["author"])
+    body = dict(action="swarm_board_revoke", revision=0, request_id="revoke", confirmed=True, version="granted")
+    with pytest.raises(ValueError):
+        change(None, "p", "parent", link, run, dict(body, version="other"))
+    assert change(None, "p", "parent", link, run, body) == (None, False)
+    assert change(None, "p", "parent", link, run, body) == (None, True)
+    assert run["test_grant"]["closed"] and reserve(run) is None and not run["test_grant"]["used"]
+
+
+def test_partial_billing_does_not_invent_costs_or_count_summary_as_parallel(monkeypatch):
+    from zf.web.main_bot_swarm_usage import record_usage
+
+    monkeypatch.setattr("zf.web.main_bot_compare._costs", lambda *args: {"first": 0.021})
+    times = [f"2026-12-30T01:00:0{i}Z" for i in range(6)]
+    run = dict(created=times[0], posts=[
+        dict(turn_id="first", target="A", stage="work", window=[times[0], times[3]]),
+        dict(turn_id="second", target="B", stage="work", window=[times[2], times[4]]),
+        dict(turn_id="third", target="lead", stage="summary", window=[times[4], times[5]]),
+    ])
+    record_usage(None, "project", run)
+    assert run["usage"] == dict(turns=3, elapsed=5, overlap=1, peak=2, billed=1, cost_usd=0.021)

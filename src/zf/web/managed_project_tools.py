@@ -104,6 +104,8 @@ def _replace(fd: int, name: str, expected: tuple, content: bytes) -> None:
 
 
 class ProjectTools:
+    create_doc_parents = False
+
     def __init__(self, root: Path, state: Path, approve) -> None:
         self.root = root.resolve(strict=True)
         self.state = state.resolve()
@@ -114,18 +116,30 @@ class ProjectTools:
         self.lock = Lock()
 
     @contextmanager
-    def _folder(self, parts: list[str]):
+    def _folder(self, parts: list[str], *, missing: list[str] | None = None,
+                create: tuple[int, tuple[int, int]] | None = None):
         flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
         fd = os.open(self.root, flags)
         try:
             if _dir_id(fd) != self.identity:
                 raise ValueError
             current = self.root
-            for part in parts:
+            for index, part in enumerate(parts):
                 current /= part
                 if current == self.state:
                     raise ValueError
-                child = os.open(part, flags, dir_fd=fd)
+                if create and index >= create[0]:
+                    if index == create[0] and _dir_id(fd) != create[1]:
+                        raise ValueError
+                    # Fail if another writer supplied a directory during approval.
+                    os.mkdir(part, mode=0o755, dir_fd=fd)
+                try:
+                    child = os.open(part, flags, dir_fd=fd)
+                except FileNotFoundError:
+                    if missing is None:
+                        raise
+                    missing.extend(parts[index:])
+                    break
                 os.close(fd)
                 fd = child
                 for marker in (".git", "zf.yaml"):
@@ -174,9 +188,14 @@ class ProjectTools:
             if not parts or Path(parts[-1]).suffix.lower() not in _SUFFIXES or self.root / path == self.state:
                 raise ValueError
             target = parts.pop()
-            with self._folder(parts) as fd:
+            missing: list[str] = []
+            create_docs = (name == "project_write" and self.create_doc_parents
+                           and path.startswith("docs/") and target.endswith(".md"))
+            if create_docs and self.state in (self.root / path).parents:
+                raise ValueError
+            with self._folder(parts, missing=missing if create_docs else None) as fd:
                 identity = _dir_id(fd)
-                before, text = _load(fd, target)
+                before, text = ((), "") if missing else _load(fd, target)
             if name == "project_read":
                 return (True, text) if before else (False, "File not found.")
             data = args["content"].encode()
@@ -192,8 +211,9 @@ class ProjectTools:
                 }})
                 if response.get("behavior") != "allow":
                     return False, "Operator declined or approval expired. Do not retry."
-                with self._folder(parts) as fd:
-                    if identity != _dir_id(fd):
+                create = (len(parts) - len(missing), identity) if missing else None
+                with self._folder(parts, create=create) as fd:
+                    if not create and identity != _dir_id(fd):
                         raise ValueError
                     _replace(fd, target, before, data)
             return True, "Written after operator approval."

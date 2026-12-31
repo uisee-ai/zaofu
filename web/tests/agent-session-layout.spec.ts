@@ -13,10 +13,8 @@ type Rect = {
 
 async function openKanbanAgent(page: Page) {
   const projectId = process.env.ZF_E2E_PROJECT_ID;
-  await page.goto(projectId ? `/?project=${encodeURIComponent(projectId)}` : "/");
-  const openButton = page.getByRole("button", { name: "Open zaofu" });
-  await expect(openButton).toBeVisible({ timeout: 90_000 });
-  await openButton.click();
+  const query = projectId ? `?project=${encodeURIComponent(projectId)}` : "";
+  await page.goto("/tests/kanban-agent.html" + query);
   await expect(page.getByRole("dialog", { name: "zaofu" })).toBeVisible();
 }
 

@@ -1,3 +1,5 @@
+import { loadStashes, saveStashesSync } from "./promptStashes";
+import { BriefForm } from "./BriefForm";
 import { getBoardTasks, type BoardTaskBootstrap } from "../../api/client";
 import { allBoardTasks } from "../../app/shared";
 import { usePermissionChange } from "./PermissionChange";
@@ -57,6 +59,8 @@ import {
 } from "./types";
 
 interface MainBotComposerProps {
+  recipients?: {id:string;name:string}[];
+  onAddress?: (id:string)=>void;
   startProject?: string;
   projectId: string;
   threadId: string;
@@ -84,6 +88,7 @@ interface MainBotComposerProps {
   goalText: string;
   deliveryCheck?: boolean;
   receipts?: React.ReactNode;
+  acceptedNotice?: React.ReactNode;
   onClearGoal: () => Promise<void>;
   childActivities: Array<Record<string, unknown>>;
   interactionController: MainBotInteractionController;
@@ -100,7 +105,6 @@ interface MainBotComposerProps {
   onQuickCompact: () => Promise<void>;
 }
 
-const STASH_STORAGE_KEY = "zf.mainBot.promptStash.v1";
 const LARGE_PASTE_BYTES = 32 * 1024;
 
 const STARTERS = [
@@ -114,34 +118,13 @@ const STARTERS = [
     prompt: "$zf-committee Compare the following options from development, testing and maintenance perspectives. Explain the trade-offs and recommend one." },
 ] as const;
 
-function loadStashes(projectId: string): PromptStashEntry[] {
-  try {
-    const raw = window.localStorage.getItem(`${STASH_STORAGE_KEY}:${projectId}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveStashesSync(projectId: string, list: PromptStashEntry[]): boolean {
-  try {
-    const key = `${STASH_STORAGE_KEY}:${projectId}`;
-    const serialized = JSON.stringify(list);
-    window.localStorage.setItem(key, serialized);
-    return window.localStorage.getItem(key) === serialized;
-  } catch {
-    return false;
-  }
-}
-
 interface AutocompleteCandidate {
   id: string;
   trigger: "@" | "/" | "$" | "#";
   insertText: string;
   label: string;
   description: string;
+  memberId?: string;
   attachFilePath?: string;
   attachTaskId?: string;
   skill?: MainBotSkill;
@@ -171,6 +154,7 @@ export function HandoffNotice({ projectId, taskId }: { projectId: string; taskId
 }
 
 export function MainBotComposer({
+  recipients, onAddress,
   startProject,
   projectId,
   threadId,
@@ -195,7 +179,7 @@ export function MainBotComposer({
   onStashOpened,
   goalText,
   deliveryCheck,
-  receipts,
+  receipts, acceptedNotice,
   onClearGoal,
   childActivities,
   interactionController,
@@ -357,6 +341,15 @@ export function MainBotComposer({
     if (symbol === "/") {
       const local: AutocompleteCandidate[] = onBrowserCheck && "browser".startsWith(query)
         ? [{id: "browser:preview", trigger: "/", insertText: "", label: "/browser", description: browserLabel}] : [];
+      if (!chips.length && !activeTurn && permissionTier !== "text" && draft.trimStart() === activeTrigger.rawMatch.trimStart()) {
+        for (const [label, description] of [
+          ["/swarm", language==="zh-CN" ? "并行协作与独立复核" : "Coordinate parallel work and verification"],
+          ["/swarm lite", language==="zh-CN" ? "只读并行，直接汇总" : "Parallel read-only work and summary"],
+          ["/assign", language==="zh-CN" ? "委托一位独立助手" : "Delegate to a single subagent"],
+        ]) {
+          if (label.startsWith("/"+query)) local.push({id:"agent:"+label, trigger:"/", label, insertText:label+" ", description});
+        }
+      }
       return [...local, ...(skillsCommands?.commands ?? [])
         .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
         .slice(0, 8)
@@ -395,7 +388,14 @@ export function MainBotComposer({
           attachTaskId: t.id,
         }));
     }
-    // '@' mixes workspace files + tasks
+    // A recipient must be the entire draft. Inline mentions still complete files and tasks.
+    const matches=draft===activeTrigger.rawMatch && draft.startsWith("@") && !chips.length
+      ? recipients?.filter(m=>m.name.toLowerCase().startsWith(query)) || [] : [];
+    const memberItems=matches.sort((a,b)=>Number(b.name.toLowerCase()===query)-Number(a.name.toLowerCase()===query))
+      .slice(0,5).map<AutocompleteCandidate>(m=>({
+        id:"member:"+m.id,trigger:"@",insertText:"",label:"@"+m.name,memberId:m.id,
+        description:language==="zh-CN" ? "切换到成员私聊" : "Private message",
+      }));
     const fileItems: AutocompleteCandidate[] = (fileSuggestions ?? []).slice(0, 6).map((f) => ({
       id: `file:${f.path}`,
       trigger: "@",
@@ -415,8 +415,8 @@ export function MainBotComposer({
         description: `Task · ${t.title}`,
         attachTaskId: t.id,
       }));
-    return [...fileItems, ...taskItems];
-  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel]);
+    return [...memberItems, ...fileItems, ...taskItems];
+  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel, draft, recipients, chips.length, language, activeTurn, permissionTier]);
 
   const skillError = activeTrigger?.symbol === "$" && skillsCommands?.skill_error;
   const showSkillHint = activeTrigger?.symbol === "$" && skillsCommands && !skillError && !candidates.length;
@@ -429,6 +429,11 @@ export function MainBotComposer({
   }, [acIndex, candidates.length]);
 
   const applyCandidate = (cand: AutocompleteCandidate) => {
+    if(cand.memberId && onAddress) {
+      onDraftChange("");
+      onAddress(cand.memberId);
+      return;
+    }
     const replaced = draft.replace(/(?:^|\s)([@/$#])([^\s]*)$/, (full) => {
       const leading = full.startsWith(" ") || full.startsWith("\n") ? full[0] : "";
       return `${leading}${cand.insertText}`;
@@ -569,8 +574,13 @@ export function MainBotComposer({
       return;
     }
 
+    // An exact agent command opens a local draft even while the remote catalog loads.
+    if (!e.shiftKey && e.key==="Enter" && /^\/(assign|swarm)$/i.test(draft.trim())) {
+      handleActionKey(e);
+      return;
+    }
     // A pending completion must not fall through to normal chat submission.
-    if (catalogPending && !e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
+    if (catalogPending && !candidates[acIndex]?.id.startsWith("agent:") && !candidates[acIndex]?.memberId && !e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
       e.preventDefault();
       return;
     }
@@ -670,6 +680,7 @@ export function MainBotComposer({
       />
 
       {receipts}
+      {acceptedNotice}
       {startProject && (
         <div className="mb-start-project" data-testid="mb-start-project">
           <img src="/assets/zaofu-steed-48.png" width={26} height={26} alt="" />
@@ -974,24 +985,4 @@ export function MainBotComposer({
       )}
     </div>
   );
-}
-
-function BriefForm({zh,apply}: {zh:boolean; apply:(text:string)=>void}) {
-  const fields = zh ? ["使用者", "改动范围与限制", "验收标准"] : ["Users", "Scope and constraints", "Acceptance criteria"];
-  return <form className="mb-mini-popover mb-brief-form" data-testid="brief-form" onSubmit={event=>{
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const lines = fields.flatMap((field,index)=>{
-      const value = String(data.get(String(index)) || "").trim();
-      return value ? [`- ${field} · ${value}`] : [];
-    });
-    if (lines.length) apply(lines.join("\n"));
-  }}>
-    <strong>{zh ? "补齐需求" : "Clarify requirements"}</strong>
-    {fields.map((field,index)=><label key={field} className="mb-field">{field}
-      <input className="mb-inline-input" name={String(index)} maxLength={800} autoFocus={!index} autoComplete="off"/>
-    </label>)}
-    <small className="mb-muted">{zh ? "已有信息可跳过，加入草稿后再发送。" : "Skip known details. Review the draft before sending."}</small>
-    <button type="submit" className="mb-btn-primary mb-btn-sm">{zh ? "加入草稿" : "Add to draft"}</button>
-  </form>;
 }

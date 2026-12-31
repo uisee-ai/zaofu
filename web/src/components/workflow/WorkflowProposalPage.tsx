@@ -231,7 +231,7 @@ function WorkflowProposalWorkbench({
         url.searchParams.delete("section");
         history.replaceState(null, "", url);
       }
-      setFeedback(workflowRequestFeedback(action, result));
+      setFeedback(workflowRequestFeedback(action, result, t));
       await loadRequests();
       await loadDetail();
     } catch (reason) {
@@ -604,6 +604,7 @@ function decisionFeedback(result: ActionResponse): string {
 function workflowRequestFeedback(
   action: "workflow-clarify" | "workflow-prepare",
   response: Record<string, unknown>,
+  t: ReturnType<typeof usePlanText>,
 ): ActionResponse {
   const result = asRecord(response.result);
   const blockers = asRecordArray(result.blockers);
@@ -612,7 +613,9 @@ function workflowRequestFeedback(
   const reason = textValue(response.reason)
     || blockers.map((item) => textValue(item.message) || textValue(item.title)).filter(Boolean).join("; ")
     || (action === "workflow-clarify" && status === "clarifying"
-      ? `Answers saved. ${remainingQuestions} clarification question${remainingQuestions === 1 ? "" : "s"} remain.`
+      ? t(`回答已保存，还有 ${remainingQuestions} 个问题待确认。`, remainingQuestions === 1
+        ? "Answers saved. 1 clarification question remains."
+        : `Answers saved. ${remainingQuestions} clarification questions remain.`)
       : preparationFeedback(status, response.ok === true));
   return {
     ok: response.ok === true,

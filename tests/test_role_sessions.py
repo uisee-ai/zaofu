@@ -100,3 +100,31 @@ def test_only_a_new_placement_can_restore_a_gracefully_stopped_stage(tmp_path, r
     registry.archive_task_stage_session(**{k: args[k] for k in ("workflow_run_id", "task_id", "stage", "rework_affinity_id")})
     with pytest.raises(ValueError, match="archived"):
         registry.bind_task_stage_session(**args, placement_epoch=3)
+
+
+def test_repeated_locked_reads_reparse_only_changed_yaml(tmp_path, monkeypatch):
+    from zf.core.state import role_sessions
+
+    reg = RoleSessionRegistry(tmp_path / "roles.yaml", str(tmp_path))
+    original = role_sessions.yaml.load
+    reads = []
+
+    def load(text, **kwargs):
+        reads.append(text)
+        return original(text, **kwargs)
+
+    monkeypatch.setattr(role_sessions.yaml, "load", load)
+    reg.path.write_text("roles: {dev: first}\ninstance_meta: {dev: {list: [1]}}\n")
+    reg._load()
+    reg._meta["dev"]["list"].append(2)
+    reg._load()
+    assert reg._meta["dev"]["list"] == [1]
+    other = RoleSessionRegistry(reg.path, str(tmp_path))
+    assert other._meta["dev"]["list"] == [1]
+    assert len(reads) == 1
+    reg.path.write_text("roles: {dev: other}\ninstance_meta: {dev: {list: [1]}}\n")
+    reg._load()
+    assert reg._entries["dev"] == "other" and len(reads) == 2
+    reg.path.unlink()
+    reg._load()
+    assert not reg._entries

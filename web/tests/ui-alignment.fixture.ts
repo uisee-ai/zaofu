@@ -51,6 +51,7 @@ export async function installUiFixture(page: Page, options: { manyInbox?: boolea
     else if (path.endsWith("/main-bot/providers")) json = { providers: [
       { id: "codex-headless", available: true }, { id: "antigravity-headless", available: true },
     ] };
+    else if (/\/main-bot\/threads\/[^/]+\/team$/.test(path)) json = { members: [] };
     else if (path.endsWith("/main-bot/checkouts")) json = {
       host: "test-host", default_id: "primary", branches: ["main", "feature"],
       worktrees: [{ id: "primary", path: "/workspace/studio", name: "studio", branch: "main", head: "1234567" },

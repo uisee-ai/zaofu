@@ -83,12 +83,27 @@ def _descendants() -> dict[int, tuple[int, int, str]]:
     return rows
 
 
+def _pidfd_syscall(libc, number: int, *args: int) -> int:
+    # Native Linux x86-64 and arm64 share these syscall numbers. Older libc
+    # builds may lack wrappers even when the kernel supports pidfds.
+    if (sys.platform != 'linux' or os.uname().machine not in {'x86_64', 'aarch64'}
+            or ctypes.sizeof(ctypes.c_void_p) != 8 or not hasattr(libc, 'syscall')):
+        raise OSError(errno.ENOTSUP, 'pidfd syscall ABI unavailable')
+    syscall = libc.syscall
+    syscall.restype = ctypes.c_long
+    result = syscall(ctypes.c_long(number), *(ctypes.c_long(a) for a in args))
+    if result < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return result
+
+
 def _pidfd_open(pid: int) -> int:
     if hasattr(os, 'pidfd_open'):
         return os.pidfd_open(pid)
     libc = ctypes.CDLL(None, use_errno=True)
     if not hasattr(libc, 'pidfd_open'):
-        raise OSError(errno.ENOTSUP, 'libc pidfd_open unavailable')
+        return _pidfd_syscall(libc, 434, pid, 0)
     libc.pidfd_open.argtypes = [ctypes.c_int, ctypes.c_uint]
     libc.pidfd_open.restype = ctypes.c_int
     fd = libc.pidfd_open(pid, 0)
@@ -103,7 +118,8 @@ def _pidfd_signal(fd: int, sig: int) -> None:
         return
     libc = ctypes.CDLL(None, use_errno=True)
     if not hasattr(libc, 'pidfd_send_signal'):
-        raise OSError(errno.ENOTSUP, 'libc pidfd_send_signal unavailable')
+        _pidfd_syscall(libc, 424, fd, sig, 0, 0)
+        return
     libc.pidfd_send_signal.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint]
     libc.pidfd_send_signal.restype = ctypes.c_int
     if libc.pidfd_send_signal(fd, sig, None, 0) != 0:

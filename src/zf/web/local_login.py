@@ -1,5 +1,6 @@
 """Browser authentication for an explicitly local Dashboard installation."""
 import asyncio
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ from zf.integrations.controller import binding
 class LocalGrant:
     writable: bool
     binding: str
+    revalidate: Callable[[], bool] | None = None
 
 
 current_grant: ContextVar[LocalGrant | None] = ContextVar("local_web_grant", default=None)
@@ -144,7 +146,13 @@ class LocalLoginMiddleware:
                 return await send({"type": "websocket.close", "code": 4403})
             return await response(scope, receive, send)
 
-        grant = current_grant.set(LocalGrant(not self.read_only, session_key(token) if valid else "api"))
+        key = session_key(token) if valid else "api"
+
+        def revalidate() -> bool:
+            return (not self.read_only and not self.managed_binding_present()
+                    and self.account.active_session(key))
+
+        grant = current_grant.set(LocalGrant(not self.read_only, key, revalidate if valid and not api else None))
         async def checked_receive():
             event = await receive()
             if socket and event["type"] == "websocket.receive" and (self.managed_binding_present() or not self.account.valid(token)):

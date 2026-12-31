@@ -141,3 +141,22 @@ test("preparation reports each plan blocker once and keeps independent failures"
   await expect(alerts.filter({ hasText: "Missing contract" })).toHaveCount(1);
   expect([...errors, ...writes]).toEqual([]);
 });
+
+test("preparing a workflow does not promise immediate execution", async ({ page }) => {
+  const { errors } = await installUiFixture(page);
+  await page.addInitScript(() => localStorage.setItem("zf.webActionToken", "test-token"));
+  await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
+    project_id: "ui-review", conversation_id: "kanban-agent:ui-review", default_thread_id: "orders",
+    threads: [{ thread_id: "orders", title: "Orders", bucket: "active" }],
+    counts: {}, child_activities: [], git_hooks: {},
+  } }));
+  await page.route("**/kanban-agent/pending-proposals", route => route.fulfill({ json: {
+    schema_version: "kanban-agent.pending-proposals.v1",
+    items: [{ proposal_event_id: "evt-plan", proposal_id: "plan", thread_key: "orders",
+      action: "idea-to-product", valid: true, title: "Review the dashboard", payload: { objective: "Review the dashboard" } }],
+  } }));
+  await page.goto("/?project=ui-review&page=chat");
+  await expect(page.getByTestId("mb-approve-proposal-btn")).toHaveText("Prepare workflow");
+  await expect(page.getByTestId("mb-launch-workflow-btn")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

@@ -18,11 +18,10 @@ async function checkWidth(page: Page, selector: string) {
 
 test("language, time zone and provider detection apply locally and survive refresh", async ({ page }, info) => {
   const { writes, errors } = await installUiFixture(page);
-  let checks = 0;
+  let installed = false;
   await page.route("**/main-bot/providers", route => {
     expect(route.request().method()).toBe("GET");
-    checks++;
-    return route.fulfill({ json: { providers: providers.map(p => ({ ...p, available: p.available || checks > 1 })) } });
+    return route.fulfill({ json: { providers: providers.map(p => ({ ...p, available: p.available || installed })) } });
   });
   await page.goto("/?project=ui-review&page=settings&settings=language");
   await page.getByLabel("Display language", { exact: true }).selectOption("zh-CN");
@@ -36,6 +35,7 @@ test("language, time zone and provider detection apply locally and survive refre
   await expect(qoder).toContainText("未检测到命令");
   await expect(qoder).toContainText("qodercli");
   await page.screenshot({ path: info.outputPath("settings-providers.png") });
+  installed = true;
   await page.getByRole("button", { name: "重新检测" }).click();
   await expect(qoder).toContainText("已检测到命令");
   await page.setViewportSize({ width: 390, height: 844 });

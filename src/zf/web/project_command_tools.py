@@ -86,6 +86,7 @@ class ProjectCommandTools(ProjectTools):
         self.project_root = project_root
         self.writable = approve.profile in {"workspace_writer", "dangerous_full", "isolated_writer"}
         self.review = approve.profile == "project_writer"
+        self.create_doc_parents = self.review
         self.reviewed_edits = bool(
             reviewed_edits and self.review and project_id and project_root
             and approve.turn_id and approve.attempt_id and not os.environ.get("ZF_PROJECT_SANDBOX")
@@ -121,9 +122,10 @@ class ProjectCommandTools(ProjectTools):
             return GUIDANCE + context + (
                 " Shell commands are read-only. Use project_write for allowed documents and project_edit "
                 "for a small source change. Each opens a separate review card."
+                " Missing Markdown doc folders are created after approval."
             )
         return GUIDANCE + context + " Shell commands are read-only." + (
-            " Use project_write for allowed edits, each subject to approval." if self.review else "")
+            " Use project_write for allowed edits, each subject to approval. Missing Markdown doc folders are created after approval." if self.review else "")
 
     def specs(self) -> list[dict]:
         shell = ("Run Bash to read and write files and run tests in the isolated current project."

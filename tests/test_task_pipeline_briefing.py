@@ -305,3 +305,27 @@ def test_fanout_boolean_check_is_scoped_to_verification(profile, expected):
         child_payload={"output_profile_id": profile}, has_contract_snapshot=True,
     )
     assert ("truthy numbers and strings" in "\n".join(lines)) is expected
+
+
+@pytest.mark.parametrize("profile", ["task-verify", "candidate-verify"])
+def test_verify_binds_fresh_output_directory_for_local_probes(tmp_path, profile):
+    import shlex
+    import subprocess
+    from pathlib import Path
+
+    paths = []
+    for attempt in ("first", "second"):
+        _, lines = prepare_profiled_stage_result(
+            state_dir=tmp_path / "test state",
+            child_payload={"operation_id": "op-verify-1", "attempt_id": attempt,
+                           "output_profile_id": profile, "output_profile_revision": "1"},
+            success_payload={"verification_result": {}}, run_id="run-1", cli_command="zf",
+        )
+        export = next(line for line in lines if line.startswith("export ZF_EVIDENCE_DIR="))
+        directory = Path(shlex.split(export)[1].split("=", 1)[1])
+        assert directory.is_dir() and not list(directory.iterdir())
+        assert directory.is_relative_to(tmp_path / "test state" / "tmp")
+        subprocess.run(["sh", "-ec", export + '\nprintf test > "$ZF_EVIDENCE_DIR/probe.txt"'], check=True)
+        assert (directory / "probe.txt").read_text() == "test"
+        paths.append(directory)
+    assert paths[0] != paths[1]

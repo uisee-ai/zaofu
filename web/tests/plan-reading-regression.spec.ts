@@ -57,7 +57,7 @@ test("default opens the full continuous document and preserves explicit overview
 test("real author shape: optional approval overview, unknown register quotes decisions, 21 cases remain NOT_RUN", async ({ page, request }) => {
   const dialog = await openLive(page, request, live.markdown, false);
   await expect(dialog.getByRole("button", { name: "审批概览", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(dialog.getByText("完整 PRD Preview", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Full PRD preview", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "完整原文", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "个人阅读清单：PRD、设计与执行候选 Plan", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "待决事项", exact: true }).click();
@@ -252,7 +252,7 @@ test("document typography uses a readable body size and bounds desktop line leng
 test("focused Plan keeps full Markdown and reading location while review tools stay optional", async ({ page, request }) => {
   const markdown = "# 阅读样本\n\n## 目标\n\n第一段说明。\n\n- 第一项\n\n  列表中的独立段落。\n\n> 一条引用。\n\n| 字段 | 规则 |\n|---|---|\n| name | 必填 |\n\n```python\nprint('hello')\n```\n";
   const dialog = await openLive(page, request, markdown, false);
-  await dialog.getByRole("button", { name: "专注阅读", exact: true }).click();
+  await dialog.getByRole("button", { name: "Focus reading", exact: true }).click();
   await expect(dialog.getByRole("navigation", { name: "计划审阅视图" })).toBeHidden();
   await expect(dialog.getByRole("button", { name: "Approve", exact: true })).toBeHidden();
   const paragraph = dialog.getByText("列表中的独立段落。", { exact: true });
@@ -265,10 +265,10 @@ test("focused Plan keeps full Markdown and reading location while review tools s
   await dialog.getByRole("button", { name: "目标", exact: true }).click();
   await expect(page).toHaveURL(/reader=focus/);
   await page.reload();
-  await expect(dialog.getByRole("button", { name: "返回审阅", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Return to review", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "查看源码", exact: true }).click();
   expect(await dialog.locator(".plan-document-source").textContent()).toBe(markdown);
-  await dialog.getByRole("button", { name: "返回审阅", exact: true }).click();
+  await dialog.getByRole("button", { name: "Return to review", exact: true }).click();
   await expect(dialog.getByRole("navigation", { name: "计划审阅视图" })).toBeVisible();
 });
 
@@ -298,7 +298,7 @@ for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const markdown = "# 表格阅读\n\n| 名称 | 规则 | 状态 |\n|---|---|---|\n| 保存 | 很长的规则说明允许自然换行。" + "说明".repeat(40) + " | 待验收 |\n\n| 一 | 二 | 三 | 四 | 五 | 六 | 七 | 八 | 九 | 十 |\n|---|---|---|---|---|---|---|---|---|---|\n| a | b | c | d | e | f | g | h | i | j |\n";
     const dialog = await openLive(page, request, markdown);
-    await dialog.getByRole("button", { name: "专注阅读", exact: true }).click();
+    await dialog.getByRole("button", { name: "Focus reading", exact: true }).click();
     const body = dialog.getByRole("region", { name: "计划正文", exact: true });
     const wrappers = body.locator(".agent-markdown-table-wrap");
     await expect(wrappers).toHaveCount(2);

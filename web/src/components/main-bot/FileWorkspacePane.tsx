@@ -1,3 +1,4 @@
+import { CopySource, DeviceButtons, PreviewSafety } from "./PreviewControls";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Download, Eye, FileCode2, FileText, FolderSearch, Globe, History, Image, Maximize2, Minimize2,
   Pin, PinOff, Plus, Quote, RefreshCw, X } from "lucide-react";
@@ -112,6 +113,7 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
   const entry = data?.presentation?.entry;
   const currentOnly = tab.currentOnly || data?.currentOnly;
   const hasHistory = data?.after || data?.hasMediaHistory;
+  const [phone, setPhone] = useState(false);
   const [badLink, setBadLink] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState<Range>();
@@ -234,6 +236,10 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
         {data?.after && <button type="button" aria-pressed={mode === "after"} onClick={() => change("after")}>{t("After")}</button>}
       </div>
       <div className="mb-reader-actions">
+        {html && reading && !prompt && <DeviceButtons phone={phone} change={setPhone}/>}
+        {kind === "html" && !prompt && !showingDiff && source !== undefined && !data?.truncated &&
+          <CopySource source={source}/>}
+        {html && reading && !prompt && <PreviewSafety/>}
         <button type="button" className="mb-icon-btn" aria-label={t(tab.pinned ? "Unpin tab" : "Pin tab")}
           title={t(tab.pinned ? "Unpin tab" : "Pin tab")} onClick={() => ws.update(id, { pinned: !tab.pinned })}>
           {tab.pinned ? <PinOff size={14}/> : <Pin size={14}/>}</button>
@@ -254,7 +260,7 @@ function Reader({ tab, context, onQuote, onAttach, onClose }: {
     {badLink && <div role="alert">{t("File unavailable in this workspace.")}</div>}
     {missingLine && <div role="status">{t("Line outside the available file.")}</div>}
     <div className="mb-reader-content" data-page={page} data-current={range?.from} ref={body}>
-      {html && <div hidden={!reading} className="mb-file-html"><HtmlPreviewFrame title={path} html={html}/></div>}
+      {html && <div hidden={!reading} className="mb-file-html" data-phone={phone}><HtmlPreviewFrame title={path} html={html}/></div>}
       {!data ? <p role="status">{t("Preparing preview…")}</p>
         : prompt ? <div className="mb-version-choice">
           <History size={24} aria-hidden/>

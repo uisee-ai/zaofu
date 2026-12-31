@@ -754,6 +754,9 @@ def test_channel_setup_plan_requires_explicit_mode_at_extract_and_apply() -> Non
     request = extract_plan_request(_channel_setup_answer())
     assert request is not None and request["valid"] is True
     stale_request = deepcopy(request)
+    # Replay a persisted request with its original free-form label.
+    for options in (stale_request["options"], stale_request["questions"][0]["options"]):
+        options[0]["label"] = "Quick change (Recommended)"
     stale_request["questions"][0]["options"][0]["submit_payload"].pop(
         "mode"
     )
@@ -1624,3 +1627,11 @@ def test_plan_guidance_binds_evidence_without_inventing_a_recommendation():
     assert advice["steps"] == ["Verify the export"] and "action" not in advice
     raw["options"][0]["guidance"]["evidence"] = ["Acceptance 3"]
     assert first["request_digest"] != extract()["request_digest"]
+
+
+def test_channel_setup_uses_materialized_template_identity_for_labels():
+    request = extract_plan_request(_channel_setup_answer().replace("Quick change (Recommended)", "Ops and Product"))
+    quick = request["options"][0]
+    assert quick["label"] == quick["submit_details"]["template_name"]
+    assert quick["recommended"]
+    assert quick["submit_payload"]["template_id"] == "quick-change"
