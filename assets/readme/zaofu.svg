@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="204" viewBox="0 0 1200 204" role="img" aria-labelledby="title">
+  <title id="title">ZaoFu · 造父</title>
+  <style>
+    .canvas { fill: #f6f8ff }
+    .name { fill: #151942 }
+    .cn { fill: #363a72 }
+    .trace { color: #615be2 }
+    .node { fill: #544bcf; stroke: #f6f8ff }
+    @media (prefers-color-scheme: dark) {
+      .canvas { fill: #10152c }
+      .name { fill: #f6f7ff }
+      .cn { fill: #c6caff }
+      .trace { color: #999aff }
+      .node { fill: #a9aaff; stroke: #10152c }
+    }
+  </style>
+  <defs>
+    <clipPath id="frame"><rect width="1200" height="204" rx="24"/></clipPath>
+    <linearGradient id="indigo" x2=".85" y2="1">
+      <stop stop-color="#5145dc"/><stop offset="1" stop-color="#3021af"/>
+    </linearGradient>
+    <linearGradient id="fade">
+      <stop stop-color="white"/><stop offset=".66" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="edge"><rect width="277" height="204" fill="url(#fade)"/></mask>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1.2" fill="#8889d5" opacity=".32"/>
+    </pattern>
+    <g id="stream" mask="url(#edge)">
+      <rect width="277" height="204" fill="url(#grid)"/>
+      <g fill="none" stroke="currentColor">
+        <path opacity=".14" d="M-15 192 C122 186 114 5 277 21 M-15 176 C122 173 130 29 277 32 M-15 159 C122 159 138 54 277 45 M-15 143 C122 145 146 81 277 55 M-15 125 C122 132 154 103 277 67 M-15 108 C122 119 162 126 277 79 M-15 91 C122 106 170 149 277 91 M-15 73 C122 93 178 173 277 103 M-15 56 C122 80 186 196 277 115 M-15 39 C122 67 194 219 277 127 M-15 22 C122 54 202 242 277 139"/>
+        <path opacity=".55" stroke-width="2" d="M-15 159 C122 159 138 54 277 45"/>
+        <path opacity=".38" stroke-width="2" d="M-15 56 C122 80 186 196 277 115"/>
+      </g>
+      <g class="node" stroke-width="3">
+        <circle cx="70" cy="141" r="5"/><circle cx="162" cy="86" r="6"/>
+        <circle cx="103" cy="107" r="5"/>
+      </g>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect class="canvas" width="1200" height="204"/>
+    <g class="trace"><use href="#stream"/><use href="#stream" transform="translate(1200 204) rotate(180)"/></g>
+  </g>
+  <!-- The white steed from the ZaoFu application icon. -->
+  <g transform="translate(278 37) scale(.7222)">
+    <rect width="180" height="180" rx="40" fill="url(#indigo)"/>
+    <path fill="white" fill-rule="evenodd" d="M30 42H121L143 28 139 44 160 69 158 76 151 76 141 70H124L76 125H156L140 141H74L84 149H27L101 64H31L18 57H101L113 51H48ZM137 54.5a2.6 2.6 0 1 0 5.2 0 2.6 2.6 0 1 0-5.2 0"/>
+  </g>
+  <text class="name" x="439" y="139" textLength="280" lengthAdjust="spacingAndGlyphs" font-family="Inter, Arial, 'Liberation Sans', sans-serif" font-size="104" font-weight="750" letter-spacing="-5">ZaoFu</text>
+  <circle cx="751" cy="105" r="6" fill="#8685d7"/>
+  <text class="cn" x="781" y="134" font-family="'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif" textLength="148" lengthAdjust="spacingAndGlyphs" font-size="76" font-weight="700" letter-spacing="-2">造父</text>
+</svg>
