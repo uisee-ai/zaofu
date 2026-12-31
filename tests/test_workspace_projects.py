@@ -815,10 +815,23 @@ def test_workspace_touch_remove_and_project_scoped_resource_routes(
     assert client.get(f"/api/projects/{project_b.project_id}/workdirs").status_code == 200
     assert client.get(f"/api/projects/{project_b.project_id}/workflow/graph").status_code == 200
 
-    removed = client.delete(
-        f"/api/workspace/projects/{project_b.project_id}",
-        headers={"x-zf-web-token": "test-token"},
-    )
+    headers = {"x-zf-web-token": "test-token"}
+    path = f"/api/workspace/projects/{project_b.project_id}"
+    protected = client.delete("/api/workspace/projects/default", headers=headers)
+    assert protected.status_code == 409 and protected.json()["status"] == "server_default"
+
+    def unavailable(project_id: str) -> bool:
+        raise RuntimeError("private removal context")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("zf.integrations.controller.project_admission.remove_registered_project", unavailable)
+        pending = client.delete(path, headers=headers)
+        assert pending.status_code == 409 and pending.json()["status"] == "project_removal_pending"
+        assert "private removal context" not in pending.text
+        assert WorkspaceRegistry().get(project_b.project_id) is not None
+
+    removed = client.delete(path, headers=headers)
+    assert client.delete(path, headers=headers).status_code == 404
     assert removed.status_code == 200
     assert removed.json()["status"] == "removed"
     assert (state_b / "kanban.json").exists()
