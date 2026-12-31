@@ -1554,25 +1554,9 @@ def create_app(
         if auth_error:
             status_code = int(auth_error.pop("_status_code", 403))
             return JSONResponse(auth_error, status_code=status_code)
-        # The server's own default project is re-injected into every project
-        # listing (see _workspace_projects_payload), so removing it from the
-        # registry is a silent no-op. Reject it honestly instead.
-        if default_project_id and project_id in {"default", default_project_id}:
-            return JSONResponse({
-                "ok": False,
-                "status": "server_default",
-                "project_id": project_id,
-                "reason": (
-                    "cannot remove the project the server was started with; "
-                    "restart `zf web` (or use --workspace-only) to drop it"
-                ),
-            }, status_code=409)
-        removed = WorkspaceRegistry().remove(project_id)
-        return JSONResponse({
-            "ok": removed,
-            "status": "removed" if removed else "not_found",
-            "project_id": project_id,
-        }, status_code=200 if removed else 404)
+        from zf.web.project_removal import removal_response
+
+        return removal_response(project_id, default_project_id)
 
     def _etag_json(payload, request: Request) -> Response:
         """JSONResponse + ETag/304. The snapshot cache serves the same object

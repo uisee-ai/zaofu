@@ -84,6 +84,9 @@ class WorkspaceTransport:
                             or not isinstance(grant.get('expires_at'), (int, float))
                             or grant['expires_at'] <= time.time()):
                         raise ValueError('historical telemetry handoff identity mismatch')
+                    # Only the authenticated successor may retry a heartbeat that
+                    # raced the old writer's drain. Preserve its original wire identity.
+                    outbox.retry_drained_heartbeat(origin['origin_id'])
                 identifiers = outbox.quarantined_ids(origin['origin_id']) or ['watermark-only']
                 for start in range(0, len(identifiers), 32):
                     response = self.request('GET', '/internal/v1/me/receipt-dispositions', params={

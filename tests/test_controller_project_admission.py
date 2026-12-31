@@ -222,13 +222,18 @@ def test_managed_boundary_imports_in_a_fresh_worker_process():
 
 
 @pytest.mark.parametrize('wrong_grant', [False, True])
-def test_cloud_delivery_obtains_bounded_handoff_before_historical_replay(cloud, wrong_grant):
+@pytest.mark.parametrize('quarantined', [False, True])
+def test_cloud_delivery_obtains_bounded_handoff_before_historical_replay(cloud, wrong_grant, quarantined):
     from zf.integrations.controller.outbox import Outbox
     from zf.integrations.controller.workspace import observation, heartbeat
     config, peer = cloud
     old = Installation(config).credentials()
     outbox = Outbox(config.state_dir, observation(config, old))
     heartbeat(outbox, old['generation'], [])
+    if quarantined:
+        outbox.acknowledge(outbox.pending(32), {'protocol':'zfc.telemetry.v1',
+                           'results':[{'status':'rejected', 'reason':'receipts_only'}]})
+        assert outbox.status()['quarantined_records'] == 1
     peer.deployment_id, peer.generation = 'successor', 2
     credentials = {**old, 'deployment_id': 'successor', 'generation': 2}
     outbox = Outbox(config.state_dir, observation(config, credentials))
@@ -329,3 +334,41 @@ def test_model_bound_startup_keeps_per_turn_and_unbound_roles():
     apply_startup_policy(config, SimpleNamespace(defaults={"codex": "model"}))
     assert not manager.resident_agent.enabled and not config.runtime.autoresearch_resident.enabled
     assert [r.lifecycle.mode for r in config.roles] == ["on_demand", "eager", "eager"]
+
+
+def test_cloud_release_keeps_private_receipt_context_and_retries_lost_reply(cloud):
+    from zf.core.workspace.registry import WorkspaceRegistry
+    from zf.integrations.controller.workspace import project_contexts
+    from zf.integrations.controller.project_admission import remove_registered_project
+    config, peer = cloud
+    first = initialize(config.project_root / 'first').registered_project
+    second = initialize(config.project_root / 'second').registered_project
+    registry = WorkspaceRegistry(workspace=config.workspace)
+    old, attempts = peer.handle, []
+
+    def handle(request):
+        if request.url.path != '/internal/v1/me/projects/remove':
+            return old(request)
+        data = json.loads(request.content)
+        attempts.append(data)
+        if len(attempts) == 1:
+            peer.policy['projects'].remove(second.project_id)
+            peer.policy['version'] += 1
+            raise httpx2.ReadTimeout('response lost')
+        return httpx2.Response(200, json=dict(protocol='zfc.control.v1', admitted=False,
+            workspace_id=config.workspace_id, deployment_id=peer.deployment_id, generation=peer.generation,
+            project_id=second.project_id, policy_version=peer.policy['version']))
+
+    peer.handle = handle
+    with pytest.raises(ManagedDenied):
+        remove_registered_project(second.project_id)
+    assert registry.get(second.project_id)
+    assert remove_registered_project(second.project_id)
+    assert attempts[0] == attempts[1]
+    assert not registry.get(second.project_id) and registry.get(first.project_id)
+    assert peer.policy['projects'] == [first.project_id]
+    assert peer.policy['applied_version'] == peer.policy['version']
+    credentials = Installation(config).credentials()
+    assert len(project_contexts(config, credentials, [second.project_id])) == 1
+    with WorkspaceTransport(config, credentials) as transport:
+        apply_policy(config, credentials, transport, Installation(config))

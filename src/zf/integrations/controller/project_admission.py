@@ -109,3 +109,62 @@ def admit_project(context, workspace):
         if policy['version'] < result['policy_version'] or entry.project_id not in policy['projects']:
             raise ManagedDenied('cloud Project grant was superseded')
     return entry
+
+
+def retired_name(project_id: str) -> str:
+    return 'retired-' + hashlib.sha256(project_id.encode()).hexdigest() + '.json'
+
+
+def retired_entry(config, project_id: str):
+    """Resolve only receipt-draining contexts, never an active execution grant."""
+    from zf.core.workspace.registry import WorkspaceProject
+    from zf.integrations.controller.binding import approved_projects, retired_projects
+
+    if project_id not in retired_projects(config) or project_id in approved_projects(config):
+        return None
+    return WorkspaceProject.from_dict(json.loads(private_read(Installation(config).path / retired_name(project_id))))
+
+
+def remove_registered_project(project_id: str) -> bool:
+    """Release the policy slot before hiding a project. Files and receipts stay local."""
+    from zf.integrations.controller.binding import ManagedDenied, managed_config
+    from zf.integrations.controller.workspace import apply_policy
+
+    config = managed_config()
+    if not config:
+        return WorkspaceRegistry().remove(project_id)
+    registry = WorkspaceRegistry(workspace=config.workspace)
+    entry = registry.get(project_id)
+    if not entry:
+        return False
+    if config.hosting != 'cloud':
+        raise ManagedDenied('Release managed Projects through Controller first')
+    install = Installation(config)
+    pid = entry.project_id
+    with locked_path(install.path / intent_name(entry.root), timeout_seconds=30):
+        credentials = install.credentials()
+        # Keep the path private, including after a lost ACK or process restart.
+        install.write(retired_name(pid), entry.to_dict())
+        saved = json.loads(private_read(install.path / 'policy.json'))
+        try:
+            with WorkspaceTransport(config, credentials) as transport:
+                if pid in saved['projects']:
+                    body = dict(protocol='zfc.control.v1', project_id=pid,
+                                generation=credentials['generation'], policy_version=saved['version'])
+                    body['request_id'] = str(uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(body, sort_keys=True)))
+                    reply = transport.request('POST', '/internal/v1/me/projects/remove', body)
+                    if (reply.get('protocol') != body['protocol'] or reply.get('admitted') is not False
+                            or reply.get('workspace_id') != config.workspace_id
+                            or reply.get('deployment_id') != credentials['deployment_id']
+                            or reply.get('generation') != credentials['generation']
+                            or reply.get('project_id') != pid or type(reply.get('policy_version')) is not int):
+                        raise ManagedDenied('Cloud Project release identity mismatch')
+                policy, *_ = apply_policy(config, credentials, transport, install)
+        except Exception:
+            raise ManagedDenied('Cloud Project release has not been confirmed') from None
+        with locked_path(install.path / 'admission', timeout_seconds=15):
+            latest = json.loads(private_read(install.path / 'policy.json'))
+            if (pid in policy['projects'] or pid in latest['projects']
+                    or latest['version'] != policy['version'] or registry.get(pid) != entry):
+                raise ManagedDenied('Project registration changed')
+            return registry.remove(pid)

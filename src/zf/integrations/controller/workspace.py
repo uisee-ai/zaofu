@@ -44,6 +44,9 @@ def project_contexts(config, credentials, project_ids):
     contexts, states, roots = [], set(), set()
     for project_id in project_ids:
         entry = registry.get(project_id)
+        if entry is None and config.hosting == 'cloud':
+            from zf.integrations.controller.project_admission import retired_entry
+            entry = retired_entry(config, project_id)
         if entry is None or entry.project_id != project_id:
             raise ValueError('policy requires an exact registered Project ID')
         root, path = Path(entry.root).resolve(), Path(entry.config_path).resolve()
