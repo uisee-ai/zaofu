@@ -74,8 +74,23 @@ export function resolvePageCompatibility(source: URLSearchParams): CompatiblePag
   const params = new URLSearchParams(source);
   let page = params.get("page") ?? "";
 
-  if (page === "roles") page = "agents";
-  else if (page === "workflow") page = "workflows";
+  if (page === "project" && params.get("agent") === "open") {
+    page = "chat";
+    // A legacy link targets its original request, never a replacement in another thread.
+    const thread = params.get("agent_thread");
+    const request = params.get("agent_request");
+    if (thread && !["focusThread", "requestEvent", "decision", "rev", "proof"].some(key => params.has(key))) {
+      params.set("focusThread", thread);
+      if (request) {
+        params.set("requestEvent", request);
+        params.set("rev", "1");
+      }
+    }
+    for (const key of ["agent", "agent_thread", "agent_request"]) params.delete(key);
+  } else if (page === "agents" || page === "roles") {
+    page = "project";
+    params.set("overview", "agents");
+  } else if (page === "workflow") page = "workflows";
   else if (page === "goal-coverage") page = "delivery-graph";
   else if (page === "process" || page === "runtime" || page === "control-room") {
     page = "observability";
@@ -102,6 +117,7 @@ export function resolvePageCompatibility(source: URLSearchParams): CompatiblePag
   if (page === "events") moveLegacyParam(params, "obs_task", "task");
   if (page === "runs") moveLegacyParam(params, "obs_run_id", "run_id");
   if (page !== "observability") params.delete("obs_tab");
+  if (page !== "project" || !["agents", "usage"].includes(params.get("overview") ?? "")) params.delete("overview");
   if (page) params.set("page", page);
   else params.delete("page");
 
@@ -125,6 +141,7 @@ export function projectionPageQuery(
   params.delete("obs_task");
   params.delete("obs_run_id");
   params.delete("obs_tab");
+  params.delete("overview");
   params.set("page", page);
   params.set(PROJECTION_QUERY_KEY[kind], id);
   return {
@@ -144,4 +161,13 @@ export function projectionSelectionForPage(
   const [kind] = entry;
   const id = params.get(PROJECTION_QUERY_KEY[kind]) ?? "";
   return id ? { id, kind } : null;
+}
+
+/** Keep delivery URLs stable while giving every mode one parent in the rail. */
+export function workItemParent(page: PageId): PageId {
+  return ["features", "workflows", "delivery", "delivery-trace", "delivery-graph"].includes(page) ? "issues" : page;
+}
+
+export function workFeatureHref(project: string, feature: string): string {
+  return "?" + new URLSearchParams({ project, page: "features", work: "goal:" + feature });
 }

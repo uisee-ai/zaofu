@@ -26,6 +26,7 @@ from zf.runtime.evolution_skill import materialize_skill_trial_arm
 from zf.runtime.evolution_skill_campaign import verify_skill_attempt_evidence
 from zf.runtime.evolution_skill_eval import classify_skill_treatment
 from zf.runtime.evolution_skill_measurement import (
+    summarize_usage,
     persist_behavior_verdicts,
     score_provider_outputs,
 )
@@ -211,6 +212,7 @@ def _execute_trial(
             archive_ref=str(archive["manifest"]),
             archive_digest=str(archive["digest"]),
         )
+        measurement["usage"] = evidence["usage"]
         cost_ref = write_immutable_json_sidecar(
             state_dir,
             {
@@ -434,7 +436,6 @@ def _run_evaluator_cases(
     runner: ProviderRunner,
 ) -> dict[str, Any]:
     outputs: list[dict[str, Any]] = []
-    usage: dict[str, float] = {"input_tokens": 0.0, "output_tokens": 0.0}
     attempt = campaign.get("attempt")
     if not isinstance(attempt, Mapping):
         raise EvolutionContractError("evolution campaign has no attempt")
@@ -466,8 +467,6 @@ def _run_evaluator_cases(
             )
             result["trajectory_ref"] = trajectory_ref
             outputs.append(result)
-            for key in ("input_tokens", "output_tokens"):
-                usage[key] += float((result.get("usage") or {}).get(key) or 0)
         return score_provider_outputs(outputs, cases, evaluator)
 
     evaluation = authority.evaluate(
@@ -484,7 +483,7 @@ def _run_evaluator_cases(
     )
     result: dict[str, Any] = {
         "outputs": outputs,
-        "usage": {key: int(value) for key, value in usage.items()},
+        "usage": summarize_usage(outputs),
         "evaluation": evaluation,
     }
     if skill_spec:

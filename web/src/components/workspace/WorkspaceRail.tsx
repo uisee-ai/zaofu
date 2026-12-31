@@ -1,11 +1,12 @@
-import { pageTitle } from "../../app/pageMetadata";
+import { preloadWorkspacePage } from "../../app/lazyRoutes";
+import { workItemParent } from "../../app/pageCompatibility";
 import { useUiPreferences } from "../../app/UiPreferences";
 // WorkspaceRail + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import type { ActionResponse, ChannelSummary, Snapshot, WorkspaceProject } from "../../api/types";
-import { Bot, CalendarClock, Gauge, GitFork, Home, Inbox, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Route, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
+import { Bot, Layers, Zap, Gauge, GitFork, Inbox, LayoutDashboard, ListTodo, Menu, MessageSquare, PanelLeft, Plus, Radio, Settings, BotMessageSquare, Trash2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { LiveState, PageId } from "../../app/sharedTypes";
+import type { PageId } from "../../app/sharedTypes";
 import { allBoardTasks, channelIdOf, channelNameOf, isObservabilityPage, projectLabelFromId } from "../../app/shared";
 
 interface RailNavItem {
@@ -18,21 +19,22 @@ interface RailNavItem {
 const COLLAPSED_KEY = "zf.sidebarCollapsed.v1";
 
 function shouldShowRailActionResult(result: ActionResponse): boolean {
-  if (result.action === "chat-orchestrator" && result.ok) return false;
+  if (["chat-orchestrator", "channel-post-message"].includes(result.action) && result.ok) return false;
   return true;
 }
 
 
 export function WorkspaceRail({
   accountControls,
+  actionReady,
   actionResult,
   activePage,
   activeProjectId,
   channels,
   channelsLoaded,
   inboxPendingCount = 0,
-  mainBotNeedsYouCount = 0,
-  liveState,
+  connection,
+  mobileTools,
   onAddProject,
   onNewChannel,
   onOpenChannel,
@@ -45,14 +47,15 @@ export function WorkspaceRail({
   snapshot,
 }: {
   accountControls?: ReactNode;
+  actionReady: boolean;
   actionResult: ActionResponse | null;
   activePage: PageId;
   activeProjectId: string;
   channels: ChannelSummary[];
   channelsLoaded: boolean;
   inboxPendingCount?: number | null;
-  mainBotNeedsYouCount?: number;
-  liveState: LiveState;
+  connection: ReactNode;
+  mobileTools?: ReactNode;
   onAddProject: () => void;
   onNewChannel: () => void;
   onOpenChannel: (channelId: string) => void;
@@ -64,7 +67,8 @@ export function WorkspaceRail({
   selectedChannelId: string;
   snapshot: Snapshot | null;
 }) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
+  const agentsPage = document.querySelector<HTMLScriptElement>("script[data-team-agents]")?.dataset.teamAgents;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(COLLAPSED_KEY) === "true"; }
@@ -145,23 +149,15 @@ export function WorkspaceRail({
   });
   const selectedProjectValue = activeProjectId || projectOptions[0]?.project_id || "";
   const selectedProject = projectOptions.find((project) => project.project_id === selectedProjectValue) ?? projectOptions[0] ?? null;
-  // 2026-07-11 operator re-decision(推翻 doc116 §6 的四项保留):Playwright
-  // 实测三页顶部 40%(feature 选择器+cockpit hero)逐像素相同,Stage Heatmap
-  // 在 Trace/Graph 双渲染 —— Delivery/Trace/Graph 收敛为单导航项 + 页内
-  // mode tab(delivery-trace/delivery-graph 深链仍有效,见 railActivePage)。
-  // Act vs watch: Workspace = what I do (decide/assign/intervene);
-  // Monitoring = what the system is doing (delivery + deep-dive).
   const workspaceNav: RailNavItem[] = [
-    { id: "chat", icon: BotMessageSquare, label: "Agent", badge: mainBotNeedsYouCount > 0 ? mainBotNeedsYouCount : undefined },
-    { id: "project", icon: Home, label: "Overview" },
+    { id: "chat", icon: BotMessageSquare, label: "Chat" },
+    { id: "project", icon: LayoutDashboard, label: "Overview" },
     { id: "inbox", icon: Inbox, label: "Inbox", badge: inboxPendingCount === null ? "?" : inboxPendingCount },
     { id: "board", icon: ListTodo, label: "Tasks" },
-    { id: "workflows", icon: GitFork, label: "Workflows" },
-    { id: "agents", icon: Bot, label: pageTitle("agents") },
-    { id: "automations", icon: CalendarClock, label: "Automations" },
+    { id: "issues", icon: Layers, label: "Work items" },
+    { id: "automations", icon: Zap, label: "Automations" },
   ];
   const monitoringNav: RailNavItem[] = [
-    { id: "delivery", icon: Route, label: "Delivery" },
     { id: "behavior-loop", icon: GitFork, label: "Loop" },
     { id: "traces", icon: Radio, label: "Traces" },
   ];
@@ -172,24 +168,23 @@ export function WorkspaceRail({
     ? "traces"
     : activePage === "runtime" || activePage === "traces" || activePage === "diagnostics"
       ? "traces"
-      : activePage === "delivery-trace" || activePage === "delivery-graph"
-        ? "delivery"
-        : activePage;
+      : workItemParent(activePage);
 
   return (
     <>
     {mobileOpen && <button className="rail-scrim" aria-label={t("Close navigation")} tabIndex={-1} type="button" onClick={() => setMobileOpen(false)} />}
-    <section ref={railRef} className={`panel project-rail ${mobileOpen ? "mobile-open" : ""} ${collapsed ? "is-collapsed" : ""}`} aria-label="Navigation rail" role={mobileOpen ? "dialog" : "region"} aria-modal={mobileOpen || undefined}>
+    <section ref={railRef} className={`panel project-rail ${mobileOpen ? "mobile-open" : ""} ${collapsed ? "is-collapsed" : ""}`} aria-label={t("Navigation rail")} role={mobileOpen ? "dialog" : "region"} aria-modal={mobileOpen || undefined}>
       <div className="section-heading">
         <div>
           <h2 className="rail-brand" aria-label="ZaoFu">
-            <span className="rail-brand-mark" aria-hidden="true">Z</span>
+            <img className="rail-brand-mark" src="/assets/zaofu-steed-48.png" width={22} height={22} alt="" />
             <span className="rail-brand-name">ZaoFu</span>
           </h2>
           {/* count removed: the unified header is the single count source (doc116 §11.2) */}
         </div>
         <div className="rail-heading-actions">
-          <span className={`status-dot ${liveState === "live" ? "ok" : "warn"}`} />
+          {!mobileOpen && mobileTools}
+          {!mobileOpen && connection}
           <button
             aria-controls="workspace-navigation"
             aria-expanded={!collapsed}
@@ -221,7 +216,7 @@ export function WorkspaceRail({
             <div className="project-switcher">
               <div className="project-switcher-row">
                 <select
-                  aria-label="Project"
+                  aria-label={t("Project")}
                   title={selectedProject?.root || selectedProjectValue}
                   value={selectedProjectValue}
                   onChange={(event) => {
@@ -235,14 +230,14 @@ export function WorkspaceRail({
                     </option>
                   ))}
                 </select>
-                <button className="project-switcher-add" title="Add Project" type="button" onClick={() => { setMobileOpen(false); onAddProject(); }}>
+                <button className="project-switcher-add" aria-label={t("Add Project")} title={t("Add Project")} type="button" onClick={() => { setMobileOpen(false); onAddProject(); }}>
                   <Plus aria-hidden="true" size={16} strokeWidth={1.8} />
                 </button>
                 <button
                   className="project-switcher-add danger"
-                  title={removeDisabled
+                  title={t(removeDisabled
                     ? "Server default project — restart `zf web` to remove it"
-                    : "Remove Project from Workspace"}
+                    : "Remove Project from Workspace")}
                   type="button"
                   disabled={removeDisabled}
                   onClick={() => { setMobileOpen(false); onRemoveProject(); }}
@@ -283,8 +278,9 @@ export function WorkspaceRail({
                 </span>
                 <span className="muted">{channel.members?.length ?? 0}</span>
             </button>
-          )) : channelsLoaded ? (
-            <span className="empty-text">No channels</span>
+          )) : channelsLoaded && activePage === "channels" ? (
+            <span className="empty-text">{actionReady ? t("No channels")
+              : language === "zh-CN" ? "当前会话没有可见频道" : "No channels visible"}</span>
           ) : (
             <button className="rail-nav-button" aria-label={t("Open Channels")} title={t("Open Channels")} type="button" onClick={() => openPage("channels")}>
               <span className="rail-nav-label">
@@ -293,7 +289,8 @@ export function WorkspaceRail({
               </span>
             </button>
           )}
-          <button className="rail-nav-button muted-action" aria-label={t("New Channel")} title={t("New Channel")} type="button" onClick={() => { setMobileOpen(false); onNewChannel(); }}>
+          <button className="rail-nav-button muted-action" aria-label={t("New Channel")} disabled={!actionReady} title={actionReady ? t("New Channel")
+            : language === "zh-CN" ? "授权后可创建频道" : "Authorize this session to create a channel."} type="button" onClick={() => { setMobileOpen(false); onNewChannel(); }}>
             <span className="rail-nav-label">
               <Plus aria-hidden="true" className="rail-nav-icon" size={16} strokeWidth={1.8} />
               <span>{t("New Channel")}</span>
@@ -307,6 +304,8 @@ export function WorkspaceRail({
       </div>
       <footer className="rail-footer">
         <RailNav title="" items={systemNav} activePage={railActivePage} onOpenPage={openPage} />
+        {agentsPage && <a className="rail-nav-button" href={agentsPage + "?project=" + encodeURIComponent(activeProjectId)}>
+          <Bot size={16} /><span>{t("Team agents")}</span></a>}
         {accountControls && <div className="rail-account">{accountControls}</div>}
       </footer>
     </section>
@@ -338,6 +337,8 @@ function RailNav({
           aria-current={activePage === item.id ? "page" : undefined}
           title={t(item.label)}
           type="button"
+          onFocus={() => preloadWorkspacePage(item.id)}
+          onPointerEnter={() => preloadWorkspacePage(item.id)}
           onClick={() => onOpenPage(item.id)}
         >
           <span className="rail-nav-label">

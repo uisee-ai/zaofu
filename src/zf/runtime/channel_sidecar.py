@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from zf.core.security.redaction import redact_obj
+from zf.runtime.channel_reply_text import reply_body
 from zf.runtime.sidecar_refs import (
     SidecarRefError,
     hydrate_sidecar_ref,
@@ -72,7 +73,8 @@ def channel_message_event_payload(
         / "messages"
         / f"{_safe_segment(message_id)}-{digest[:16]}.json"
     )
-    preview = _preview(full_text, CHANNEL_MESSAGE_PREVIEW_CHARS)
+    visible = reply_body(full_text) if payload.get("role") == "assistant" else full_text
+    preview = _preview(visible, CHANNEL_MESSAGE_PREVIEW_CHARS)
     descriptor = write_sidecar_json(
         state_dir,
         ref,

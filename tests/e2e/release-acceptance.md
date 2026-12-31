@@ -1,0 +1,114 @@
+# Local release acceptance
+
+Use a disposable clone, remove its remotes and take one clean baseline commit on
+`dev`. Keep the application checkout separate. Use distinct project roots, state
+directories, workspaces, sessions and browser profiles. Resolve each state
+directory from that project's `zf.yaml`. Record the build revision and identify
+all retries. Never repair a fixture by editing a ledger or an approval.
+
+For the 5.2-only release track, use the [fixed acceptance plan](rc52/README.md).
+It pins the Product Pulse inputs, Main prompts, permissions, workflow variants
+and per-assertion comparisons. Follow its branch and delivery rules for those
+cases. Keep historical replays separate from independent provider trials.
+
+## Automated checks
+
+Run from the application checkout with its Python 3.11 environment active.
+
+```sh
+export PYTHONPATH="$PWD/src:$PWD"
+npm --prefix web run build
+python -m pytest -q --no-cov tests/test_completion_gate_scope.py tests/test_light_delivery_approval.py tests/e2e/test_stale_contract_handoff_mock_e2e.py tests/e2e/test_observe_delivery.py
+python tests/e2e/run_inbox_review_acceptance.py
+python tests/e2e/prd_ui/run.py --provider fake --journey kanban --skip-build
+python tests/e2e/prd_ui/run.py --provider fake --journey channel --skip-build
+bash scripts/dev-premerge-gate.sh
+```
+
+The Inbox runner supplies isolated real Web/API fixtures for Plan, Channel,
+Kanban and mobile owner questions. Run Playwright in Docker. Test both the
+Studio menu and the request receipt after submission. Verify the original
+request ID and the submitted lifecycle. Keep host checks, synthetic UI inputs,
+real provider evidence and historical replay in distinct report sections.
+
+## Provider matrix
+
+Use agent-browser with a clean browser session per project. Select the intended
+model and effort in the UI and confirm them in provider session evidence. Record
+the exact Workflow 5.2 controller, verification commands and delivery branch at
+preview. Stop at each approval and inspect the pending scope. Capture the
+proposal, approval, result and final state after reopening.
+
+| Scenario | Exercise | Required evidence |
+| --- | --- | --- |
+| Main Agent | Read a unique README label, explain stable sorting, dismiss a proposed task | Correct label and ordering, no task, workflow or source change |
+| Feat | Count non-closed tickets, including duplicates | Two allowed files, Light verification, one local approval and matching Git trees |
+| Standalone Issue | Repair overdue handling at equality including zero | Demonstrate the defect on the base, pass all before/equal/after cases on candidate and delivery |
+| Linked Issue | File the same Issue after the Feat in the same project | Structured parent ID and source, new request and run, preserved Feat behavior, fresh approval |
+| PRD | Discuss a stable, ID-only shift handoff in chat, review the draft and Plan, run the approved fanout | All acceptance IDs mapped before dispatch, independent product check, verified candidate and delivery receipt |
+| Conversation | Ask for an ordering counterexample, then supply the project rule | Distinguish a provided rule from file access, retain order, exclude closed tickets |
+| Clarification | Decide whether to include missing deadlines in a closed 15-minute window | Cover both endpoints, just-outside cases, closed and missing deadlines |
+| Multi-lens | Resolve export scope, time and status questions, then synthesize and review | Bound independent signatures, matching digest, no implementation on PRD approval |
+| Swarm | Validate import rows and explain line numbers in separate worktrees | Initial combination failure, one owner reworks, independent retest, passing combined tree and final QA |
+
+For the PRD example, include a separate measurable constraint when independent
+product acceptance is enabled. A sample fixture uses 1,000 ordered records, at
+least three timed function calls, process scope and p95 at most 1,000 ms.
+Record any omitted metric as an input gap. Do not derive a latency target from
+a record count. For Swarm, keep the original text, including obsolete references.
+Open each current record and compare its digest, tree and exact reference with
+the latest QA history. Check missing, bare, Markdown, inline, foreign, failed
+and superseded citations.
+
+## Terminal evidence
+
+Start the read-only observer after initialization. Use one command per
+isolated project. The two-run example is a Feat followed by its linked Issue.
+Store reports outside the tested project.
+
+```sh
+python tests/e2e/observe_delivery.py "$ISSUE_PROJECT" --watch > "$EVIDENCE/issue.json"
+python tests/e2e/observe_delivery.py "$LINKED_PROJECT" --runs 2 --watch > "$EVIDENCE/linked.json"
+python tests/e2e/observe_delivery.py "$PRD_PROJECT" --watch > "$EVIDENCE/prd.json"
+```
+
+The release profile expects human approval before Light delivery and a Plan
+approval for fanout. Examine all recorded alerts separately, including startup
+and provider issues. The observer polls for at least ten minutes after it
+first sees all expected terminal receipts. Require a single delivery per run,
+matching candidate and delivered trees, causal parent receipts, no late
+dispatch, no recorded completion alarm and no replayed unmatched move.
+A later commit may advance the target branch.
+
+Replay the December 25 automatic Light and December 27 reviewed Light and
+fanout scenarios when those ledgers are available. Omit `--watch` for replay.
+Compare the recorded alarms with `replayed_moves`. Legacy automatic deliveries
+will also fail today's explicit approval requirement. Preserve that difference.
+The deterministic matrix exercises both Judge/Goal orders, both parent move
+sources, missing receipts, stale candidates, foreign runs and reused proofs.
+
+Also inspect `goal.dossier.inconsistent` on the same run separately from
+`runtime.attention.needed`. Use the read-only `build_goal_dossier` projection
+with the recorded events to check source freshness and delivery readiness.
+Keep any recorded inconsistency in the live result even if a later projection
+successfully replays the same evidence.
+
+## Cross-module acceptance and owner waits
+
+Run `bash scripts/dev-premerge-gate.sh` first. It includes the filtered-test,
+Python quoting, stage routing, snapshot and scoped waiting regressions.
+On the Docker host also run
+`python -m pytest tests/test_host_verification.py -m host -q --no-cov`.
+Keep the standard optional dependency list for the authorized browser run.
+
+| Journey | Independent release evidence |
+| --- | --- |
+| Handover list | Split filtering and rendering. Include both endpoints of a 15-minute window. Compare HTML and downloaded CSV, including empty rows, quotes, duplicate IDs and absence of private fields. The assembly must select a test owned by a producer or a declared existing file. |
+| Order and inventory | Assign demand and shortage to separate tasks. Verify the combined result on one frozen commit. Reject a broken nested Python command before approving the Plan. |
+| Browser receipt | Use independent projects with collection disabled and authorized. Require zero unauthorized executions, one authorized receipt, the original reviewer's reassessment and a separate product verdict. |
+| Owner handoff | Observe the same pending event in the Inbox, originating conversation and workflow. Check the owner, next step and operator rejection reason. No action can be inferred from a notice. Verify a different thread cannot read that feedback. |
+| Timeouts | Hold an assigned failed discovery child through its timeout. Release the hold and observe a fresh timeout. Check a separate dispatch and a different generation remain eligible for orphan detection. |
+
+A fresh run that does not enter a negative branch cannot prove recovery from that
+branch. Report recorded-event replay, simulated process interruption, browser
+fixtures and real-model delivery separately. Keep the original blocked runs.

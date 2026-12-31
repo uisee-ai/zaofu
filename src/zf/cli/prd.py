@@ -115,6 +115,19 @@ def _select_prd_route(config: Any, explicit_route: str) -> str:
     return "delivery:prd:standard"
 
 
+def _resolve_anchor_verification(
+    config: Any,
+    *,
+    route_id: str,
+    rel_prd_path: str,
+) -> str:
+    from zf.runtime.light_flow import light_anchor_verification, light_flow_metadata
+
+    if route_id.endswith(":light") or light_flow_metadata(config, flow_kind="prd") is not None:
+        return light_anchor_verification(config)
+    return f"Verify all acceptance criteria in {rel_prd_path} and pass automated test suite."
+
+
 def _ensure_anchor_task(
     *,
     state_dir: Path,
@@ -123,6 +136,7 @@ def _ensure_anchor_task(
     rel_prd_path: str,
     ac_ids: list[str],
     owner_role: str = "orchestrator",
+    verification: str = "",
 ) -> None:
     store = TaskStore(state_dir / "kanban.json")
     if store.get(task_id) is not None:
@@ -130,6 +144,10 @@ def _ensure_anchor_task(
     criteria = [f"Satisfy {ac} defined in {rel_prd_path}" for ac in ac_ids] or [
         f"Deliver approved PRD requirements in {rel_prd_path}"
     ]
+    resolved_verification = (
+        str(verification or "").strip()
+        or f"Verify all acceptance criteria in {rel_prd_path} and pass automated test suite."
+    )
     store.add(Task(
         id=task_id,
         title=title,
@@ -137,7 +155,7 @@ def _ensure_anchor_task(
         contract=TaskContract(
             spec_ref=rel_prd_path,
             behavior=f"Deliver PRD {title} ({rel_prd_path}) satisfying all acceptance criteria.",
-            verification=f"Verify all acceptance criteria in {rel_prd_path} and pass automated test suite.",
+            verification=resolved_verification,
             verification_tiers=["static", "runtime"],
             owner_role=owner_role,
             acceptance_criteria=criteria,
@@ -250,9 +268,15 @@ def _run_prd(args: argparse.Namespace) -> int:
         context.state_dir,
         config=context.config,
     )
-    plan_role = "orchestrator" if any(
-        getattr(r, "name", "") == "orchestrator" for r in (context.config.roles or [])
-    ) else "planner"
+    role_names = [str(getattr(r, "name", "") or "").strip() for r in (context.config.roles or [])]
+    if "orchestrator" in role_names:
+        plan_role = "orchestrator"
+    elif "planner" in role_names:
+        plan_role = "planner"
+    elif role_names:
+        plan_role = role_names[0]
+    else:
+        plan_role = "planner"
     _ensure_anchor_task(
         state_dir=context.state_dir,
         task_id=task_id,
@@ -260,6 +284,11 @@ def _run_prd(args: argparse.Namespace) -> int:
         rel_prd_path=rel_prd,
         ac_ids=ac_ids,
         owner_role=plan_role,
+        verification=_resolve_anchor_verification(
+            context.config,
+            route_id=route_id,
+            rel_prd_path=rel_prd,
+        ),
     )
     writer = EventWriter(event_log_from_project(context.state_dir, config=context.config))
     proposal = service.propose(writer, payload, actor="operator:cli", origin="cli")

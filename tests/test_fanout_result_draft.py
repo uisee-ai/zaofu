@@ -116,3 +116,39 @@ def test_task_scope_hook_only_allows_in_place_draft_edit(draft, monkeypatch, ope
             'cwd':str(draft[0].parent)}, event_log=draft[1], event_writer=draft[2], causation_id=None,
     )
     assert result == expected
+
+
+@pytest.mark.parametrize("sandbox", ["read-only", "workspace-write"])
+def test_confined_reader_can_submit_either_result_without_a_draft_write(draft, sandbox, monkeypatch):
+    from zf.cli.hook_workdir_guard import _literal_controlled_result_stdin
+    from zf.core.config.schema import ProviderSessionConfig
+
+    state, log, _, _, context, _ = draft
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.state_dir, orch.project_root, orch.event_log = state, state.parent, log
+    orch.config = ZfConfig(project=ProjectConfig(name="research"))
+    monkeypatch.setenv("ZF_CLI_CMD", "/opt/zaofu/bin/zf")
+    role = RoleConfig(name="risk", instance_id="risk", backend="codex", role_kind="reader",
+                      provider_session=ProviderSessionConfig(sandbox=sandbox))
+    briefing = orch._write_fanout_briefing(
+        role=role, context=context, child_id="risk", run_id="attempt-risk",
+        aggregate=FanoutAggregateConfig(mode="wait_for_all",
+            child_success_event="flow.discovery.child.completed", child_failure_event="flow.discovery.child.failed",
+            success_event="flow.discovery.completed", failure_event="flow.discovery.failed"),
+        child_payload={"task_id": "TASK-RESEARCH"},
+    ).read_text()
+    assert "Edit the selected payload draft in place" not in briefing
+    for label, suffix in [("Success", "completed"), ("Failure", "failed")]:
+        path = draft[3].with_name(label.lower() + ".json")
+        assert str(path) in briefing
+        cmd = briefing.split(label + " command:\n```bash\n", 1)[1].split("\n```", 1)[0]
+        assert shlex.split(cmd) == ["/opt/zaofu/bin/zf", "emit", "flow.discovery.child." + suffix,
+                                   "--actor", "risk", "--state-dir", str(state), "--payload-file", "-"]
+        body = json.loads(path.read_text())
+        assert body["run_id"] == "attempt-risk"
+        command = cmd + " <<'ZF_CHILD'\n" + json.dumps(body) + "\nZF_CHILD"
+        assert _literal_controlled_result_stdin(command)
+        assert not _literal_controlled_result_stdin(command + "\ntouch bad")
+        assert not _literal_controlled_result_stdin(command.replace("'ZF_CHILD'", "ZF_CHILD"))
+        assert not _literal_controlled_result_stdin(command.replace("--payload-file -", "--payload-file file"))
+        assert not _literal_controlled_result_stdin(command.replace("emit ", "emit other && zf emit "))

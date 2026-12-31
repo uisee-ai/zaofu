@@ -29,8 +29,9 @@ export function TaskReadingBody({ contract, title, objective }: {
   const raw = contract.acceptance_criteria;
   const criteria = [...new Set((Array.isArray(raw) ? raw : [raw]).map(criterion).filter(Boolean))];
   const intro = acceptance !== "exit_code=0" && !criteria.includes(acceptance) ? acceptance : "";
+  const manifest = contract.handoff_context_digest ? `artifacts/l1-handoff/${contract.handoff_context_digest}.json` : "";
   const outputs = Array.isArray(contract.handoff_artifacts)
-    ? [...new Set(contract.handoff_artifacts.map(text).filter(Boolean))]
+    ? [...new Set(contract.handoff_artifacts.map(text).filter(name => name && name !== manifest))]
     : [];
 
   return <>

@@ -36,6 +36,9 @@ def test_completed_probe_routes_through_controlled_retry_once(recovery, status, 
     trigger=[e for e in service.writer.event_log.read_all() if e.type==original.type][-1]
     assert trigger.payload['repaired_failure_event_id']==failure.id
     assert 'probe.json' in trigger.payload['operator_feedback'][0]
+    receipt = next(e for e in service.writer.event_log.read_all()
+                   if e.type == "runtime.action.attempt.completed" and e.payload.get("result_event_id") == trigger.id)
+    assert receipt.correlation_id == operation["workflow_run_id"]
     assert not any(e.type=='test.passed' for e in service.writer.event_log.read_all())
 
 

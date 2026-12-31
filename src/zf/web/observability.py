@@ -110,7 +110,7 @@ def register_observability_routes(
             from zf.runtime.owner_delivery_health import owner_delivery_health
             from zf.runtime.operator_inbox import build_runtime_requests
 
-            events = event_log_from_project(context.state_dir, config=context.config).read_all()
+            events = list(event_log_from_project(context.state_dir, config=context.config).read_all_readonly())
             delivery = {"available": True, "routes": owner_delivery_health(events)}
             source_requests = {"available": True, "items": build_runtime_requests(
                 context.state_dir, events, project_root=context.project_root,

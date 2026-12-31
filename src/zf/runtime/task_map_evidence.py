@@ -195,15 +195,30 @@ def dependency_closure(
     return result
 
 
+def _normalize_rel(value: str) -> str:
+    text = value.strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    if not text or text.startswith("/") or ".." in text.split("/"):
+        return ""
+    return text
+
+
 def _path_owned(path: str, pattern: str) -> bool:
-    normalized_path = path.strip().lstrip("./")
-    normalized_pattern = pattern.strip().lstrip("./")
+    normalized_path = _normalize_rel(path)
+    normalized_pattern = _normalize_rel(pattern)
     if not normalized_path or not normalized_pattern:
         return False
+    if normalized_pattern.endswith("/**"):
+        prefix = normalized_pattern.removesuffix("/**")
+        return normalized_path == prefix or normalized_path.startswith(prefix + "/")
+    if "/" not in normalized_pattern and "/" in normalized_path:
+        return False
+    if normalized_pattern.count("/") != normalized_path.count("/") and "**" not in normalized_pattern:
+        return normalized_path == normalized_pattern.rstrip("/")
     return (
         fnmatch.fnmatch(normalized_path, normalized_pattern)
         or normalized_path == normalized_pattern.rstrip("/")
-        or normalized_path.startswith(normalized_pattern.rstrip("/**") + "/")
     )
 
 

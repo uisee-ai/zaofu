@@ -546,7 +546,7 @@ def _prepare_synthesis_operation(
                        else "select-flow"),
         operation_type=WORKFLOW_SYNTHESIS_OPERATION_TYPE,
     )
-    catalog = _admission_catalog(config, project_root)
+    catalog = _admission_catalog(config, project_root, requirement=requirement)
     if (operation_context or {}).get("author_program") is True:
         from zf.runtime.workflow_program_proposal import program_policy
         catalog["run_program"] = program_policy(catalog, config)
@@ -764,6 +764,19 @@ def _admit_result(
         from zf.runtime.workflow_approval_requirements import validate_approval_requirements
         requirement = hydrate_workflow_requirement(state_dir, dict(request))
         validate_approval_requirements(parameters, requirement, required=bool(parameters.get("controller_id")))
+        from zf.runtime.workflow_registered_controller import check_workflow_version
+        selected = catalog["registered_controllers"].get(parameters.get("controller_id"))
+        if selected and selected["topology"] == "light":
+            from zf.runtime.light_flow_contract import bind_light_checks
+            bound = bind_light_checks(parameters, requirement, state_dir)
+            if bound is not parameters:
+                admit_capabilities(bound, flow_family, catalog, requested_roles, requested_skills, requested_profiles)
+                parameters = bound
+        kind = flow_family.removesuffix("Flow").lower()
+        check_workflow_version(
+            requirement, flow_family, selected["version"] if selected else catalog.get("project_version", ""),
+            selected["topology"] if selected else catalog.get("project_topologies", {}).get(kind, ""),
+        )
     except ValueError as exc:
         raise WorkflowSynthesisError(str(exc)) from exc
     from zf.runtime.plan_team_inputs import validate_plan_project_sources
@@ -838,6 +851,11 @@ def _admit_result(
         )
     except GenericWorkflowSynthesisError as exc:
         raise WorkflowSynthesisError(str(exc)) from exc
+    questions = _strings(result.get("open_questions"))
+    if flow_family == "PrdFlow":
+        from zf.runtime.workflow_clarification import prd_questions
+        role = selected.get("independent_product_role") if selected else catalog.get("project_prd_product_role")
+        questions = prd_questions(questions, requirement, registered=bool(selected), independent=bool(role))
     short_spec_body = {
         "schema_version": "workflow-short-flow-spec.v1",
         "request_id": request_id,
@@ -873,7 +891,7 @@ def _admit_result(
         "short_flow_spec_digest": str(short_spec_ref.get("sha256") or ""),
         "decision_rationale": rationale,
         "assumptions": _strings(result.get("assumptions")),
-        "open_questions": _strings(result.get("open_questions")),
+        "open_questions": questions,
         "requested_roles": requested_roles,
         "requested_skills": requested_skills,
         "requested_profiles": requested_profiles,

@@ -53,6 +53,29 @@ def reject_candidate_assignment(runtime: Any, source: ZfEvent, stage_id: str, er
     ))
 
 
+def _refactor_review_roles(runtime: Any) -> set[str]:
+    """Validate the compiled post-verification chain before assigning candidate readers."""
+    chain = (
+        ("flow-verify-bridge", "test.passed", "verify.bridge.child.completed", "verify.passed"),
+        ("flow-module-parity-scan", "verify.parity_scan.requested", "module.parity.child.completed",
+         "module.parity.scan.completed"),
+        ("flow-final-judge", "module.parity.closed", "judge.child.completed", "goal.closure.synthesized"),
+    )
+    roles = set()
+    for name, trigger, child_success, success in chain:
+        stage = next((s for s in runtime.config.workflow.stages if s.id == name), None)
+        if (stage is None or stage.trigger != trigger or stage.topology != "fanout_reader"
+                or stage.children or stage.assignment.strategy != "static_index"
+                or stage.aggregate.mode != "wait_for_all" or stage.aggregate.child_success_event != child_success
+                or stage.aggregate.success_event != success):
+            return set()
+        readers = runtime._fanout_roles(stage.roles)
+        if len(readers) != 1 or readers[0].instance_id in roles:
+            return set()
+        roles.add(readers[0].instance_id)
+    return roles
+
+
 def _assigned_reader_stage(runtime: Any, stage: WorkflowStageConfig, event: ZfEvent) -> WorkflowStageConfig:
     from zf.core.workflow.flow_metadata import flow_metadata_for
     from zf.runtime.candidate_reader_assignments import assigned_spec
@@ -99,7 +122,22 @@ def _assigned_reader_stage(runtime: Any, stage: WorkflowStageConfig, event: ZfEv
         metadata.get("discovery_skipped_by_surface")
         or str(metadata.get("change_surface") or "").strip().lower() in {"library", "backend_library"}
     )
-    if surface_skips_discovery and discovery is None and not str(metadata.get("post_verify_discovery") or "").strip():
+    discovery_profiles = {"product_completeness"}
+    if kind == "issue" and metadata.get("controller_profile") == "issue-flow-v4-task-pipeline":
+        # IssueFlow compiles its independent post-verify reader for regression impact.
+        discovery_profiles.add("regression_impact")
+    if kind == "refactor":
+        discovery_ids = _refactor_review_roles(runtime)
+        if (not discovery_ids or metadata.get("flow_kind") != kind
+                or metadata.get("controller_profile") != "refactor-flow-v4-task-pipeline"
+                or metadata.get("post_verify_discovery") != "module_parity"
+                or stage.id != "flow-lanes-verify" or stage.aggregate.success_event != "test.passed"
+                or stage.aggregate.mode != "wait_for_all" or stage.children
+                or stage.aggregate.review_strategy not in {"", "all_approve_or_one_rejects"}
+                or not required_roles <= discovery_ids):
+            raise ValueError("assigned Refactor readers require independent verification, module parity and final judge")
+        discovery_valid = True
+    elif surface_skips_discovery and discovery is None and not str(metadata.get("post_verify_discovery") or "").strip():
         discovery_valid = (
             kind in {"prd", "issue"}
             and metadata.get("flow_kind") == kind
@@ -110,14 +148,15 @@ def _assigned_reader_stage(runtime: Any, stage: WorkflowStageConfig, event: ZfEv
     else:
         discovery_valid = not (
             kind not in {"prd", "issue"} or metadata.get("flow_kind") != kind
-            or metadata.get("post_verify_discovery") != "product_completeness" or discovery is None
+            or metadata.get("post_verify_discovery") not in discovery_profiles or discovery is None
             or stage.children or (discovery.children and not specialists) or discovery.assignment.strategy != "static_index"
             or stage.aggregate.review_strategy not in {"", "all_approve_or_one_rejects"}
             or stage.aggregate.mode != "wait_for_all" or not required_roles <= discovery_ids
             or len(discovery_ids) != 1 + len(required_roles)
         )
     if not discovery_valid:
-        raise ValueError("assigned Candidate readers require wait_for_all and a wired independent product_completeness Reader")
+        expected = " or ".join(sorted(discovery_profiles))
+        raise ValueError(f"assigned Candidate readers require wait_for_all and a wired independent {expected} Reader")
     submit_modes = (metadata.get("result_protocol") or {}).get("semantic_submit_profiles") or {}
     if (result_protocol_mode(runtime.config, body) != "blocking"
             or any(submit_modes.get(profile) != "blocking" for profile in ("candidate-verify", "workflow-read"))):

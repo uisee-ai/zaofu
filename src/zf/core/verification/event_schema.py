@@ -746,6 +746,7 @@ def channel_event_schema_rules() -> dict[str, dict[str, Any]]:
             "required": ["channel_id", "member_id", "source"],
             "optional": ["thread_id", "reason"],
         },
+        "channel.member.model.updated": {"required": ["channel_id", "member_id", "model", "source"], "optional": ["thread_id"]},
         "channel.member.permissions.updated": {
             "required": ["channel_id", "member_id", "permissions", "source"],
             "optional": ["thread_id", "reason"],
@@ -1721,13 +1722,26 @@ def automation_event_schema_rules() -> dict[str, dict[str, Any]]:
     """Canonical payload contracts for Project Automation projections."""
     base = ["automation_id", "project_id", "source"]
     return {
+        "schedule.definition.changed": {"required": ["id", "revision", "operation", "at", "definition_ref", "project"]},
+        "schedule.execution.claimed": {"required": ["id", "revision", "occurrence", "definition_ref", "scheduled_at", "trigger"]},
+        "schedule.execution.submitting": {"required": ["occurrence", "submitting_task", "submission_ref"]},
+        "schedule.execution.receipted": {"required": ["occurrence", "receipt_ref"]},
+        "schedule.execution.reviewed": {"required": ["occurrence", "review_ref", "status", "reviewed_at"]},
+        "schedule.follow.registered": {"required": ["id", "definition_ref", "binding", "project"]},
+        "schedule.follow.cancelled": {"required": ["id", "binding", "project"]},
+        "schedule.execution.started": {"required": ["occurrence", "started_at", "attempt"]},
+        "schedule.execution.finished": {"required": ["occurrence", "finished_at", "status"]},
+        "schedule.execution.retry": {"required": ["occurrence", "retry_at"]},
+        "schedule.checkpoint.accepted": {"required": ["occurrence", "accepted", "result_ref"]},
+        "schedule.delivery.requested": {"required": ["occurrence", "channel", "delivery"]},
+        "schedule.delivery.finished": {"required": ["occurrence", "channel", "delivery"]},
         "automation.run.started": {
             "required": [*base, "run_id", "trigger"],
             "optional": ["window", "cursor"],
         },
         "automation.run.completed": {
             "required": [*base, "run_id", "status"],
-            "optional": ["window", "outputs", "source_events", "duration_seconds"],
+            "optional": ["window", "outputs", "source_events", "duration_seconds", "report_ref"],
         },
         "automation.run.failed": {
             "required": [*base, "run_id", "reason"],
@@ -1821,7 +1835,8 @@ def _validate_against_rule(
             continue  # missing 由 required 档负责
         value = data[key]
         empty = (
-            (isinstance(value, (list, tuple, str)) and len(value) == 0)
+            (isinstance(value, str) and not value.strip())
+            or (isinstance(value, (list, tuple, dict)) and len(value) == 0)
             or value is None
         )
         if empty:

@@ -2499,14 +2499,14 @@ def test_orchestrator_briefing_names_candidate_recovery_scope(tmp_path: Path) ->
 @pytest.mark.parametrize(
     "relative_path",
     [
-        "examples/prod/controller/prd-fanout-v3.yaml",
-        "examples/prod/controller/prd-fanout-v3-claude.yaml",
-        "examples/prod/controller/prd-light-v3.yaml",
-        "examples/prod/controller/prd-light-v3-claude.yaml",
-        "examples/prod/controller/issue-fanout-v3.yaml",
-        "examples/prod/controller/issue-fanout-v3-claude.yaml",
-        "examples/prod/controller/refactor-lane-v3.yaml",
-        "examples/prod/controller/refactor-lane-v3-claude.yaml",
+        "tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/prd-fanout-v3-claude.yaml",
+        "tests/fixtures/legacy/prod/controller/prd-light-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/prd-light-v3-claude.yaml",
+        "tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/issue-fanout-v3-claude.yaml",
+        "tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/refactor-lane-v3-claude.yaml",
     ],
 )
 def test_prod_controller_profiles_triage_after_two_failed_rework_attempts(
@@ -2521,14 +2521,14 @@ def test_prod_controller_profiles_triage_after_two_failed_rework_attempts(
 @pytest.mark.parametrize(
     ("relative_path", "expected_trigger"),
     [
-        ("examples/prod/controller/prd-fanout-v3.yaml", "flow.discovery.requested"),
-        ("examples/prod/controller/prd-fanout-v3-claude.yaml", "flow.discovery.requested"),
-        ("examples/prod/controller/issue-fanout-v3.yaml", "flow.discovery.requested"),
-        ("examples/prod/controller/issue-fanout-v3-claude.yaml", "flow.discovery.requested"),
-        ("examples/prod/controller/refactor-lane-v3.yaml", "verify.parity_scan.requested"),
-        ("examples/prod/controller/refactor-lane-v3-claude.yaml", "verify.parity_scan.requested"),
-        ("examples/prod/controller/prd-light-v3.yaml", ""),
-        ("examples/prod/controller/prd-light-v3-claude.yaml", ""),
+        ("tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml", "flow.discovery.requested"),
+        ("tests/fixtures/legacy/prod/controller/prd-fanout-v3-claude.yaml", "flow.discovery.requested"),
+        ("tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml", "flow.discovery.requested"),
+        ("tests/fixtures/legacy/prod/controller/issue-fanout-v3-claude.yaml", "flow.discovery.requested"),
+        ("tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml", "verify.parity_scan.requested"),
+        ("tests/fixtures/legacy/prod/controller/refactor-lane-v3-claude.yaml", "verify.parity_scan.requested"),
+        ("tests/fixtures/legacy/prod/controller/prd-light-v3.yaml", ""),
+        ("tests/fixtures/legacy/prod/controller/prd-light-v3-claude.yaml", ""),
     ],
 )
 def test_prod_controller_semantic_replan_route_is_declared_or_light_falls_back(
@@ -2547,9 +2547,9 @@ def test_prod_controller_semantic_replan_route_is_declared_or_light_falls_back(
     "relative_path",
     [
         "zf.yaml",
-        "examples/prod/new/prd-fanout-v2.yaml",
-        "examples/prod/new/issue-fanout-v2.yaml",
-        "examples/prod/new/refactor-lane-v2.yaml",
+        "tests/fixtures/legacy/prod/new/prd-fanout-v2.yaml",
+        "tests/fixtures/legacy/prod/new/issue-fanout-v2.yaml",
+        "tests/fixtures/legacy/prod/new/refactor-lane-v2.yaml",
     ],
 )
 def test_configs_with_orchestrator_role_close_triage_event_contract(
@@ -2577,3 +2577,36 @@ def test_admitted_child_completion_supersedes_old_task_failure():
     completed.payload["status"] = "completed"
     completed.payload.pop("admitted_call_result_ref")
     assert not _has_later_task_progress([failure, completed], 0, "A")
+
+
+@pytest.mark.parametrize("consumer", ["", "research", "resident"])
+def test_unroutable_replan_without_consumer_gets_one_review_only_gate(tmp_path, consumer):
+    state, log, writer = _state(tmp_path)
+    config = _config()
+    config.runtime.autoresearch_resident.enabled = consumer == "research"
+    config.runtime.run_manager.resident_agent.enabled = consumer == "resident"
+    TaskStore(state / "kanban.json").add(Task(
+        id="TASK-NEW", title="Incompatible inputs", status="in_progress", assigned_to="dev",
+    ))
+    failed = writer.emit("dev.blocked", actor="dev", task_id="TASK-NEW", correlation_id="run-block",
+        payload={"workflow_run_id": "run-block", "failure_class": "task_contract_unsatisfiable",
+                 "evidence_refs": ["file:requirements.md"], "reason": "task contract requires a new plan"})
+    writer.emit("task.rework.triage.completed", actor="zf-cli", task_id="TASK-NEW", correlation_id="run-block",
+        payload={"workflow_run_id": "run-block", "failed_event_id": failed.id,
+                 "recommended_action": "request_replan", "retryable": False})
+    doc = build_run_manager_projection(state, events=log.read_all(), config=config)
+    action = next(item for item in doc["pending_actions"]
+                  if item.get("failure_class") == "semantic_replan_route_unavailable")
+    if consumer:
+        assert action["policy_decision"]["decision"] == "needs_diagnosis"
+        return
+    assert action["policy_decision"]["decision"] == "human_escalate"
+    for _ in range(2):
+        run_manager_tick(state_dir=state, writer=writer, config=config, event_log=log, spawn_repairs=False)
+    events = log.read_all()
+    gates = [e for e in events if e.type == "human.escalate"]
+    assert len(gates) == 1
+    assert gates[0].payload["workflow_run_id"] == "run-block"
+    assert "human-decision-dismiss" in gates[0].payload["approval_command"]
+    assert "approve_controlled_action" not in gates[0].payload["suggested_options"]
+    assert not any(e.type == "run.manager.autoresearch.requested" for e in events)

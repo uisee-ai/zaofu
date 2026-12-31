@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.skills.provenance import COMPANION_METHODS
+from zf.core.skills.publication import read_publication
 from zf.core.workflow.generic_workflow import (
     COMPLETION_PROFILES,
     REGISTERED_OPERATIONS,
@@ -55,7 +57,9 @@ COMPLETION_KEYS = frozenset({
 })
 
 
-def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
+def admission_catalog(
+    config: Any, project_root: Path, *, requirement: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     roles: set[str] = set()
     skills: set[str] = set()
     for role in getattr(config, "roles", []) or []:
@@ -70,8 +74,15 @@ def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
                 for item in raw_skills
                 if str(item).strip()
             )
-    for skill_path in Path(project_root).glob("skills/*/SKILL.md"):
-        skills.add(skill_path.parent.name)
+    root = Path(project_root)
+    publication = read_publication(root)
+    for folder in ("skills", "yoke"):
+        for path in (root / folder).glob("*/SKILL.md"):
+            name = path.parent.name
+            if folder == "yoke" and publication is not None and name in COMPANION_METHODS and name not in publication:
+                continue
+            if path.is_file():
+                skills.add(name)
     execution = execution_profile_catalog_projection(config)
     from zf.runtime.workflow_registered_controller import controller_catalog
     from zf.runtime.workflow_proposal_projection import completion_profile
@@ -110,7 +121,11 @@ def admission_catalog(config: Any, project_root: Path) -> dict[str, Any]:
         "configured_role_skills": {str(role.instance_id or role.name): list(role.skills)
                                   for role in getattr(config, "roles", []) or []},
         "configured_completion_by_family": completion_by_family,
-        "registered_controllers": controller_catalog(),
+        "project_prd_product_role": (metadata_by_kind.get("prd", {}).get("product_acceptance") or {}).get("independent_role"),
+        "issue_topology": metadata_by_kind.get("issue", {}).get("topology"),
+        "registered_controllers": controller_catalog(project_path=project_root / "zf.yaml", requirement=requirement),
+        "project_topologies": {kind: meta.get("topology", "fanout") for kind, meta in metadata_by_kind.items()},
+        "project_version": str(getattr(config, "version", "") or ""),
     }
 
 
@@ -132,6 +147,7 @@ def admission_contract(catalog: Mapping[str, Any]) -> dict[str, Any]:
         "allowed_completion_profiles": sorted(catalog["completion_profiles"]),
         "configured_role_skills": catalog.get("configured_role_skills", {}),
         "configured_completion_by_family": catalog.get("configured_completion_by_family", {}),
+        "project_prd_product_role": catalog.get("project_prd_product_role"),
         "registered_controllers": catalog.get("registered_controllers", {}),
     }
 
@@ -153,6 +169,29 @@ def synthesis_prompt(
         **admission_contract(catalog),
         "requirement": dict(requirement),
     }
+    if requirement.get("task_input_binding") and str(requirement.get("source_ref") or "").startswith("evt-"):
+        contract["source_resolution"] = (
+            "A Task-bound source_ref of the form evt-<12 lowercase hex digits> can identify "
+            "a project user.message. The controller verifies that event against the project log and "
+            "the Task contract before snapshotting the complete confirmed requirement. "
+            "Do not require a file or Git ref for this chat provenance."
+        )
+    if (requirement.get("kind") == "issue" and requirement.get("task_input_binding")
+            and catalog.get("issue_topology") == "light"
+            and "issue" in catalog.get("configured_completion_by_family", {}) and not catalog.get("run_program")):
+        return (
+            "This is a closed-input IssueFlow review. Work only from the embedded contract. "
+            "Do not call tools, open files or load skills. References are identifiers. "
+            "Use the existing light IssueFlow, with short_flow_spec.parameters limited to lanes=1. "
+            "Copy the issue completion_profile from configured_completion_by_family.issue. "
+            "Return one raw JSON object with schema_version, request_id, request_revision, "
+            "requirement_ref, requirement_digest from the contract, selected_flow_family, "
+            "short_flow_spec {flow_family, purpose, parameters}, decision_rationale (string), "
+            "assumptions, open_questions, requested_roles, requested_skills, requested_profiles, "
+            "completion_profile, risk_hints. Use string arrays for plural fields. "
+            "Do not emit expanded config, approval or execution. Contract:\n"
+            + json.dumps(contract, ensure_ascii=False, sort_keys=True)
+        )
     if catalog.get("run_program", {}).get("software_request"):
         from zf.runtime.software_program_proposal import software_prompt
         return software_prompt(contract)
@@ -164,7 +203,11 @@ def synthesis_prompt(
         "with no prose or code fence. Do not emit expanded config, handlers, "
         "approval, submit, or task objects. For a requested registered controller (including V5), "
         "select its exact controller_id and controller_digest in short_flow_spec.parameters, "
-        "and supply verification_commands appropriate to this project's acceptance. This selects "
+        "and supply verification_commands appropriate to this project's acceptance. Use commands that "
+        "run from the project root without assumed shell variables. For Git comparisons use the "
+        "actual bound revisions or request missing inputs. Apply commits zf.yaml before workers start. "
+        "Do not compare the whole tree to the preview commit. Scope Git comparisons to product files "
+        "and prefer the project's test commands. This selects "
         "the full registered configuration, including its profiles/roles/completion policy; "
         "those selected capabilities need not already exist in the current project. Use "
         "parameters.approval_requirements with exactly plan (required or not_requested) and "
@@ -172,11 +215,30 @@ def synthesis_prompt(
         "human review for registered controllers. If the owner asks to review/approve the Plan "
         "before implementation, choose required and cite that instruction; Workflow approval "
         "alone is a separate gate. Do not infer no Plan approval from a template default. "
+        "For topology=light (5.2 Issue Light and PRD Light), dispatch one task directly to implementation, "
+        "then independent Verify and Judge. They have no Plan, Plan Critic or stage teams. "
+        "Respect any Task-only verification constraint. Do not append Git or document checks for "
+        "read-only requirement sources. The kernel binds pinned Task commands before preview. "
+        "Omit plan_mode, plan_review, plan_critic_enabled and stage_teams for light controllers. "
+        "If Plan approval is required, select a compatible controller or report the conflict. "
+        "For direct OA planning, preserve the controller's scan and review settings. Omit stage_teams.plan. "
+        "The OA authors the full Plan and Task Map for raw requirements. Keep human approval independent. "
         "Use the selected entry's completion_profile. Keep its lane/pipeline defaults; do not combine "
         "this selection with task_pipeline overrides. Do not ask how to install a controller "
         "that is already registered. Project identity, PRD/target paths and Git baseline are "
         "bound by the compiler, followed by explicit Apply config and Approve & Run. "
-        "For a confirmed Task-bound Requirement without source_ref, the compiler validates "
+        "In open_questions ask each unresolved decision once, in the owner's language. "
+        "The system asks for missing p95 limits for independent product acceptance. "
+        "Do not invent a budget, duplicate that question or switch controllers to avoid it. "
+        "Use existing Requirement fields and clarification_answers. Do not repeat answered "
+        "questions or ask for paths that are already bound. The system prompts for missing "
+        "required directories. For PrdFlow without a source, task binding or target, the owner "
+        "can confirm the project intake and target together. Do not invent or approve paths. "
+        "Use the standard fanout IssueFlow for complex defects. Keep reproduction, source linkage and regression checks. "
+        "The 5.1 light PRD tier uses fanout with OA task-map compilation. Preserve its skip_scan setting. "
+        "Choose the light PRD tier only for one well-defined approved change with explicit acceptance. "
+        "Use the standard PRD tier for broader scope, unknown dependencies or cross-boundary changes. "
+        "For a confirmed Task-bound Requirement with chat provenance or without source_ref, the compiler validates "
         "task_input_contract_ref/digest/binding and snapshots the entire Requirement as the "
         "project-local input, including its objective and clarification answers. Do not ask "
         "the owner to invent a separate PRD file when these canonical inputs are present. "

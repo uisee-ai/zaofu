@@ -1,3 +1,7 @@
+import { getBoardTasks, type BoardTaskBootstrap } from "../../api/client";
+import { allBoardTasks } from "../../app/shared";
+import { usePermissionChange } from "./PermissionChange";
+import { CheckoutBar, type ChatCheckoutState } from "./CheckoutBar";
 import {
   useCallback,
   useEffect,
@@ -9,38 +13,51 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
-  Bookmark,
-  CornerDownLeft,
-  Ellipsis,
+  ArrowRight,
+  Check,
+  LockKeyhole,
+  Paperclip,
+  MonitorCheck,
   FileCode2,
+  GitPullRequest,
   KeyRound,
+  ListChecks,
+  Map as MapIcon,
+  MessagesSquare,
   Plus,
   Scissors,
-  Send,
-  Square,
+  Shield,
+  ShieldOff,
   Trash2,
   X,
-  Zap,
 } from "lucide-react";
-import type { WebChatQueueItem } from "../../api/types";
+import type { WebChatQueueItem, WebChatTurn } from "../../api/types";
 import {
+  getMainBotSkillsCommands,
   listMainBotFiles,
   uploadMainBotImageFile,
+  type MainBotSkill,
   type MainBotSkillsCommands,
 } from "../../api/mainBotClient";
+import { DirectoryAccess } from "./DirectoryAccess";
 import { AgentModelPicker } from "./AgentModelPicker";
 import type { AgentModelPickerState } from "./useAgentModelPicker";
+import { useComposerAction } from "./useComposerAction";
 import { MainBotDockIsland } from "./MainBotDockIsland";
-import { MainBotSecretModal } from "./MainBotSecretModal";
+import { useUiPreferences } from "../../app/UiPreferences";
+import type { ContextUsage } from "./contextUsage";
 import type { MainBotInteractionController } from "./useMainBotInteractions";
 import {
   PERMISSION_TIERS,
+  hasDirectoryGrants,
+  permissionDescription,
   type ComposerChip,
   type PermissionTier,
   type PromptStashEntry,
 } from "./types";
 
 interface MainBotComposerProps {
+  startProject?: string;
   projectId: string;
   threadId: string;
   draft: string;
@@ -49,32 +66,53 @@ interface MainBotComposerProps {
   onAddChip: (chip: ComposerChip) => void;
   onRemoveChip: (id: string) => void;
   picker: AgentModelPickerState;
+  checkout: ChatCheckoutState;
+  onOpenDiff: () => void;
   permissionTier: PermissionTier;
+  permissionBusy?: boolean;
+  onBrowserCheck?: () => void;
   onPermissionTierChange: (tier: PermissionTier) => void;
   activeRunId: string | null;
+  activeTurn?: WebChatTurn | null;
+  turns?: WebChatTurn[];
+  blockedFollowup?: boolean;
   canSteer: boolean;
   sending: boolean;
-  contextTokensUsed: number;
-  contextTokensLimit: number;
+  contextUsage: ContextUsage;
+  openStash: boolean;
+  onStashOpened: () => void;
   goalText: string;
+  deliveryCheck?: boolean;
+  receipts?: React.ReactNode;
   onClearGoal: () => Promise<void>;
   childActivities: Array<Record<string, unknown>>;
   interactionController: MainBotInteractionController;
   hasPendingInteractions: boolean;
   queue: WebChatQueueItem[];
   onCancelQueueItem: (queueId: string) => Promise<void>;
+  onPromoteQueueItem?: (item: WebChatQueueItem) => Promise<void>;
+  leasedQueueIds?: string[];
   onRefreshRuntime: () => Promise<void>;
-  skillsCommands: MainBotSkillsCommands | null;
-  tasks: Array<{ id: string; title: string; status: string }>;
   promptHistory: string[];
-  onSubmit: (mode: "send" | "steer" | "queue") => Promise<void>;
-  onStopRun: () => Promise<void>;
-  onForceStopRun: () => Promise<void>;
+  onSubmit: (mode: "send" | "steer" | "queue", followup?: string) => Promise<void>;
+  onStopRun: () => Promise<boolean>;
+  onForceStopRun: () => Promise<boolean>;
   onQuickCompact: () => Promise<void>;
 }
 
 const STASH_STORAGE_KEY = "zf.mainBot.promptStash.v1";
 const LARGE_PASTE_BYTES = 32 * 1024;
+
+const STARTERS = [
+  { icon: MapIcon, label: "Explore project",
+    prompt: "Walk me through the main modules and entry points. Which three files should I read first?" },
+  { icon: GitPullRequest, label: "Review changes",
+    prompt: "Review my uncommitted changes for regressions and missing tests. If the working tree is clean, review the latest code commit." },
+  { icon: ListChecks, label: "Plan a task",
+    prompt: "Break the following requirement into tasks with acceptance checks. Wait for my confirmation before implementing." },
+  { icon: MessagesSquare, label: "Discuss options",
+    prompt: "$zf-committee Compare the following options from development, testing and maintenance perspectives. Explain the trade-offs and recommend one." },
+] as const;
 
 function loadStashes(projectId: string): PromptStashEntry[] {
   try {
@@ -106,9 +144,34 @@ interface AutocompleteCandidate {
   description: string;
   attachFilePath?: string;
   attachTaskId?: string;
+  skill?: MainBotSkill;
+}
+
+const MIRROR_LABELS: Record<MainBotSkill["mirror_status"], string> = {
+  matched: "Mirror matches",
+  drifted: "Files differ",
+  missing_source: "Missing source",
+  missing_mirror: "Missing mirror",
+  undeclared: "Undeclared",
+  unverified: "Unverified",
+  not_applicable: "",
+};
+
+export function HandoffNotice({ projectId, taskId }: { projectId: string; taskId: string }) {
+  const { t } = useUiPreferences();
+  return (
+    <div className="mb-handoff-notice" role="status">
+      <LockKeyhole size={16} aria-hidden="true" />
+      <span>{t("This chat is read-only. Continue in the assigned task.")}</span>
+      <a href={`?page=task&project=${encodeURIComponent(projectId)}&task=${encodeURIComponent(taskId)}`}>
+        {taskId} <ArrowRight size={15} aria-hidden="true" />
+      </a>
+    </div>
+  );
 }
 
 export function MainBotComposer({
+  startProject,
   projectId,
   threadId,
   draft,
@@ -117,29 +180,39 @@ export function MainBotComposer({
   onAddChip,
   onRemoveChip,
   picker,
+  checkout,
+  onOpenDiff,
   permissionTier,
+  permissionBusy,
   onPermissionTierChange,
+  onBrowserCheck,
   activeRunId,
+  activeTurn, turns = [], blockedFollowup,
   canSteer,
   sending,
-  contextTokensUsed,
-  contextTokensLimit,
+  contextUsage,
+  openStash,
+  onStashOpened,
   goalText,
+  deliveryCheck,
+  receipts,
   onClearGoal,
   childActivities,
   interactionController,
   hasPendingInteractions,
   queue,
   onCancelQueueItem,
+  onPromoteQueueItem,
+  leasedQueueIds,
   onRefreshRuntime,
-  skillsCommands,
-  tasks,
   promptHistory,
   onSubmit,
   onStopRun,
   onForceStopRun,
   onQuickCompact,
 }: MainBotComposerProps) {
+  const { t, language } = useUiPreferences();
+  const browserLabel = language === "zh-CN" ? "浏览器验证" : "Browser check";
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -147,33 +220,31 @@ export function MainBotComposer({
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState<string>("");
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
-  const [stopRequestedAt, setStopRequestedAt] = useState<number | null>(null);
-  const [forceStopReady, setForceStopReady] = useState(false);
-
-  // Reset 2-stage stop escalation whenever active run settles or switches
-  useEffect(() => {
-    setStopRequestedAt(null);
-    setForceStopReady(false);
-  }, [activeRunId]);
-
-  useEffect(() => {
-    if (!stopRequestedAt) return;
-    const timer = window.setTimeout(() => setForceStopReady(true), 10_000);
-    return () => window.clearTimeout(timer);
-  }, [stopRequestedAt]);
 
   // Popover & modal states
-  const [morePanel, setMorePanel] = useState<"actions" | "context" | "stash" | null>(null);
+  const [morePanel, setMorePanel] = useState<"actions" | "brief" | "credential" | "permissions" | "context" | "stash" | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
-  const moreButton = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const contextButton = useRef<HTMLButtonElement>(null);
+  const shieldButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { setMorePanel(null); }, [projectId, threadId]);
+  useEffect(() => {
+    if (openStash) {
+      setMorePanel("stash");
+      onStashOpened();
+    }
+  }, [openStash, onStashOpened]);
   useEffect(() => {
     if (!morePanel) return;
     const dismiss = (event: Event) => {
       if (event.target instanceof Node && !moreRef.current?.contains(event.target)) setMorePanel(null);
     };
     const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") { setMorePanel(null); moreButton.current?.focus(); }
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      setMorePanel(null);
+      const trigger = morePanel === "permissions" ? shieldButton : morePanel === "context" ? contextButton
+        : morePanel === "stash" ? textareaRef : addButton;
+      trigger.current?.focus();
     };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("focusin", dismiss);
@@ -185,10 +256,11 @@ export function MainBotComposer({
     };
   }, [morePanel]);
   const [stashes, setStashes] = useState<PromptStashEntry[]>(() => loadStashes(projectId));
-  const [secretModalOpen, setSecretModalOpen] = useState(false);
+  const [credentialRef, setCredentialRef] = useState("");
+  const validRef = /^secret-ref:[0-9a-f]{32}$/.test(credentialRef.trim());
 
   // Autocomplete (@ / $ #)
-  const [fileSuggestions, setFileSuggestions] = useState<Array<{ path: string }>>([]);
+  const [files, setFiles] = useState<{ scope: string; items: Array<{ path: string }> }>();
   const [acIndex, setAcIndex] = useState(0);
   const [acDismissed, setAcDismissed] = useState(false);
 
@@ -221,41 +293,93 @@ export function MainBotComposer({
     };
   }, [draft, acDismissed]);
 
+  const checkoutId = checkout.selected?.id;
+  const provider = picker.provider;
+  const scope = JSON.stringify([projectId, checkoutId, checkout.selected?.head, provider]);
+  const [catalog, setCatalog] = useState<{ scope: string; data: MainBotSkillsCommands }>();
+  const skillsCommands = checkout.ready && catalog?.scope === scope ? catalog.data : null;
+  const needsCatalog = activeTrigger?.symbol === "/" || /(?:^|\s)\$/.test(draft);
+
   useEffect(() => {
-    if (activeTrigger?.symbol !== "@" || !projectId) return;
+    if (!needsCatalog || !projectId || !checkout.ready) {
+      setCatalog(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    void getMainBotSkillsCommands(projectId, provider, checkoutId, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setCatalog({ scope, data });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCatalog({ scope, data: { skills: [], commands: [], skill_error: "unavailable" } });
+      });
+    return () => controller.abort();
+  }, [needsCatalog, scope, projectId, provider, checkoutId, checkout.ready]);
+
+  const wantsTasks = activeTrigger?.symbol === "#" || activeTrigger?.symbol === "@";
+  const [board, setBoard] = useState<BoardTaskBootstrap>();
+  useEffect(() => {
+    if (!wantsTasks || !projectId) return;
+    const controller = new AbortController();
+    void getBoardTasks(projectId, controller.signal).then(data => {
+      if (!controller.signal.aborted && data.project_id === projectId && Array.isArray(data.tasks)) setBoard(data);
+    }).catch(() => { /* File suggestions remain usable without task data. */ });
+    return () => controller.abort();
+  }, [projectId, wantsTasks]);
+  const tasks = useMemo(() => board?.project_id === projectId ? allBoardTasks(board).map(task => ({
+    id: task.id, title: task.title || task.id, status: task.status || "todo",
+  })) : [], [board, projectId]);
+
+  const fileQuery = activeTrigger?.symbol === "@" ? activeTrigger.query : undefined;
+  const fileScope = JSON.stringify([projectId, threadId, checkoutId, fileQuery]);
+  const fileSuggestions = files?.scope === fileScope ? files.items : undefined;
+  const catalogPending = (!skillsCommands && (activeTrigger?.symbol === "$" || activeTrigger?.symbol === "/"))
+    || (fileQuery !== undefined && !fileSuggestions);
+  const references = useMemo(() => {
+    const words = new Set(draft.split(/\s+/));
+    return (skillsCommands?.skills ?? []).filter((s) => words.has(s.name)).map((s) => s.name);
+  }, [draft, skillsCommands]);
+
+  useEffect(() => {
+    if (fileQuery === undefined || !projectId) return;
+    let current = true;
     const timer = window.setTimeout(() => {
-      void listMainBotFiles(projectId, activeTrigger.query, 20)
-        .then((res) => setFileSuggestions(res.items || []))
-        .catch(() => setFileSuggestions([]));
+      void listMainBotFiles(projectId, fileQuery, 20, checkoutId)
+        .then((res) => { if (current) setFiles({ scope: fileScope, items: res.items || [] }); })
+        .catch(() => { if (current) setFiles({ scope: fileScope, items: [] }); });
     }, 100);
-    return () => window.clearTimeout(timer);
-  }, [activeTrigger?.symbol, activeTrigger?.query, projectId]);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [fileScope, fileQuery, projectId, checkoutId]);
 
   const candidates = useMemo<AutocompleteCandidate[]>(() => {
     if (!activeTrigger) return [];
     const { symbol, query } = activeTrigger;
     if (symbol === "/") {
-      return (skillsCommands?.commands ?? [])
+      const local: AutocompleteCandidate[] = onBrowserCheck && "browser".startsWith(query)
+        ? [{id: "browser:preview", trigger: "/", insertText: "", label: "/browser", description: browserLabel}] : [];
+      return [...local, ...(skillsCommands?.commands ?? [])
         .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
         .slice(0, 8)
-        .map((c) => ({
+        .map<AutocompleteCandidate>((c) => ({
           id: `cmd:${c.name}`,
           trigger: "/",
           insertText: `${c.name} `,
           label: c.name,
           description: c.description,
-        }));
+        }))];
     }
     if (symbol === "$") {
       return (skillsCommands?.skills ?? [])
-        .filter((s) => !query || s.name.toLowerCase().includes(query) || s.description.toLowerCase().includes(query))
-        .slice(0, 8)
+        .filter((s) => query
+          ? s.name.toLowerCase().includes(query) || s.description.toLowerCase().includes(query)
+          : s.publication !== "explicit_only" && s.publication !== "role_or_on_demand")
         .map((s) => ({
+          skill: s,
           id: `skill:${s.id}`,
           trigger: "$",
           insertText: `${s.name} `,
           label: s.name,
-          description: s.description || s.source,
+          description: s.description,
         }));
     }
     if (symbol === "#") {
@@ -272,7 +396,7 @@ export function MainBotComposer({
         }));
     }
     // '@' mixes workspace files + tasks
-    const fileItems: AutocompleteCandidate[] = fileSuggestions.slice(0, 6).map((f) => ({
+    const fileItems: AutocompleteCandidate[] = (fileSuggestions ?? []).slice(0, 6).map((f) => ({
       id: `file:${f.path}`,
       trigger: "@",
       insertText: `@${f.path} `,
@@ -292,11 +416,17 @@ export function MainBotComposer({
         attachTaskId: t.id,
       }));
     return [...fileItems, ...taskItems];
-  }, [activeTrigger, skillsCommands, tasks, fileSuggestions]);
+  }, [activeTrigger, skillsCommands, tasks, fileSuggestions, onBrowserCheck, browserLabel]);
 
+  const skillError = activeTrigger?.symbol === "$" && skillsCommands?.skill_error;
+  const showSkillHint = activeTrigger?.symbol === "$" && skillsCommands && !skillError && !candidates.length;
   useEffect(() => {
     setAcIndex(0);
-  }, [activeTrigger?.symbol, activeTrigger?.query]);
+  }, [activeTrigger?.symbol, activeTrigger?.query, scope]);
+  const selectedOption = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedOption.current?.scrollIntoView({ block: "nearest" });
+  }, [acIndex, candidates.length]);
 
   const applyCandidate = (cand: AutocompleteCandidate) => {
     const replaced = draft.replace(/(?:^|\s)([@/$#])([^\s]*)$/, (full) => {
@@ -304,6 +434,7 @@ export function MainBotComposer({
       return `${leading}${cand.insertText}`;
     });
     onDraftChange(replaced);
+    if (cand.id === "browser:preview") onBrowserCheck?.();
     if (cand.attachFilePath) {
       onAddChip({
         id: `file:${cand.attachFilePath}`,
@@ -417,7 +548,20 @@ export function MainBotComposer({
     }
   };
 
+  const { button, handleActionKey, sendQueueHeadRef } = useComposerAction({
+    activeRunId, hasDraft: Boolean(draft.trim() || chips.length), canSteer,
+    hasAttachments: chips.length > 0,
+    canStartTurn: checkout.ready && (!picker.blocked || draft.trimStart().startsWith("/")),
+    blocked: sending || uploading || Boolean(deliveryCheck),
+    onSubmit, onStopRun, onForceStopRun, flashToast,
+  });
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || morePanel || picker.open) return;
+    if (e.repeat && (e.key === "Enter" || e.key === "Escape")) {
+      e.preventDefault();
+      return;
+    }
     // Mod+S -> Prompt Stash
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -425,7 +569,16 @@ export function MainBotComposer({
       return;
     }
 
-    // Autocomplete keyboard control
+    // A pending completion must not fall through to normal chat submission.
+    if (catalogPending && !e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
+      e.preventDefault();
+      return;
+    }
+    if ((catalogPending || candidates.length > 0 || showSkillHint || skillError) && e.key === "Escape") {
+      e.preventDefault();
+      setAcDismissed(true);
+      return;
+    }
     if (candidates.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -437,14 +590,9 @@ export function MainBotComposer({
         setAcIndex((i) => (i - 1 + candidates.length) % candidates.length);
         return;
       }
-      if (e.key === "Enter" || e.key === "Tab") {
+      if (!e.shiftKey && (e.key === "Enter" || e.key === "Tab")) {
         e.preventDefault();
         applyCandidate(candidates[acIndex] ?? candidates[0]);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setAcDismissed(true);
         return;
       }
     }
@@ -465,24 +613,30 @@ export function MainBotComposer({
       return;
     }
 
-    // Enter submits (Shift+Enter inserts newline)
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      if (!draft.trim() && chips.length === 0) return;
-      void onSubmit(activeRunId ? "queue" : "send");
-    }
+    handleActionKey(e);
   };
 
-  const contextPct = Math.min(
-    100,
-    Math.max(0, Math.round((contextTokensUsed / Math.max(1, contextTokensLimit)) * 100)),
-  );
+  const { used, limit, estimated } = contextUsage;
+  const contextPct = used !== null && limit ? Math.min(100, Math.round(100 * used / limit)) : null;
+  const percentLabel = contextPct === null ? "" : `${estimated ? "≈" : ""}${contextPct}%`;
+  const permission = usePermissionChange(activeTurn, turns, checkout.selected?.id, permissionTier,
+    onPermissionTierChange, !!(sending || uploading || draft || chips.length || blockedFollowup), onSubmit);
+  const ShieldIcon = permissionTier === "full" ? ShieldOff : Shield;
   const activeTierMeta =
     PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
+  const canSuggest = !draft && !chips.length && !uploading && !sending;
+
+  function insertStarter(text: string) {
+    if (!canSuggest) return;
+    setAcDismissed(false);
+    setHistoryCursor(-1);
+    onDraftChange(text);
+    textareaRef.current?.focus();
+  }
 
   return (
     <div
-      className={`mb-composer-dock ${dragActive ? "is-drag-over" : ""}`}
+      className={`mb-composer-dock${startProject ? " is-start" : ""}${dragActive ? " is-drag-over" : ""}`}
       data-dock-fit="adaptive"
       onDragOver={(e) => {
         e.preventDefault();
@@ -494,25 +648,42 @@ export function MainBotComposer({
       <MainBotDockIsland
         projectId={projectId}
         threadId={threadId}
+        workerContext={{
+          backend: picker.provider, model: picker.model?.model,
+          checkoutId: checkout.selected?.id,
+          busy: Boolean(activeRunId || sending || checkout.busy || picker.blocked),
+        }}
         goalText={goalText}
         onClearGoal={onClearGoal}
         childActivities={childActivities}
         interactionController={interactionController}
         hasPendingInteractions={hasPendingInteractions}
+        activeTurn={activeTurn}
         queue={queue}
         onCancelQueueItem={onCancelQueueItem}
+        onPromoteQueueItem={onPromoteQueueItem}
+        leasedQueueIds={leasedQueueIds}
+        queueBusy={sending}
+        sendQueueHeadRef={sendQueueHeadRef}
         onRefreshRuntime={onRefreshRuntime}
         onFlashToast={flashToast}
       />
 
-      {/* COMPOSER CARD */}
+      {receipts}
+      {startProject && (
+        <div className="mb-start-project" data-testid="mb-start-project">
+          <img src="/assets/zaofu-steed-48.png" width={26} height={26} alt="" />
+          <span title={startProject}>{startProject}</span>
+        </div>
+      )}
+      {permission.notice}
       <div className="mb-composer-card" data-testid="mb-composer">
         {/* Autocomplete popover (@ / $ #) */}
         {candidates.length > 0 && (
           <div
             className="mb-ac-popover"
             role="listbox"
-            aria-label="Suggestions"
+            aria-label={t("Suggestions")}
             data-testid="mb-autocomplete-popover"
           >
             {candidates.map((cand, idx) => (
@@ -521,7 +692,8 @@ export function MainBotComposer({
                 type="button"
                 role="option"
                 aria-selected={idx === acIndex}
-                className={`mb-ac-item ${idx === acIndex ? "is-active" : ""}`}
+                ref={idx === acIndex ? selectedOption : undefined}
+                className={`mb-ac-item ${cand.skill ? "mb-ac-skill" : ""} ${idx === acIndex ? "is-active" : ""}`}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   applyCandidate(cand);
@@ -529,8 +701,42 @@ export function MainBotComposer({
               >
                 <span className="mb-ac-label mono">{cand.label}</span>
                 <span className="mb-ac-desc">{cand.description}</span>
+                {cand.skill && (
+                  <small title={[...new Set([cand.skill.source, cand.skill.mirror_source, cand.skill.provider_source].filter(Boolean))].join("\n")}>
+                    {[
+                      cand.skill.source,
+                      cand.skill.publication === "explicit_only" && t("Explicit invocation only"),
+                      cand.skill.publication === "role_or_on_demand" && t("Role or on demand"),
+                      MIRROR_LABELS[cand.skill.mirror_status] && t(MIRROR_LABELS[cand.skill.mirror_status]),
+                      picker.label,
+                      cand.skill.provider_source ? t("Project entry found")
+                        : cand.skill.mirror_source?.startsWith(".codex/skills/") ? ".codex/skills"
+                        : t("No project entry"),
+                    ].filter(Boolean).join(" · ")}
+                  </small>
+                )}
               </button>
             ))}
+          </div>
+        )}
+
+        {catalogPending && (
+          <div className="mb-skill-references" role="status">{t("Loading suggestions… Esc to dismiss")}</div>
+        )}
+        {showSkillHint && (
+          <div className="mb-skill-references mb-skill-hint" role="status" data-testid="mb-skill-hint">
+            <span>{!skillsCommands.skills.length
+              ? t("No skills available for this checkout and provider.")
+              : activeTrigger.query ? t("No matching skills.") : t("Type a skill name to search.")}</span>
+            <kbd>Esc</kbd>
+          </div>
+        )}
+        {skillError && (
+          <div className="mb-skill-references" role="status">{t("Skill list unavailable for this checkout.")}</div>
+        )}
+        {references.length > 0 && (
+          <div className="mb-skill-references" role="status" data-testid="mb-skill-references">
+            {t("Referenced")} · {references.join(", ")} · {t("Loading unconfirmed")}
           </div>
         )}
 
@@ -562,13 +768,18 @@ export function MainBotComposer({
           </div>
         )}
 
+        {permissionTier !== "full" && /\bprd\b|需求文档/i.test(draft) && (
+          <small className="mb-muted" role="status">
+            {t("This mode can draft a PRD. Review and publish it manually.")}
+          </small>
+        )}
         <textarea
           ref={textareaRef}
           className="mb-composer-input"
-          aria-label="Message Agent"
+          aria-label={t("Message ZaoFu")}
           data-testid="mb-composer-textarea"
           rows={2}
-          placeholder="Ask Agent…  (@file, /command, $skill, #task · Paste image · Mod+S stash)"
+          placeholder={startProject ? t("Describe a task or ask a question…") : t("Message ZaoFu, @ to add files, / for commands")}
           value={draft}
           onChange={(e) => {
             setAcDismissed(false);
@@ -580,7 +791,7 @@ export function MainBotComposer({
         />
 
         {/* SINGLE CALM BOTTOM CONTROL BAR */}
-        <div className="mb-control-bar">
+        <div ref={moreRef} className="mb-control-bar">
           <div className="mb-control-left">
             {/* Upload Image / File */}
             <input
@@ -594,89 +805,120 @@ export function MainBotComposer({
                 e.target.value = "";
               }}
             />
-            <button
-              type="button"
-              className="mb-icon-btn agent-attach-btn"
-              title="Attach image or file"
-              aria-label="Attach file"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Plus size={18} aria-hidden="true" />
+            <button type="button" ref={addButton} className="mb-icon-btn agent-attach-btn"
+              title={t("Add to message")} aria-label={t("Add to message")} aria-expanded={morePanel === "actions" || morePanel === "credential" || morePanel === "brief"}
+              onClick={() => setMorePanel(morePanel === "actions" || morePanel === "credential" || morePanel === "brief" ? null : "actions")}>
+              <Plus size={18} />
             </button>
-
-            <AgentModelPicker picker={picker} />
-
-            {/* Visible 3-Tier Permission Picker */}
-            <div className={`mb-perm-wrap tone-${activeTierMeta.tone}`}>
-              <span className={`mb-perm-dot tone-${activeTierMeta.tone}`} aria-hidden="true" />
-              <select
-                className="mb-control-select mb-perm-select"
-                aria-label="Permission tier"
-                data-testid="mb-permission-select"
-                title={activeTierMeta.description}
-                value={permissionTier}
-                onChange={(e) => onPermissionTierChange(e.target.value as PermissionTier)}
-              >
-                {PERMISSION_TIERS.map((tier) => (
-                  <option key={tier.id} value={tier.id}>
-                    {tier.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <button type="button" ref={shieldButton} className="mb-icon-btn" data-testid="mb-permission-trigger"
+              aria-label={`${t("Permissions")} · ${t(activeTierMeta.label)}`} title={`${t("Permissions")} · ${t(activeTierMeta.label)}`}
+              aria-haspopup="dialog" aria-expanded={morePanel === "permissions"}
+              onClick={() => {
+                picker.setEntry(null);
+                setMorePanel(morePanel === "permissions" ? null : "permissions");
+              }}>
+              <ShieldIcon size={16} />
+            </button>
+            {permissionTier === "full" && <small className="mb-full-access" data-testid="mb-full-access"
+              title={t(permissionDescription(activeTierMeta, provider))}>{t(activeTierMeta.label)}</small>}
+            {permissionTier === "text" && <small title={t(permissionDescription(activeTierMeta, provider))}>{t(activeTierMeta.label)}</small>}
+            {startProject && canSuggest && (
+              <div className="mb-start-hints">
+                <button type="button" onClick={() => insertStarter("@")}>@ {t("Files")}</button>
+                <button type="button" onClick={() => insertStarter("/")}>/ {t("Commands")}</button>
+              </div>
+            )}
+            {morePanel === "permissions" && (
+              <div className="mb-mini-popover mb-more-actions" role="dialog" aria-label={t("Permissions")}>
+                {PERMISSION_TIERS.map((tier) => <button key={tier.id} type="button" autoFocus={tier.id === permissionTier} aria-pressed={tier.id === permissionTier}
+                  disabled={permissionBusy || (tier.id === "text" && !picker.supportsText)}
+                  title={tier.id === "text" && !picker.supportsText ? t("Text only is unavailable for this agent.") : t(permissionDescription(tier, provider))}
+                  onClick={() => { permission.choose(tier.id); setMorePanel(null); shieldButton.current?.focus(); }}>
+                  <span>{t(tier.label)}</span>{tier.id === permissionTier && <Check size={14} />}
+                </button>)}
+                {hasDirectoryGrants(provider) && permissionTier !== "text" &&
+                  <DirectoryAccess projectId={projectId} threadId={threadId} root={checkout.selected?.path}/>}
+              </div>
+            )}
+            {morePanel === "actions" && (
+              <div className="mb-mini-popover mb-more-actions" role="group" aria-label={t("Add to message")}>
+                <button type="button" disabled={uploading} onClick={() => { setMorePanel(null); fileInputRef.current?.click(); }}>
+                  <Paperclip size={15} />{t("Attach file")}
+                </button>
+                <button type="button" data-testid="brief-open" onClick={() => setMorePanel("brief")}>
+                  <ListChecks size={15}/>{language === "zh-CN" ? "补齐需求" : "Clarify requirements"}
+                </button>
+                {onBrowserCheck && <button type="button" data-testid="browser-open" onClick={() => {
+                  setMorePanel(null); onBrowserCheck();
+                }}><MonitorCheck size={15} />{browserLabel}</button>}
+                <button type="button" onClick={() => { setCredentialRef(""); setMorePanel("credential"); }}>
+                  <KeyRound size={15} />{t("Attach credential reference")}
+                </button>
+              </div>
+            )}
+            {morePanel === "brief" && <BriefForm key={JSON.stringify([projectId,threadId])}
+              zh={language === "zh-CN"} apply={text => {
+                onDraftChange([draft, text].filter(Boolean).join("\n\n"));
+                setMorePanel(null);
+                textareaRef.current?.focus();
+              }} />}
+            {morePanel === "credential" && (
+              <form className="mb-mini-popover mb-credential-ref" onSubmit={(event) => {
+                event.preventDefault();
+                if (!validRef) return;
+                const ref = credentialRef.trim();
+                onAddChip({ id: `secret:${ref}`, kind: "secret", label: t("Credential"), detail: ref, value: ref });
+                setCredentialRef("");
+                setMorePanel(null);
+                textareaRef.current?.focus();
+              }}>
+                <label className="mb-field">{t("Credential reference")}
+                  <input autoFocus className="mb-inline-input" value={credentialRef} autoComplete="off" spellCheck={false}
+                    placeholder="secret-ref:…" onChange={(event) => setCredentialRef(event.target.value)} />
+                </label>
+                <small className="mb-muted">{t("Copy a reference from Settings → Credentials.")}</small>
+                <button type="submit" className="mb-btn-primary mb-btn-sm" disabled={!validRef}>{t("Attach reference")}</button>
+              </form>
+            )}
           </div>
-
           <div className="mb-control-right">
             {toast && <span className="mb-composer-toast" role="status">{toast}</span>}
-
-            <div ref={moreRef} className="mb-popover-anchor">
-              <button type="button" ref={moreButton} className="mb-icon-btn" aria-label="More actions"
-                aria-expanded={!!morePanel} title="More actions" onClick={() => setMorePanel(morePanel ? null : "actions")}>
-                <Ellipsis size={16} />
+            <AgentModelPicker picker={picker} onModelEntry={() => setMorePanel(null)}
+              permissionTier={permissionTier} permissionBusy={permissionBusy} onPermissionTierChange={permission.choose} />
+            <div className="mb-popover-anchor">
+              <button type="button" ref={contextButton} className="mb-icon-btn mb-context-ring"
+                aria-label={[t("Context usage"), percentLabel].filter(Boolean).join(" · ")} aria-expanded={morePanel === "context"}
+                title={[t("Context usage"), percentLabel].filter(Boolean).join(" · ")}
+                onClick={() => setMorePanel(morePanel === "context" ? null : "context")}>
+                <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" fill="none" strokeWidth="2.5">
+                  <circle cx="10" cy="10" r="7.5" className="mb-ring-track" />
+                  {contextPct !== null && contextPct > 0 && <circle cx="10" cy="10" r="7.5" pathLength="100" stroke="currentColor"
+                    strokeDasharray={`${contextPct} 100`} transform="rotate(-90 10 10)" />}
+                </svg>
               </button>
-              {morePanel === "actions" && (
-                <div className="mb-mini-popover mb-more-actions" role="group" aria-label="Composer actions">
-                  <button type="button" onClick={() => setMorePanel("context")}>Context usage · {contextPct}%</button>
-                  <button type="button" onClick={() => setMorePanel("stash")}><Bookmark size={14} /> Prompt stash</button>
-                  <button type="button" onClick={() => { setMorePanel(null); setSecretModalOpen(true); }}><KeyRound size={14} /> Secret vault</button>
-                  {activeRunId && canSteer && <button type="button" data-testid="mb-steer-btn" disabled={!draft.trim() && chips.length === 0}
-                    onClick={() => { setMorePanel(null); void onSubmit("steer"); }}><Zap size={14} /> Steer current run</button>}
-                </div>
-              )}
               {morePanel === "context" && (
                 <div className="mb-mini-popover" data-testid="mb-context-popover">
-                  <div className="mb-mini-popover-head">
-                    <span>Context Window</span>
-                    <span className="mono">{contextPct}%</span>
-                  </div>
-                  <p className="mb-muted">
-                    ~{contextTokensUsed.toLocaleString()} / {contextTokensLimit.toLocaleString()} est. tokens
-                  </p>
-                  <button
-                    type="button"
-                    className="mb-btn-primary mb-btn-sm mb-full-width"
-                    data-testid="mb-quick-compact-btn"
-                    onClick={() => {
-                      setMorePanel(null);
-                      void onQuickCompact();
-                    }}
-                  >
-                    <Scissors size={12} /> Compact context (/compact)
+                  <div className="mb-mini-popover-head"><span>{t("Context usage")}</span><span>{percentLabel}</span></div>
+                  <span className="mb-muted">{used === null ? t("No usage reported yet") :
+                    `${t(estimated ? "Estimated" : "Last reported") + " "}${used.toLocaleString()}${limit ? " / " + limit.toLocaleString() : ""} tokens`}</span>
+                  {!limit && <small className="mb-muted">{t("Context window size unknown")}</small>}
+                  <button type="button" className="mb-btn-ghost mb-btn-sm" data-testid="mb-quick-compact-btn"
+                    onClick={() => { setMorePanel(null); void onQuickCompact(); }}>
+                    <Scissors size={12} /> {t("Compact context")}
                   </button>
                 </div>
               )}
               {morePanel === "stash" && (
                 <div className="mb-mini-popover mb-stash-popover" data-testid="mb-stash-popover">
                   <div className="mb-mini-popover-head">
-                    <span>Prompt Stash</span>
+                    <span>{t("Prompt stash")}</span>
                     <button
                       type="button"
                       className="mb-btn-ghost mb-btn-xs"
                       disabled={!draft.trim()}
                       onClick={stashCurrentDraft}
                     >
-                      Save draft
+                      {t("Save draft")}
                     </button>
                   </div>
                   {stashes.length ? (
@@ -697,7 +939,7 @@ export function MainBotComposer({
                           <button
                             type="button"
                             className="mb-icon-btn"
-                            aria-label="Delete stash"
+                            aria-label={t("Delete stash")}
                             onClick={() => {
                               const next = stashes.filter((s) => s.id !== entry.id);
                               if (saveStashesSync(projectId, next)) setStashes(next);
@@ -709,82 +951,47 @@ export function MainBotComposer({
                       ))}
                     </div>
                   ) : (
-                    <p className="mb-muted">Press Mod+S to stash a draft for later.</p>
+                    <p className="mb-muted">{t("Use ⌘/Ctrl+S to save a draft.")}</p>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Primary Action Cluster: During-run Stop / 10s Force Stop / Steer / Queue OR Send */}
-            {activeRunId ? (
-              <div className="mb-during-run-actions">
-                {forceStopReady ? (
-                  <button
-                    type="button"
-                    className="mb-btn-force-stop mb-btn-sm"
-                    data-testid="mb-force-stop-btn"
-                    title="Force terminate stuck run immediately"
-                    onClick={() => void onForceStopRun()}
-                  >
-                    <Square size={11} /> Force stop
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="mb-btn-danger-ghost mb-btn-sm"
-                    data-testid="mb-stop-btn"
-                    title={
-                      stopRequestedAt
-                        ? "Stopping… Force stop unlocks after 10s"
-                        : "Stop current generation"
-                    }
-                    onClick={() => {
-                      if (!stopRequestedAt) setStopRequestedAt(Date.now());
-                      void onStopRun();
-                    }}
-                  >
-                    <Square size={11} /> {stopRequestedAt ? "Stopping…" : "Stop"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="mb-btn-primary mb-btn-sm"
-                  data-testid="mb-queue-btn"
-                  disabled={!draft.trim() && chips.length === 0}
-                  title="Queue follow-up message"
-                  onClick={() => void onSubmit("queue")}
-                >
-                  <CornerDownLeft size={12} /> Queue
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="mb-send-btn"
-                data-testid="mb-send-btn"
-                aria-label="Send message"
-                disabled={sending || (!draft.trim() && chips.length === 0)}
-                onClick={() => void onSubmit("send")}
-              >
-                <Send size={14} />
-              </button>
-            )}
+            {button}
           </div>
         </div>
       </div>
-
-      {secretModalOpen && (
-        <MainBotSecretModal
-          projectId={projectId}
-          threadId={threadId}
-          onClose={() => setSecretModalOpen(false)}
-          onStored={(chip, mode) => {
-            onAddChip(chip);
-            flashToast(`Stored in private vault (${mode}) · ref inserted`);
-          }}
-          onError={(msg) => flashToast(msg)}
-        />
+      <CheckoutBar key={JSON.stringify([projectId, threadId])} state={checkout} onOpenDiff={onOpenDiff} disabled={Boolean(activeRunId) || sending} />
+      {startProject && (
+        <div className="mb-start-actions" role="group" aria-label={t("Conversation starters")}
+          data-testid="mb-start-actions" aria-hidden={!canSuggest}>
+          {STARTERS.map(({ icon: Icon, label, prompt }) => (
+            <button key={label} type="button" disabled={!canSuggest} onClick={() => insertStarter(t(prompt))}>
+              <Icon size={15} aria-hidden="true" />{t(label)}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );
+}
+
+function BriefForm({zh,apply}: {zh:boolean; apply:(text:string)=>void}) {
+  const fields = zh ? ["使用者", "改动范围与限制", "验收标准"] : ["Users", "Scope and constraints", "Acceptance criteria"];
+  return <form className="mb-mini-popover mb-brief-form" data-testid="brief-form" onSubmit={event=>{
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const lines = fields.flatMap((field,index)=>{
+      const value = String(data.get(String(index)) || "").trim();
+      return value ? [`- ${field} · ${value}`] : [];
+    });
+    if (lines.length) apply(lines.join("\n"));
+  }}>
+    <strong>{zh ? "补齐需求" : "Clarify requirements"}</strong>
+    {fields.map((field,index)=><label key={field} className="mb-field">{field}
+      <input className="mb-inline-input" name={String(index)} maxLength={800} autoFocus={!index} autoComplete="off"/>
+    </label>)}
+    <small className="mb-muted">{zh ? "已有信息可跳过，加入草稿后再发送。" : "Skip known details. Review the draft before sending."}</small>
+    <button type="submit" className="mb-btn-primary mb-btn-sm">{zh ? "加入草稿" : "Add to draft"}</button>
+  </form>;
 }

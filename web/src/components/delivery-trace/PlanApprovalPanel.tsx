@@ -1,8 +1,12 @@
+import { onPageChange } from "../../app/pageChanges";
 import { PlanPreviewOverlay } from "./PlanPreviewOverlay";
 import { InboxQueueItem } from "./InboxQueueItem";
+import { ScheduleNotices } from "../automations/ScheduleNotices";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { formatDateTime } from "../../lib/uiPreferences";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LoadingStatus } from "../common/LoadingStatus";
+import { NavigationReads, useListPosition } from "../../app/navigationReads";
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import {
   ArrowLeft,
@@ -24,10 +28,10 @@ import type { LucideIcon } from "lucide-react";
 import { getOperatorInbox, getPlanPreview, postAction } from "../../api/client";
 import type { OperatorInboxItem, OperatorInboxProjection, PlanPreview } from "../../api/types";
 import { LatestRequestGate } from "../../app/latestRequestGate";
-import { resolvePlanPreviewItem } from "./planReviewModel";
+import { planEvidenceIncomplete, resolvePlanPreviewItem } from "./planReviewModel";
+import { providerLabel } from "../workflow/ProviderRecoveryCard";
+import { WorkflowWaits } from "../workflow/WorkflowWaits";
 import { INBOX_VIEWS as VIEW_OPTIONS, inboxItemsForView, inboxStatusLabel, type InboxView } from "./inboxViewModel";
-
-
 
 type InboxKindFilter = "all" | "plan_approval" | "approval";
 
@@ -42,18 +46,23 @@ export function PlanApprovalPanel(props: { readOnly?: boolean; projectId: string
 }
 
 function OperatorInboxPanel(
-  { projectId, liveState, autoOpenPlanId, onInboxUpdate, readOnly = false }: { readOnly?: boolean; projectId: string; liveState?: string; autoOpenPlanId?: string | null; onInboxUpdate?: (inbox: OperatorInboxProjection | null) => void },
+  { projectId, liveState, autoOpenPlanId, onInboxUpdate, readOnly: sessionReadOnly = false }: { readOnly?: boolean; projectId: string; liveState?: string; autoOpenPlanId?: string | null; onInboxUpdate?: (inbox: OperatorInboxProjection | null) => void },
 ) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
   const [mobileDetail, setMobileDetail] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const queueFocus = useRef<HTMLElement | null>(null);
   const detailPane = useRef<HTMLElement | null>(null);
-  const [inbox, setInbox] = useState<OperatorInboxProjection | null>(null);
+  const reader = useContext(NavigationReads)?.inbox;
+  const [inbox, setInbox] = useState<OperatorInboxProjection | null>(() => reader?.peek() ?? null);
   const [busy, setBusy] = useState<string>("");
   const [hasLoadedInbox, setHasLoadedInbox] = useState(false);
   const [inboxRefreshing, setInboxRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
+  // A directly linked review can accept draft text before the inbox arrives.
+  // Rows from a previous visit must not grant actions during revalidation.
+  const showingSnapshot = !!inbox && !hasLoadedInbox;
+  const readOnly = sessionReadOnly || showingSnapshot || !!loadError;
   const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
   const [previewEditing, setPreviewEditing] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -66,6 +75,7 @@ function OperatorInboxPanel(
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [kindFilter, setKindFilter] = useState<InboxKindFilter>("all");
   const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(80);
   const [selectedId, setSelectedId] = useState("");
   const [retainedReadId, setRetainedReadId] = useState("");
   const alive = useRef(true);
@@ -123,8 +133,6 @@ function OperatorInboxPanel(
     setPreview(null);
     setPreviewItem(null);
     setPreviewLoading(false);
-    setInbox(null);
-    setHasLoadedInbox(false);
     setLoadError("");
     inboxRefreshInFlight.current = false;
   }, [projectId]);
@@ -140,7 +148,8 @@ function OperatorInboxPanel(
     setInboxRefreshing(true);
     setLoadError("");
     try {
-      const inboxData = await getOperatorInbox(projectId || undefined, controller.signal);
+      if (force) reader?.invalidate();
+      const inboxData = reader ? await reader.take() : await getOperatorInbox(projectId || undefined, controller.signal);
       if (current()) {
         setInbox(inboxData);
         if (reconcile) reconcilePreview.current();
@@ -148,6 +157,7 @@ function OperatorInboxPanel(
       }
     } catch (error) {
       if (current()) {
+        setInbox(null);
         setLoadError(error instanceof Error ? error.message : String(error));
         updateCallback.current?.(null);
       }
@@ -158,22 +168,25 @@ function OperatorInboxPanel(
         inboxRefreshInFlight.current = false;
       }
     }
-  }, [projectId]);
+  }, [projectId, reader]);
 
   const refresh = useCallback(async () => {
     await refreshInbox(true);
-  }, [refreshInbox]);
+  }, [projectId, refreshInbox]);
 
   useEffect(() => {
     void refreshInbox();
-    const inboxTimer = setInterval(() => void refreshInbox(false, true), 15000);
+    const unsubscribe = onPageChange(projectId || "", "inbox",
+      () => refreshInbox(false, true), () => inboxRefreshInFlight.current);
+    const inboxTimer = setInterval(() => { if (!document.hidden) void refreshInbox(false, true); }, 15000);
     return () => {
+      unsubscribe();
       clearInterval(inboxTimer);
       inboxRequestGate.current.invalidate();
       inboxRequest.current?.abort();
       inboxRefreshInFlight.current = false;
     };
-  }, [refreshInbox]);
+  }, [projectId, refreshInbox]);
 
   useEffect(() => {
     const previous = previousLiveState.current;
@@ -234,6 +247,7 @@ function OperatorInboxPanel(
   };
 
   const act = async (action: "plan-approve" | "plan-reject", planId: string, requestEventId?: string) => {
+    if (readOnly) return;
     if (!requestEventId) {
       setActionError("The request is unavailable. Refresh Inbox before deciding.");
       return;
@@ -244,11 +258,25 @@ function OperatorInboxPanel(
     setActionError("");
     setActionNotice("");
     try {
+      if (action === "plan-approve" && !preview) {
+        const current = await getPlanPreview(planId, projectId || undefined);
+        if (!sameProject()) return;
+        if (current.plan_id !== planId || current.requested_event_id !== requestEventId || current.status !== "pending") {
+          setActionError("The request has changed. Refresh Inbox before deciding.");
+          return;
+        }
+        if (planEvidenceIncomplete(current)) {
+          await openPreview(planId);
+          return;
+        }
+      }
       const payload: Record<string, unknown> = { plan_id: planId, request_event_id: requestEventId };
       if (action === "plan-reject") payload.reason = rejectReason[planId] || "";
       const result = await postAction(action, payload, projectId || undefined);
       if (!sameProject()) return;
-      if (result.ok === false) setActionError(result.reason || `${action} failed`);
+      if (result.ok === false) setActionError(result.status === "stale_decision"
+        ? t("This request is no longer pending. Your decision was not applied.")
+        : result.reason || `${action} failed`);
       await refresh();
       await refreshPreview();
     } catch (error) {
@@ -264,7 +292,7 @@ function OperatorInboxPanel(
   };
 
   const actOnItem = async (item: OperatorInboxItem, action: string, reason = "") => {
-    if (!action) return;
+    if (readOnly || !action) return;
     const actionKey = `${action}:${item.id}`;
     const refreshPreview = previewRefreshFor(String(item.plan_id || ""));
     setBusy(actionKey);
@@ -309,18 +337,19 @@ function OperatorInboxPanel(
   };
 
   useEffect(() => {
-    if (!autoOpenPlanId || linkedPlanRead.current === autoOpenPlanId || !inbox) return;
+    if (readOnly || !autoOpenPlanId || linkedPlanRead.current === autoOpenPlanId || !inbox) return;
     const item = inbox.pending.find((entry) => entry.plan_id === autoOpenPlanId);
     if (!item) return;
     linkedPlanRead.current = autoOpenPlanId;
     if (item.unread) void markRead(item);
-  }, [autoOpenPlanId, inbox]);
+  }, [autoOpenPlanId, inbox, readOnly]);
 
   const moveSelection = useCallback((direction: 1 | -1) => {
     if (!filteredItems.length) return;
     const currentIndex = Math.max(0, filteredItems.findIndex((item) => item.id === (selectedItem?.id || selectedId)));
     const nextIndex = (currentIndex + direction + filteredItems.length) % filteredItems.length;
     setRetainedReadId("");
+    setLimit(current => Math.max(current, nextIndex + 1));
     setSelectedId(filteredItems[nextIndex].id);
   }, [filteredItems, selectedId, selectedItem?.id]);
 
@@ -343,7 +372,12 @@ function OperatorInboxPanel(
     }
   };
 
+  const listRef = useListPosition("inbox:" + view, filteredItems.length > 0 && !query && !unreadOnly && kindFilter === "all");
   const initialLoading = !hasLoadedInbox && !inbox;
+  const [waitId, setWaitId] = useState("");
+  const waits = hasLoadedInbox && view === "decisions" && !query && kindFilter === "all" && !unreadOnly
+    ? inbox?.workflow_waits : undefined;
+  const activeWait = !selectedItem && waits?.length ? waits.find(w => w.event_id === waitId) ?? waits[0] : null;
   const pendingCount = inbox?.summary.action_required_pending ?? inbox?.pending.filter((item) => item.actionability === "human_required").length ?? 0;
   const unreadCount = inbox?.summary.unread ?? inbox?.items.filter((item) => item.unread).length ?? 0;
 
@@ -354,14 +388,17 @@ function OperatorInboxPanel(
       detail={detail}
       projectId={projectId}
       selected={item.id === selectedItem?.id}
-      busy={busy}
+      busy={readOnly ? "read-only" : busy}
       rejectReason={rejectReason[inboxItemReasonKey(item)] || ""}
       onRejectReason={(value) => {
         const reasonKey = inboxItemReasonKey(item);
         setRejectReason((current) => ({ ...current, [reasonKey]: value }));
       }}
       onSelect={() => { if (selectedItem?.id !== item.id) setRetainedReadId(""); queueFocus.current = document.activeElement as HTMLElement; setSelectedId(item.id); setMobileDetail(true); if (item.unread) void markRead(item, true); if (window.matchMedia("(max-width: 760px)").matches) requestAnimationFrame(() => detailPane.current?.focus()); }}
-      onRead={() => void markRead(item)}
+      onRead={() => {
+        setSelectedId(item.id);
+        void markRead(item, true);
+      }}
       onPreview={() => item.plan_id && void openPreview(String(item.plan_id), item)}
       onApprove={() => item.plan_id && void act("plan-approve", String(item.plan_id), item.created_event_id)}
       onReject={() => item.plan_id && void act("plan-reject", String(item.plan_id), item.created_event_id)}
@@ -380,13 +417,13 @@ function OperatorInboxPanel(
       <div className="inbox-workspace-grid">
       <div className="inbox-queue">
       <div className="plan-approval-head operator-inbox-head">
-        <div className="inbox-title-row"><h3>{t("Inbox")}</h3><span className="inbox-pending-count" title={`${pendingCount} ${t("pending decisions")}`}>{initialLoading ? t("loading") : pendingCount}</span>
+        <div className="inbox-title-row"><h3>{t("Inbox")}</h3>{!initialLoading && inbox && !activeWait && <span className="inbox-pending-count" title={`${pendingCount} ${t("pending decisions")}`}>{pendingCount}</span>}
           <label className="inbox-unread-toggle"><input type="checkbox" checked={unreadOnly} onChange={event => { setRetainedReadId(""); setUnreadOnly(event.target.checked); }} /> {t("Unread")}</label>
-          <button type="button" className="inbox-header-control" aria-label="Mark all read" title="Mark all as read" disabled={readOnly || Boolean(busy) || !unreadCount} onClick={() => void markRead()}><CheckCheck size={15} aria-hidden="true" /></button>
+          <button type="button" className="inbox-header-control" aria-label={t("Mark all read")} title={t("Mark all as read")} disabled={readOnly || Boolean(busy) || !unreadCount} onClick={() => void markRead()}><CheckCheck size={15} aria-hidden="true" /></button>
           <button type="button" className={`inbox-header-control ${query || kindFilter !== "all" ? "active" : ""}`} aria-label={t("Search inbox")} aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)}><Search size={15} aria-hidden="true" /></button>
           <button type="button" className="inbox-header-control" aria-label={t("Refresh")} onClick={() => void refresh()} disabled={inboxRefreshing}><RefreshCw size={15} aria-hidden="true" /></button>
         </div>
-          <div className="operator-inbox-mode" aria-label="Inbox display view">
+          <div className="operator-inbox-mode" aria-label={t("Inbox display view")}>
             {VIEW_OPTIONS.filter(option => ["decisions", "resolved"].includes(option.value)).map((option) => (
               <button
                 key={option.value}
@@ -398,6 +435,7 @@ function OperatorInboxPanel(
                 {t(option.label)}
               </button>
             ))}
+            {!readOnly && <ScheduleNotices project={projectId} />}
           </div>
         {searchOpen && <div className="operator-inbox-tools">
           <label className="operator-inbox-search">
@@ -413,7 +451,7 @@ function OperatorInboxPanel(
             <SlidersHorizontal size={14} aria-hidden="true" />
             <select
               value={kindFilter}
-              aria-label="Inbox kind"
+              aria-label={t("Inbox kind")}
               onChange={(event) => { setRetainedReadId(""); setKindFilter(event.target.value as InboxKindFilter); }}
             >
               {KIND_OPTIONS.map((option) => (
@@ -424,32 +462,53 @@ function OperatorInboxPanel(
         </div>}
       </div>
 
-      {actionError ? <p className="error plan-approval-error">{actionError}</p> : null}
+      {selectedItem && <WorkflowWaits projectId={projectId} waits={waits} />}
+      {!preview && actionError ? <p className="error plan-approval-error">{actionError}</p> : null}
       {actionNotice ? <p className="muted plan-approval-notice">{actionNotice}</p> : null}
-      {loadError ? <p className="error plan-approval-error">Inbox refresh failed: {loadError}</p> : null}
+      {loadError ? <p className="error plan-approval-error">{t("Inbox refresh failed:")} {loadError}</p> : null}
 
       {initialLoading ? (
-        <p className="muted plan-approval-empty operator-inbox-empty">{t("Loading inbox...")}</p>
-      ) : loadError && !inbox ? null : filteredItems.length === 0 ? (
+        <LoadingStatus>{t("Loading inbox...")}</LoadingStatus>
+      ) : loadError && !inbox ? null : activeWait ? (
+        <div className="operator-inbox-list wf-wait-list">
+          {waits?.map(wait => (
+            <button key={wait.event_id} type="button" aria-pressed={activeWait.event_id === wait.event_id}
+              onClick={() => { setWaitId(wait.event_id); setMobileDetail(true); }}>
+              <strong>{wait.provider ? providerLabel(wait.provider, language === "zh-CN") : t("Workflow blocker")}</strong>
+              <small>{wait.provider ? wait.provider.backend : wait.task_id || wait.run_id}</small>
+              <span>{wait.provider ? wait.provider.members.map(m => m.instance_id).join(" · ") : wait.reason}</span>
+            </button>
+          ))}
+        </div>
+      ) : filteredItems.length === 0 ? (
         <p className="muted plan-approval-empty operator-inbox-empty">
           {t(query || kindFilter !== "all" ? "No matching inbox items." : "No inbox items in this view.")}
         </p>
       ) : (
-        <div className="operator-inbox-list" role="list" aria-label="Operator inbox items">
-          {filteredItems.map((item) => renderRow(item))}
+        <div ref={listRef} className="operator-inbox-list" role="list" aria-busy={!hasLoadedInbox} aria-label={t("Operator inbox items")}>
+          {filteredItems.slice(0, limit).map((item) => renderRow(item))}
+          {filteredItems.length > limit && <div role="listitem">
+            <button type="button" className="workbench-control" onClick={() => setLimit(limit + 80)}>
+              {t("Load more")} · {filteredItems.length - limit}
+            </button>
+          </div>}
         </div>
       )}
 
       </div>
       <aside className="inbox-reading-pane" ref={detailPane} tabIndex={-1} aria-label={t("Inbox")}>
         <button type="button" className="workbench-control inbox-back" onClick={() => { setMobileDetail(false); requestAnimationFrame(() => queueFocus.current?.focus()); }}><ArrowLeft size={15} />{t("Back to inbox")}</button>
-        {selectedItem ? renderRow(selectedItem, true) : <div className="inbox-reader-empty"><Bell size={26} /><p>{t("Select an item to read its details.")}</p></div>}
+        {selectedItem ? renderRow(selectedItem, true) : activeWait ? (
+          <WorkflowWaits projectId={projectId} waits={[activeWait]} />
+        ) : <div className="inbox-reader-empty"><Bell size={26} /><p>{t("Select an item to read its details.")}</p></div>}
       </aside>
       </div>
       {preview || previewLoading ? (
         <PlanPreviewOverlay
           projectId={projectId}
+          readOnly={readOnly}
           preview={preview}
+          actionError={actionError}
           loading={previewLoading}
           busy={busy}
           rejectReason={preview ? rejectReason[preview.plan_id] || "" : ""}
@@ -531,21 +590,21 @@ function InboxRow({
   onRepair: () => void;
   onAction: (action: string) => void;
 }) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
   const Icon = kindIcon(item.kind);
   const disabled = Boolean(busy);
-  if (!detail) return <InboxQueueItem item={item} selected={selected} kind={t(kindLabel(item.kind))} primaryRef={inboxItemPrimaryRef(item)} onSelect={onSelect} onRead={onRead} disabled={disabled} />;
+  if (!detail) return <InboxQueueItem item={item} selected={selected} kind={t(kindLabel(item.kind))} primaryRef={item.source_role==="agent" || item.source_role==="channel" ? "" : inboxItemPrimaryRef(item)} onSelect={onSelect} onRead={onRead} disabled={disabled} />;
   return (
     <article
       className={`operator-inbox-row inbox-reading-card ${selected ? "selected" : ""} ${item.status === "pending" ? "pending" : "resolved"}`}
       data-testid={item.kind === "plan_approval" ? "approval-card" : "operator-inbox-row"}
       role="listitem"
     >
-      {selected && item.unread === true && <button type="button" className="inbox-detail-read" aria-label="Mark read" title="Mark as read" disabled={disabled} onClick={onRead}><MailOpen size={15} aria-hidden="true" /></button>}
+      {selected && item.unread === true && <button type="button" className="inbox-detail-read" aria-label={t("Mark read")} title={t("Mark as read")} disabled={disabled} onClick={onRead}><MailOpen size={15} aria-hidden="true" /></button>}
       <div className="operator-inbox-row-grid">
         <div className="operator-inbox-avatar" aria-hidden="true">
           <Icon size={17} />
-          {item.unread === true ? <span className="operator-inbox-unread-dot" aria-label="Unread" /> : null}
+          {item.unread === true ? <span className="operator-inbox-unread-dot" aria-label={t("Unread")} /> : null}
         </div>
         <div className="operator-inbox-row-main">
           <div className="operator-inbox-title-line">
@@ -558,22 +617,25 @@ function InboxRow({
           {item.verification_required && item.status === "pending" ? (
             <p className="muted">{t("Review the original context to determine the available action.")}</p>
           ) : null}
+          {item.reject_reason && <p><strong>{t("Rejection reason")}</strong>　{item.reject_reason}</p>}
           {item.resolution ? <p>{t("Decision result")}: {item.resolution}</p> : null}
-          {item.execution_status ? <p>启动记录：{item.execution_status === "running" ? "已启动" : "已提交"}。授权通过不代表任务完成，最新结果请查看 Workflow。</p> : null}
-          <details className="operator-inbox-source"><summary>Source and records</summary><div className="operator-inbox-meta-line">
+          {item.execution_status ? <p>{language === "zh-CN"
+            ? `${item.execution_status === "running" ? "执行已启动。" : "启动请求已提交。"}授权通过不代表任务完成，请在工作流中查看最新结果。`
+            : `${item.execution_status === "running" ? "Execution started." : "Launch request submitted."} Approval authorizes execution. Check Workflow for the latest result.`}</p> : null}
+          <details className="operator-inbox-source"><summary>{t("Source and records")}</summary><div className="operator-inbox-meta-line">
             {inboxItemPrimaryRef(item) ? <span className="mono">{inboxItemPrimaryRef(item)}</span> : null}
-            {item.stage_id ? <span>stage {item.stage_id}</span> : null}
-            {typeof item.task_count === "number" ? <span>{item.task_count} tasks</span> : null}
-            {item.trace_id ? <span>trace {item.trace_id}</span> : null}
-            {item.checkpoint_id ? <span>checkpoint {item.checkpoint_id}</span> : null}
-            {item.run_id ? <span>run {item.run_id}</span> : null}
-            {item.channel_id ? <span>channel {item.channel_id}</span> : null}
-            {item.thread_id ? <span>thread {item.thread_id}</span> : null}
-            {typeof item.revision === "number" ? <span>revision {item.revision}</span> : null}
-            {typeof item.question_count === "number" && item.question_count > 1 ? <span>{item.question_count} questions</span> : null}
+            {item.stage_id ? <span>{t("stage")} {item.stage_id}</span> : null}
+            {typeof item.task_count === "number" ? <span>{item.task_count} {t("tasks")}</span> : null}
+            {item.trace_id ? <span>{t("trace")} {item.trace_id}</span> : null}
+            {item.checkpoint_id ? <span>{t("checkpoint")} {item.checkpoint_id}</span> : null}
+            {item.run_id ? <span>{t("run")} {item.run_id}</span> : null}
+            {item.channel_id ? <span>{t("channel")} {item.channel_id}</span> : null}
+            {item.thread_id ? <span>{t("thread")} {item.thread_id}</span> : null}
+            {typeof item.revision === "number" ? <span>{t("revision")} {item.revision}</span> : null}
+            {typeof item.question_count === "number" && item.question_count > 1 ? <span>{item.question_count} {t("questions")}</span> : null}
             {item.category ? <span>{categoryLabel(item.category)}</span> : null}
             {item.source_role ? <span>{sourceLabel(item.source_role)}</span> : null}
-            {Number(item.dedupe_count || 0) > 1 ? <span>{item.dedupe_count} grouped</span> : null}
+            {Number(item.dedupe_count || 0) > 1 ? <span>{item.dedupe_count} {t("grouped")}</span> : null}
           </div></details>
         </div>
       </div>
@@ -630,7 +692,7 @@ function InboxRowActions({
     return (
       <div className="operator-inbox-inline-actions" onClick={(event) => event.stopPropagation()}>
         <button type="button" className="delivery-action-button" onClick={onPreview} disabled={disabled}>
-          <Eye size={14} /> {item.preview?.available ? "查看候选计划并答复" : "查看问题并答复"}
+          <Eye size={14} /> {item.preview?.available ? t("Review the candidate plan and reply") : t("Review questions and reply")}
         </button>
       </div>
     );
@@ -646,6 +708,7 @@ function InboxRowActions({
         </button>
         <input
           className="operator-inbox-reject-input"
+          disabled={disabled}
           value={rejectReason}
           aria-label={t("Reject reason")}
           placeholder={t("Reject reason")}
@@ -655,7 +718,7 @@ function InboxRowActions({
           <X size={14} /> {t("Reject")}
         </button>
         <button type="button" className="delivery-action-button" onClick={onRepair} disabled={disabled}>
-          <MessageSquare size={14} /> 引用编辑
+          <MessageSquare size={14} /> {t("Quote to edit")}
         </button>
       </div>
     );
@@ -750,6 +813,8 @@ function inboxActionPayload(item: OperatorInboxItem, reason = ""): Record<string
 }
 
 function kindLabel(kind: string): string {
+  if (kind === "agent_question") return "Question";
+  if (kind === "decision_receipt") return "Decision receipt";
   if (kind === "plan_approval") return "Plan Ready";
   if (kind === "approval") return "Approval";
   return kind.replace(/_/g, " ");

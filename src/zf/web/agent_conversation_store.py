@@ -250,6 +250,12 @@ class AgentConversationStore:
         conversation_id: str,
         thread_id: str,
     ) -> bool:
+        return message_id in self.thread_message_ids(
+            project_id=project_id, conversation_id=conversation_id, thread_id=thread_id,
+        )
+
+    def thread_message_ids(self, *, project_id: str, conversation_id: str, thread_id: str) -> set[str]:
+        """Resolve the ancestry once for a batch of message lookups, including hidden IDs."""
         with connect(self.state_dir) as conn:
             try:
                 rows = self._thread_rows(
@@ -260,8 +266,8 @@ class AgentConversationStore:
                     seen=set(),
                 )
             except ConversationNotFound:
-                return False
-            return any(str(row["message_id"]) == message_id for row in rows)
+                return set()
+            return {str(row["message_id"]) for row in rows}
 
     def _thread_rows(
         self,
@@ -489,16 +495,46 @@ class AgentConversationStore:
         item["covered_message_ids"] = loads(
             item.pop("covered_message_ids_json"), [],
         )
+        item["summary"] = self._summary_text(item)
+        item["schema_version"] = "webchat-compact-summary.v1"
+        return item
+
+    def summary_texts(
+        self, *, project_id: str, conversation_id: str, thread_id: str, summary_ids: list[str],
+    ) -> dict[str, str]:
+        """Read the verified bodies for a page of timeline entries in one scoped lookup."""
+        if not summary_ids:
+            return {}
+        slots = ",".join("?" for _ in summary_ids)
+        with connect(self.state_dir) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT summary_id, summary_ref, summary_digest FROM webchat_compact_summary
+                WHERE project_id = ? AND conversation_id = ? AND thread_id = ?
+                  AND summary_id IN ({slots})
+                """,
+                (project_id, conversation_id, thread_id, *summary_ids),
+            ).fetchall()
+        texts = {}
+        for row in rows:
+            try:
+                texts[row["summary_id"]] = self._summary_text(dict(row))
+            except (ConversationConflict, ConversationNotFound, OSError, ValueError):
+                # A damaged historical sidecar must not block the rest of the conversation.
+                texts[row["summary_id"]] = ""
+        return texts
+
+    def _summary_text(self, item: dict[str, Any]) -> str:
         path = (self.state_dir / str(item["summary_ref"])).resolve()
         if not path.is_relative_to(self.summary_dir.resolve()) or not path.is_file():
             raise ConversationNotFound(str(item["summary_ref"]))
         body = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(body, dict):
+            raise ConversationConflict("invalid compact summary body")
         summary = str(body.get("summary") or "")
         if _digest(summary) != str(item["summary_digest"]):
             raise ConversationConflict("compact summary digest mismatch")
-        item["summary"] = summary
-        item["schema_version"] = "webchat-compact-summary.v1"
-        return item
+        return summary
 
     def export(
         self,

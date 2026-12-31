@@ -1,0 +1,27 @@
+.mb-evidence, .mb-evidence :is(form, article, section) {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mb-evidence {
+  padding: 12px;
+  gap: 12px;
+  font-size: var(--text-13);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mb-evidence :is(nav, header), .mb-evidence-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mb-evidence nav { flex-wrap: wrap; }
+.mb-evidence header { justify-content: space-between; }
+.mb-evidence .mb-inline-input { min-width: 0; flex: 1; }
+.mb-evidence article { padding: 10px 0; border-top: 1px solid var(--border); }
+.mb-evidence small { color: var(--text-secondary); font-size: var(--text-12); }
+.mb-evidence details { min-width: 0; }
+.mb-evidence summary { cursor: pointer; }
+.mb-evidence details > :not(summary) { display: block; margin-top: 5px; }
+.mb-evidence pre { max-height: 240px; font-size: var(--text-12); overflow: auto; white-space: pre-wrap; }

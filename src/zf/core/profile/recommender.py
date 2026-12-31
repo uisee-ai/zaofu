@@ -47,7 +47,7 @@ def recommend(
     rationale: list[str] = []
 
     # --- axis ①: intent → validated prod flow, else lightweight preset -------
-    # Catalog = examples/prod/ flows (PB7 validated). Long tail (hobby / empty /
+    # Catalog = versioned controllers (PB7 validated). Long tail (hobby / empty /
     # tiny single-unit-no-tests) falls back to the minimal preset.
     tiny_without_tests = not has_tests and not fullstack and not multi
     # Explicit long-horizon intents should still use validated prod flows for

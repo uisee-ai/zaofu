@@ -9,7 +9,7 @@
   "common_files": {
     "AGENTS.md": "# ZaoFu review fixture\n\nReview is read-only. Report in Chinese. zf.yaml is the only control plane; respect project.state_dir. EventLog owns append operations. Do not emit events, modify files, install dependencies or use external services. This fixture intentionally omits private docs/design; code/tests are authoritative.\n",
     "zf.yaml": "project:\n  name: review-fixture\n  state_dir: runtime-data\n",
-    "docs/manual/00-index.md": "# Review fixture\n\nSee [architecture](architecture.md).\n",
+    "docs/manual/quickstart.md": "# Review fixture\n\nSee [architecture](architecture.md).\n",
     "docs/manual/architecture.md": "# Architecture\n\nCLI -> runtime -> EventLog. Config determines the state directory. This small export has no Web, providers, integrations or production runtime state.\n",
     ".gitignore": "__pycache__/\n.pytest_cache/\n"
   },

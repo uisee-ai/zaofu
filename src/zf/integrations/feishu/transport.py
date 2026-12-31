@@ -377,11 +377,12 @@ def parse_webhook_payload(data: dict) -> FeishuWebhookEvent | None:
     """Parse local fixtures and Feishu v2 event callbacks."""
     event_type = data.get("type", "")
     if event_type:
+        raw_payload = data.get("payload")
         return FeishuWebhookEvent(
-            event_type=event_type,
-            payload=data.get("payload", {}),
-            user_id=data.get("user_id", ""),
-            chat_id=data.get("chat_id", ""),
+            event_type=str(event_type),
+            payload=raw_payload if isinstance(raw_payload, dict) else {},
+            user_id=str(data.get("user_id") or ""),
+            chat_id=str(data.get("chat_id") or ""),
         )
 
     header = data.get("header") if isinstance(data.get("header"), dict) else {}

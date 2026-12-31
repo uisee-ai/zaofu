@@ -437,3 +437,19 @@ async function main(): Promise<void> {
 }
 
 await main();
+
+{
+  const sources: MockEventSource[] = [];
+  const page = new EventTarget();
+  const bus = new ProjectEventBus({ cursor: 3, projectId: "project-a", createEventSource: makeFactory(sources) });
+  const detach = bus.connectForPage(page);
+  page.dispatchEvent(new Event("pageshow"));
+  assert(sources.length === 1, "initial pageshow must not duplicate the stream");
+  page.dispatchEvent(new Event("pagehide"));
+  assert(sources[0].closed, "release the HTTP connection before the document enters the page cache");
+  page.dispatchEvent(new Event("pageshow"));
+  assert(sources.length === 2 && !sources[1].closed, "resume after restoration");
+  detach();
+  page.dispatchEvent(new Event("pageshow"));
+  assert(sources[1].closed && sources.length === 2, "a stale project must not reconnect");
+}

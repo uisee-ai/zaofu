@@ -1,3 +1,5 @@
+import { clearPages, pageRequest } from "./pageSync.js";
+
 type CacheEntry<T> = {
   expiresAt: number;
   value: T;
@@ -30,7 +32,7 @@ export async function cachedGetJson<T>(
       // Signal-owned requests have an independent lifecycle and can race a
       // shared request for the same key. Keep them out of the shared cache so
       // an older response cannot overwrite a newer caller-owned result.
-      if (ttlMs > 0 && !options.signal) {
+      if (ttlMs > 0 && !options.signal && inFlight.get(path) === promise) {
         cache.set(path, { value, expiresAt: Date.now() + ttlMs });
       }
       return value;
@@ -44,20 +46,38 @@ export async function cachedGetJson<T>(
 
 async function fetchReadyJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const deadline = Date.now() + 180_000;
+  let reset = false;
+  let retriedChurn = false;
   while (true) {
-    const response = await fetch(path, { headers: { Accept: "application/json" }, signal });
+    const page = pageRequest(path, reset);
+    const response = await fetch(path, { headers: page.headers, signal });
     const retryAfter = response.headers.get("Retry-After");
     const retrySeconds = Number(retryAfter);
     const declaredRetry = response.status === 503 && retryAfter !== null
       && /^\d+$/.test(retryAfter.trim()) && Number.isFinite(retrySeconds);
-    if (!response.ok && !declaredRetry) throw new Error(`${path} returned ${response.status}`);
+    // The loop reader can detect source changes during assembly. Allow
+    // one new read within the existing deadline for this response only.
+    const checkChurn = response.status === 503 && retryAfter === null && !retriedChurn
+      && /^\/api\/(?:projects\/[^/]+\/)?loop-view$/.test(path.split("?")[0]);
+    if (!response.ok && !declaredRetry && !checkChurn) throw new Error(`${path} returned ${response.status}`);
     const value = await response.json().catch((error: unknown) => {
       if (!response.ok) throw new Error(`${path} returned ${response.status}`);
       throw error;
     });
-    const unavailable = declaredRetry && value?.status === "unavailable";
+    const changed = checkChurn && [
+      "Loop sources changed; retry",
+      "Loop sources unavailable or changing; retry",
+    ].includes(value?.detail);
+    if (changed) retriedChurn = true;
+    const unavailable = changed || (declaredRetry && value?.status === "unavailable");
     if (!response.ok && !unavailable) throw new Error(`${path} returned ${response.status}`);
-    if (!unavailable && (response.status !== 202 || value?.read_projection?.state !== "building")) return value as T;
+    if (!unavailable && (response.status !== 202 || value?.read_projection?.state !== "building")) {
+      const result = page.apply(response, value);
+      if (result !== null || !response.headers.get("X-ZF-Base")) return result as T;
+      if (reset) throw new Error("Invalid page revision");
+      reset = true;
+      continue;
+    }
     if (Date.now() >= deadline) throw new Error(unavailable
       ? "数据暂不可用，请稍后刷新。" : "首次数据准备仍未完成，请稍后刷新。");
     const delay = Math.min(unavailable ? Math.max(1, retrySeconds) * 1000 : 1000, deadline - Date.now());
@@ -71,6 +91,8 @@ async function fetchReadyJson<T>(path: string, signal?: AbortSignal): Promise<T>
 }
 
 export function clearGetCache(prefix = ""): void {
+  clearPages(prefix);
+  for (const key of inFlight.keys()) if (key.startsWith(prefix)) inFlight.delete(key);
   if (!prefix) {
     cache.clear();
     return;

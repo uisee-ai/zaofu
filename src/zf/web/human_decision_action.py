@@ -55,7 +55,16 @@ def submit_human_decision(
         source_ids = {str(escalation.get("event_id") or ""), *(str(x) for x in escalation.get("source_event_ids") or [])}
         if expected_event and expected_event not in source_ids:
             return _conflict(action, requested_action, "human decision has changed")
+        from zf.runtime.candidate_recovery_decision import reserved_gate
+
+        if reserved_gate(events, escalation.get("event_id")):
+            return _conflict(action, requested_action, "an approved Plan recovery owns this gate")
+        retriable = {e.causation_id for e in events if e.type == "run.manager.human_decision.rejected"
+                     and e.actor == "run-manager" and e.payload.get("preserve_gate") is True}
         for event in events:
+            if event.id in retriable or (event.type == "run.manager.human_decision.rejected"
+                                         and event.causation_id in retriable):
+                continue
             if event.type not in {"human.escalation.acknowledged", "run.manager.human_decision.applied", "run.manager.human_decision.rejected"}:
                 continue
             body = event.payload if isinstance(event.payload, dict) else {}

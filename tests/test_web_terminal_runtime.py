@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import subprocess
+import sys
 from types import SimpleNamespace
 from typing import Sequence
 
@@ -16,6 +17,7 @@ pytest.importorskip("httpx")
 
 from zf.core.config.loader import ConfigError, load_config
 from zf.core.config.schema import RuntimeWebTerminalConfig
+from zf.web.chat_checkout import checkout_catalog
 from zf.web.terminal_backend import (
     HerdrProjectRuntime,
     HerdrTerminalResource,
@@ -125,6 +127,7 @@ class FakeBackend:
         self.existing: set[str] = set()
         self.bridges: list[dict[str, object]] = []
         self.provider_args: list[tuple[str, ...]] = []
+        self.workdirs: list[Path] = []
 
     def probe(self) -> TerminalCapability:
         return TerminalCapability(
@@ -155,7 +158,8 @@ class FakeBackend:
         provider_args: tuple[str, ...],
         start_timeout_seconds: int,
     ) -> HerdrTerminalResource:
-        del project_root, label, provider_kind, start_timeout_seconds
+        del label, provider_kind, start_timeout_seconds
+        self.workdirs.append(project_root)
         self.provider_args.append(provider_args)
         self.created += 1
         tab_id = f"tab-{self.created}"
@@ -469,6 +473,27 @@ def test_service_create_is_slot_idempotent_and_registry_contains_no_terminal_byt
     assert event_path.read_text(encoding="utf-8") == '{"type":"sentinel","bytes":"do-not-touch"}\n'
 
 
+def test_terminal_handoff_uses_selected_worktree_and_rejects_slot_conflicts(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    worktree = tmp_path / "review"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "--allow-empty", "-qm", "base"], check=True)
+    subprocess.run(["git", "-C", str(root), "worktree", "add", "-qb", "review", str(worktree)], check=True)
+    ids = {tree["branch"]: tree["id"] for tree in checkout_catalog(root)["worktrees"]}
+    backend = FakeBackend()
+    service = _service(root, backend)
+
+    review = service.create_session(provider="codex", slot="primary", checkout_id=ids["review"])
+    assert review.project_root == str(worktree)
+    assert backend.workdirs == [worktree]
+    with pytest.raises(TerminalRuntimeError, match="another worktree"):
+        service.create_session(provider="codex", slot="primary", checkout_id=ids["main"])
+    service.create_session(provider="codex", slot="second", checkout_id=ids["main"])
+    assert backend.workdirs == [worktree, root]
+
+
 def test_public_projection_hides_backend_resource_identifiers(tmp_path: Path) -> None:
     service = _service(tmp_path)
     record = service.create_session(provider="codex", slot="primary")
@@ -666,8 +691,9 @@ def test_herdr_adapter_starts_a_project_named_headless_server(warming_timeout: b
 
 
 def test_herdr_adapter_uses_public_argv_without_shell(tmp_path: Path) -> None:
+    executable = str(Path(sys.executable).resolve())
     runner = FakeRunner()
-    backend = HerdrTerminalBackend("/bin/true", runner=runner)
+    backend = HerdrTerminalBackend(executable, runner=runner)
 
     capability = backend.probe()
     runtime = backend.ensure_project_runtime("zf-project")
@@ -695,7 +721,7 @@ def test_herdr_adapter_uses_public_argv_without_shell(tmp_path: Path) -> None:
     assert capability.tab_rename is True
     assert resource == HerdrTerminalResource("w1", "t1", "p1", "term1", "zfagent1")
     assert (
-        "/bin/true",
+        executable,
         "--session",
         "zf-project",
         "agent",
@@ -712,7 +738,7 @@ def test_herdr_adapter_uses_public_argv_without_shell(tmp_path: Path) -> None:
         "web-terminal",
     ) in runner.argv
     assert bridge.argv == (
-        "/bin/true",
+        executable,
         "--session",
         "zf-project",
         "terminal",
@@ -726,7 +752,7 @@ def test_herdr_adapter_uses_public_argv_without_shell(tmp_path: Path) -> None:
         "40",
     )
     assert (
-        "/bin/true",
+        executable,
         "--session",
         "zf-project",
         "tab",
@@ -810,7 +836,8 @@ def test_herdr_tab_rename_is_an_optional_capability() -> None:
                 return subprocess.CompletedProcess(command, 1, "", "unsupported")
             return super().run(argv, timeout=timeout)
 
-    capability = HerdrTerminalBackend("/bin/true", runner=NoRenameRunner()).probe()
+    executable = str(Path(sys.executable).resolve())
+    capability = HerdrTerminalBackend(executable, runner=NoRenameRunner()).probe()
 
     assert capability.available is True
     assert capability.tab_rename is False

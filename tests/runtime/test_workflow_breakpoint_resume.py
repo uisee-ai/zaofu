@@ -298,7 +298,7 @@ def test_verify_child_resume_uses_linked_global_fanout_completion(
     state_dir, store, log = _state(tmp_path)
     config = load_config(
         Path(__file__).resolve().parents[2]
-        / "examples" / "prod" / "controller" / "prd-fanout-v3.yaml"
+        / "tests/fixtures/legacy" / "prod" / "controller" / "prd-fanout-v3.yaml"
     )
     store.add(Task(
         id="ZF149-RESULT-001",

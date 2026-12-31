@@ -325,6 +325,7 @@ def apply_task_dispatched_heartbeat_seed(
     }
     for key in (
         "dispatch_id",
+        "operation_id",
         "run_id",
         "role",
         "role_instance",
@@ -398,6 +399,11 @@ def apply_worker_activity_heartbeat(
     # provider sample timestamp; this generic path must not renew it first.
     if event.type == "agent.usage" and event.payload.get("source") == "disk_reader":
         return
+    refresh_busy_worker(registry, event)
+
+
+def refresh_busy_worker(registry, event: ZfEvent) -> None:
+    """Apply previously admitted activity only to the same busy role."""
     instance_id = (event.actor or "").strip()
     if not instance_id or instance_id in _ACTIVITY_LIVENESS_INFRA_ACTORS:
         return
@@ -414,6 +420,9 @@ def apply_worker_activity_heartbeat(
     if isinstance(payload, dict):
         state = str(payload.get("state") or "").strip().lower()
     if state not in {"busy", "blocked"}:
+        return
+    if (event.type == "worker.runtime.observed" and payload.get("current_task_id")
+            and payload["current_task_id"] != event.task_id):
         return
     from datetime import datetime, timezone
     try:
@@ -455,15 +464,23 @@ def apply_worker_state_changed_event(
         return
     current_task_id = str(event.task_id or payload.get("task_id") or "").strip()
     previous_payload: dict = {}
-    if not current_task_id and new_state.lower() not in {
-        "idle",
-        "awaiting_review",
-    }:
+    operation_id = payload.get("operation_id")
+    pipeline_busy = event.origin == "kernel" and new_state == "busy" and current_task_id and operation_id
+    if pipeline_busy or (not current_task_id and new_state.lower() not in {"idle", "awaiting_review"}):
         try:
             _, previous = registry.get_last_heartbeat(instance_id)
         except Exception:
             previous = None
-        if isinstance(previous, dict):
+        if pipeline_busy and isinstance(previous, dict):
+            # The kernel mirrors a successful dispatch as busy. It does not
+            # acknowledge receipt for the worker or restart the startup timer.
+            if (
+                previous.get("source") == "task.dispatched"
+                and previous.get("current_task_id") == current_task_id
+                and previous.get("operation_id") == operation_id
+            ):
+                return
+        elif isinstance(previous, dict):
             previous_payload = previous
             previous_source = str(previous.get("source") or "").strip()
             previous_task_id = str(
@@ -676,6 +693,11 @@ def apply_task_contract_event(store: TaskStore, event: ZfEvent) -> None:
         # Authority-stamped tasks reject the legacy last-write-wins adapter.
         # New semantic changes must enter through TaskContractAuthorityService.
         return
+    evidence = contract_data.get("evidence_contract")
+    if not isinstance(evidence, dict):
+        evidence = existing.evidence_contract
+    if existing.tracker_revision:
+        evidence = {**evidence, "tracker_revision": existing.tracker_revision}
     behavior = contract_data.get("behavior", existing.behavior)
     if not behavior:
         behavior = _first_contract_text(
@@ -848,14 +870,7 @@ def apply_task_contract_event(store: TaskStore, event: ZfEvent) -> None:
             ),
         ),
         acceptance=acceptance,
-        evidence_contract=(
-            contract_data.get("evidence_contract", existing.evidence_contract)
-            if isinstance(
-                contract_data.get("evidence_contract", existing.evidence_contract),
-                dict,
-            )
-            else existing.evidence_contract
-        ),
+        evidence_contract=evidence,
         complexity=contract_data.get("complexity", existing.complexity),
         review_route=(
             contract_data.get("review_route", existing.review_route)
@@ -872,6 +887,8 @@ def apply_task_contract_event(store: TaskStore, event: ZfEvent) -> None:
         exclusive_files=_coerce_contract_list(
             contract_data.get("exclusive_files", existing.exclusive_files),
         ),
+        handoff_snapshot_ref=existing.handoff_snapshot_ref,
+        handoff_context_digest=existing.handoff_context_digest,
         handoff_artifacts=_coerce_contract_list(
             contract_data.get("handoff_artifacts", existing.handoff_artifacts),
         ),

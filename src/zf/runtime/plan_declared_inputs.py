@@ -23,6 +23,7 @@ def declared_plan_inputs(
     an owner amendment. Opaque/non-file refs remain references, as before.
     """
     carriers = [trigger, payload, {'source_refs': source_refs}]
+    chat_refs: set[str] = set()
     # Scan completion can retain the canonical requirement ref while dropping
     # its inline source_refs. Recover declarations from that exact frozen body,
     # never from a mutable current Task or recursively followed document links.
@@ -31,6 +32,19 @@ def declared_plan_inputs(
             body = hydrate_sidecar_ref(state_dir, source).payload
             if isinstance(body, Mapping) and body.get('schema_version') == 'requirement-spec.v1':
                 carriers.append(body)
+                # The approved snapshot already contains the complete chat requirement.
+                # Only the exact bound user message is provenance, never a missing file.
+                from zf.runtime.workflow_request_identity import is_chat_source
+
+                ref = str(body.get("source_ref") or "")
+                if (body.get("confirmed") is True and body.get("task_input_binding")
+                        and (body.get("source_refs") or {}).get("task_source_ref") == ref
+                        and is_chat_source(project_root, ref)):
+                    from zf.core.events.factory import event_log_from_project
+
+                    if any(e.id == ref and e.type == "user.message"
+                           for e in event_log_from_project(state_dir).read_all()):
+                        chat_refs.add(ref)
     candidates: list[Any] = []
     for carrier in carriers:
         declared = carrier.get('source_refs')
@@ -38,9 +52,10 @@ def declared_plan_inputs(
             for key in ('source_ref', 'task_source_ref', 'task_spec_ref'):
                 ref = declarations.get(key)
                 if ref:
-                    candidates.append({'ref': ref, 'sha256': str(
-                        declarations.get(key.removesuffix('_ref') + '_digest') or ''
-                    ).removeprefix('sha256:')})
+                    digest = str(declarations.get(key.removesuffix('_ref') + '_digest') or '')
+                    if key in ('source_ref', 'task_source_ref') and not digest and str(ref) in chat_refs:
+                        continue
+                    candidates.append({'ref': ref, 'sha256': digest.removeprefix('sha256:')})
         if isinstance(carrier.get('artifact_refs'), list):
             candidates.extend(row for row in carrier['artifact_refs']
                               if isinstance(row, Mapping) and row.get('kind') in _BODY_KINDS)

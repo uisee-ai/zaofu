@@ -8,12 +8,15 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
 
+from zf.runtime.workflow_request_identity import is_chat_source
 from zf.core.config.loader import (
     _config_env_map,
     _expand_env_vars,
@@ -21,6 +24,7 @@ from zf.core.config.loader import (
     _profile_source_refs_from_documents,
     load_config,
 )
+from zf.core.config.plan_review import resolve_plan_review
 from zf.core.config.render import renderable_config_to_primitive
 from zf.core.profile.flows import _catalog_entries, flow_path
 from zf.runtime.execution_profiles import execution_profile_catalog
@@ -43,9 +47,61 @@ def _digest(documents: list[dict[str, Any]]) -> str:
     return hashlib.sha256(json.dumps(documents, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def controller_catalog() -> dict[str, dict[str, Any]]:
+_VERSION = re.compile(r"(?<![a-z0-9])(?:PRD|Issue)(?:[ \-]+(?:Light|Standard))?[ \-]+v?\d+\.\d+(?:\.\d+)?(?![a-z0-9]|\.\d)", re.I)
+
+
+def workflow_version_quotes(text: str) -> list[str]:
+    """Capture explicit workflow literals only. Other version numbers are project data."""
+    # Keep the most specific original quote for a given family/version.
+    # An unspecified topology is compatible with either, never both at once.
+    pins: dict[tuple[str, str], dict[str, str]] = {}
+    for quote in _VERSION.findall(text):
+        words = re.split(r"[ \-]+", quote.lower())
+        key = (words[0], words[-1].removeprefix("v"))
+        topology = words[1] if len(words) == 3 else ""
+        group = pins.setdefault(key, {})
+        if topology or not group:
+            group.pop("", None)
+            group.setdefault(topology, quote)
+    return [quote for group in pins.values() for quote in group.values()]
+
+
+def check_workflow_version(requirement: Mapping[str, Any], family: str, version: str, topology: str) -> None:
+    for item in requirement.get("constraints") or []:
+        if not isinstance(item, str) or not item.startswith("Workflow version: "):
+            continue
+        quote = item.removeprefix("Workflow version: ")
+        if not _VERSION.fullmatch(quote):
+            continue
+        wanted = re.search(r"\d+\.\d+(?:\.\d+)?$", quote).group()
+        expected_family = "PrdFlow" if quote.lower().startswith("prd") else "IssueFlow"
+        if ("light" in quote.lower() and topology != "light") or ("standard" in quote.lower() and topology == "light"):
+            raise ValueError(f"Workflow requires {quote}, selected topology {topology or 'unknown'}")
+        if family != expected_family or not (version == wanted or version.startswith(wanted + ".")):
+            raise ValueError(f"Workflow requires {quote}, selected {family} {version or 'unversioned'}")
+
+
+def project_delivery_policies(base_path: Path) -> dict[str, str]:
+    """Only an explicit policy overrides the controller. A parser default is not an owner choice."""
+    if not base_path.is_file():
+        return {}
+    result = {}
+    for doc in _documents(base_path):
+        family = doc.get("kind")
+        if family in {"IssueFlow", "PrdFlow"}:
+            spec = doc.get("spec") or {}
+            policy = spec.get("deliveryPolicy") or spec.get("delivery_policy")
+            if policy:
+                result[family] = policy
+    return result
+
+
+def controller_catalog(
+    *, project_path: Path | None = None, requirement: Mapping[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Expose only explicitly opted-in, loadable controller packages."""
     result = {}
+    policies = project_delivery_policies(project_path) if project_path else {}
     for entry in _catalog_entries():
         path = entry.path
         # Avoid reparsing/expanding non-assembly examples on the HTTP enqueue path.
@@ -57,6 +113,16 @@ def controller_catalog() -> dict[str, dict[str, Any]]:
             raise ValueError("registered controller requires exactly one Flow")
         config = load_config(path)
         flow = flows[0]
+        if (requirement and requirement.get("kind") in ("prd", "auto") and requirement.get("confirmed") is True
+                and requirement.get("task_input_binding") and flow["kind"] == "PrdFlow"):
+            # Do not offer a single-task controller that its own writer would reject.
+            # Explicit topology/version requests still go through check_workflow_version.
+            from zf.runtime.light_prd_admission import light_prd_conflict, light_prd_limits
+
+            if light_prd_conflict(
+                light_prd_limits(config), requirement.get("acceptance") or [], requirement.get("scope") or [],
+            ):
+                continue
         from zf.runtime.workflow_proposal_projection import completion_profile
         from zf.core.config.stage_teams import authorized_judges
         completion = completion_profile({}, {"effective_flow_metadata": config.workflow.flow_metadata})
@@ -67,6 +133,9 @@ def controller_catalog() -> dict[str, dict[str, Any]]:
             "label": entry.label, "description": entry.description,
             "flow_family": flow["kind"], "version": flow.get("metadata", {}).get("version", ""),
             "lanes": flow["spec"].get("lanes"),
+            "topology": config.workflow.flow_metadata.get("topology", "fanout"),
+            "independent_product_role": (config.workflow.flow_metadata.get("product_acceptance") or {}).get("independent_role"),
+            "tier": getattr(config.workflow.kind_routes.get(config.workflow.flow_metadata["flow_kind"]), "default_tier", ""),
             "normal_frontier_owner": config.workflow.orchestration.normal_frontier_owner,
             "task_pipeline": flow["spec"].get("taskPipeline", {}),
             "roles": sorted({str(r.instance_id or r.name) for r in config.roles}),
@@ -75,7 +144,7 @@ def controller_catalog() -> dict[str, dict[str, Any]]:
             "skills": sorted({str(s) for r in config.roles for s in r.skills}),
             "profiles": sorted(execution_profile_catalog(config)),
             "completion_profile": {
-                "id": completion["id"], "delivery_policy": completion["delivery_policy"],
+                "id": completion["id"], "delivery_policy": policies.get(flow["kind"], completion["delivery_policy"]),
                 "completion_threshold": completion["completion_threshold"],
             },
             "assembly": "Replaces the controller configuration after explicit config approval. "
@@ -100,6 +169,17 @@ def selected_controller(
         raise ValueError("registered controller Flow family mismatch")
     if "task_pipeline" in parameters or parameters.get("lanes", entry["lanes"]) != entry["lanes"]:
         raise ValueError("registered controller selection preserves its lanes and pipeline; use a separate config revision")
+    if entry.get("topology") == "light":
+        approval = parameters.get("approval_requirements")
+        if isinstance(approval, Mapping) and approval.get("plan") == "required":
+            raise ValueError("light controller has no Plan stage for required owner approval")
+        if {"plan_mode", "plan_critic_enabled", "plan_review", "stage_teams"} & parameters.keys():
+            raise ValueError("light controller has no Plan or stage teams")
+    elif entry.get("tier") == "light" and (
+        parameters.get("plan_mode", "task_map_only") != "task_map_only"
+        or parameters.get("skip_scan", True) is not True
+    ):
+        raise ValueError("light PRD requires task_map_only and skip_scan")
     commands = parameters.get("verification_commands")
     width = parameters.get("candidate_verify_width")
     if width is not None and (type(width) is not int or not 1 <= width <= int(entry["lanes"])
@@ -183,9 +263,27 @@ def _git(root: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _requirement_source(root: Path, requirement: Mapping[str, Any]) -> str:
-    if requirement.get("source_ref"):
-        return _project_path(root, requirement["source_ref"], field="source_ref", file=True)
+def submit_reader_source(
+    root: Path, config: Any, request: dict, manifest: dict, kind: str,
+) -> str:
+    """Keep the canonical Task provenance separate from the file consumed by readers."""
+    from zf.runtime.workflow_requests import hydrate_workflow_requirement
+
+    source = str(manifest.get("source_ref") or "")
+    if (kind not in {"prd", "issue"} or not request or not manifest.get("task_input_binding")
+            or not is_chat_source(root, source)):
+        return source
+    requirement = hydrate_workflow_requirement(root / config.project.state_dir, request)
+    if requirement.get("source_ref") != source:
+        raise ValueError("source_ref does not match the confirmed Requirement")
+    return requirement_source(root, requirement, config=config)
+
+
+def requirement_source(root: Path, requirement: Mapping[str, Any], *, config) -> str:
+    """Resolve the same immutable reader input for assembly and submission."""
+    source = str(requirement.get("source_ref") or "")
+    if source and not is_chat_source(root, source):
+        return _project_path(root, source, field="source_ref", file=True)
     if (requirement.get("schema_version") != "requirement-spec.v1"
             or requirement.get("confirmed") is not True
             or not requirement.get("task_input_binding")):
@@ -200,8 +298,17 @@ def _requirement_source(root: Path, requirement: Mapping[str, Any]) -> str:
     if (not isinstance(contract, dict) or task_workflow_input_contract_digest(contract)
             != requirement.get("task_input_contract_digest")):
         raise ValueError("Task input contract digest mismatch")
+    if source:
+        # A chat event is provenance. Resolve only a user message from this project's log.
+        from zf.core.events.factory import event_log_from_project
+
+        log = event_log_from_project(root / config.project.state_dir, config=config)
+        if contract.get("source_ref") != source or not any(
+            event.id == source and event.type == "user.message" for event in log.read_all()
+        ):
+            raise ValueError("controller source_ref must match the Task's project user message")
     assert_task_workflow_input_coverage(
-        binding=requirement["task_input_binding"], input_contract=contract, source_ref="",
+        binding=requirement["task_input_binding"], input_contract=contract, source_ref=source,
         source_refs=requirement.get("source_refs") or {},
         artifact_refs=requirement.get("artifact_refs") or [],
         acceptance=requirement.get("acceptance") or [], constraints=requirement.get("constraints") or [],
@@ -217,6 +324,72 @@ def _requirement_source(root: Path, requirement: Mapping[str, Any]) -> str:
     return str(descriptor["ref"])
 
 
+def _preserve_delivery_providers(base_path: Path, flow: dict, config: dict) -> None:
+    """Keep explicit provider choices between trusted versions of a delivery controller.
+
+    Only provider settings come from the installed project. Skills, tools,
+    execution profiles, approvals and role membership remain package-owned.
+    """
+    docs = _documents(base_path)
+    originals = [d for d in docs if d.get("kind") in {"PrdFlow", "IssueFlow"}]
+    installed = [d for d in docs if d.get("kind") == "ZfConfig"]
+    if len(originals) != 1 or len(installed) != 1:
+        return
+    meta = originals[0].get("metadata", {})
+    supported = {
+        "zaofu-prd/v5-production", "zaofu-prd-light/v5-production", "zaofu-issue/v5-production",
+        "zaofu-prd/v5-2-production", "zaofu-prd-light/v5-2-production", "zaofu-issue/v5-2-production",
+    }
+    if (meta.get("name") not in supported or flow["metadata"].get("name") not in supported
+            or meta.get("version") != flow["metadata"].get("version")):
+        return
+    source, target = installed[0]["spec"], config["spec"]
+
+    def bind(old: dict, new: dict) -> None:
+        if old.get("backend") and old["backend"] != new.get("backend"):
+            new.pop("model", None)
+        for key in ("backend", "model", "model_reasoning_effort"):
+            if old.get(key):
+                new[key] = old[key]
+        sandbox = (old.get("provider_session") or {}).get("sandbox")
+        if sandbox and not (new.get("provider_session") or {}).get("sandbox"):
+            new.setdefault("provider_session", {})["sandbox"] = sandbox
+
+    for key in ("backend", "verifyBackend"):
+        if originals[0]["spec"].get(key):
+            flow["spec"][key] = originals[0]["spec"][key]
+    defaults = flow["spec"].setdefault("roleDefaults", {})
+    if flow["spec"]["backend"] != "codex" or flow["spec"].get("verifyBackend"):
+        defaults.pop("model", None)
+    bind(originals[0]["spec"].get("roleDefaults", {}), defaults)
+    bind(source.get("orchestrator", {}), target.setdefault("orchestrator", {}))
+    by_id = {row.get("instance_id") or row["name"]: row for row in source.get("roles", [])}
+    for role in target.get("roles", []):
+        match = by_id.get(role.get("instance_id") or role["name"])
+        if match and match["name"] == role["name"]:
+            bind(match, role)
+
+
+def _checks_pre_apply_tree(command: str, head: str) -> bool:
+    """Identify simple whole-tree cleanliness checks against the pre-Apply commit."""
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return False
+    if args[:2] != ["git", "diff"] or not {"--exit-code", "--quiet"}.intersection(args):
+        return False
+    if any(token in {"&&", "||", ";", "|"} for token in args):
+        return False
+    end = args.index("--") if "--" in args else len(args)
+    revisions = [arg for arg in args[2:end] if not arg.startswith("-")]
+    paths = args[end + 1:]
+    if len(revisions) != 1 or len(revisions[0]) < 7 or not head.startswith(revisions[0]):
+        return False
+    return all(path in {".", "./"} or (
+        path.startswith(":(exclude)") and "/" in path and "*" not in path
+    ) for path in paths)
+
+
 def assemble_controller(
     *, base_path: Path, short_spec: Mapping[str, Any], requirement: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
@@ -224,6 +397,7 @@ def assemble_controller(
     entry = selected_controller(parameters, family=short_spec["flow_family"], catalog=controller_catalog())
     if entry is None:
         raise ValueError("registered controller selection is required")
+    check_workflow_version(requirement, entry["flow_family"], entry["version"], entry["topology"])
     path = flow_path(entry["id"])
     if path is None:
         raise ValueError("registered controller is no longer available")
@@ -239,9 +413,25 @@ def assemble_controller(
     package = controller_skill_source(root=root, base=base_config, template=template)
     base = renderable_config_to_primitive(base_config)
     flow = next(d for d in documents if d.get("kind") == entry["flow_family"])
+    if policy := project_delivery_policies(base_path).get(flow["kind"]):
+        flow["spec"].pop("delivery_policy", None)
+        flow["spec"]["deliveryPolicy"] = policy
     if flow["kind"] == "PrdFlow":
         from zf.core.workflow.flow_metadata import flow_metadata_for
 
+        from zf.runtime.workflow_controller_candidate import apply_prd_routing
+
+        planning = flow_metadata_for(template, "prd")
+        if planning.get("skip_scan") and (planning.get("plan_review") or {}).get("mode") == "none":
+            teams = parameters.get("stage_teams")
+            if (
+                parameters.get("skip_scan") is False
+                or parameters.get("plan_critic_enabled") is True
+                or ("plan_review" in parameters and resolve_plan_review(parameters)["mode"] != "none")
+                or (isinstance(teams, Mapping) and "plan" in teams)
+            ):
+                raise ValueError("registered direct PRD planning cannot add scans, a Plan team or Plan Critic")
+        apply_prd_routing(flow["spec"], parameters)
         board_policy = flow_metadata_for(base_config, "prd").get("run_board_policy")
         if board_policy is not None:
             flow["spec"]["runBoard"] = {
@@ -253,7 +443,6 @@ def assemble_controller(
             raise ValueError("plan_critic_enabled requires PrdFlow and a boolean")
         flow["spec"]["planCriticEnabled"] = value
     if "plan_review" in parameters:
-        from zf.core.config.plan_review import resolve_plan_review
         if short_spec["flow_family"] != "PrdFlow":
             raise ValueError("plan_review requires PrdFlow")
         flow["spec"]["planReview"] = resolve_plan_review(parameters)
@@ -270,20 +459,36 @@ def assemble_controller(
         raise ValueError("registered controller requires exactly one ZfConfig")
     spec = config_docs[0]["spec"]
     from zf.runtime.workflow_controller_candidate import bind_verification_checkpoint
+    _preserve_delivery_providers(base_path, flow, config_docs[0])
     bind_verification_checkpoint(documents, flow["spec"].get("stageTeams") or {}, template)
     from zf.runtime.workflow_approval_requirements import validate_approval_requirements
     approval = validate_approval_requirements(parameters, requirement)
-    if approval.get("plan") == "required":
+    if (flow["kind"] == "PrdFlow" and entry["topology"] == "fanout"
+            and flow_metadata_for(base_config, "prd").get("topology") == "light"):
+        # Adding planning must not widen provider access or discard project admission limits.
+        spec.setdefault("runtime", {})["provider_home"] = copy.deepcopy(base["runtime"]["provider_home"])
+        workflow = spec.setdefault("workflow", {})
+        workflow.setdefault("work_units", {})["split_quality"] = copy.deepcopy(
+            base["workflow"]["work_units"]["split_quality"]
+        )
+    # A template default or an absent request is not consent to drop a project gate.
+    preserve_gate = (flow["kind"] == "PrdFlow" and entry["topology"] == "fanout"
+                     and base_config.workflow.plan_approval_enabled)
+    if preserve_gate or approval.get("plan") == "required":
         spec.setdefault("workflow", {})["plan_approval"] = True
     # Freeze the profile closure in the candidate so private validation and
     # later apply cannot depend on a checkout or mutable profile file.
     spec.pop("profile_sources", None)
     spec["project"] = copy.deepcopy(base["project"])
     spec["session"] = copy.deepcopy(base["session"])
+    # Keep an explicit project opt-out, tighter budgets or a bound browser journey.
+    if any("browser" in (doc.get("spec", doc) or {}) for doc in _documents(base_path)):
+        spec["browser"] = copy.deepcopy(base["browser"])
     # These project policies bind real host effects and accepted handoffs.
     # Keep the complete scope (including disabled policies) in the reviewed proposal.
     for key in ("run_manager", "autoresearch_resident", "durable_mailbox",
-                "host_verification", "task_publication", "host_watchdog_seconds"):
+                "host_verification", "reader_browser", "browser_recovery",
+                "execution_preflight", "task_publication", "host_watchdog_seconds"):
         spec.setdefault("runtime", {})[key] = copy.deepcopy(base["runtime"][key])
     sources = copy.deepcopy(base.get("skill_sources") or [])
     sources = [s for s in sources if s["name"] != SOURCE_NAME]
@@ -294,18 +499,30 @@ def assemble_controller(
         if "skill_sources" in body:
             body["skill_sources"] = copy.deepcopy(sources)
     spec["skill_sources"] = sources
-    flow["spec"][_FAMILIES[entry["flow_family"]]] = _requirement_source(root, requirement)
-    flow["spec"]["targetRoot"] = _project_path(root, requirement.get("target_root"), field="target_root")
+    flow["spec"][_FAMILIES[entry["flow_family"]]] = requirement_source(root, requirement, config=base_config)
+    target_root = requirement.get("target_root")
+    if entry["flow_family"] == "IssueFlow" and not target_root:
+        target_root = "."
+    flow["spec"]["targetRoot"] = _project_path(root, target_root, field="target_root")
     if entry["flow_family"] == "RefactorFlow":
         flow["spec"]["sourceRoot"] = _project_path(root, requirement.get("source_root"), field="source_root")
     branch = _git(root, "symbolic-ref", "--short", "HEAD")
-    _git(root, "rev-parse", "--verify", "HEAD^{commit}")
+    head = _git(root, "rev-parse", "--verify", "HEAD^{commit}")
+    if (any(_checks_pre_apply_tree(c, head) for c in parameters["verification_commands"])
+            and _git(root, "ls-files", "--", base_path.name)):
+        raise ValueError(
+            f"Whole-tree verification against pre-Apply HEAD includes the approved {base_path.name} "
+            "change. Scope git diff to product files or use project tests."
+        )
     git = spec.setdefault("runtime", {}).setdefault("git", {})
     git.update(candidate_base_ref=branch, ship_target_branch=branch)
-    provision = base.get("runtime", {}).get("workdirs", {}).get("provision_paths", [])
-    spec["runtime"].setdefault("workdirs", {})["provision_paths"] = copy.deepcopy(provision)
-    spec['runtime']['workdirs']['required_paths'] = copy.deepcopy(
-        base.get('runtime', {}).get('workdirs', {}).get('required_paths', []))
+    base_workdirs = base.get("runtime", {}).get("workdirs", {}) or {}
+    target_workdirs = spec["runtime"].setdefault("workdirs", {})
+    target_workdirs["provision_paths"] = copy.deepcopy(base_workdirs.get("provision_paths", []))
+    target_workdirs["required_paths"] = copy.deepcopy(base_workdirs.get("required_paths", []))
+    for wkey in ("copy_paths", "copy_max_bytes", "reader_strategy", "snapshot_max_retained"):
+        if wkey in base_workdirs:
+            target_workdirs[wkey] = copy.deepcopy(base_workdirs[wkey])
     static = spec.setdefault("quality_gates", {}).setdefault("static", {})
     static.update(enabled=True, required_checks=list(parameters["verification_commands"]))
     return documents

@@ -121,7 +121,7 @@ def completed_reader_probes(service, operation: dict, contract: dict, policy, ev
     return required, receipts, failed_probe
 
 
-def _handoff_request(service, events, payload: dict) -> ZfEvent | None:
+def _handoff_request(service, events, payload: dict, *, run_id: str) -> ZfEvent | None:
     """Resume the same intent, or replace one supersession denial after its gate clears."""
     from zf.runtime.reader_stage_recovery import SUPERSEDED_FANOUT_REASON, repaired_reader_stage_trigger
 
@@ -130,7 +130,7 @@ def _handoff_request(service, events, payload: dict) -> ZfEvent | None:
     previous = [e for e in events if e.type == 'control.action.requested'
                 and e.payload.get('repaired_failure_event_id') == payload['repaired_failure_event_id']]
     if not previous:
-        return service.writer.emit('control.action.requested', actor='run-manager', payload=body)
+        return service.writer.emit('control.action.requested', actor='run-manager', correlation_id=run_id, payload=body)
     request = previous[-1]
     if (len(previous) > 2 or len(previous) == 2 and request.causation_id != previous[0].id
             or any(e.actor != 'run-manager' or e.origin != 'kernel' or e.payload != body for e in previous)):
@@ -160,7 +160,7 @@ def _handoff_request(service, events, payload: dict) -> ZfEvent | None:
     except ValueError:
         return None
     return service.writer.emit('control.action.requested', actor='run-manager',
-                               causation_id=request.id, payload=body)
+                               causation_id=request.id, correlation_id=run_id, payload=body)
 
 
 def resume_reader_after_probes(service, operation: dict, contract: dict, policy, events, *,
@@ -235,7 +235,7 @@ def resume_reader_after_probes(service, operation: dict, contract: dict, policy,
                 'Inspect exit codes and output, including failures. Do not repeat an unavailable sandbox command or treat the receipt as a product verdict. '
                 + 'Commands without receipts remain unverified: ' + ', '.join(sorted(unverified)) + '. '
                 + ', '.join(str(service.state_dir / r['ref']) for r in receipts.values()) + media]}
-        requested = _handoff_request(service, events, payload)
+        requested = _handoff_request(service, events, payload, run_id=operation["workflow_run_id"])
         if requested is None:
             return False
         result = service.execute(action='stage-replan-new-generation', requested_action='stage-replan-new-generation',

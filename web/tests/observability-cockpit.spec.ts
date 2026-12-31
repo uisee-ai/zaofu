@@ -62,10 +62,10 @@ test("legacy entity routes open their canonical Observability tabs", async ({ pa
 
 test("core cockpit pages render on desktop and mobile", async ({ page }) => {
   const routes = [
-    { pageId: "project", heading: "Project" },
-    { pageId: "board", heading: "Tasks" },
+    { pageId: "project", heading: "Overview" },
+    { pageId: "board", heading: "Projects" },
     { pageId: "delivery", heading: "Delivery" },
-    { pageId: "agents", selector: '.board-panel[data-page="agents"] .section-heading h2:text-is("Agent Monitor")' },
+    { pageId: "agents", selector: '.board-panel[data-page="project"] .ov-monitor[aria-label="Agent Monitor"]' },
     { pageId: "runtime", heading: "Observability" },
     { pageId: "observability", heading: "Traces" },
     { pageId: "channels", selector: ".channel-shell" },
@@ -80,7 +80,15 @@ test("core cockpit pages render on desktop and mobile", async ({ page }) => {
       const { pageId } = route;
       await page.goto(`/?project=${encodeURIComponent(projectId)}&page=${pageId}`);
       if ("heading" in route) {
-        await expect(page.getByRole("heading", { name: route.heading, exact: true })).toBeVisible();
+        await expect(page.getByRole("heading", { level: 1, name: route.heading, exact: true })).toBeVisible();
+        if (pageId === "automations") {
+          await expect(page.locator(".sc-center nav button")).toHaveCount(5);
+        }
+      } else if (pageId === "channels") {
+        // A read-only workspace can have no visible channels. Only accept a
+        // resolved empty state, never a loading or failed projection.
+        const empty = page.getByTestId("channel-empty").getByRole("heading", { name: /^No channels (visible|yet)$/ });
+        await expect(page.locator(route.selector).or(empty)).toBeVisible();
       } else {
         await expect(page.locator(route.selector)).toBeVisible();
       }

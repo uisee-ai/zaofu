@@ -17,15 +17,18 @@ from typing import Any
 
 from zf.core.events import EventLog, ZfEvent
 from zf.core.state.atomic_io import atomic_write_text
+from zf.core.state.locks import locked_path
 from zf.core.task.schema import Task, TaskContract, TaskExecutionBinding
-from zf.core.task.store import TaskStore
+from zf.core.task.store import TERMINAL_STATES, TaskStore
+from zf.runtime.call_result_envelope import write_immutable_json_sidecar
+from zf.runtime.l1_handoff_snapshot import capture_l1_snapshot
 from zf.runtime.ship_conflict_classifier import classify_conflict
 from zf.runtime.takeover_lease import (
     TakeoverLeaseConflict,
     acquire_takeover_lease,
     handback_takeover_lease,
 )
-from zf.runtime.workflow_run_store import load_pinned_recipe, pin_workflow_run_recipe
+from zf.runtime.workflow_run_store import pin_workflow_run_recipe, verified_recipe_pin
 from zf.web.projections.workbench_cache import WorkbenchProjectionCache
 
 WORKBENCH_ACTIONS = frozenset({
@@ -50,6 +53,11 @@ def _l1_lock_path(state_dir: Path, thread_id: str) -> Path:
     return Path(state_dir) / "handoffs" / "l1-locks" / f"{safe}.json"
 
 
+def has_l1_handoffs(state_dir: Path) -> bool:
+    """Allow callers to skip thread resolution until the first local escalation."""
+    return _l1_lock_path(state_dir, "").parent.is_dir()
+
+
 def get_l1_thread_lock(state_dir: Path, thread_id: str) -> dict[str, Any] | None:
     """Return read-only observer lock info if L1 thread was escalated to L3."""
     path = _l1_lock_path(state_dir, thread_id)
@@ -60,6 +68,34 @@ def get_l1_thread_lock(state_dir: Path, thread_id: str) -> dict[str, Any] | None
     except (OSError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) and data.get("read_only") else None
+
+
+def l1_checkout_owner(state_dir: Path, checkout: Path) -> str:
+    """Older handoffs also carry a worktree path. Terminal tasks release that path."""
+    target = checkout.resolve()
+    store = TaskStore(state_dir / "kanban.json")
+    for path in _l1_lock_path(state_dir, "").parent.glob("*.json"):
+        record = get_l1_thread_lock(state_dir, path.stem)
+        if not record or not record.get("worktree_path") or Path(record["worktree_path"]).resolve() != target:
+            continue
+        task = store.get(record["task_id"])
+        if task is None or task.status not in TERMINAL_STATES:
+            return record["task_id"]
+    return ""
+
+
+def _fresh_binding(store: TaskStore, state: Path, task_id: str, run_id: str) -> bool:
+    """Do not reuse an archived identity or bind to someone else's recipe."""
+    if not task_id or not run_id or run_id in {".", ".."} or any(
+        not (c.isalnum() or c in "-_.") for c in run_id
+    ):
+        return False
+    if any(t.id == task_id or t.execution_binding.workflow_run_id == run_id for t in store.list_all_with_archive()):
+        return False
+    try:
+        return verified_recipe_pin(state, run_id) is None
+    except ValueError:
+        return False
 
 
 def _latest_checkpoint_hash(state_dir: Path, task_id: str) -> str:
@@ -82,66 +118,6 @@ def _find_by_source_key(store: TaskStore, source_key: str) -> Task | None:
         if str(task.contract.source_key or "").strip() == key:
             return task
     return None
-
-
-def _capture_l1_worktree_snapshot(
-    state_dir: Path,
-    worktree_path: Path | None,
-    *,
-    thread_id: str,
-) -> dict[str, Any]:
-    """Capture non-destructive baseline commit + dirty diff sidecar for L1->L3 handoff."""
-    base_commit = ""
-    dirty_files: list[str] = []
-    snapshot_ref = ""
-    patch_ref = ""
-    if worktree_path and worktree_path.exists():
-        head_proc = subprocess.run(
-            ["git", "-C", str(worktree_path), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if head_proc.returncode == 0:
-            base_commit = head_proc.stdout.strip()
-        status_proc = subprocess.run(
-            ["git", "-C", str(worktree_path), "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if status_proc.returncode == 0:
-            for line in status_proc.stdout.splitlines():
-                if len(line) > 3:
-                    dirty_files.append(line[3:].strip())
-        diff_proc = subprocess.run(
-            ["git", "-C", str(worktree_path), "diff", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        safe_tid = "".join(c if c.isalnum() or c in "-_" else "_" for c in thread_id)
-        if base_commit:
-            snapshot_ref = f"refs/zf/l1-handoff/{safe_tid}/{ts_tag}"
-            subprocess.run(
-                ["git", "-C", str(worktree_path), "update-ref", snapshot_ref, base_commit],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        if diff_proc.returncode == 0 and diff_proc.stdout.strip():
-            patch_dir = state_dir / "handoffs" / "l1-patches"
-            patch_dir.mkdir(parents=True, exist_ok=True)
-            patch_path = patch_dir / f"{safe_tid}-{ts_tag}.patch"
-            atomic_write_text(patch_path, diff_proc.stdout)
-            patch_ref = str(patch_path.relative_to(state_dir))
-    return {
-        "base_commit": base_commit,
-        "dirty_files": dirty_files,
-        "handoff_snapshot_ref": snapshot_ref,
-        "patch_ref": patch_ref,
-    }
 
 
 def _board_archive_verified(
@@ -359,6 +335,19 @@ def _task_escalate_from_l1(
             status_code=400,
             status="invalid_payload",
         )
+    workflow_name = str(payload.get("workflow_name") or "IssueFlow").strip()
+    work_kind = str(payload.get("work_type") or "feat").strip().lower()
+    # The receiver can prepare only an IssueFlow feature or bug fix.
+    if (
+        workflow_name != "IssueFlow"
+        or work_kind not in {"feat", "bugfix"}
+        or str(payload.get("kind") or "").strip().lower() == "prd"
+    ):
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action, task_id=None,
+            reason="Handoff requires an IssueFlow feat or bugfix. Use PrdFlow for a PRD.",
+            status_code=400, status="invalid_handoff_route",
+        )
     existing_lock = get_l1_thread_lock(service.state_dir, thread_id)
     if existing_lock is not None:
         return service._failed(
@@ -386,14 +375,46 @@ def _task_escalate_from_l1(
             "read_only_locked": bool(get_l1_thread_lock(service.state_dir, thread_id)),
         }
 
-    workflow_name = str(payload.get("workflow_name") or "IssueFlow").strip()
-    work_kind = str(payload.get("work_type") or ("bugfix" if "bug" in workflow_name.lower() else "feat")).strip().lower()
     raw_wt = str(payload.get("worktree_path") or "").strip()
     wt_path = Path(raw_wt) if raw_wt else service.project_root
-    snap = _capture_l1_worktree_snapshot(service.state_dir, wt_path, thread_id=thread_id)
+    try:
+        if service.project_root is None or wt_path is None:
+            raise ValueError("A project checkout is required")
+        wt_path = wt_path.resolve(strict=True)
+        owner = l1_checkout_owner(service.state_dir, wt_path)
+        if owner:
+            return service._failed(
+                requested=requested, action=action, requested_action=requested_action, task_id=owner,
+                reason=f"Worktree already handed off to {owner}", status_code=409, status="checkout_busy",
+            )
+        snap = capture_l1_snapshot(
+            service.state_dir, service.project_root, wt_path, thread_id=thread_id,
+            include_untracked=payload.get("include_untracked", []),
+        )
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action, task_id=None,
+            reason="Cannot capture handoff. Check the project worktree, HEAD and selected untracked files.",
+            status_code=400, status="invalid_handoff",
+        )
 
     task_id = str(payload.get("task_id") or f"{'BUG' if work_kind == 'bugfix' else 'FEAT'}-{uuid.uuid4().hex[:8].upper()}").strip()
     run_id = str(payload.get("workflow_run_id") or f"workflow-{uuid.uuid4().hex[:12]}").strip()
+    if not _fresh_binding(store, service.state_dir, task_id, run_id):
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action, task_id=None,
+            reason="Provide a new task and workflow run", status_code=409, status="binding_conflict",
+        )
+    affected = sorted(set(snap["dirty_files"]) - set(snap["unpatched_files"]))
+    context = write_immutable_json_sidecar(
+        service.state_dir,
+        {"task_id": task_id, "workflow_run_id": run_id, "source_ref": source_ref, "source_key": source_key,
+         "affected_files": affected, "base_commit": snap["base_commit"], "patch_ref": snap["patch_ref"],
+         "patch_sha256": snap["patch_sha256"], "handoff_snapshot_ref": snap["handoff_snapshot_ref"]},
+        root="l1-handoff", kind="handoff", schema_version="l1-handoff.v1", created_by="kernel",
+    )
+    snap["handoff_context_digest"] = context["sha256"]
+    snap["handoff_context_ref"] = context["ref"]
     task = Task(
         id=task_id,
         title=title,
@@ -403,16 +424,20 @@ def _task_escalate_from_l1(
             source_key=source_key,
             source_ref=source_ref,
             source_mode=work_kind,
+            behavior=title,
+            acceptance_criteria=[title],
             campaign=str(payload.get("campaign") or ""),
             feature_id=str(payload.get("feature_id") or ""),
-            affected_files=list(snap["dirty_files"]),
+            affected_files=affected,
+            handoff_artifacts=[context["ref"]],
+            handoff_context_digest=context["sha256"],
+            handoff_snapshot_ref=snap["handoff_snapshot_ref"],
         ),
         execution_binding=TaskExecutionBinding(
             owner=workflow_name,
             workflow_run_id=run_id,
         ),
     )
-    store.add(task)
 
     recipe_payload = payload.get("recipe") if isinstance(payload.get("recipe"), dict) else {
         "name": workflow_name,
@@ -434,14 +459,20 @@ def _task_escalate_from_l1(
         "workflow_run_id": run_id,
         "workflow_name": workflow_name,
         "worktree_path": str(wt_path) if wt_path else "",
-        "handoff_snapshot_ref": snap["handoff_snapshot_ref"],
-        "patch_ref": snap["patch_ref"],
-        "base_commit": snap["base_commit"],
+        **snap,
         "locked_at": datetime.now(timezone.utc).isoformat(),
     }
     lock_path = _l1_lock_path(service.state_dir, thread_id)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(lock_path, json.dumps(lock_record, ensure_ascii=False, indent=2) + "\n")
+
+    # Publish the reservation before the runnable task becomes visible.
+    try:
+        store.add(task)
+    except Exception:
+        if store.get(task_id) is None:
+            lock_path.unlink(missing_ok=True)
+        raise
 
     event = service.writer.append(
         ZfEvent(
@@ -459,10 +490,7 @@ def _task_escalate_from_l1(
                 "workflow_run_id": run_id,
                 "workflow_name": workflow_name,
                 "worktree_path": str(wt_path) if wt_path else "",
-                "base_commit": snap["base_commit"],
-                "dirty_files": snap["dirty_files"],
-                "handoff_snapshot_ref": snap["handoff_snapshot_ref"],
-                "patch_ref": snap["patch_ref"],
+                **snap,
                 "recipe_digest": pin["recipe_digest"],
                 "l1_read_only": True,
             },
@@ -488,8 +516,7 @@ def _task_escalate_from_l1(
         "source_key": source_key,
         "workflow_run_id": run_id,
         "workflow_name": workflow_name,
-        "handoff_snapshot_ref": snap["handoff_snapshot_ref"],
-        "dirty_files": snap["dirty_files"],
+        **snap,
         "l1_read_only": True,
         "recipe_pin": pin,
         "event_id": event.id,
@@ -529,9 +556,47 @@ def _task_spawn_followup(
             status_code=404,
             status="not_found",
         )
+    if origin.status != "done":
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action, task_id=origin.id,
+            reason="Continue unfinished work on the original task", status_code=409, status="origin_not_done",
+        )
+    prev_run_id = origin.execution_binding.workflow_run_id
+    if str(payload.get("context_from_run_id") or prev_run_id).strip() != prev_run_id:
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action, task_id=origin.id,
+            reason="History must belong to the original task", status_code=409, status="context_conflict",
+        )
+    source_key = str(payload.get("source_key") or "").strip()
+    if source_key:
+        existing = next(
+            (task for task in store.list_all_with_archive() if (task.contract.source_key or "").strip() == source_key),
+            None,
+        )
+        if existing is not None:
+            if existing.contract.fix_of != origin.id:
+                return service._failed(
+                    requested=requested, action=action, requested_action=requested_action, task_id=origin.id,
+                    reason="Source already belongs to another task", status_code=409, status="source_conflict",
+                )
+            return {
+                "ok": True, "action": action, "status": "deduplicated", "task_id": existing.id,
+                "fix_of": origin.id, "workflow_run_id": existing.execution_binding.workflow_run_id,
+            }
     new_id = str(payload.get("task_id") or f"FIX-{uuid.uuid4().hex[:8].upper()}").strip()
     new_run_id = str(payload.get("workflow_run_id") or f"workflow-{uuid.uuid4().hex[:12]}").strip()
-    prev_run_id = str(payload.get("context_from_run_id") or origin.execution_binding.workflow_run_id or "").strip()
+    if not _fresh_binding(store, service.state_dir, new_id, new_run_id):
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action, task_id=origin.id,
+            reason="Provide a new task and workflow run", status_code=409, status="binding_conflict",
+        )
+    try:
+        origin_pin = verified_recipe_pin(service.state_dir, prev_run_id)
+    except ValueError:
+        return service._failed(
+            requested=requested, action=action, requested_action=requested_action, task_id=origin.id,
+            reason="Original recipe cannot be verified", status_code=409, status="invalid_recipe_pin",
+        )
     followup = Task(
         id=new_id,
         title=title or f"Follow-up fix for {origin.title or origin.id}",
@@ -539,8 +604,11 @@ def _task_spawn_followup(
         priority=int(payload.get("priority", 1)),
         contract=TaskContract(
             fix_of=origin.id,
-            source_key=str(payload.get("source_key") or f"fix_of:{origin.id}:{new_id}"),
-            source_ref=str(payload.get("source_ref") or f"task:{origin.id}"),
+            behavior=title or f"Follow-up fix for {origin.title or origin.id}",
+            acceptance_criteria=[title or f"Follow-up fix for {origin.title or origin.id}"],
+            evidence_contract={"fix_of_run_id": prev_run_id, "fix_of_commit": origin.evidence.commit if origin.evidence else ""},
+            source_key=source_key or f"fix_of:{origin.id}:{new_id}",
+            source_ref=f"task:{origin.id}",
             source_task_id=origin.id,
             source_mode="bugfix",
             campaign=origin.contract.campaign,
@@ -551,10 +619,8 @@ def _task_spawn_followup(
             workflow_run_id=new_run_id,
         ),
     )
-    store.add(followup)
 
     # Inherit pinned recipe if origin run was pinned (Design 219 §3.2 Version Pinning)
-    origin_pin = load_pinned_recipe(service.state_dir, prev_run_id) if prev_run_id else None
     pin = pin_workflow_run_recipe(
         service.state_dir,
         workflow_run_id=new_run_id,
@@ -567,6 +633,7 @@ def _task_spawn_followup(
         }),
     )
 
+    store.add(followup)
     event = service.writer.append(
         ZfEvent(
             type="task.created",
@@ -901,6 +968,10 @@ def execute_action(
             status_code=400,
             status="unsupported_action",
         )
+    # Different request IDs can describe the same business source.
+    if action in {"task-escalate-from-l1", "task-spawn-followup"}:
+        with locked_path(service.state_dir / "handoffs" / "task-source"):
+            return fn(service, requested=requested, action=action, requested_action=requested_action, payload=payload)
     return fn(
         service,
         requested=requested,
@@ -910,4 +981,4 @@ def execute_action(
     )
 
 
-__all__ = ["WORKBENCH_ACTIONS", "execute_action", "get_l1_thread_lock"]
+__all__ = ["WORKBENCH_ACTIONS", "execute_action", "get_l1_thread_lock", "has_l1_handoffs", "l1_checkout_owner"]

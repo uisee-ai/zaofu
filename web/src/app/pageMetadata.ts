@@ -1,16 +1,17 @@
 import type { PageId } from "./sharedTypes";
 
 const PAGE_TITLES: Record<PageId, string> = {
-  chat: "Agent",
+  chat: "Chat",
   project: "Overview",
   inbox: "Inbox",
   channels: "Channels",
   board: "Tasks",
-  workflows: "Workflows",
+  issues: "Work items",
+  features: "Work items",
+  workflows: "Work items",
   triage: "Triage",
   observability: "Observability",
   events: "Events",
-  agents: "Agent Monitor",
   automations: "Automations",
   backlogs: "Backlogs",
   workdirs: "Workdirs",

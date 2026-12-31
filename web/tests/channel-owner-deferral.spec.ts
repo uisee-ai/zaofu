@@ -11,6 +11,7 @@ test("Owner defers a question through the real API and keeps its decision after 
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto(`/?project=${encodeURIComponent(project)}&page=channels&channel=ch-collaboration`);
+  await page.getByTestId("channel-progress-toggle").click();
   await expect(page.getByTestId("channel-flow-nav")).toBeVisible();
   await page.getByTestId("channel-flow-next").click();
   await page.getByRole("button", { name: /Choose databases.*Review question/ }).click();

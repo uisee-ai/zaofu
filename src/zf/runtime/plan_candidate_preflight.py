@@ -54,6 +54,7 @@ def evaluate_plan_candidate_preflight(
     writer_policy: Mapping[str, Any] | None = None,
     review_input_limits: Mapping[str, Any] | None = None,
     ports_materialized: bool = False,
+    inline_review: bool = False,
 ) -> dict[str, Any]:
     """Return structured, deterministic readiness facts for one plan candidate."""
 
@@ -73,15 +74,18 @@ def evaluate_plan_candidate_preflight(
 
     handoff_errors = handoff_json_errors(candidates, state_dir=state_dir, project_root=project_root,
                                          ports_materialized=ports_materialized)
-    review = diagnosis_review_preflight(candidates, trigger=trigger, state_dir=state_dir, project_root=project_root)
+    review = diagnosis_review_preflight(candidates, trigger=trigger, state_dir=state_dir,
+                                        project_root=project_root, inline_review=inline_review)
     if review is None:
-        review = owner_review_preflight(candidates, state_dir=state_dir, project_root=project_root)
+        review = owner_review_preflight(candidates, state_dir=state_dir, project_root=project_root,
+                                        inline_review=inline_review)
     if review is not None:
         if handoff_errors:
             review["errors"].extend(handoff_errors)
             review["status"] = "failed"
         return review
     errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
     if ports_materialized:
         errors.extend(prepared_plan_port_path_errors(candidates, state_dir=state_dir))
     from zf.runtime.workflow_read_result import workflow_read_finding_issues
@@ -216,6 +220,12 @@ def evaluate_plan_candidate_preflight(
                 _error(errors, "frozen_candidate_consumer_missing", f"task_map.tasks[{task.get('task_id')}].evidence_contract",
                        "The pinned workflow must have a downstream Candidate Verify stage for deferred audit criteria.")
         errors.extend(_rolling_smoke_command_errors(task_map, metadata=metadata))
+        from zf.runtime.candidate_scope_review import validate_replan_paths
+
+        try:
+            validate_replan_paths(trigger, task_map)
+        except ValueError as exc:
+            _error(errors, "candidate_regression_scope_unassigned", "task_map.tasks", str(exc))
         if validation.passed:
             task_items: list[dict[str, Any]] = []
             try:
@@ -233,6 +243,15 @@ def evaluate_plan_candidate_preflight(
                 except (RuntimeError, ValueError) as exc:
                     _error(errors, "writer_fanout_task_selection_invalid", "task_map.tasks", str(exc))
                 else:
+                    skill_policy = (writer_policy or {}).get("task_skills")
+                    if skill_policy:
+                        from zf.runtime.writer_task_skills import plan_task_skill_issues
+
+                        for message in plan_task_skill_issues(
+                            selected, policy=skill_policy, project_root=project_root, state_dir=state_dir,
+                        ):
+                            _error(errors if skill_policy["strict"] else warnings,
+                                   "writer_task_skill_missing", "task_map.tasks", message)
                     try:
                         validate_writer_task_items(selected)
                     except (RuntimeError, ValueError) as exc:
@@ -326,6 +345,7 @@ def evaluate_plan_candidate_preflight(
     if isinstance(product_acceptance, Mapping):
         errors.extend(_product_acceptance_spec_errors(
             product_acceptance,
+            state_dir=state_dir,
             task_map=task_map,
             manifest=manifest,
             flow_kind=flow_kind,
@@ -372,6 +392,7 @@ def evaluate_plan_candidate_preflight(
             "task_map_required_plan_ports": task_map.get("required_plan_ports", []),
         }} if plan_input_diagnostics else {}),
         "errors": errors,
+        **({"warnings": warnings} if warnings else {}),
         "summary": {
             "error_count": len(errors),
             "task_count": len(task_map.get("tasks", [])) if task_map else 0,
@@ -385,6 +406,7 @@ def _product_acceptance_spec_errors(
     task_map: Mapping[str, Any],
     manifest: Mapping[str, Any],
     flow_kind: str,
+    state_dir: Path | None = None,
     candidate_team: Mapping[str, Any] | None = None,
     flow_metadata: Mapping[str, Any] | None = None,
     port_bodies: Mapping[str, Any] | None = None,
@@ -452,6 +474,11 @@ def _product_acceptance_spec_errors(
             },
         )
         from zf.runtime.candidate_reader_assignments import bind_reader_obligations, validate_candidate_reader_inputs
+        policy = (flow_metadata or {}).get("product_acceptance") or {}
+        if policy.get("independent_role"):
+            from zf.runtime.product_acceptance_agent import check_plan_policy
+            check_plan_policy(normalized, state_dir, workflow_run_id,
+                              boundary_task_map=task_map if policy.get("boundary_cases_required") else None)
         teams = (flow_metadata or {}).get("stage_teams") or {}
         bind_reader_obligations(normalized, teams.get("candidate_verify") or candidate_team or {})
         if port_bodies is not None:

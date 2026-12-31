@@ -457,6 +457,22 @@ def renderable_config_to_primitive(config: ZfConfig) -> dict[str, Any]:
     # artifact. They remain available in the render lock.
     workflow.pop("pipelines_role_meta", None)
     workflow.pop("pipelines_schema_sources", None)
+
+    # Omit optional zero-valued extended limit fields so rendered configs stay
+    # minimal and preserve exact-key compatibility while non-zero limits survive.
+    exec_profiles = workflow.get("execution_profiles")
+    if isinstance(exec_profiles, dict):
+        for profile in exec_profiles.values():
+            limits = profile.get("limits") if isinstance(profile, dict) else None
+            if isinstance(limits, dict):
+                for optional_key in ("max_provider_turns", "non_cache_token_budget"):
+                    if not limits.get(optional_key):
+                        limits.pop(optional_key, None)
+    run_limits = workflow.get("run_limits")
+    if isinstance(run_limits, dict):
+        for optional_key in ("max_provider_turns", "max_diagnostic_runs", "non_cache_token_budget"):
+            if not run_limits.get(optional_key):
+                run_limits.pop(optional_key, None)
     return data
 
 

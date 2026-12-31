@@ -9,7 +9,7 @@ import pytest
 from zf.core.config.loader import load_config, validate_config, ConfigError
 
 FIXTURES = Path(__file__).parent / "fixtures"
-EXAMPLES = Path(__file__).parent.parent / "examples"
+EXAMPLES = Path(__file__).parent.parent / "tests/fixtures/legacy"
 LEGACY_EXAMPLES = EXAMPLES / "tmp"
 
 
@@ -1481,11 +1481,11 @@ def test_validate_rejects_recycle_ratio_out_of_range(tmp_path: Path):
 
 
 def test_validate_passes_for_dev_mixed_backends_example():
-    """The motivating legacy config — examples/tmp/dev-mixed-backends.yaml —
+    """The motivating legacy config — tests/fixtures/legacy/tmp/dev-mixed-backends.yaml —
     must remain valid after the loader/validator merge."""
     candidate = LEGACY_EXAMPLES / "dev-mixed-backends.yaml"
     if not candidate.exists():
-        pytest.skip("examples/tmp/dev-mixed-backends.yaml not present")
+        pytest.skip("tests/fixtures/legacy/tmp/dev-mixed-backends.yaml not present")
     errors = validate_config(candidate)
     assert errors == [], f"unexpected validate errors: {errors}"
 
@@ -1541,35 +1541,35 @@ def test_validate_passes_for_dev_codex_backends_example():
     design critique into an explicit critic role."""
     candidate = LEGACY_EXAMPLES / "dev-codex-backends.yaml"
     if not candidate.exists():
-        pytest.skip("examples/tmp/dev-codex-backends.yaml not present")
+        pytest.skip("tests/fixtures/legacy/tmp/dev-codex-backends.yaml not present")
     errors = validate_config(candidate)
     assert errors == [], f"unexpected validate errors: {errors}"
     cfg = load_config(candidate)
     # 11 roles since the example trimmed to orchestrator/arch/critic +
     # 4 dev + review + 2 test + judge (this test sat skipped while the
-    # yaml lived in examples/tmp/, so the old 13 never got updated).
+    # yaml lived in tests/fixtures/legacy/tmp/, so the old 13 never got updated).
     assert len(cfg.roles) == 11
     assert all(role.backend == "codex" for role in cfg.roles)
     assert cfg.skill_sources[0].path == "./skills/external"
     assert cfg.skill_sources[1].path == "skills"
     assert cfg.skill_sources[2].path == "./skills/critic"
     by_instance = {role.instance_id: role for role in cfg.roles}
-    assert "using-agent-skills" in by_instance["orchestrator"].skills
-    assert "document-review" in by_instance["critic"].skills
-    assert "plan-option-scoring" in by_instance["critic"].skills
+    assert "zf-yoke-orchestrator-role-context" in by_instance["orchestrator"].skills
+    assert "zf-yoke-critic-role-context" in by_instance["critic"].skills
+    assert "zf-harness-gate-evaluator" in by_instance["critic"].skills
     assert by_instance["critic"].triggers == ["arch.proposal.done"]
     assert by_instance["critic"].publishes == ["design.critique.done", "gate.failed"]
-    assert "incremental-implementation" in by_instance["dev-1"].skills
+    assert "zf-yoke-dev-worker-role-context" in by_instance["dev-1"].skills
     assert by_instance["dev-1"].skills == by_instance["dev-2"].skills
     assert by_instance["dev-1"].skills == by_instance["dev-4"].skills
     assert by_instance["dev-1"].triggers == ["task.assigned"]
-    assert "code-review-and-quality" in by_instance["review"].skills
+    assert "zf-yoke-test-evaluator-role-context" in by_instance["review"].skills
     assert by_instance["review"].stages == ["code_review"]
     assert by_instance["review"].triggers == ["static_gate.passed"]
-    assert "browser-testing-with-devtools" in by_instance["test-1"].skills
+    assert "zf-harness-verification-checklist" in by_instance["test-1"].skills
     assert by_instance["test-1"].skills == by_instance["test-2"].skills
-    assert "shipping-and-launch" in by_instance["judge"].skills
-    assert "final-meta-review" in by_instance["judge"].skills
+    assert "zf-harness-archive-contract" in by_instance["judge"].skills
+    assert "zf-goal-closure-judge-contract" in by_instance["judge"].skills
     assert cfg.autopilot.enabled is True
     assert cfg.autopilot.schedules[0].action == "triage"
     assert cfg.verification.contract.required is True
@@ -1752,7 +1752,7 @@ def test_validate_passes_for_dev_codex_star_example():
     """The all-Codex star preset must declare a real fanout_reader stage."""
     candidate = LEGACY_EXAMPLES / "dev-codex-star.yaml"
     if not candidate.exists():
-        pytest.skip("examples/tmp/dev-codex-star.yaml not present")
+        pytest.skip("tests/fixtures/legacy/tmp/dev-codex-star.yaml not present")
     errors = validate_config(candidate)
     assert errors == [], f"unexpected validate errors: {errors}"
     cfg = load_config(candidate)

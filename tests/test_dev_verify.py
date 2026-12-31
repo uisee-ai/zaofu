@@ -193,13 +193,35 @@ def test_changed_file_discovery_includes_commit_and_worktree_changes(
         capture_output=True,
         text=True,
     ).stdout.strip()
+    subprocess.run(["git", "branch", "target"], cwd=tmp_path, check=True)
     (tmp_path / "tracked.py").write_text("new\n")
+    subprocess.run(["git", "commit", "-qm", "batch", "--", "tracked.py"], cwd=tmp_path, check=True)
     (tmp_path / "new.py").write_text("new\n")
 
     assert dev_verify.discover_changed_files(tmp_path, base) == [
         "new.py",
         "tracked.py",
     ]
+    assert dev_verify.discover_changed_files(tmp_path, "HEAD") == ["new.py"]
+    scope = dev_verify.comparison_scope(tmp_path, "target")
+    assert scope["target"] == scope["merge_base"] == base != scope["head"]
+    assert dev_verify._changed_since(tmp_path, scope) == ["new.py", "tracked.py"]
+    # A concurrent commit must not cause the staged change to disappear.
+    local = dev_verify.comparison_scope(tmp_path, "HEAD")
+    subprocess.run(["git", "add", "--", "new.py"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-qm", "next", "--", "new.py"], cwd=tmp_path, check=True)
+    assert dev_verify._changed_since(tmp_path, local) == ["new.py"]
+    with pytest.raises(RuntimeError):
+        dev_verify.comparison_scope(tmp_path, "missing-branch")
+
+
+def test_plan_identifies_comparison_source(capsys):
+    assert dev_verify.main(["plan", "--paths", "AGENTS.md", "--json"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert "--paths" in plan["comparison"]["reason"]
+    assert plan["changed_files"] == ["AGENTS.md"]
+    with pytest.raises(SystemExit):
+        dev_verify.main(["plan", "--paths", "AGENTS.md", "--base", "HEAD"])
 
 
 def test_changed_file_discovery_keeps_deleted_paths(tmp_path: Path) -> None:
@@ -306,7 +328,7 @@ def test_ci_uses_current_controller_and_skips_provider_auth() -> None:
     pipeline = manifest.read_text()
 
     assert "examples/safe-team.yaml" not in pipeline
-    assert "examples/prod/controller/prd-light-v3.yaml" in pipeline
+    assert "zf-prd-light-v5.yaml" in pipeline
     assert "--skip-provider-auth" in pipeline
     assert "scripts/dev-verify.py run" in pipeline
     assert "--skip-tier web" in pipeline
@@ -396,12 +418,12 @@ def test_run_cli_isolates_assigned_project_and_host_for_every_automatic_step(tmp
     live = assigned / "live-state" / "events.jsonl"
     live.write_bytes(b"disposable-owner-canary\n")
     before = hashlib.sha256(live.read_bytes()).hexdigest()
-    for sub in ("scripts", "examples", "tests"):
+    for sub in ("scripts", "controllers", "tests"):
         (checkout / sub).mkdir()
     (checkout / "src").symlink_to(ROOT / "src", target_is_directory=True)
     runner = checkout / "scripts/dev-verify.py"
     shutil.copy2(SCRIPT, runner)
-    (checkout / "examples/test.yaml").touch()
+    (checkout / "controllers/test.yaml").touch()
     (assigned / "bin").mkdir()
     env = {**os.environ, "ZF_PROJECT_ROOT": str(assigned), "ZF_STATE_DIR": str(live.parent),
            "ZF_HOST_SUPERVISOR_UNIT": "zf-disposable.service", "ZF_ROLE_INSTANCE": "worker-fixture",
@@ -450,7 +472,7 @@ def test_run_cli_isolates_assigned_project_and_host_for_every_automatic_step(tmp
     )
     gate = checkout / "scripts/dev-premerge-gate.sh"
     gate.write_text(f"'{sys.executable}' -m pytest tests/test_later.py -q --no-cov || exit $?\n" + gate.read_text())
-    args = [sys.executable, str(runner), "run", "--no-parallel", "--json", "--paths", "examples/test.yaml",
+    args = [sys.executable, str(runner), "run", "--no-parallel", "--json", "--paths", "controllers/test.yaml",
             "--tests", "tests/test_probe.py"]
     result = subprocess.run(args, cwd=assigned, env=env, text=True, capture_output=True)
     assert result.returncode == 0, (result.stdout, result.stderr)

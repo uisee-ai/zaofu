@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import "./skillLoadingComparison.css";
 
-const reportUrl = new URL("../../data/skill-loading-reference.json", import.meta.url).href;
+const reports = {
+  browser: new URL("../../data/skill-loading-browser.json", import.meta.url).href,
+  previous: new URL("../../data/skill-loading-reference.json", import.meta.url).href,
+};
 
 export interface LoadingContext {
   provider?: string | null;
@@ -39,6 +42,17 @@ export default function SkillLoadingComparison({ cards }: { cards: LoadingContex
 }
 
 export function SkillLoadingReference({ cards }: { cards?: LoadingContext[] }) {
+  const [trial, setTrial] = useState<keyof typeof reports>("browser");
+  return <section className="skill-loading-comparison" aria-label="Skill 加载策略参考试验">
+    <label>参考试验 <select value={trial} onChange={event => setTrial(event.target.value as keyof typeof reports)}>
+      <option value="browser">浏览器验收 · Sol 6.2 High</option>
+      <option value="previous">历史试验 · 矩阵补全</option>
+    </select></label>
+    <TrialResult key={trial} reportUrl={reports[trial]} cards={cards} />
+  </section>;
+}
+
+function TrialResult({ reportUrl, cards }: { reportUrl: string; cards?: LoadingContext[] }) {
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState(false);
   const [split, setSplit] = useState<"selection" | "test">("test");
@@ -50,7 +64,7 @@ export function SkillLoadingReference({ cards }: { cards?: LoadingContext[] }) {
     }).then(data => { if (!controller.signal.aborted) setReport(data); })
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, []);
+  }, [reportUrl]);
   if (error) return <p role="alert">加载策略报告读取失败。</p>;
   if (!report) return <p role="status">正在读取对照报告…</p>;
   const metrics = report.splits[split];
@@ -62,8 +76,9 @@ export function SkillLoadingReference({ cards }: { cards?: LoadingContext[] }) {
   const misses = report.observations.filter(r => r.split === split && r.arm === "candidate" && r.complete && !r.correct);
   const savings = metrics.input_token_saving_percent;
   const costChange = savings == null ? "未知" : (savings < 0 ? "增加 " : "节省 ") + Math.abs(savings) + "%";
-  return <section className="skill-loading-comparison" aria-label="Skill 加载策略参考试验">
-    <h4>{report.decision === "canary_candidate" ? "建议进入限定灰度" : "保留默认必读"}</h4>
+  return <>
+    <h4>{report.decision === "canary_candidate" ? "按需加载可进入小范围试验" : "保留默认必读"}</h4>
+    <p>实验比较同一组任务的提交结果与用量。项目策略未变更。</p>
     <p>{report.skill} · {report.client} · {report.model}（{report.effort}）</p>
     {cards && <p>本任务派发记录 · {Array.from(new Set(matches)).join("；") || "尚无此 Skill 的记录"}</p>}
     <label>案例集 <select value={split} onChange={e => setSplit(e.target.value as typeof split)}>
@@ -100,5 +115,5 @@ export function SkillLoadingReference({ cards }: { cards?: LoadingContext[] }) {
     </details>}
     {report.reasons.length > 0 && <p>保留原因 · {Array.from(new Set(report.reasons.map(s => (s.startsWith("test:") ? "保留测试集 · " : s.startsWith("selection:") ? "选择集 · " : "") + (reasonNames[s.split(":").pop()!] || s)))).join("、")}</p>}
     <a href={reportUrl} download="task-verify-skill-loading.json">下载逐例 JSON</a>
-  </section>;
+  </>;
 }

@@ -3,8 +3,8 @@
 set -euo pipefail
 
 mode="${1:---check}"
-if [[ $# -gt 1 || ( "$mode" != "--check" && "$mode" != "--apply" ) ]]; then
-  printf '%s\n' 'Usage: bash scripts/setup-codex-sandbox.sh [--check|--apply]' >&2
+if [[ $# -gt 1 || ( "$mode" != "--check" && "$mode" != "--apply" && "$mode" != "--install-host" ) ]]; then
+  printf '%s\n' 'Usage: bash scripts/setup-codex-sandbox.sh [--check|--apply|--install-host]' >&2
   exit 2
 fi
 if [[ "$EUID" -eq 0 ]]; then
@@ -12,7 +12,7 @@ if [[ "$EUID" -eq 0 ]]; then
   exit 2
 fi
 
-if [[ "$mode" == "--apply" ]]; then
+if [[ "$mode" != "--check" ]]; then
   # /etc/os-release is the host-owned distribution identity, never project config.
   . /etc/os-release
   if [[ "${ID:-}" != ubuntu || "${VERSION_ID:-}" != 24.04 ]]; then
@@ -45,9 +45,16 @@ if [[ "$mode" == "--apply" ]]; then
     sudo install -m 0644 "$source_profile" "$target_profile"
   fi
   sudo apparmor_parser -r "$target_profile"
+  # install.sh probes both the project shell and any installed Codex CLI.
+  if [[ "$mode" == "--install-host" ]]; then
+    exit 0
+  fi
 fi
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -x "$repo_root/.venv/bin/zf" ]]; then
+  exec "$repo_root/.venv/bin/zf" doctor provider --backend codex --json
+fi
 if command -v uv >/dev/null 2>&1; then
   exec uv run --project "$repo_root" zf doctor provider --backend codex --json
 fi

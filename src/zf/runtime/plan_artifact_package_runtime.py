@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from zf.core.events.model import ZfEvent
@@ -36,6 +37,42 @@ def _synthesized_plan_payload(
     return plan_output_payload(trigger_payload, payload)
 
 
+def _inline_replan_report(state_dir: Path, manifest: dict, fanout_id: str, trigger: dict,
+                          payload: dict) -> dict | None:
+    """Distinguish the sole admitted writer of inline Plan content from its input refs."""
+    from zf.runtime.call_result_runtime import hydrate_admitted_control_result
+
+    children = manifest.get("children") or []
+    if (manifest.get("topology") != "fanout_reader" or manifest.get("fanout_id") != fanout_id
+            or not trigger.get("rework_of") or not trigger.get("task_map_ref")
+            or trigger["task_map_ref"] != payload.get("task_map_ref")
+            or not trigger.get("workflow_run_id") or not trigger.get("task_map_generation")
+            or not isinstance(children, list) or len(children) != 1 or not isinstance(children[0], dict)):
+        return None
+    child = children[0]
+    descriptor = child.get("admitted_call_result_ref")
+    if child.get("status") != "completed" or not isinstance(descriptor, dict) or not descriptor.get("ref"):
+        return None
+    report = hydrate_admitted_control_result(state_dir, descriptor)
+    ports = report.get("plan_ports")
+    if (not child.get("child_id") or report.get("fanout_id") != fanout_id
+            or report.get("child_id") != child["child_id"]
+            or report.get("workflow_run_id") != trigger["workflow_run_id"]
+            or report.get("stage_id") != manifest.get("stage_id")
+            or report.get("task_map_generation") != trigger["task_map_generation"]
+            or report.get("execution_status") != "completed" or report.get("status") != "passed"
+            or not isinstance(ports, list) or not all(isinstance(p, dict) for p in ports)
+            or ports != payload.get("plan_ports")
+            or any(source.get(k) for source in (child, report)
+                   for k in ("task_map_ref", "task_map_digest", "task_map_sha256"))):
+        return None
+    maps = [p for p in ports if p.get("logical_name") == "task_map"]
+    if (len(maps) != 1 or not isinstance(maps[0].get("body"), dict) or not maps[0]["body"]
+            or maps[0].get("ref") or maps[0].get("sha256")):
+        return None
+    return report
+
+
 def plan_output_payload(
     trigger_payload: dict[str, Any],
     artifact_payload: dict[str, Any],
@@ -49,23 +86,36 @@ def plan_output_payload(
     payload = dict(artifact_payload)
     if state_dir is not None and project_root is not None and fanout_id:
         import json as _json
-        from pathlib import Path as _Path
         from zf.runtime.task_map_mechanical_gate import materialize_inline_plan_outputs
 
-        child_report = None
+        child_report = _inline_replan_report(state_dir, manifest or {}, fanout_id, trigger_payload, payload)
+        if child_report:
+            # These are inherited input locations. Only the signed output may
+            # replace them, and only in this fanout's own artifact directory.
+            payload.pop("task_map_ref")
+            if (payload.get("source_index_ref") == trigger_payload.get("source_index_ref")
+                    and not any(child_report.get(k) for k in ("source_index_ref", "source_index_digest"))
+                    and any(p.get("logical_name") == "source_index" and p.get("body")
+                            for p in child_report["plan_ports"])):
+                payload.pop("source_index_ref", None)
+                payload.pop("source_index_digest", None)
+            if child_report.get("plan_md") and not child_report.get("plan_artifact_ref"):
+                if payload.get("plan_artifact_ref") == trigger_payload.get("plan_artifact_ref"):
+                    payload.pop("plan_artifact_ref", None)
+                payload["plan_md"] = child_report["plan_md"]
         expected = (manifest or {}).get("expected_children") or []
-        if len(expected) == 1 and isinstance(expected[0], dict):
+        if child_report is None and len(expected) == 1 and isinstance(expected[0], dict):
             only_cid = str(expected[0].get("child_id") or "")
             if only_cid:
-                rep_path = _Path(state_dir) / "fanouts" / fanout_id / "children" / only_cid / "report.json"
+                rep_path = Path(state_dir) / "fanouts" / fanout_id / "children" / only_cid / "report.json"
                 if rep_path.is_file():
                     try:
                         child_report = _json.loads(rep_path.read_text(encoding="utf-8"))
                     except Exception:
                         child_report = None
         payload = materialize_inline_plan_outputs(
-            state_dir=_Path(state_dir),
-            project_root=_Path(project_root),
+            state_dir=Path(state_dir),
+            project_root=Path(project_root),
             fanout_id=fanout_id,
             artifact_payload=payload,
             report=child_report,
@@ -75,6 +125,21 @@ def plan_output_payload(
     if output_ref and output_ref != input_ref:
         for key in _TASK_MAP_GENERATION_IDENTITY_KEYS:
             payload.pop(key, None)
+        # An owner-requested rewrite can publish to the same working file as
+        # the first Plan. The file name alone would reuse the rejected generation.
+        # Pin the new attempt, so replay still enforces immutable package content.
+        if (manifest and manifest.get("topology") == "fanout_reader"
+                and fanout_id and manifest.get("fanout_id") == fanout_id
+                and manifest.get("trace_id") and manifest.get("trigger_event_id")
+                and trigger_payload.get("rework_source") == "plan.rejected"
+                and trigger_payload.get("rework_of") and trigger_payload.get("task_map_generation")):
+            from zf.runtime.call_result_envelope import canonical_json_sha256
+
+            payload["task_map_generation"] = canonical_json_sha256({
+                "workflow_run_id": manifest["trace_id"], "fanout_id": fanout_id,
+                "trigger_event_id": manifest["trigger_event_id"], "rework_of": trigger_payload["rework_of"],
+                "previous_generation": trigger_payload["task_map_generation"],
+            })
     return payload
 
 

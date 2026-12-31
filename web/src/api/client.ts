@@ -1,4 +1,5 @@
-import { localWebActionToken } from "./dashboardLaunch.js";
+import { receiptFetch, type TrackedRequest } from "./mainBotReceipts.js";
+import { webActionAuthHeaders } from "./dashboardLaunch.js";
 import type {
   FleetStats,
   MetricsSnapshotProjection,
@@ -84,48 +85,15 @@ export function invalidateProjectReadCache(projectId: string): void {
   clearGetCache(projectPrefix(projectId));
 }
 
-function normalizeWebActionToken(value: string): string {
-  let base = value.trim();
-  if (
-    base.length >= 2
-    && ((base.startsWith('"') && base.endsWith('"'))
-      || (base.startsWith("'") && base.endsWith("'"))
-      || (base.startsWith("`") && base.endsWith("`")))
-  ) {
-    base = base.slice(1, -1).trim();
-  }
-  // Header values must be latin1 (ByteString). A token pasted from the masked
-  // password field (• = U+2022) or carrying stray unicode would otherwise
-  // crash fetch ("character ... greater than 255"). Keep only printable ASCII.
-  let out = "";
-  for (const ch of base) {
-    const code = ch.charCodeAt(0);
-    if (code >= 0x21 && code <= 0x7e) out += ch;
-  }
-  return out;
-}
-
-function webActionToken(): string {
-  return normalizeWebActionToken(localWebActionToken());
-}
-
-function webActionAuthHeaders(): Record<string, string> {
-  const token = webActionToken();
-  return token ? {
-    "X-ZF-Web-Token": token,
-    Authorization: `Bearer ${token}`,
-  } : {};
-}
-
 export interface KanbanModelCatalog {
   backend: string;
   models: Array<{ model: string; label: string; default: boolean; default_effort: string; efforts: string[] }>;
-  session_defaults?: { model: string | null; effort: string | null; source: "provider_config" | "provider_session" | "session_baseline" | "unknown" };
+  session_defaults?: { model: string | null; effort: string | null; source: "provider_config" | "provider_session" | "session_baseline" | "runtime_profile" | "unknown" };
 }
 
 export class KanbanModelCatalogError extends Error {
-  constructor(readonly status: number) {
-    super(`Model catalog unavailable (${status})`);
+  constructor(readonly status: number, readonly reason?: string, readonly lastSuccess?: string) {
+    super(reason || `Model catalog unavailable (${status})`);
   }
 }
 
@@ -135,13 +103,25 @@ export async function getKanbanModelCatalog(
   taskId: string,
   signal?: AbortSignal,
   backend = "codex-headless",
+  surface = "kanban",
+  client?: string,
 ): Promise<KanbanModelCatalog> {
-  const query = new URLSearchParams({ thread_key: threadId, task_id: taskId, backend });
+  const query = new URLSearchParams({ thread_key: threadId, task_id: taskId, backend, surface });
+  if (client) query.set("client", client);
   const response = await fetch(`${projectPrefix(projectId)}/webchat/model-catalog?${query}`, {
     headers: webActionAuthHeaders(), signal, cache: "no-store",
   });
-  if (!response.ok) throw new KanbanModelCatalogError(response.status);
-  return response.json() as Promise<KanbanModelCatalog>;
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new KanbanModelCatalogError(response.status, detail.error || detail.status, detail.last_success);
+  }
+  const data = await response.json() as KanbanModelCatalog;
+  if (!Array.isArray(data?.models) || data.models.some(item =>
+    !item || typeof item.model !== "string" || !Array.isArray(item.efforts)
+    || item.efforts.some(effort => typeof effort !== "string"))) {
+    throw new KanbanModelCatalogError(502);
+  }
+  return data;
 }
 
 export async function uploadChannelAttachment(projectId: string, channelId: string, threadId: string, file: File): Promise<Record<string, unknown>> {
@@ -202,6 +182,7 @@ export async function updateOnboarding(payload: {
   step?: number;
   backend?: string;
   primary_backend?: string;
+  verify_backend?: string;
   mixed_enabled?: boolean;
   notifications?: string;
 }): Promise<Record<string, unknown>> {
@@ -313,6 +294,7 @@ export async function registerWorkspaceProject(payload: {
   if (!response.ok && response.status >= 500) {
     throw new Error(String(data.reason || `workspace register returned ${response.status}`));
   }
+  if (response.ok && data.ok !== false) clearGetCache("/api/workspace/projects");
   return data;
 }
 
@@ -347,6 +329,7 @@ export async function recommendProfile(
 }
 
 export async function initWorkspaceProject(payload: {
+  create_only?: boolean;
   root: string;
   workspace?: string;
   preset?: string;
@@ -448,25 +431,38 @@ export async function removeWorkspaceProject(projectId: string): Promise<Record<
   return data;
 }
 
-// Scoped, fast automation projection. The Automations page must NOT read
-// snapshot.automations: that field is only populated in the full snapshot,
-// which the page never loads (it loads the light slice), and the full
-// snapshot replays the whole event log (can take 45s+ on a busy project).
-export function getProjectAutomations(projectId?: string): Promise<Record<string, unknown>> {
-  return requestJson<Record<string, unknown>>(`${projectPrefix(projectId)}/automations`);
+export interface ArchivedReport {
+  run_id: string;
+  automation_id: string;
+  at: string;
+  event_id: string;
+  status: string;
+  failure_reason?: string;
+  outputs: { summary: string; window?: string }[];
+}
+
+export function getReportHistory(projectId: string, signal: AbortSignal) {
+  return requestJson<{ project_id: string; runs: ArchivedReport[] }>(
+    `${projectPrefix(projectId)}/schedules/report-history`,
+    { signal, bypassCache: true },
+  );
 }
 
 // Scoped trace roll-up: the Event Traces page fetches this (fast read-model
 // slim) instead of pulling the full snapshot, which replays the whole log.
 export function getProjectTraces(
   projectId?: string,
-  params: { limit?: number; cursor?: string } = {},
+  params: { limit?: number; cursor?: string; task?: string; role?: string; query?: string; category?: string } = {},
 ): Promise<TraceIndexPage> {
   const search = new URLSearchParams({
     contract: "v2",
     limit: String(params.limit ?? 50),
   });
   if (params.cursor) search.set("cursor", params.cursor);
+  if (params.task) search.set("task_id", params.task);
+  if (params.role) search.set("actor", params.role);
+  if (params.query) search.set("q", params.query);
+  if (params.category) search.set("category", params.category);
   return requestJson<TraceIndexPage>(`${projectPrefix(projectId)}/traces?${search.toString()}`, { bypassCache: !params.cursor });
 }
 
@@ -527,6 +523,12 @@ export interface BoardTaskBootstrap extends Pick<Snapshot, "tasks" | "archive_ta
 
 export function getBoardTasks(projectId: string, signal?: AbortSignal): Promise<BoardTaskBootstrap> {
   return requestJson<BoardTaskBootstrap>(`${projectPrefix(projectId)}/board-tasks`, { signal });
+}
+
+export function getWorkSummary(projectId: string, signal: AbortSignal) {
+  return requestJson<BoardTaskBootstrap & Pick<Snapshot, "features">>(
+    `${projectPrefix(projectId)}/board-tasks?work_items=true`, { signal },
+  );
 }
 
 export interface BoardCards extends Pick<Snapshot, "tasks" | "archive_tasks"> {
@@ -810,6 +812,24 @@ export interface PendingKanbanProposal {
   thread_key: string;
 }
 
+export interface KanbanCapabilities {
+  project_id: string;
+  allowed: string[];
+  agent_surface: Pick<NonNullable<RuntimeSummary["agent_surface"]>,
+    "configured_backend" | "model_clients" | "backends" | "permission_profile" | "allowed_actions">;
+}
+
+export async function getKanbanCapabilities(projectId: string, signal: AbortSignal): Promise<KanbanCapabilities> {
+  const data = await requestJson<KanbanCapabilities>(
+    `${projectPrefix(projectId)}/kanban-agent/capabilities`, { signal },
+  );
+  if (data?.project_id !== projectId || !Array.isArray(data.allowed)
+    || !data.allowed.every(action => typeof action === "string") || !Array.isArray(data.agent_surface?.backends)) {
+    throw new Error("Invalid project chat capabilities");
+  }
+  return data;
+}
+
 export function getKanbanPendingProposals(
   projectId?: string,
 ): Promise<{ items: PendingKanbanProposal[] }> {
@@ -864,13 +884,20 @@ export function getAgentSessionRawOutput(
   );
 }
 
+export class WebChatMutationError extends Error {
+  constructor(message: string, readonly status: number, readonly kind?: string) {
+    super(message);
+  }
+}
+
 async function webChatMutation<T>(
   projectId: string,
   path: string,
   payload?: Record<string, unknown>,
   method: "POST" | "DELETE" = "POST",
+  receipt?: TrackedRequest,
 ): Promise<T> {
-  const response = await fetch(`${projectPrefix(projectId)}/webchat${path}`, {
+  const response = await receiptFetch(`${projectPrefix(projectId)}/webchat${path}`, {
     method,
     headers: {
       Accept: "application/json",
@@ -878,10 +905,10 @@ async function webChatMutation<T>(
       ...webActionAuthHeaders(),
     },
     body: payload === undefined ? undefined : JSON.stringify(payload),
-  });
+  }, receipt);
   const data = await response.json() as T & { detail?: string; reason?: string };
   if (!response.ok) {
-    throw new Error(String(data.detail || data.reason || `WebChat request failed: ${response.status}`));
+    throw new WebChatMutationError(String(data.detail || data.reason || `WebChat request failed: ${response.status}`), response.status);
   }
   clearGetCache(`${projectPrefix(projectId)}/webchat`);
   return data;
@@ -889,13 +916,15 @@ async function webChatMutation<T>(
 
 export function getWebChatRuntime(
   projectId: string,
-  params: { conversationId: string; threadId: string; surface?: string },
+  params: { conversationId: string; threadId: string; surface?: string; checkoutId?: string; includeContextDividers?: boolean },
 ): Promise<WebChatRuntime> {
   const search = new URLSearchParams({
     conversation_id: params.conversationId,
     thread_id: params.threadId,
     surface: params.surface ?? "kanban_agent",
   });
+  if (params.includeContextDividers) search.set("include_context_dividers", "true");
+  if (params.checkoutId) search.set("checkout_id", params.checkoutId);
   return requestJson<WebChatRuntime>(
     `${projectPrefix(projectId)}/webchat/runtime?${search.toString()}`,
     { bypassCache: true },
@@ -905,8 +934,10 @@ export function getWebChatRuntime(
 export function enqueueWebChatMessage(
   projectId: string,
   payload: Record<string, unknown>,
+  receiptThread?: string,
 ): Promise<{ ok: boolean; created: boolean; item: WebChatRuntime["queue"][number] }> {
-  return webChatMutation(projectId, "/queue", payload);
+  return webChatMutation(projectId, "/queue", payload, "POST",
+    receiptThread ? { project: projectId, thread: receiptThread, kind: "queue" } : undefined);
 }
 
 export function cancelWebChatQueue(projectId: string, queueId: string): Promise<Record<string, unknown>> {
@@ -917,8 +948,10 @@ export function controlWebChatTurn(
   projectId: string,
   turnId: string,
   payload: Record<string, unknown>,
+  receiptThread?: string,
 ): Promise<Record<string, unknown>> {
-  return webChatMutation(projectId, `/turns/${encodeURIComponent(turnId)}/control`, payload);
+  return webChatMutation(projectId, `/turns/${encodeURIComponent(turnId)}/control`, payload, "POST",
+    receiptThread ? { project: projectId, thread: receiptThread, kind: "steer" } : undefined);
 }
 
 export function answerWebChatInteraction(
@@ -1090,13 +1123,14 @@ export function applyAgentProfile(
 export function getTraceDetail(
   traceId: string,
   projectId?: string,
-  params: { limit?: number; cursor?: string } = {},
+  params: { limit?: number; cursor?: string; eventId?: string } = {},
 ): Promise<TraceDetail> {
   const search = new URLSearchParams({
     contract: "v2",
     limit: String(params.limit ?? 80),
   });
   if (params.cursor) search.set("cursor", params.cursor);
+  if (params.eventId) search.set("focus_event_id", params.eventId);
   return requestJson<TraceDetail>(
     `${projectPrefix(projectId)}/traces/${encodeURIComponent(traceId)}?${search.toString()}`,
     { bypassCache: !params.cursor },
@@ -1106,7 +1140,7 @@ export function getTraceDetail(
 export function getTraceSpans(
   traceId: string,
   projectId?: string,
-  params: { limit?: number; cursor?: string; spanId?: string } = {},
+  params: { limit?: number; cursor?: string; spanId?: string; eventId?: string; taskId?: string } = {},
 ): Promise<TraceSpanPage> {
   const search = new URLSearchParams({
     contract: "v1",
@@ -1114,6 +1148,10 @@ export function getTraceSpans(
   });
   if (params.cursor) search.set("cursor", params.cursor);
   if (params.spanId) search.set("focus_span_id", params.spanId);
+  if (params.eventId && params.taskId) {
+    search.set("focus_event_id", params.eventId);
+    search.set("focus_task_id", params.taskId);
+  }
   return requestJson<TraceSpanPage>(
     `${projectPrefix(projectId)}/traces/${encodeURIComponent(traceId)}/spans?${search.toString()}`,
     { bypassCache: !params.cursor },
@@ -1169,6 +1207,7 @@ export function getRoles(projectId?: string): Promise<RoleSummary[]> {
 }
 
 export interface AgentMonitoring {
+  execution_usage?: import("./types").MonitorUsage;
   project_id: string;
   source_seq: number;
   source_version: string;
@@ -1280,9 +1319,40 @@ export function getWorkflowGraph(projectId?: string): Promise<WorkflowGraph> {
   return requestJson<WorkflowGraph>(`${projectPrefix(projectId)}/workflow/graph`);
 }
 
-export function getWorkflowRequests(projectId?: string, signal?: AbortSignal): Promise<WorkflowRequestsPage> {
+export interface PrdAdmission {
+  task_id: string;
+  task_contract_digest: string;
+  prior_terminal_event_id: string;
+  request_id: string;
+  prepared?: boolean;
+  criteria_count: number;
+  scope_count: number;
+  max_acceptance_criteria?: number;
+  max_scope_files?: number;
+}
+
+export function getPrdAdmission(projectId: string, taskId: string, signal: AbortSignal) {
+  return requestJson<{ review: PrdAdmission | null }>(
+    `${projectPrefix(projectId)}/tasks/${encodeURIComponent(taskId)}/prd-admission`,
+    { bypassCache: true, signal },
+  );
+}
+
+export function getWorkflowTitles(projectId: string, signal: AbortSignal) {
+  return requestJson<{ items: WorkflowRequestsPage["items"]; derived_state: string }>(
+    `${projectPrefix(projectId)}/workflow-titles`, { signal },
+  );
+}
+
+export function getWorkflowArchive(projectId: string, signal: AbortSignal) {
+  return requestJson<Pick<Snapshot, "project" | "tasks" | "archive_tasks">>(
+    `${projectPrefix(projectId)}/workflow-archive`, { signal },
+  );
+}
+
+export function getWorkflowRequests(projectId?: string, signal?: AbortSignal, observations = false): Promise<WorkflowRequestsPage> {
   return requestJson<WorkflowRequestsPage>(
-    `${projectPrefix(projectId)}/workflow-requests`,
+    `${projectPrefix(projectId)}/workflow-requests${observations ? "?observations=true" : ""}`,
     { signal },
   );
 }
@@ -1327,9 +1397,38 @@ export async function reviewPlanArtifact(
   return mutateWorkflowRequest(projectId, "plan-artifact-review", payload);
 }
 
+export interface DeliveryCheckpoint {
+  phase?: string;
+  owner?: string;
+  run_id?: string;
+  target_commit?: string;
+  delivered_commit?: string;
+  branch?: string;
+  event_id?: string;
+  delivery_event_id?: string;
+  action?: "request_review" | "confirm_delivery" | "approve_delivery";
+  reason?: string;
+  unavailable?: string;
+  checks?: Record<string, { acceptance_id: string; statement: string }>;
+  new_inputs?: {
+    candidate_reports?: Array<{ ref: string }>;
+    claim_set_correction?: { historical_digest: string; current_pin: { goal_claim_set_digest: string } };
+  };
+}
+
+export function getDeliveryReview(projectId: string, runId: string, signal: AbortSignal) {
+  return requestJson<DeliveryCheckpoint>(
+    `${projectPrefix(projectId)}/workflow-delivery-review?run_id=${encodeURIComponent(runId)}`, { signal },
+  );
+}
+
+export function applyDeliveryReview(projectId: string, payload: Record<string, unknown>) {
+  return mutateWorkflowRequest(projectId, "workflow-delivery-review", payload);
+}
+
 async function mutateWorkflowRequest(
   projectId: string,
-  action: "workflow-clarify" | "workflow-submit" | "workflow-preview-review" | "plan-artifact-review",
+  action: "workflow-clarify" | "workflow-submit" | "workflow-preview-review" | "plan-artifact-review" | "workflow-delivery-review",
   payload: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const response = await fetch(`${projectPrefix(projectId)}/${action}`, {
@@ -1429,8 +1528,63 @@ export function getOperatorOutput(cursor = 0, limit = 200, projectId?: string): 
   );
 }
 
-export function getOperatorInbox(projectId?: string, signal?: AbortSignal): Promise<OperatorInboxProjection> {
-  return requestJson<OperatorInboxProjection>(`${projectPrefix(projectId)}/operator/inbox`, { signal });
+// Scoped to one project and credential revision. A denied private read must
+// never suppress the public inbox or keep retrying on every focus and poll.
+export class ChatReadAccess {
+  // React keys may identify a read scope, but must never contain the credential.
+  private static nextRevision = 0;
+  readonly revision = ++ChatReadAccess.nextRevision;
+  private denied = new Set<string>();
+
+  constructor(readonly ready: boolean) {}
+
+  allows(resource: string) {
+    return this.ready && !this.denied.has(resource);
+  }
+
+  reject(resource: string, response: unknown) {
+    if (response && typeof response === "object" && "status" in response
+      && (response.status === 401 || response.status === 403)) this.denied.add(resource);
+  }
+}
+
+async function readDecisionLinks(prefix: string, access: ChatReadAccess, signal?: AbortSignal, headers?: Record<string, string>) {
+  if (!access.allows("decision-links")) return null;
+  return fetch(prefix + "/main-bot/decision-links", { signal, cache: "no-store", headers: { ...headers, ...webActionAuthHeaders() } })
+    .then(response => {
+      if (!signal?.aborted) access.reject("decision-links", response);
+      return response.ok ? response.json() : null;
+    }).catch(() => null);
+}
+
+export async function getInboxCount(projectId: string, signal: AbortSignal, access = new ChatReadAccess(true)): Promise<number> {
+  const prefix = projectPrefix(projectId);
+  const headers = { "X-ZF-View": "count", Accept: "application/json" };
+  const [response, personal] = await Promise.all([
+    fetch(prefix + "/operator/inbox", { signal, headers, cache: "no-store" }),
+    readDecisionLinks(prefix, access, signal, headers),
+  ]);
+  if (!response.ok) throw new Error("Inbox count unavailable");
+  const data = await response.json();
+  const existing = new Set(data.ids ?? data.items?.map((row: { id: string }) => row.id));
+  const extra = personal?.pending?.filter((row: { id: string }) => !existing.has(row.id)).length || 0;
+  return (data.summary.action_required_pending ?? data.summary.pending) + (data.summary.workflow_waits ?? 0) + extra;
+}
+
+export async function getOperatorInbox(projectId?: string, signal?: AbortSignal, access = new ChatReadAccess(true)): Promise<OperatorInboxProjection> {
+  const prefix = projectPrefix(projectId);
+  const base = requestJson<OperatorInboxProjection>(prefix + "/operator/inbox", { signal, bypassCache: true });
+  if (!projectId) return base;
+  const links = readDecisionLinks(prefix, access, signal);
+  const [inbox, personal] = await Promise.all([base, links]);
+  if (!Array.isArray(personal?.pending)) return inbox;
+  const existing = new Set(inbox.items.map(item=>item.id));
+  const extra = personal.pending.filter((item: {id:string})=>!existing.has(item.id));
+  const recent = (Array.isArray(personal.recent) ? personal.recent : []).filter((item: {id:string}) => !existing.has(item.id));
+  const pending = [...inbox.pending, ...extra];
+  const summary = { ...inbox.summary, total: inbox.summary.total + extra.length + recent.length,
+    approvals: (inbox.summary.approvals || 0) + extra.filter((item: {kind: string}) => item.kind === "approval").length, pending: pending.length, action_required_pending: (inbox.summary.action_required_pending ?? inbox.pending.length) + extra.length };
+  return { ...inbox, summary, pending, items: [...inbox.items, ...extra, ...recent] };
 }
 
 export function getPlanPreview(planId: string, projectId?: string, summary = false, signal?: AbortSignal): Promise<PlanPreview> {
@@ -1457,6 +1611,7 @@ export async function postAction(
   action: string,
   payload: Record<string, unknown>,
   projectId?: string,
+  receiptThread?: string,
 ): Promise<ActionResponse> {
   const idempotencyKey = payload.idempotency_key
     ? String(payload.idempotency_key)
@@ -1469,7 +1624,10 @@ export async function postAction(
       payload,
     }
     : payload;
-  const response = await fetch(`${projectPrefix(projectId)}/actions/${encodeURIComponent(action)}`, {
+  const kind = action === "chat-orchestrator" ? "send"
+    : ["create-task", "workflow-request"].includes(action) ? "dispatch"
+    : ["workflow-config-apply", "workflow-submit", "workflow-start", "task-workflow-start"].includes(action) ? "start" : undefined;
+  const response = await receiptFetch(`${projectPrefix(projectId)}/actions/${encodeURIComponent(action)}`, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -1478,8 +1636,19 @@ export async function postAction(
       "X-Idempotency-Key": idempotencyKey,
     },
     body: JSON.stringify(body),
-  });
-  const data = (await response.json()) as ActionResponse;
+  }, receiptThread && projectId && kind ? { project: projectId, thread: receiptThread, kind } : undefined);
+  const data = (await response.json()) as ActionResponse & { detail?: string; error_kind?: string };
+  // Runtime launch can fail after the workflow submission has been persisted.
+  if (action === "workflow-submit" && response.status === 503) clearGetCache(projectPrefix(projectId));
+  if (receiptThread && kind && (!response.ok || data.status === "duplicate_pending" || data.status === "interrupted_by_server_restart")) {
+    if (kind === "send" && data.error_kind) {
+      throw new WebChatMutationError(data.detail || data.reason, response.status, data.error_kind);
+    }
+    const blocker = action === "workflow-request" && Array.isArray(data.blockers) ? data.blockers[0] : undefined;
+    const guidance = typeof blocker === "string" ? blocker : [blocker?.message || blocker?.title, blocker?.fix_it]
+      .filter(part => typeof part === "string" && part.trim()).join(" ");
+    throw new Error(data.detail || data.reason || guidance || "Check the request in this chat before retrying.");
+  }
   if (!response.ok && response.status >= 500 && action !== "chat-orchestrator") {
     throw new Error(data.reason || `${action} returned ${response.status}`);
   }
@@ -1625,7 +1794,7 @@ export async function requestRoleTakeover(
 export async function releaseRoleTakeover(
   projectId: string,
   roleInstance: string,
-  payload: { expected_generation?: number; task_id?: string } = {},
+  payload: { expected_generation: number; task_id?: string },
 ): Promise<SessionMutationResponse> {
   const response = await fetch(
     `${projectPrefix(projectId)}/roles/${encodeURIComponent(roleInstance)}/takeover/release`,

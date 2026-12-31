@@ -134,3 +134,45 @@ def test_permission_confirmation_is_reported_as_interactive_prompt(
     assert len(items) == 1
     assert items[0]["suggested_action"]["marker"] == "permission_confirmation"
     assert items[0]["human_action_required"] is True
+
+
+def test_private_probe_checks_live_screen_on_bound_socket(tmp_path):
+    from zf.runtime.tmux_socket import write_tmux_socket_metadata
+
+    state = _state_dir(tmp_path, ["oa"])
+    socket = tmp_path / "test.sock"
+    write_tmux_socket_metadata(state, socket_path=socket, session_name="zf-test", mode="private")
+    calls = []
+
+    def runner(args, **kwargs):
+        calls.append(args)
+        if args[:3] != ["tmux", "-S", str(socket)]:
+            return _completed(args, returncode=1)
+        if args[3] == "display-message":
+            return _completed(args, "%1\tcodex\t/tmp/project\t0\n")
+        scrollback = "-S" in args[4:] and args[args.index("-S", 4) + 1] != "0"
+        return _completed(args, ("› 1. Trust and continue\n" if scrollback else "") + "› Ask Codex to do anything")
+
+    probe = build_runtime_pane_probe(state, config=_config(["oa"]), project_root=tmp_path, runner=runner)
+    assert probe["summary"]["observed"] == 1
+    assert probe["summary"]["interactive_prompt"] == 0
+    assert all(args[:3] == ["tmux", "-S", str(socket)] for args in calls)
+
+
+def test_dispatch_and_readiness_ignore_only_scrollback_prompts():
+    from types import SimpleNamespace
+
+    from zf.runtime.provider_interactive_prompt import live_provider_interactive_prompt_marker
+    from zf.runtime.transport import TmuxTransport
+
+    visible = "› Ask Codex to do anything"
+    trust = "› 1. Trust and continue"
+    tmux = SimpleNamespace(pane_alive=lambda _: True,
+                           capture_pane=lambda name, lines: (trust + "\n" if lines else "") + visible)
+    transport = TmuxTransport(tmux)
+    transport.is_alive = lambda name: True
+    assert not transport._interactive_prompt_blocker("oa")
+    assert not live_provider_interactive_prompt_marker(transport, "oa")
+    visible = trust
+    assert transport._interactive_prompt_blocker("oa") == "trust_prompt"
+    assert live_provider_interactive_prompt_marker(transport, "oa") == "trust_prompt"

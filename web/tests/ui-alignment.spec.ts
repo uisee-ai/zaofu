@@ -125,16 +125,16 @@ test("Board, List and Table preserve filters and open the task reading page", as
   expect(writes).toEqual([]); expect(errors).toEqual([]);
 });
 
-test("Inbox selection is read only; preview and explicit approve, reject and ack retain their actions", async ({ page }, info) => {
+test("Inbox selection is read only; preview and explicit approve and reject retain their actions", async ({ page }, info) => {
   const { writes, errors } = await installUiFixture(page);
   await page.goto("/?project=ui-review&page=inbox");
-  await expect(page.getByTestId("inbox-queue-item")).toHaveCount(4);
+  await expect(page.getByTestId("inbox-queue-item")).toHaveCount(3);
   await page.getByRole("button", { name: "Search inbox", exact: true }).click();
   await page.getByRole("textbox", { name: "Search inbox", exact: true }).fill("Confirm task view");
   await expect(page.getByTestId("inbox-queue-item")).toHaveCount(1);
   await page.getByRole("textbox", { name: "Search inbox", exact: true }).fill("");
   await page.getByRole("button", { name: "Search inbox", exact: true }).click();
-  await expect(page.getByTestId("inbox-queue-item")).toHaveCount(4);
+  await expect(page.getByTestId("inbox-queue-item")).toHaveCount(3);
   expect((await page.locator(".inbox-queue").boundingBox())?.width).toBe(420);
   expect((await page.locator(".inbox-queue").boundingBox())?.y).toBe(46);
   await page.getByTestId("inbox-queue-item").nth(1).click();
@@ -149,15 +149,14 @@ test("Inbox selection is read only; preview and explicit approve, reject and ack
   await page.locator(".inbox-reading-pane").getByRole("button", { name: "Approve", exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0].path).toContain("plan-approve");
-  expect(writes[0].body.payload).toMatchObject({ plan_id: "plan-2" });
+  expect(writes[0].body.payload).toMatchObject({ plan_id: "plan-2", request_event_id: "request-2" });
   await page.getByLabel("Reject reason", { exact: true }).fill("Clarify acceptance evidence");
   await page.locator(".inbox-reading-pane").getByRole("button", { name: "Reject", exact: true }).click();
   await expect.poll(() => writes.length).toBe(2);
-  expect(writes[1].body.payload).toMatchObject({ plan_id: "plan-2", reason: "Clarify acceptance evidence" });
-  await page.getByLabel("More inbox views").selectOption("notification");
-  await page.locator(".inbox-reading-pane").getByRole("button", { name: "Ack", exact: true }).click();
-  await expect.poll(() => writes.length).toBe(3);
-  expect(writes[2].path).toContain("run-delivery-ack");
+  expect(writes[1].body.payload).toMatchObject({ plan_id: "plan-2", request_event_id: "request-2", reason: "Clarify acceptance evidence" });
+  await expect(page.getByText("Workspace verification completed", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Ack", exact: true })).toHaveCount(0);
+  expect(writes).toHaveLength(2);
   expect(errors).toEqual([]);
 });
 
@@ -166,7 +165,7 @@ test("mobile Inbox returns to its queue position; desktop medium width fits", as
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?project=ui-review&page=inbox");
   const queue = page.locator(".operator-inbox-list");
-  await expect(page.getByTestId("inbox-queue-item")).toHaveCount(25);
+  await expect(page.getByTestId("inbox-queue-item")).toHaveCount(24);
   await queue.evaluate((element) => { element.scrollTop = 600; });
   const item = page.getByTestId("inbox-queue-item").nth(6);
   await item.scrollIntoViewIfNeeded();
@@ -208,7 +207,7 @@ test("density, locale and timezone affect actual task rows, cards and timestamps
   await expect(page.locator(".tasks-heading h2")).toHaveText("ZaoFu Studio");
   await expect(page.locator(".workbench-task-table time").first()).toContainText("2026-10-26 14:15:00");
   expect(await page.locator(".workbench-task-table tr[data-task-id] td").first().evaluate((el) => el.getBoundingClientRect().height)).toBe(34);
-  const views = page.getByRole("group", { name: "Task view" });
+  const views = page.getByRole("group", { name: "任务视图" });
   await views.getByRole("button", { name: "列表", exact: true }).click();
   expect(await page.locator(".workbench-task-row").first().evaluate((el) => el.getBoundingClientRect().height)).toBe(34);
   await views.getByRole("button", { name: "看板", exact: true }).click();
@@ -220,4 +219,23 @@ test("density, locale and timezone affect actual task rows, cards and timestamps
   await expect(page.locator(".inbox-reading-pane time")).toContainText("2026-10-26 20:30:00");
   await page.screenshot({ path: info.outputPath("inbox-dark.png"), fullPage: true });
   expect(writes).toEqual([]); expect(errors).toEqual([]);
+});
+
+test("Open Run keeps the page usable before the full observability snapshot arrives", async ({ page }) => {
+  const { errors } = await installUiFixture(page, { snapshot: { long_run_truth: {} } });
+  await page.goto("/?project=ui-review&page=observability&obs_tab=events");
+  await expect(page.getByTestId("observability-page")).toBeVisible({ timeout: 6000 });
+  const band = page.getByTestId("long-run-truth");
+  await expect(band).toHaveAttribute("data-state", "loading", { timeout: 6000 });
+  await expect(band).toContainText("Loading event authority");
+  expect(errors).toEqual([]);
+});
+
+test("Open Run only reports an empty run after confirmation", async ({ page }) => {
+  const { errors } = await installUiFixture(page, { snapshot: { long_run_truth: { status: "empty" } } });
+  await page.goto("/?project=ui-review&page=observability&obs_tab=events");
+  const band = page.getByTestId("long-run-truth");
+  await expect(band).toHaveAttribute("data-state", "empty", { timeout: 6000 });
+  await expect(band).toContainText("No scoped workflow run");
+  expect(errors).toEqual([]);
 });

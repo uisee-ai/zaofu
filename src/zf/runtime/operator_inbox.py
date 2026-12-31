@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zf.core.events import ZfEvent
+from zf.runtime.channel_prd_inbox import pending_prd_reviews
 from zf.runtime.operator_plan_preview import (
     PLAN_APPROVAL_REQUESTED,
     PLAN_APPROVED,
@@ -48,6 +49,8 @@ def _project_operator_requests(
     names remains the Web controlled-action path's responsibility.
     """
 
+    from zf.runtime.run_manager import _human_decision_event_token
+
     events = list(events)
     typed_events = [
         ZfEvent.from_dict(event) if isinstance(event, dict) else event
@@ -56,14 +59,25 @@ def _project_operator_requests(
     events_by_id = {
         _event_id(event): event for event in events if _event_id(event)
     }
+    from zf.runtime.operator_workflow_approvals import pending_delivery_reviews
+    from zf.runtime.supervisor_human_decisions import applied_human_decisions, matching_alert_scope
+
+    dismissals = applied_human_decisions(typed_events)
+    dismissed_sources = {e.id: e for e in typed_events if e.id in dismissals}
+    prd_reviews = pending_prd_reviews(state_dir, typed_events)
+    delivery_reviews = pending_delivery_reviews(typed_events)
     items: dict[str, dict[str, Any]] = {}
     attention_aliases: dict[str, str] = {}
     read_versions: dict[str, set[str]] = {}
-    for event in events:
+    for event, typed in zip(events, typed_events, strict=True):
         etype = _etype(event)
         payload = _payload(event)
         event_id = _event_id(event)
         ts = _event_ts(event)
+
+        if review := prd_reviews.get(event_id) or delivery_reviews.get(event_id):
+            put_inbox_item(items, review["id"], review)
+            continue
 
         if etype in {INBOX_ITEM_READ, INBOX_ALL_READ}:
             record_inbox_read(etype, payload, items, read_versions)
@@ -74,6 +88,15 @@ def _project_operator_requests(
         if project_workflow_approval_event(state_dir, items, event):
             continue
 
+        if etype in {
+            OWNER_VISIBLE_MESSAGE_REQUESTED, "owner.visible_message.superseded",
+            "schedule.definition.changed", "workflow.operation.settled",
+        }:
+            from zf.runtime.schedule_inbox import project_review
+
+            if project_review(items, event):
+                continue
+
         if etype == OWNER_VISIBLE_MESSAGE_REQUESTED:
             # Older owner alerts can be the only evidence of an outstanding
             # human request. Keep them visible for reconciliation, without
@@ -83,7 +106,14 @@ def _project_operator_requests(
                 and payload.get("delivery_class") != "run_terminal"):
                 key = _attention_item_id(payload, event_id, attention_aliases)
                 if key not in items:
-                    put_inbox_item(items, key, _owner_attention_item(event=event, payload=payload, key=key))
+                    item = _owner_attention_item(event=event, payload=payload, key=key)
+                    alert = ZfEvent.from_dict(event) if isinstance(event, dict) else event
+                    cause = alert.causation_id
+                    resolved = dismissals.get(cause)
+                    if resolved and matching_alert_scope(alert, dismissed_sources[cause]):
+                        item.update(status="resolved", resolved_event_id=resolved.id, resolved_ts=resolved.ts,
+                                    resolution="已处理同一升级请求", verification_required=False)
+                    put_inbox_item(items, key, item)
             continue
 
         if etype == PLAN_APPROVAL_REQUESTED:
@@ -166,7 +196,7 @@ def _project_operator_requests(
             continue
 
         if etype in {HUMAN_ESCALATION_REQUESTED, HUMAN_ESCALATION_SENT}:
-            token = _human_decision_token(payload, event_id)
+            token = _human_decision_event_token(typed, payload)
             if not token:
                 continue
             key = _human_item_id(token)
@@ -185,7 +215,7 @@ def _project_operator_requests(
             RUN_MANAGER_HUMAN_DECISION_APPLIED,
             RUN_MANAGER_HUMAN_DECISION_REJECTED,
         }:
-            token = _human_decision_token(payload, event_id)
+            token = _human_decision_event_token(typed, payload)
             if not token:
                 continue
             key = _human_item_id(token)
@@ -200,7 +230,13 @@ def _project_operator_requests(
                     status="resolved",
                 )
                 items[key] = existing
+            if etype == RUN_MANAGER_HUMAN_DECISION_REJECTED and payload.get("preserve_gate") is True:
+                existing.update(status="pending", resolution=str(payload.get("reason") or ""),
+                                resolved_event_id="", resolved_ts="")
+                continue
             existing["status"] = _human_resolution_status(etype, payload)
+            if existing["status"] == "applied":
+                existing["verification_required"] = False
             existing["resolved_event_id"] = event_id
             existing["resolved_ts"] = ts
             existing["resolution"] = str(
@@ -257,10 +293,24 @@ def _project_operator_requests(
                 ))
                 if same_run_progress:
                     item["status"] = "superseded"
+                    item["verification_required"] = False
                     item["resolution"] = "Run Manager 已确认该决定不再待处理"
                 else:
                     item["verification_required"] = True
                     item["actions"] = []
+
+    _project_resolved_decision_alerts(items, typed_events)
+
+    # A newer PRD pauses its predecessor across request IDs. Recompute on
+    # every projection so a withdrawal restores the old, still-open review.
+    from zf.runtime.prd_review import prd_review_state
+
+    for item in items.values():
+        if (item.get("owner_route") == "workflow_proposal" and item.get("status") == "pending"
+                and item.get("task_id")):
+            blocker = prd_review_state(typed_events, item["task_id"])["prd_blocker"]
+            if blocker:
+                item.update(status="superseded", resolution=blocker, actions=[])
 
     return sorted(
         (_decorate_item(item, read_versions=read_versions) for item in items.values()),
@@ -290,7 +340,11 @@ def build_operator_inbox(
     state_dir: Path, events: Iterable[Any], *, project_root: Path | None = None,
 ) -> dict[str, Any]:
     """Project human review/authorization only; source state is never mutated."""
-    ordered = [item for item in _project_operator_requests(state_dir, events, project_root=project_root)
+    from zf.runtime.workflow_owner_wait import owner_waits
+
+    typed = [ZfEvent.from_dict(e) if isinstance(e, dict) else e for e in events]
+    waits = owner_waits(typed)
+    ordered = [item for item in _project_operator_requests(state_dir, typed, project_root=project_root)
                if _is_review_request(item)]
     pending = [item for item in ordered if item.get("status") == "pending"]
     return {
@@ -298,7 +352,7 @@ def build_operator_inbox(
         "is_derived_projection": True,
         "summary": {
             "total": len(ordered), "pending": len(pending),
-            "action_required_pending": len(pending),
+            "action_required_pending": len(pending), "workflow_waits": len(waits),
             "plan_approvals": sum(item.get("kind") == "plan_approval" for item in ordered),
             "approvals": sum(item.get("kind") == "approval" for item in ordered),
             "unread": sum(bool(item.get("unread")) for item in pending),
@@ -307,6 +361,7 @@ def build_operator_inbox(
                             "decisions", "decisions_pending", "channel_decisions", "kanban_questions",
                             "run_deliveries", "suppressed_acknowledged"), 0),
         },
+        **({"workflow_waits": waits} if waits else {}),
         "items": ordered, "pending": pending, "views": _build_views(ordered),
         "policy": {
             "truth_source": "events.jsonl", "mutation_path": "controlled-action",
@@ -770,18 +825,37 @@ def _approval_ref(payload: dict[str, Any], fallback: str) -> str:
     return str(payload.get("approval_ref") or payload.get("approval_id") or fallback)
 
 
-def _human_decision_token(payload: dict[str, Any], fallback: str) -> str:
-    raw = str(
-        payload.get("decision_token")
-        or payload.get("response_token")
-        or payload.get("approval_ref")
-        or payload.get("source_message_id")
-        or payload.get("escalation_event_id")
-        or fallback
-    )
-    if raw.startswith("human:"):
-        raw = raw.removeprefix("human:")
-    return raw
+def _project_resolved_decision_alerts(items: dict[str, dict[str, Any]], events: list[ZfEvent]) -> None:
+    """Retain the history of notifications with an exact, resolved Run Manager source."""
+    from zf.runtime.run_manager import _human_decision_event_token
+
+    pending = {row["created_event_id"]: row for row in items.values()
+               if row.get("kind") == "owner_attention" and row.get("status") == "pending"}
+    if not pending:
+        return
+    sources: dict[str, ZfEvent] = {}
+    for event in events:
+        if event.type in {HUMAN_ESCALATION_REQUESTED, HUMAN_ESCALATION_SENT}:
+            sources[event.id] = event
+        alert = pending.get(event.id)
+        if (not alert or event.type != OWNER_VISIBLE_MESSAGE_REQUESTED
+                or event.payload.get("route") != "run_manager_human_decision"):
+            continue
+        source = sources.get(event.causation_id or "")
+        if not source:
+            continue
+        run = source.payload.get("workflow_run_id") or source.payload.get("run_id") or source.correlation_id
+        task = source.payload.get("task_id") or source.task_id
+        if (not run or run != (event.payload.get("workflow_run_id") or event.payload.get("run_id") or event.correlation_id)
+                or task != (event.payload.get("task_id") or event.task_id)):
+            continue
+        token = _human_decision_event_token(source, source.payload)
+        decision = items.get(_human_item_id(token))
+        if not decision or decision.get("status") not in {"applied", "superseded"}:
+            continue
+        for key in ("status", "resolution", "resolved_ts", "resolved_event_id"):
+            alert[key] = decision.get(key, "")
+        alert["verification_required"] = False
 
 
 def _human_resolution_status(etype: str, payload: dict[str, Any]) -> str:

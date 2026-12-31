@@ -98,6 +98,24 @@ def enforce_active_workflow_budgets(
                 getattr(runtime.config, "budget_fail_closed", False)
             ),
         )
+        if (
+            int(run_limits.get("max_provider_turns") or 0) > 0
+            or int(run_limits.get("max_diagnostic_runs") or 0) > 0
+        ):
+            from zf.runtime.rsi_budget_ledger import collect_hierarchical_budget
+
+            hierarchical = collect_hierarchical_budget(
+                runtime.state_dir,
+                events=events,
+                workflow_run_id=entry.run_id,
+                now_epoch=now,
+            )
+            measurement["provider_turns"] = hierarchical.provider_turns
+            measurement["diagnostic_runs"] = hierarchical.diagnostic_runs
+            measurement["hierarchical_tokens"] = hierarchical.total_tokens
+            measurement["hierarchical_sources"] = hierarchical.sources
+            if hierarchical.total_tokens > int(measurement.get("total_tokens") or 0):
+                measurement["total_tokens"] = hierarchical.total_tokens
         exceeded = _exceeded_dimensions(run_limits, measurement)
         if not exceeded:
             from zf.runtime.workflow_budget_status import emit_budget_warning
@@ -300,6 +318,25 @@ def _trip_run(
     return emitted
 
 
+def _live_operation_cost(event: ZfEvent, run: str, admission_id: str) -> float | None:
+    """Accept only an audited, cost-only change bound to this exact admission."""
+    body = event.payload
+    if (not run or not admission_id or event.causation_id != admission_id
+            or event.correlation_id != run or event.origin != "kernel" or event.actor != "operator"
+            or body.get("source") != "zf_goal_cli" or body.get("operation_budget_scope") != "run"
+            or body.get("workflow_run_id") != run or body.get("run_id") != run
+            or not isinstance(body.get("reason"), str) or not body["reason"].strip()
+            or any(k in body for k in ("status", "operation_budget_id", "run_limits_patch", "objective"))):
+        return None
+    patch = body.get("operation_limits_patch")
+    if not isinstance(patch, Mapping) or set(patch) != {"cost_budget_usd"}:
+        return None
+    value = patch["cost_budget_usd"]
+    if type(value) not in (int, float) or not 0 <= value <= 10_000:
+        return None
+    return float(value)
+
+
 def _operation_limits(
     state_dir: Path,
     operation: Mapping[str, Any],
@@ -331,14 +368,26 @@ def _operation_limits(
 
     operation_id = str(operation.get("operation_id") or "")
     workflow_run_id = str(operation.get("workflow_run_id") or "")
+    pinned_cost = limits["cost_budget_usd"]
+    admission_id = ""
     for index, event in enumerate(events):
+        if event.type not in {"workflow.operation.redrive_admitted", "run.admission.admitted", "run.goal.updated"}:
+            continue
         payload = event.payload if isinstance(event.payload, Mapping) else {}
-        if (
-            event.type != "workflow.operation.redrive_admitted"
-            or event.origin != "kernel"
-            or payload.get("workflow_run_id") != workflow_run_id
-            or payload.get("recovery_decision_owner") != "operator_budget_amendment"
-        ):
+        if payload.get("workflow_run_id") != workflow_run_id:
+            continue
+        if event.type == "run.admission.admitted":
+            if event.origin == "kernel" and event.id != admission_id:
+                admission_id = event.id
+                limits["cost_budget_usd"] = pinned_cost
+            continue
+        if event.type == "run.goal.updated":
+            cost = _live_operation_cost(event, workflow_run_id, admission_id)
+            if cost is not None:
+                limits["cost_budget_usd"] = cost
+            continue
+        if (event.origin != "kernel"
+                or payload.get("recovery_decision_owner") != "operator_budget_amendment"):
             continue
         before_redrive = events[:index]
         redrive_operation_id = str(payload.get("operation_id") or "")
@@ -353,10 +402,14 @@ def _operation_limits(
             continue
         patch = amendment.payload.get("operation_limits_patch")
         if isinstance(patch, Mapping):
+            if "cost_budget_usd" in patch:
+                limits["cost_budget_usd"] = float(patch["cost_budget_usd"])
             if "max_usage_samples" in patch:
                 limits["max_usage_samples"] = int(patch["max_usage_samples"])
             if redrive_operation_id == operation_id and "token_budget" in patch:
                 limits["token_budget"] = int(patch["token_budget"])
+            if redrive_operation_id == operation_id and "non_cache_token_budget" in patch:
+                limits["non_cache_token_budget"] = int(patch["non_cache_token_budget"])
     return limits
 
 
@@ -397,7 +450,10 @@ def _effective_run_limits(
         for key in (
             "timeout_seconds",
             "token_budget",
+            "non_cache_token_budget",
             "cost_budget_usd",
+            "max_provider_turns",
+            "max_diagnostic_runs",
         ):
             if key in patch:
                 candidate[key] = patch[key]
@@ -415,8 +471,14 @@ def _validated_limits(value: Mapping[str, Any]) -> dict[str, float | int]:
         raise ValueError("invalid timeout_seconds")
     if not 0 <= int(limits["token_budget"]) <= 100_000_000:
         raise ValueError("invalid token_budget")
+    if not 0 <= int(limits.get("non_cache_token_budget", 0)) <= 100_000_000:
+        raise ValueError("invalid non_cache_token_budget")
     if not 0 <= float(limits["cost_budget_usd"]) <= 10_000:
         raise ValueError("invalid cost_budget_usd")
+    if not 0 <= int(limits.get("max_provider_turns", 0)) <= 100_000:
+        raise ValueError("invalid max_provider_turns")
+    if not 0 <= int(limits.get("max_diagnostic_runs", 0)) <= 1_000:
+        raise ValueError("invalid max_diagnostic_runs")
     return limits
 
 
@@ -427,19 +489,59 @@ def _limits_dict(value: object) -> dict[str, float | int]:
         source = {
             "timeout_seconds": getattr(value, "timeout_seconds", 0.0),
             "max_usage_samples": getattr(value, "max_usage_samples", 0),
+            "max_provider_turns": getattr(value, "max_provider_turns", 0),
+            "max_diagnostic_runs": getattr(value, "max_diagnostic_runs", 0),
             "token_budget": getattr(value, "token_budget", 0),
+            "non_cache_token_budget": getattr(value, "non_cache_token_budget", 0),
             "cost_budget_usd": getattr(value, "cost_budget_usd", 0.0),
         }
-    return {
+    out: dict[str, float | int] = {
         "timeout_seconds": float(source.get("timeout_seconds", 0.0) or 0.0),
         "max_usage_samples": int(source.get("max_usage_samples", 0) or 0),
         "token_budget": int(source.get("token_budget", 0) or 0),
         "cost_budget_usd": float(source.get("cost_budget_usd", 0.0) or 0.0),
     }
+    non_cache_budget = int(source.get("non_cache_token_budget", 0) or 0)
+    if non_cache_budget:
+        out["non_cache_token_budget"] = non_cache_budget
+    max_turns = int(source.get("max_provider_turns", 0) or 0)
+    if max_turns:
+        out["max_provider_turns"] = max_turns
+    max_diag = int(source.get("max_diagnostic_runs", 0) or 0)
+    if max_diag:
+        out["max_diagnostic_runs"] = max_diag
+    return out
 
 
 def _has_limits(limits: Mapping[str, float | int]) -> bool:
     return any(float(value or 0) > 0 for value in limits.values())
+
+
+def token_breakdown(baseline: Mapping[str, Any], current: Mapping[str, Any], *,
+                    available: bool, recorded_total: int | None = None) -> dict:
+    """Diagnostic deltas only. Cache reads still count towards the full hard limit."""
+    unknown = {"cache_read_tokens": None, "non_cache_read_tokens": None}
+    if not available:
+        return unknown
+    for row in (baseline, current):
+        if type(row.get("cache_read_tokens")) is not int or row["cache_read_tokens"] < 0:
+            return unknown
+        if "total_tokens" in row and (type(row["total_tokens"]) is not int
+                                      or row["cache_read_tokens"] > row["total_tokens"]):
+            return unknown
+    if "total_tokens" in baseline and "total_tokens" in current:
+        total = current["total_tokens"] - baseline["total_tokens"]
+        if recorded_total is not None and total != recorded_total:
+            return unknown
+    elif "total_tokens" not in baseline and "total_tokens" not in current and type(recorded_total) is int:
+        # Older observations persisted the total delta only.
+        total = recorded_total
+    else:
+        return unknown
+    cached = current["cache_read_tokens"] - baseline["cache_read_tokens"]
+    if not 0 <= cached <= total or current.get("partial_entries", 0) != baseline.get("partial_entries", 0):
+        return unknown
+    return {"cache_read_tokens": cached, "non_cache_read_tokens": total - cached}
 
 
 def _measurement(
@@ -471,10 +573,11 @@ def _measurement(
         **{
             key: max(0, int(current.get(key) or 0) - int(baseline_map.get(key) or 0))
             for key in (
-                "input_tokens", "cache_read_tokens", "cache_creation_tokens",
+                "input_tokens", "cache_creation_tokens",
                 "cache_creation_1h_tokens", "output_tokens", "partial_entries",
             )
         },
+        **token_breakdown(baseline_map, current, available=available),
         "elapsed_seconds": round(elapsed_seconds, 3),
         "usage_samples": max(
             0,
@@ -508,8 +611,14 @@ def _exceeded_dimensions(
 ) -> list[str]:
     if not measurement.get("meter_available") and (
         float(limits.get("token_budget") or 0) > 0
+        or float(limits.get("non_cache_token_budget") or 0) > 0
         or float(limits.get("cost_budget_usd") or 0) > 0
         or float(limits.get("max_usage_samples") or 0) > 0
+    ):
+        return ["meter_unavailable"]
+    if (
+        float(limits.get("non_cache_token_budget") or 0) > 0
+        and measurement.get("non_cache_read_tokens") is None
     ):
         return ["meter_unavailable"]
     if (
@@ -522,7 +631,10 @@ def _exceeded_dimensions(
     checks = (
         ("wall_clock", "timeout_seconds", "elapsed_seconds"),
         ("usage_samples", "max_usage_samples", "usage_samples"),
+        ("provider_turns", "max_provider_turns", "provider_turns"),
+        ("diagnostic_runs", "max_diagnostic_runs", "diagnostic_runs"),
         ("tokens", "token_budget", "total_tokens"),
+        ("non_cache_tokens", "non_cache_token_budget", "non_cache_read_tokens"),
         ("usd", "cost_budget_usd", "total_usd"),
     )
     for dimension, limit_key, current_key in checks:

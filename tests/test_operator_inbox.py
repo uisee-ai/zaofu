@@ -473,7 +473,7 @@ def test_operator_inbox_does_not_create_ack_only_items(tmp_path: Path) -> None:
     assert inbox["items"] == []
 
 
-def test_operator_inbox_excludes_all_channel_questions(
+def test_operator_inbox_exposes_only_current_owner_channel_questions(
     tmp_path: Path,
 ) -> None:
     state_dir, log = _state(tmp_path)
@@ -508,8 +508,10 @@ def test_operator_inbox_excludes_all_channel_questions(
 
     pending = build_operator_inbox(state_dir, log.read_all())
 
-    assert pending["items"] == []
-    assert pending["summary"]["unread"] == 0
+    assert [item["created_event_id"] for item in pending["items"]] == ["evt-owner-question"]
+    assert pending["summary"]["unread"] == 1
+    assert pending["items"][0]["actions"] == []
+    assert "question=q-owner" in pending["items"][0]["deep_link"]
     assert len(log.read_all()) == 2
 
     log.append(ZfEvent(
@@ -534,7 +536,7 @@ def test_operator_inbox_excludes_all_channel_questions(
         },
     ))
     merged = build_operator_inbox(state_dir, log.read_all())
-    assert merged["items"] == []
+    assert [item["created_event_id"] for item in merged["items"]] == ["evt-canonical"]
     assert len(log.read_all()) == 4
 
 
@@ -701,3 +703,42 @@ def test_operator_inbox_web_human_decision_action_acknowledges(
     assert after["items"] == []
     source = client.get(f"/api/projects/{project_id}/observability/operations").json()["source_requests"]
     assert source["items"][0]["status"] == "processing"
+
+
+def test_runtime_dismissal_resolves_only_exact_owner_alert(tmp_path: Path) -> None:
+    state, log = _state(tmp_path)
+    source = ZfEvent(
+        id="evt-source", type="human.escalate", actor="run-manager", task_id="TASK-1",
+        correlation_id="run-1", payload={"decision_token": "token-1", "run_id": "run-1"},
+    )
+    log.append(source)
+    for i, cause in enumerate([source.id, "evt-other", source.id, source.id]):
+        log.append(ZfEvent(
+            type="owner.visible_message.requested", actor="supervisor", causation_id=cause,
+            task_id="TASK-2" if i == 2 else "TASK-1", correlation_id="run-2" if i == 3 else "run-1",
+            payload={"attention_id": f"a{i}", "human_action_required": True, "title": "Same title"},
+        ))
+    log.append(ZfEvent(
+        type="run.manager.human_decision.applied", actor="run-manager",
+        payload={"decision_token": "token-1", "source_escalation_event_id": source.id,
+                 "decision": "dismissed", "next_route": "none"},
+    ))
+    history = build_runtime_requests(state, log.read_all())
+    alerts = {r["attention_id"]: r for r in history if r["kind"] == "owner_attention"}
+    assert alerts["a0"]["status"] == "resolved" and alerts["a0"]["resolved_event_id"]
+    assert not alerts["a0"]["verification_required"]
+    assert [alerts[f"a{i}"]["status"] for i in (1, 2, 3)] == ["pending"] * 3
+
+
+def test_failed_legacy_decision_preserves_linked_alert_for_review(tmp_path: Path) -> None:
+    from dataclasses import asdict
+
+    state, _ = _state(tmp_path)
+    escalation = ZfEvent(type="human.escalate", actor="run-manager", causation_id="incident",
+                         correlation_id="run1", payload={"blocking_scope": "run", "question": "Repair?"})
+    alert = ZfEvent(type="owner.visible_message.requested", actor="supervisor", causation_id=escalation.id,
+                    correlation_id="run1", payload={"route": "run_manager_human_decision", "human_action_required": True})
+    failed = ZfEvent(type="run.manager.human_decision.applied", actor="run-manager",
+                     payload={"decision_token": "incident", "controlled_action_status": "failed"})
+    rows = build_runtime_requests(state, [asdict(e) for e in (escalation, alert, failed)])
+    assert {row["created_event_id"]: row["status"] for row in rows} == {escalation.id: "failed", alert.id: "pending"}

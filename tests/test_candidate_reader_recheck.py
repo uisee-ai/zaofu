@@ -26,7 +26,7 @@ def test_run_manager_reopens_old_answer_once_on_new_bound_method(worker, monkeyp
     writer.emit("run.manager.resident.prompted", payload={**resident, "prompted": True})
     writer.emit("run.manager.agent.observation", actor=instance, payload={"status": "watching"})
     cfg.runtime.run_manager.resident_agent.enabled = True
-    monkeypatch.setattr(manager, "_resident_pane_display", lambda *a: {"ok": True, "current_command": "codex"})
+    monkeypatch.setattr(manager, "_resident_pane_display", lambda target, *, socket_path=None: {"ok": True, "current_command": "codex"})
     monkeypatch.setattr(manager, "_send_tmux_prompt", lambda *a, **kw: {"ok": True})
     original = bind_recovery_case({"action": "diagnose-attention", "source_event_ids": [failure.id],
         "workflow_run_id": scope["workflow_run_id"], "task_id": op["task_id"],

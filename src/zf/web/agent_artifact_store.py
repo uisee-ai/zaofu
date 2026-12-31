@@ -115,6 +115,8 @@ class AgentArtifactStore:
             raise ValueError(f"artifact exceeds {self.max_bytes} byte limit")
         media_type = media_type.strip().lower()
         guessed_media_type = mimetypes.guess_type(logical_name)[0] or ""
+        if not guessed_media_type and logical_name.lower().endswith(".md"):
+            guessed_media_type = "text/markdown"
         if not media_type or media_type == "application/octet-stream":
             media_type = guessed_media_type or "application/octet-stream"
         self._validate_media_type(media_type)

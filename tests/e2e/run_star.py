@@ -43,7 +43,7 @@ from tests.e2e.star_smoke_support import (
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-LEGACY_EXAMPLES = REPO_ROOT / "examples" / "tmp"
+LEGACY_EXAMPLES = REPO_ROOT / "tests/fixtures/legacy" / "tmp"
 DEFAULT_CANDIDATE_REF = "candidate/zf-star-smoke"
 DEFAULT_BACKEND = "codex"
 DEFAULT_PERMISSION_MODE = "bypass"

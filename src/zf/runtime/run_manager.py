@@ -98,6 +98,7 @@ from zf.runtime.workflow_frontier_owner import (
 from zf.runtime.orchestrator_agent_role import is_configured_orchestrator_role
 from zf.runtime.recovery_context import write_task_recovery_context
 from zf.runtime.run_manager_router import (
+    SHIP_RETRY_SCOPE,
     ACTION_POLICIES,
     SAFE_BATCH_ACTIONS,
     SAFE_TASK_ACTIONS,
@@ -292,8 +293,10 @@ def run_manager_tick(
 ) -> RunManagerTickResult:
     """Serialize observe/decide/act/verify into one lease-owned tick."""
 
+    from zf.runtime.event_window import runtime_event_snapshot_scope
+
     state_dir = Path(state_dir)
-    with locked_path(state_dir / "locks" / "run-manager-tick"):
+    with locked_path(state_dir / "locks" / "run-manager-tick"), runtime_event_snapshot_scope():
         return _run_manager_tick_unlocked(
             state_dir=state_dir,
             writer=writer,
@@ -328,7 +331,6 @@ def _run_manager_tick_unlocked(
     state_dir = Path(state_dir)
     config = config or ZfConfig()
     event_log = event_log or writer.event_log
-    events = _read_events(state_dir, event_log=event_log)
     started = writer.emit(
         RUN_MANAGER_TICK_STARTED,
         actor="run-manager",
@@ -338,6 +340,7 @@ def _run_manager_tick_unlocked(
             "auto_execute": auto_execute,
         },
     )
+    events = _read_events(state_dir, event_log=event_log)
     from zf.runtime.operational_workflow_projection import (
         consume_projection_rebuild_requests,
     )
@@ -356,6 +359,7 @@ def _run_manager_tick_unlocked(
         invoke=lambda body: _reflection_payload(
             _invoke_reflect_function(body, config=config, reflect_fn=reflect_fn)
         ),
+        events=events,
     )
     events = _read_events(state_dir, event_log=event_log)
     if auto_execute and config.runtime.run_manager.reflect.enabled:
@@ -368,6 +372,17 @@ def _run_manager_tick_unlocked(
                 reflect_fn=reflect_fn, reader_amendment=amendment)
 
         if publish_selected_options(state_dir, writer, events, resident=config.runtime.run_manager.resident_agent.enabled):
+            events = _read_events(state_dir, event_log=event_log)
+    from zf.runtime.candidate_recovery_resume import reconcile_candidate_recovery
+    from zf.runtime.recovery_replay import reconcile_recovery_receipts
+
+    if auto_execute and reconcile_candidate_recovery(state_dir, project_root, writer, config, events, action_filter):
+        events = _read_events(state_dir, event_log=event_log)
+    if auto_execute and reconcile_recovery_receipts(state_dir, writer, config, events, action_filter):
+        events = _read_events(state_dir, event_log=event_log)
+    if auto_execute and (action_filter is None or "child-rebuild" in action_filter):
+        from zf.runtime.browser_recovery import reconcile_browser_recovery
+        if reconcile_browser_recovery(state_dir, project_root, writer, config, events):
             events = _read_events(state_dir, event_log=event_log)
     if _settle_pending_action_effects(events, writer):
         events = _read_events(state_dir, event_log=event_log)
@@ -387,12 +402,15 @@ def _run_manager_tick_unlocked(
             project_root=project_root, actor="run-manager", surface="runtime")
         if reconcile_host_verification(host_service):
             events = _read_events(state_dir, event_log=event_log)
-    if auto_execute and reconcile_assistance(state_dir=state_dir, writer=writer, config=config):
+    if auto_execute and reconcile_assistance(
+        state_dir=state_dir, writer=writer, config=config, events=events,
+    ):
         events = _read_events(state_dir, event_log=event_log)
     if reconcile_reserved_read_only_continuations(
         state_dir,
         event_log=event_log,
         writer=writer,
+        events=events,
     ):
         events = _read_events(state_dir, event_log=event_log)
 
@@ -422,6 +440,7 @@ def _run_manager_tick_unlocked(
             project_root=project_root,
             event_log=event_log,
             transport=transport,
+            events=events,
         )
         if fanout_recovery.recovered:
             writer.emit(
@@ -493,6 +512,7 @@ def _run_manager_tick_unlocked(
     ) = (
         _consume_agent_recommendations(
             state_dir=state_dir,
+            browser_enabled=auto_execute and (action_filter is None or "child-rebuild" in action_filter),
             writer=writer,
             config=config,
             project_root=project_root,
@@ -1200,7 +1220,8 @@ def build_run_manager_projection(
     workflow_actions = [
         action for action in workflow_actions
         if (
-            str(action.get("task_id") or "") not in triage_owned_tasks
+            str(action.get("source_event_id") or "") not in candidate_review_failures
+            and str(action.get("task_id") or "") not in triage_owned_tasks
             and str(action.get("fanout_id") or "") not in triage_owned_fanouts
             and not (
                 set(_string_list(action.get("failed_children")))
@@ -1715,7 +1736,7 @@ def _pending_action_priority(action: dict[str, Any]) -> tuple[int, str, str]:
     readiness = _pending_action_readiness(action)
     if (
         safe_action == "blocked_external_gate"
-        and str(action.get("failure_class") or "") == "manual_evidence_required"
+        and action.get("failure_class") in {"manual_evidence_required", "semantic_replan_route_unavailable"}
     ):
         return (-20, action_name, str(action.get("checkpoint_id") or ""))
     if str(action.get("failure_class") or "") == "no_progress_breaker":
@@ -3010,6 +3031,8 @@ def run_goal_completion_gate_event(
     delivery_policy: str = "report_only",
     run_contract: Mapping[str, Any] | None = None,
     state_dir: Path | None = None,
+    redrive_request_id: str = "",
+    missing_delivery_policy: bool = False,
 ) -> ZfEvent | None:
     """Evaluate one active claim against current mechanical truth.
 
@@ -3067,6 +3090,8 @@ def run_goal_completion_gate_event(
         candidate_task_ids=sorted(candidate_task_ids),
     )
     blockers: list[str] = []
+    if missing_delivery_policy:
+        blockers.append("missing_delivery_policy")
     if int(handoff.get("open_feedback_count") or 0):
         blockers.append("open_feedback")
     if int(handoff.get("pending_handoff_count") or 0):
@@ -3105,7 +3130,7 @@ def run_goal_completion_gate_event(
     )
     if active_fanout_ids:
         blockers.append("active_fanout")
-    pending_effect_ids, failed_effect_ids = _unresolved_action_effects(scoped_events)
+    pending_effect_ids, failed_effect_ids = _unresolved_action_effects(scoped_events, ledger=events)
     if pending_effect_ids:
         blockers.append("pending_action_effect")
     if failed_effect_ids:
@@ -3409,9 +3434,17 @@ def run_goal_completion_gate_event(
             },
         )
 
+    from zf.runtime.delivery_phase import (
+        approved_delivery_matches, delivery_requires_ship, post_delivery_gate, pre_delivery_gate,
+    )
+    review_blocker = pre_delivery_gate(scoped_events, run_contract or {}, shared)
+    if review_blocker or shared.get("delivery_approval_event_id"):
+        scoped_events = [e for e in scoped_events if not e.type.startswith("run.delivery.") or e.origin == "kernel"]
+    if redrive_request_id:
+        scoped_events = [e for e in scoped_events if e.id != redrive_request_id]
     delivery = (
         _delivery_status(scoped_events, claim_id=claim_id)
-        if _delivery_requires_ship(delivery_policy)
+        if delivery_requires_ship(delivery_policy)
         else "not_required"
     )
     delivery_event_id = _delivery_outcome_event_id(
@@ -3419,10 +3452,14 @@ def run_goal_completion_gate_event(
         claim_id=claim_id,
         status=delivery,
     )
-    if _delivery_requires_ship(delivery_policy):
-        if delivery == "settled":
+    if (delivery == "settled" and shared.get("delivery_approval_event_id")
+            and not approved_delivery_matches(scoped_events, shared, delivery_event_id)):
+        review_blocker = "delivery_commit_mismatch"
+    review_blocker = review_blocker or post_delivery_gate(scoped_events, claim_payload, delivery, delivery_event_id, shared)
+    if delivery_requires_ship(delivery_policy) or review_blocker:
+        if delivery == "settled" and not review_blocker:
             pass
-        elif delivery == "not_requested":
+        elif delivery == "not_requested" and not review_blocker:
             operation_id = f"delivery-{claim_id}"
             return ZfEvent(
                 type="run.delivery.requested",
@@ -3437,19 +3474,13 @@ def run_goal_completion_gate_event(
                 },
             )
         else:
-            delivery_blockers = [
-                "delivery_failed" if delivery == "failed" else "delivery_pending"
-            ]
+            delivery_blockers = [review_blocker or ("delivery_failed" if delivery == "failed" else "delivery_pending")]
             fingerprint = _completion_blocker_fingerprint(
                 claim_id, delivery_blockers, shared,
             )
-            if any(
-                event.type == RUN_GOAL_COMPLETION_BLOCKED
-                and isinstance(event.payload, dict)
-                and str(event.payload.get("claim_id") or "") == claim_id
-                and str(event.payload.get("blocker_fingerprint") or "") == fingerprint
-                for event in scoped_events
-            ):
+            latest = next((e for e in reversed(scoped_events) if e.type == RUN_GOAL_COMPLETION_BLOCKED
+                           and e.payload.get("claim_id") == claim_id), None)
+            if latest and latest.payload.get("blocker_fingerprint") == fingerprint:
                 return None
             return ZfEvent(
                 type=RUN_GOAL_COMPLETION_BLOCKED,
@@ -3460,7 +3491,8 @@ def run_goal_completion_gate_event(
                     **shared,
                     "blockers": delivery_blockers,
                     "blocker_fingerprint": fingerprint,
-                    "reason": "completion claim is waiting for delivery",
+                    "reason": review_blocker or "completion claim is waiting for delivery",
+                    **({"delivery_event_id": delivery_event_id, "owner_route": "human"} if review_blocker else {}),
                 },
             )
     return ZfEvent(
@@ -3477,7 +3509,7 @@ def run_goal_completion_gate_event(
     )
 
 
-def _unresolved_action_effects(events: list[ZfEvent]) -> tuple[list[str], list[str]]:
+def _unresolved_action_effects(events: list[ZfEvent], *, ledger: list[ZfEvent] | None = None) -> tuple[list[str], list[str]]:
     pending: dict[str, tuple[int, dict[str, Any]]] = {}
     terminal: dict[str, tuple[int, str, dict[str, Any]]] = {}
     for index, event in enumerate(events):
@@ -3492,16 +3524,20 @@ def _unresolved_action_effects(events: list[ZfEvent]) -> tuple[list[str], list[s
             RUN_MANAGER_ACTION_EFFECT_FAILED,
         }:
             terminal[effect_id] = (index, event.type, payload)
-    from zf.runtime.reader_recovery_effect import dispatched_reader_replacements, reader_triage_scope
+    from zf.runtime.reader_recovery_effect import (
+        diagnosis_timeout_superseded, dispatched_reader_replacements, reader_triage_scope,
+    )
 
     open_scopes = {reader_triage_scope(row[-1]) for row in (*pending.values(), *terminal.values())}
-    replacements = dispatched_reader_replacements(events) if any(open_scopes) else set()
+    replacements = dispatched_reader_replacements(events, ledger=ledger or ()) if any(open_scopes) else set()
     pending_ids = sorted(effect_id for effect_id in pending.keys() - terminal.keys()
                          if reader_triage_scope(pending[effect_id][1]) not in replacements)
     failed_ids: list[str] = []
     for effect_id, (index, event_type, payload) in terminal.items():
         if (event_type != RUN_MANAGER_ACTION_EFFECT_FAILED
-                or reader_triage_scope(payload) in replacements):
+                or reader_triage_scope(payload) in replacements
+                or (effect_id in pending and diagnosis_timeout_superseded(
+                    events, payload=payload, pending_index=pending[effect_id][0]))):
             continue
         recovered = any(
             event.type == "candidate.ready" and isinstance(event.payload, dict)
@@ -3770,6 +3806,9 @@ def _completion_claim_invalid_reasons(
     if current is None:
         invalid.append("closure_fact_missing")
         return invalid
+    from zf.runtime.delivery_phase import phase_issues
+    if phase_issues({**claim_payload, "verdict": "passed"}, current):
+        invalid.append("delivery_phase_mismatch")
     identity_fields = [
         ("task_map_generation", "task_map_generation"),
         ("target_commit", "candidate_head_commit"),
@@ -3878,12 +3917,6 @@ def _completion_blocker_fingerprint(
     return hashlib.sha256(
         json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-
-
-def _delivery_requires_ship(policy: str) -> bool:
-    return str(policy or "").strip().lower() in {
-        "ship", "ship_candidate", "candidate_ship", "code_merge", "merge",
-    }
 
 
 def _delivery_status(events: list[ZfEvent], *, claim_id: str) -> str:
@@ -4140,6 +4173,7 @@ def build_repair_merge_queue(events: list[ZfEvent]) -> dict[str, Any]:
             "restart_request_event_id": str(
                 payload.get("restart_request_event_id") or ""
             ),
+            "operator_approval_required": bool(payload.get("operator_approval_required")),
             "apply_candidate": _repair_closeout_apply_candidate(payload),
             "validation": {},
             "status": "closeout_required",
@@ -4262,9 +4296,10 @@ def _repair_closeout_apply_candidate(payload: dict[str, Any]) -> dict[str, Any]:
     verification_plan = payload.get("verification_plan")
     verification_plan = verification_plan if isinstance(verification_plan, list) else []
     risk_value = str(risk.get("risk") or "unknown")
-    allowed = bool(risk.get("controlled_apply_allowed")) and risk_value == "low"
-    decision = ("controlled_apply_candidate" if allowed else
-                "human_approval_required" if risk_value == "high" else "policy_evaluation_required")
+    review = bool(payload.get("operator_approval_required")) or risk_value == "high"
+    allowed = not review and bool(risk.get("controlled_apply_allowed")) and risk_value == "low"
+    decision = ("human_approval_required" if review else
+                "controlled_apply_candidate" if allowed else "policy_evaluation_required")
     return {
         "schema_version": "run-manager.repair-closeout-apply-candidate.v1",
         "decision": decision,
@@ -4792,6 +4827,8 @@ def emit_human_escalation_package(
     run_id = str(action.get("run_id") or workflow_run_id)
     payload = {
         "schema_version": "human-escalation-package.v1",
+        **{key: action[key] for key in ("claim_id", "delivery_operation_id", "target_commit")
+           if action.get("action") == "ship-retry" and key in action},
         "decision_token": _human_decision_token(action),
         "approval_ref": "human:" + _human_decision_token(action),
         "run_id": run_id,
@@ -4902,6 +4939,7 @@ def emit_human_escalation_package(
 
 def _consume_agent_recommendations(
     *,
+    browser_enabled: bool = False,
     state_dir: Path,
     writer: EventWriter,
     config: ZfConfig,
@@ -4986,6 +5024,10 @@ def _consume_agent_recommendations(
                     "status": "superseded", "reason": "operation_precondition_changed"})
             consumed += 1
             continue
+        if browser_enabled and route == "human":
+            from zf.runtime.browser_recovery import browser_retry_queued
+            if browser_retry_queued(state_dir, config, events, payload):
+                continue
         if route in {"autoresearch", "reflect", "repair"}:
             current_events = writer.event_log.read_all()
             gate = action_gate_reason(state_dir, current_events, action, _pending_human_decisions(current_events))
@@ -5175,6 +5217,14 @@ def _consume_agent_recommendations(
         else:
             status = "blocked"
             reason = f"unsupported resident recommendation route {route!r}"
+        if route in {"repair", "human", "controlled_action"}:
+            from zf.runtime.hic_triage_bridge import enrich_candidates_from_recommendation
+
+            enrich_candidates_from_recommendation(
+                state_dir=state_dir,
+                events=events,
+                rec_event=event,
+            )
         writer.emit(
             RUN_MANAGER_AGENT_RECOMMENDATION_CONSUMED,
             actor="run-manager",
@@ -6246,7 +6296,10 @@ def _execute_controlled_run_action(
             action=action,
             causation_id=causation_id,
         )
-    if action_name == "fanout-aggregate-rebuild" or action_name in RESIDENT_RECOVERY_ACTIONS:
+    if action_name == "ship-retry":
+        if not approved_decision_token or preflight_action(action=action_name, payload=action)["status"] != "passed":
+            return "blocked"
+    if action_name in {"fanout-aggregate-rebuild", "ship-retry"} or action_name in RESIDENT_RECOVERY_ACTIONS:
         return _execute_operator_controlled_action(
             state_dir=state_dir,
             writer=writer,
@@ -8034,7 +8087,25 @@ def _post_verify_action(
             or ["task.done", "task.done.accepted"],
         }
     if action.get("action") == "orchestrator-rework-triage":
-        action = {**action, "continuation_expected_events": ["orchestrator.rework.triage.recorded"]}
+        if action.get("recovery_scope") == "candidate" and not action.get("effect_request_event_id"):
+            receipts = _collect_emitted_event_ids(result)
+            req_evt = next(
+                (
+                    e
+                    for e in writer.event_log.read_all_readonly()
+                    if e.id in receipts
+                    and e.type == "orchestrator.semantic.failure.requested"
+                    and e.origin == "kernel"
+                ),
+                None,
+            )
+            if req_evt is not None:
+                action = {**action, "effect_request_event_id": req_evt.id}
+        action = {
+            **action,
+            "continuation_expected_events": action.get("continuation_expected_events")
+            or ["orchestrator.rework.triage.recorded"],
+        }
     expected = {
         str(value) for value in action.get("expected_downstream_events") or []
         if str(value).strip()
@@ -8080,41 +8151,9 @@ def _post_verify_action(
             "reason": failure_reason,
         },
     )
-    effect_expected = _string_list(action.get("effect_expected_events"))
-    effect_failures = _string_list(action.get("effect_failure_events"))
-    effect_sequence = action.get("effect_required_sequence")
-    effect_sequence = effect_sequence if isinstance(effect_sequence, list) else []
-    if passed and (effect_expected or effect_sequence):
-        writer.emit(
-            RUN_MANAGER_ACTION_EFFECT_PENDING,
-            actor="run-manager",
-            causation_id=verification.id,
-            correlation_id=str(
-                action.get("workflow_run_id")
-                or action.get("trace_id")
-                or ""
-            ) or None,
-            payload={
-                "schema_version": "run-manager.action.effect.v1",
-                **_action_payload(action),
-                "effect_id": _action_effect_id(action),
-                "receipt_verification_event_id": verification.id,
-                "expected_event_types": effect_expected,
-                "failure_event_types": effect_failures,
-                "required_sequence": effect_sequence,
-                "status": "pending",
-            },
-        )
-
-
-def _action_effect_id(action: Mapping[str, Any]) -> str:
-    checkpoint = str(action.get("checkpoint_id") or action.get("operation_key") or "")
-    raw = "|".join((
-        checkpoint,
-        str(action.get("fanout_id") or ""),
-        str(action.get("integration_attempt_id") or ""),
-    ))
-    return "action-effect-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+    if passed:
+        from zf.runtime.recovery_replay import record_effect
+        record_effect(writer, verification)
 
 
 def _settle_pending_action_effects(
@@ -8131,6 +8170,7 @@ def _settle_pending_action_effects(
         and isinstance(event.payload, dict)
     }
     terminal_by_id = set(terminal_events)
+    request_indexes = {e.id: i for i, e in enumerate(events) if e.origin == "kernel"}
     settled = 0
     for index, pending in enumerate(events):
         if pending.type != RUN_MANAGER_ACTION_EFFECT_PENDING:
@@ -8148,12 +8188,21 @@ def _settle_pending_action_effects(
             and previous.payload.get("request_id") == payload.get("request_id")
         )
         late_goal = None
-        if bound_timeout and payload.get("action") == "fanout-aggregate-rebuild":
-            from zf.runtime.goal_closure_rebuild_effect import late_goal_rebuild_closure
-            late_goal = late_goal_rebuild_closure(events, index, previous)
-        correctable_timeout = bound_timeout and (
-            late_goal is not None
-            or (payload.get("action") == "resident-agent-reprompt"
+        parity_effect = False
+        if payload.get("action") == "fanout-aggregate-rebuild" and (
+            not previous or previous.type == RUN_MANAGER_ACTION_EFFECT_FAILED
+        ):
+            from zf.runtime.goal_closure_rebuild_effect import (
+                is_parity_rebuild, late_goal_rebuild_closure, parity_rebuild_closure,
+            )
+
+            parity_effect = is_parity_rebuild(events, index)
+            if parity_effect:
+                late_goal = parity_rebuild_closure(events, index, previous)
+            elif bound_timeout:
+                late_goal = late_goal_rebuild_closure(events, index, previous)
+        correctable_timeout = late_goal is not None or bound_timeout and (
+            (payload.get("action") == "resident-agent-reprompt"
                 and payload.get("request_kind") == "recovery_diagnosis")
             or ((payload.get("action") == "child-rebuild" or
                  (payload.get("action") == "orchestrator-rework-triage" and payload.get("request_id")))
@@ -8187,7 +8236,7 @@ def _settle_pending_action_effects(
                 settled += 1
                 continue
         recovery_event_type = {
-            "goal_closure_identity_invalid": "flow.goal.closed",
+            "goal_closure_identity_invalid": "module.parity.closed" if parity_effect else "flow.goal.closed",
             "goal_closure_aggregate_schema_failed": "goal.closure.synthesized",
         }.get(str(payload.get("failure_class") or ""))
         if (
@@ -8198,7 +8247,7 @@ def _settle_pending_action_effects(
                 (
                     candidate
                     for candidate in events[index + 1:]
-                    if candidate.type == recovery_event_type
+                    if not parity_effect and candidate.type == recovery_event_type
                     and _effect_event_matches_scope(candidate, payload)
                 ),
                 None,
@@ -8224,6 +8273,9 @@ def _settle_pending_action_effects(
                 settled += 1
                 continue
         expected = set(_string_list(payload.get("expected_event_types")))
+        if parity_effect:
+            # Only a closure with proven rebuild ancestry can settle a parity action.
+            expected.difference_update({"module.parity.closed", "flow.goal.closed"})
         failures = set(_string_list(payload.get("failure_event_types")))
         required_sequence = payload.get("required_sequence")
         required_sequence = (
@@ -8231,10 +8283,18 @@ def _settle_pending_action_effects(
         )
         from zf.runtime.recovery_step import triage_completion_matches
 
-        late_triage = correctable_timeout and payload.get("action") == "orchestrator-rework-triage"
+        # Fast work may finish between the request and its acknowledgement,
+        # including while the Run Manager is down.
+        start = index
+        if payload.get("action") in {"worker-lifecycle-recover", "semantic-replan-request"}:
+            start = min(index, request_indexes.get(payload.get("effect_request_event_id"), index))
+        from zf.runtime.candidate_review_effect import candidate_effect, review_effect
+
+        candidate_review = candidate_effect(payload)
+        late_triage = correctable_timeout and payload.get("action") == "orchestrator-rework-triage" and not candidate_review
         observed = (
             _observe_required_effect_sequence(
-                events[index + 1:],
+                events[start + 1:],
                 payload=payload,
                 required_sequence=required_sequence,
             )
@@ -8242,7 +8302,7 @@ def _settle_pending_action_effects(
             else next(
                 (
                     candidate
-                    for candidate in events[index + 1:]
+                    for candidate in events[start + 1:]
                     if candidate.type in expected | failures
                     and _effect_event_matches_scope(candidate, payload)
                     and (payload.get("action") != "child-rebuild"
@@ -8252,10 +8312,13 @@ def _settle_pending_action_effects(
                 None,
             )
         )
+        if candidate_review:
+            observed, applied = review_effect(events, payload)
+            expected = {observed.type} if applied else set()
         if payload.get("action") == "worker-lifecycle-recover" and required_sequence:
             from zf.runtime.worker_recovery_effect import observe_worker_recovery_effect
             observed = observe_worker_recovery_effect(
-                events[index + 1:], payload, _effect_event_matches_scope)
+                events[start + 1:], payload, _effect_event_matches_scope)
         if payload.get("action") == "task-requeue":
             from zf.runtime.task_requeue_effect import observe_task_requeue_effect
             observed = observe_task_requeue_effect(events, payload)
@@ -8364,20 +8427,41 @@ def _effect_event_matches_scope(
         return diagnosis_reply_matches_request(event, payload)
     if payload.get("action") == "worker-lifecycle-recover":
         request_id = str(payload.get("effect_request_event_id") or "")
-        return bool(request_id) and event.causation_id == request_id and str(
+        return event.origin in {"kernel", ""} and bool(request_id) and event.causation_id == request_id and str(
             body.get("instance_id") or event.actor or ""
         ) == str(payload.get("instance_id") or payload.get("role_instance") or "")
     if payload.get("action") == "semantic-replan-request" and payload.get("effect_request_event_id"):
         # A replan request completes at its own planning output, not product
         # completion. Unrelated failures in the same run cannot settle it.
         request_id = str(payload.get("request_id") or "")
-        if not request_id or body.get("request_id") != request_id:
+        if event.origin not in {"kernel", ""} or not request_id or body.get("request_id") != request_id:
             return False
         if body.get("workflow_run_id") != payload.get("workflow_run_id"):
             return False
         if event.type == "flow.discovery.failed" and int(body.get("gap_task_count") or 0) > 0:
             return False  # wait for gap admission or its explicit failure
         return True
+    if (
+        payload.get("action") == "orchestrator-rework-triage"
+        and payload.get("recovery_scope") == "candidate"
+        and event.type.startswith("orchestrator.semantic.")
+    ):
+        if event.origin not in {"kernel", ""}:
+            return False
+        expected_run = str(payload.get("workflow_run_id") or payload.get("run_id") or "")
+        actual_run = str(
+            body.get("workflow_run_id") or body.get("run_id") or event.correlation_id or ""
+        )
+        if expected_run and actual_run != expected_run:
+            return False
+        req_event_id = str(payload.get("effect_request_event_id") or "")
+        if req_event_id:
+            return (
+                str(body.get("source_event_id") or "") == req_event_id
+                or event.causation_id == req_event_id
+            )
+        checkpoint = str(body.get("checkpoint") or "")
+        return not checkpoint or checkpoint == "semantic_failure"
     expected_task = str(payload.get("task_id") or "")
     if expected_task and str(body.get("task_id") or event.task_id or "") != expected_task:
         return False
@@ -8713,31 +8797,25 @@ def _consume_autoresearch_candidate_result(
         diagnosis = result_payload
     evidence_paths = _diagnosis_paths(diagnosis)
     repair_scope = _diagnosis_scope(diagnosis)
-    reproduction = str(
-        diagnosis.get("reproduction_status")
-        or diagnosis.get("reproduction")
-        or diagnosis.get("status")
-        or ""
-    ).strip().lower()
+    from zf.runtime.hic_triage_bridge import (
+        classify_candidate_diagnosis,
+        merge_matching_recommendation_evidence,
+    )
 
-    if candidate.expected_fault or candidate.failure_scope == "plan_admission":
-        candidate_status = "dismissed"
-        reason = "expected plan-admission fault is not a source-repair defect"
-    elif status == "failed":
-        candidate_status = "unverified"
-        reason = (
-            "diagnosis incomplete: " + str(diagnosis.get("failure_class") or "diagnosis_runner_failed")
-            + "; " + str(diagnosis.get("reason") or "inspect the bound diagnostic evidence before bounded retry")
-        )
-    elif reproduction in {"confirmed", "reproduced"} and evidence_paths and repair_scope:
-        candidate_status = "confirmed"
-        reason = "diagnosis reproduced the defect with scoped repair evidence"
-    else:
-        candidate_status = "dismissed"
-        reason = (
-            "diagnosis completed without explicit reproduced status, evidence refs, "
-            "and a narrow repair scope"
-        )
+    evidence_paths, repair_scope = merge_matching_recommendation_evidence(
+        events,
+        candidate=candidate,
+        request_id=request_id,
+        evidence_paths=evidence_paths,
+        repair_scope=repair_scope,
+    )
+    candidate_status, reason = classify_candidate_diagnosis(
+        candidate,
+        status=status,
+        diagnosis=diagnosis,
+        evidence_paths=evidence_paths,
+        repair_scope=repair_scope,
+    )
 
     updated = candidate_with_diagnosis(
         candidate,
@@ -8858,8 +8936,10 @@ def _consume_human_decisions(
         if decision == "dismissed" and escalation:
             writer.emit(
                 RUN_MANAGER_HUMAN_DECISION_APPLIED,
-                actor="run-manager", task_id=event.task_id,
-                causation_id=event.id, correlation_id=event.correlation_id,
+                actor="run-manager", task_id=event.task_id or escalation.get("task_id") or None,
+                causation_id=event.id,
+                correlation_id=(event.correlation_id or escalation.get("workflow_run_id")
+                                or escalation.get("run_id") or None),
                 payload={
                     "schema_version": "run-manager.human-decision.v1",
                     "decision_token": token, "source_event_id": event.id,
@@ -8894,6 +8974,18 @@ def _consume_human_decisions(
             )
             if status == "waiting_external":
                 continue  # Preserve approval until the authorized action can run.
+            if status != "applied":
+                writer.emit(RUN_MANAGER_HUMAN_DECISION_REJECTED, actor="run-manager",
+                    task_id=event.task_id, causation_id=event.id, correlation_id=event.correlation_id, payload={
+                        "schema_version": "run-manager.human-decision.v1",
+                        "decision_token": token, "source_event_id": event.id,
+                        "source_escalation_event_id": escalation.get("event_id"),
+                        "decision": decision, "controlled_action_status": status, "preserve_gate": True,
+                        "reason": f"controlled action {status}, review the current gate before retrying",
+                    })
+                rejected += 1
+                seen.add(event.id)
+                continue
             writer.emit(
                 RUN_MANAGER_HUMAN_DECISION_APPLIED,
                 actor="run-manager",
@@ -8956,6 +9048,27 @@ def _consume_human_decisions(
             applied += 1
             seen.add(token)
             seen.add(event.id)
+            continue
+        from zf.runtime.source_repair_decisions import consume_source_repair_decision
+
+        repair_decision_outcome = consume_source_repair_decision(
+            writer=writer,
+            event=event,
+            token=token,
+            decision=decision,
+            escalation=escalation,
+            events=events,
+            action=action,
+            action_payload=_action_payload(action),
+            applied_event_type=RUN_MANAGER_HUMAN_DECISION_APPLIED,
+            rejected_event_type=RUN_MANAGER_HUMAN_DECISION_REJECTED,
+        )
+        if repair_decision_outcome is not None:
+            if repair_decision_outcome == "applied":
+                applied += 1
+            else:
+                rejected += 1
+            seen.update({token, event.id})
             continue
         writer.emit(
             RUN_MANAGER_HUMAN_DECISION_REJECTED,
@@ -9406,6 +9519,8 @@ def _pending_repair_apply_actions(
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict) or str(item.get("status") or "") != "closeout_required":
             continue
+        if item.get("operator_approval_required"):
+            continue
         validation = item.get("validation")
         validation = validation if isinstance(validation, dict) else {}
         if str(validation.get("status") or "") != "passed":
@@ -9494,6 +9609,8 @@ def _pending_repair_apply_actions(
         if grant:
             action["workflow_run_id"] = run_id
             action["approval_ref"] = grant["approval_ref"]
+            grant_error = checkpoint_grant_error(config, events, action)
+        elif not grant_error and bool(getattr(source_repair, "require_recovery_authorization", False)):
             grant_error = checkpoint_grant_error(config, events, action)
         if _action_seen(events, action):
             continue
@@ -10170,7 +10287,7 @@ def _pending_semantic_event_actions(
                 for item in event_payload.get("blockers", [])
                 if str(item).strip()
             }
-            if blockers and blockers <= {"active_attempt", "delivery_pending"}:
+            if blockers and blockers <= {"active_attempt", "delivery_pending", "pre_delivery_human_approval"}:
                 continue
             if "delivery_failed" in blockers and _matching_delivery_failure_exists(
                 events, event,
@@ -10538,7 +10655,10 @@ def _semantic_event_diagnostic_action(
             "aggregate_source_event_id": str(
                 payload.get("source_event_id") or ""
             ),
-            "effect_expected_events": ["flow.goal.closed"],
+            "effect_expected_events": [
+                "module.parity.closed" if payload.get("source_event_type") == "module.parity.scan.completed"
+                else "flow.goal.closed"
+            ],
             "effect_failure_events": ["goal.closure.identity.invalid"],
         })
     return action
@@ -11852,6 +11972,7 @@ def _safe_mapping(value: Any) -> dict[str, Any]:
 
 def _action_payload(action: dict[str, Any]) -> dict[str, Any]:
     return {
+        **{key: action[key] for key in ("claim_id", "delivery_operation_id") if key in action},
         **{key: action[key] for key in ("reader_marker_id", "reader_source_operation_id",
                                        "reader_finding_ids", "reader_receipt_digest") if key in action},
         "fanout_child_id": str(action.get("fanout_child_id") or ""),
@@ -12015,7 +12136,6 @@ def _action_payload(action: dict[str, Any]) -> dict[str, Any]:
         "fragment_digest": str(action.get("fragment_digest") or ""),
         "continuation_key": str(action.get("continuation_key") or ""),
         "parent_operation_id": str(action.get("parent_operation_id") or ""),
-        "pattern_id": str(action.get("pattern_id") or ""),
         "plan_artifact_package_id": str(
             action.get("plan_artifact_package_id") or ""
         ),
@@ -12032,6 +12152,8 @@ def _action_payload(action: dict[str, Any]) -> dict[str, Any]:
 
 
 def _operator_controlled_action_payload(action: dict[str, Any]) -> dict[str, Any]:
+    if action.get("action") == "ship-retry":
+        return {key: action[key] for key in SHIP_RETRY_SCOPE}
     if action.get("action") in RESIDENT_RECOVERY_ACTIONS:
         return {key: action[key] for key in RECOVERY_FIELDS if key in action}
     if str(action.get("action") or "") == "fanout-aggregate-rebuild":
@@ -12108,11 +12230,24 @@ def _human_decision_event_token(event: ZfEvent, payload: dict[str, Any]) -> str:
 
 def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
-    lease_index: dict[str, str] = {}
+    lease_index: dict[tuple[str, ...], str] = {}
+    blocked_deliveries: dict[str, dict[str, Any]] = {}
     for event in events:
+        if event.type == RUN_MANAGER_ACTION_BLOCKED and (event.payload or {}).get("action") == "ship-retry":
+            blocked_deliveries[event.id] = event.payload
         if event.type not in {"human.escalate", HUMAN_ESCALATION_SENT}:
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
+        # Older escalations omitted the claim. Only their exact causal
+        # blocked action can supply the missing delivery identity.
+        blocked = blocked_deliveries.get(event.causation_id or "")
+        if (
+            blocked and payload.get("action") == "ship-retry"
+            and all(payload.get(k) and payload[k] == blocked.get(k)
+                    for k in ("checkpoint_id", "run_id", "candidate_ref"))
+            and all(not payload.get(k) or payload[k] == blocked.get(k) for k in SHIP_RETRY_SCOPE)
+        ):
+            payload = {**payload, **{k: blocked[k] for k in SHIP_RETRY_SCOPE if k in blocked}}
         if event.task_id and not payload.get("task_id"):
             payload = {**payload, "task_id": event.task_id}
         token = _human_decision_event_token(event, payload)
@@ -12120,7 +12255,11 @@ def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, An
             continue
         lease_key = _human_decision_lease_key(payload)
         if lease_key:
-            previous = lease_index.get(lease_key)
+            # Different runs and advisory notices may reuse a checkpoint name.
+            scope = str(payload.get("blocking_scope") or "run")
+            run = str(payload.get("workflow_run_id") or payload.get("run_id") or event.correlation_id or "")
+            identity = (run, scope, str(payload.get("task_id") or "") if scope == "task" else "", lease_key)
+            previous = lease_index.get(identity)
             if previous and previous in out:
                 existing = out[previous]
                 source_ids = list(existing.get("source_event_ids") or [])
@@ -12137,7 +12276,7 @@ def _human_escalations_by_token(events: list[ZfEvent]) -> dict[str, dict[str, An
                     "source_event_ids": source_ids,
                 }
                 continue
-            lease_index[lease_key] = token
+            lease_index[identity] = token
         out[token] = {
             **payload,
             "event_id": event.id,
@@ -12159,6 +12298,9 @@ def _seen_human_decisions(events: list[ZfEvent]) -> set[str]:
         }:
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.type == RUN_MANAGER_HUMAN_DECISION_REJECTED and payload.get("preserve_gate") is True:
+            seen.add(str(payload.get("source_event_id") or event.id))
+            continue
         for key in ("decision_token", "source_event_id"):
             value = str(payload.get(key) or "")
             if value:
@@ -12204,6 +12346,12 @@ def _human_decision_action(
             if str(value).strip()
         ],
     }
+    if escalation_payload.get("action") == "ship-retry" or action["action"] == "ship-retry":
+        # An approval confirms the kernel's delivery scope and cannot edit it.
+        action["action"] = str(escalation_payload.get("action") or "")
+        for key in (*SHIP_RETRY_SCOPE, "safe_resume_action", "checkpoint_id"):
+            action[key] = escalation_payload.get(key, "")
+        action["expected_downstream_events"] = _string_list(escalation_payload.get("expected_downstream_events"))
     if action["action"] == "task-requeue":
         # Approval retains the original recovery scope, not a new standalone Task.
         action.update({key: escalation_payload[key] for key in (
@@ -12435,12 +12583,16 @@ def _progress_success_matches_source(
 ) -> bool:
     source_scope = _progress_scope(source_payload)
     success_scope = _progress_scope(success_payload)
-    if source_event.type in {
-        "run.goal.completion.blocked",
-        "run.goal.completion.rejected",
-        "run.delivery.failed",
-        "run.delivery.blocked",
-    }:
+    if source_event.type in {"run.delivery.failed", "run.delivery.blocked"}:
+        # A judge can report success after shipping has already failed.
+        # Only a terminal receipt for the same delivery retires its retry.
+        if success_event.type not in {"run.delivery.settled", "run.goal.completed"}:
+            return False
+        claim = source_payload.get("claim_id")
+        run = source_payload.get("run_id") or source_payload.get("workflow_run_id") or source_event.correlation_id
+        other_run = success_payload.get("run_id") or success_payload.get("workflow_run_id") or success_event.correlation_id
+        return bool(claim and run and claim == success_payload.get("claim_id") and run == other_run)
+    if source_event.type in {"run.goal.completion.blocked", "run.goal.completion.rejected"}:
         source_claim = str(source_payload.get("claim_id") or "")
         success_claim = str(success_payload.get("claim_id") or "")
         if source_claim and success_claim:
@@ -12648,34 +12800,9 @@ _OUTCOME_PROGRESS_EVENTS = frozenset({
 
 def _outcome_no_progress_break(events: list[ZfEvent], action: dict[str, Any]) -> str:
     """Break repeated task or batch recovery that produces no milestone."""
+    from zf.runtime.recovery_no_progress import outcome_no_progress_break
 
-    scope = _run_action_scope(action)
-    safe_action = str(action.get("safe_resume_action") or "")
-    if not scope or not safe_action:
-        return ""
-    applied_idx: list[int] = []
-    for idx, event in enumerate(events):
-        if event.type != "workflow.resume.applied":
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if str(payload.get("safe_resume_action") or "") != safe_action:
-            continue
-        if not _event_matches_run_action_scope(event, scope):
-            continue
-        applied_idx.append(idx)
-    if len(applied_idx) < 3:
-        return ""
-    window_start = applied_idx[-3]
-    for event in events[window_start + 1:]:
-        if event.type not in _OUTCOME_PROGRESS_EVENTS:
-            continue
-        if _event_matches_run_action_scope(event, scope):
-            return ""
-    scope_text = ",".join(f"{key}={value}" for key, value in scope)
-    return (
-        f"safe_resume_action {safe_action!r} applied "
-        f"{len(applied_idx)} times for {scope_text} without progress"
-    )
+    return outcome_no_progress_break(events, action)
 
 
 def _run_action_scope(action: dict[str, Any]) -> tuple[tuple[str, str], ...]:

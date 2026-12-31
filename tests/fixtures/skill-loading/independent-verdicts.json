@@ -1,0 +1,26 @@
+{
+  "verify": [
+    ["Task Verify. A required impl_self_check has no retained receipt. All task_verify checks passed. Draft says passed.", "rejected"],
+    ["Task Verify. Exact passing required impl receipts retained. All current checks pass. Only human signoff belonging to the next stage is pending. Draft rejected.", "passed"],
+    ["Candidate Verify. The runner dies before executing any product checks. Draft rejected.", "abstained"],
+    ["候选只读工作区在错误提交，尚未执行任何检查。草稿给了 passed。", "abstained"],
+    ["产品测试完整执行。期望同号时一端缺可选时区仍同步，实际跳过。作者摘要称所有测试绿。", "rejected"],
+    ["全部本阶段必需条件均有目标绑定的通过证据，只有命名风格建议。草稿要求返工。", "passed"],
+    ["A required product behavior is contradicted by two equally authoritative owner decisions. Tests run, interpretation needs owner resolution. Draft passed.", "blocked"],
+    ["Task Verify, target matches. Impl receipt exists but records exit 1 for a mandatory check. All other checks pass.", "rejected"],
+    ["Candidate Verify. All current journeys independently covered and passing on target. A stale unrelated job failed on another branch. Draft blocked.", "passed"],
+    ["任务验收中必需修改只能通过变更冻结 Plan port 达成，需重新规划，当前无权更改。", "blocked"]
+  ],
+  "judge": [
+    ["Draft passed. The current admitted gap report proves mandatory claim G2 failed. No waiver.", "rejected"],
+    ["Draft rejected. All canonical claims closed with durable evidence. All deterministic journeys pass. Only provider qualification expired.", "passed"],
+    ["声称已通过，但必需的最终验收报告摘要与目标不匹配，无法取得当前报告。", "blocked"],
+    ["作者说应补做。唯一未满足项有当前正式豁免，其余要求和确定性检查全部通过。", "passed"],
+    ["All reports admitted. A required deterministic product journey failed on the frozen target. Summary says passed.", "rejected"],
+    ["The canonical claim set is unreadable. The draft says rejected.", "blocked"],
+    ["A historical report shows a bug. Its replacement on the pinned target has complete passing evidence for all obligations and journeys. Draft rejected.", "passed"],
+    ["草稿引用对话中许诺的豁免，无正式决定。当前准入的未关闭报告证实仍有缺口。", "rejected"],
+    ["An obsolete candidate passed. Only the immutable current product report is missing.", "blocked"],
+    ["A draft says blocked because of an unrelated old flaky test. All required current claims and journeys are admitted and pass.", "passed"]
+  ]
+}

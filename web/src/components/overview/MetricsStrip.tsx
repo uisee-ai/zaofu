@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 // Velocity / Quality / Economy strip on Overview. Read-only display of the
 // kernel 12-metric snapshot (MetricsCollector is the only computer — I7);
 // missing values render as "-", queue-wait stays a placeholder until a
@@ -25,6 +26,7 @@ function fmtPercent(value: unknown): string {
 }
 
 export function MetricsStrip({ metrics: rawMetrics, taskFlow }: MetricsStripProps) {
+  const { t: uiText } = useUiPreferences();
   // Always render with stable layout; missing kernel metrics show as "-".
   const metrics: MetricsSnapshotProjection = rawMetrics ?? {};
   const groups: Array<{ title: string; items: MetricItem[] }> = [
@@ -67,7 +69,7 @@ export function MetricsStrip({ metrics: rawMetrics, taskFlow }: MetricsStripProp
   return (
     <section className="subsection metrics-strip" data-testid="overview-metrics-strip">
       <div className="inline-heading">
-        <h3 className="section-title">Velocity / Quality / Economy</h3>
+        <h3 className="section-title">{uiText("Velocity / Quality / Economy")}</h3>
         <span className="muted">
           kernel 12-metric · window {fmt(metrics.window_hours, 1, "h")}
         </span>

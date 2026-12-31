@@ -118,12 +118,24 @@ def build_flow_discovery_context(
         "plan_artifact_package_id",
         "plan_artifact_package_ref",
         "plan_artifact_package_digest",
-        "goal_claim_set_ref",
-        "goal_claim_set_digest",
     ):
         value = _first_text(payload, fallback, key)
         if value:
             request_payload[key] = value
+    # The fallback combines task maps across revisions. Its fields cannot
+    # establish ownership of a claim set, even if its generation looks current.
+    from zf.runtime.goal_claim_set import pinned_goal_claim_refs
+
+    claims = pinned_goal_claim_refs(
+        events, workflow_run_id=request_payload["workflow_run_id"], goal_id=request_payload["goal_id"],
+        task_map_generation=request_payload.get("task_map_generation", ""),
+    )
+    if not claims:
+        # Legacy verification triggers may carry the pair directly without a pin.
+        keys = ("goal_claim_set_ref", "goal_claim_set_digest")
+        if all(_first_text(payload, {}, key) for key in keys):
+            claims = {key: _first_text(payload, {}, key) for key in keys}
+    request_payload.update(claims)
     for key in (
         "request_revision", "effective_config_ref", "effective_config_digest",
         "run_contract_ref", "run_contract_digest",

@@ -168,3 +168,13 @@ def test_flat_channel_constraints_reject_unsupported_shapes(conditions):
     })
     assert payload == {}
     assert "constraints must be a list of strings" in error
+
+
+@pytest.mark.parametrize("mode", ["workflow", "direct", None, False, {}, "unknown"])
+def test_channel_prd_accepts_only_its_fixed_execution_mode(mode):
+    raw = {"title": "Confirmed", "channel_authority": _authority(), "prepare_workflow": True}
+    actual = normalize_channel_task_submit_payload({**raw, "execution_mode": mode})
+    if mode == "workflow":
+        assert not actual[2] and actual == normalize_channel_task_submit_payload(raw)
+    else:
+        assert "execution_mode" in actual[2] and not actual[0]

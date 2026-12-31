@@ -149,3 +149,78 @@ def test_reader_resume_flags_require_exact_role_and_approval(capsys):
     from zf.cli.main import main
     assert main(["restart", "--resume-failed-reader", "evt-failure"]) == 1
     assert "requires a role" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fault", ["wrong_child", "wrong_stage", "wrong_class", "unrelated"])
+def test_reportless_transport_resume_rejects_mixed_aggregate(tmp_path, monkeypatch, fault):
+    _, log, _, runtime, role, _, _, _, failure, approval = failed_reader(tmp_path, legacy=True)
+    events = log.read_all()
+    aggregate = next(e for e in events if e.type == "fanout.aggregate.completed")
+    if fault == "wrong_child":
+        aggregate.payload["failed_children"] = ["other"]
+    elif fault == "wrong_stage":
+        aggregate.payload["stage_id"] = "new-plan"
+    elif fault == "wrong_class":
+        aggregate.payload["failure_class"] = "plan_quality_rejected"
+    else:
+        aggregate.payload["workflow_run_id"] = "other"
+    monkeypatch.setattr(runtime.event_log, "read_all", lambda: events)
+    with pytest.raises(ValueError, match="terminal aggregate"):
+        reopen_reader_restart_checkpoint(runtime, role, failure.id, approval)
+
+
+@pytest.mark.parametrize("fault", [
+    "other_failed_child", "wrong_publication", "foreign_trace", "missing_publication",
+    "mismatched_cause", "new_dispatch", "duplicate_failure",
+])
+def test_direct_aggregate_requires_one_consistent_transport_chain(tmp_path, monkeypatch, fault):
+    from dataclasses import replace
+    from zf.runtime.reader_restart_checkpoint import inspect_reader_restart_checkpoint
+
+    _, log, _, runtime, role, _, _, _, failure, approval = failed_reader(tmp_path, legacy=True)
+    events = log.read_all()
+    aggregate = next(e for e in events if e.type == "fanout.aggregate.completed")
+    publication = next(e for e in events if e.type == "prd.plan.failed")
+    child = next(e for e in events if e.id == failure.id)
+    if fault == "other_failed_child":
+        child.payload["child_id"] = "different-reader"
+    elif fault == "wrong_publication":
+        aggregate.payload["failure_event"] = "unrelated.failed"
+    elif fault == "foreign_trace":
+        publication.payload["trace_id"] = "different-trace"
+    elif fault == "missing_publication":
+        events.remove(publication)
+    elif fault == "mismatched_cause":
+        events[events.index(publication)] = replace(publication, causation_id=child.id)
+    elif fault == "new_dispatch":
+        dispatch = next(e for e in events if e.type == "fanout.child.dispatched")
+        events.append(replace(dispatch, id="later-dispatch"))
+    else:
+        events.insert(events.index(child), replace(child, id="duplicate-failure"))
+    monkeypatch.setattr(runtime.event_log, "read_all", lambda: events)
+    with pytest.raises(ValueError, match="terminal aggregate|newer dispatch"):
+        inspect_reader_restart_checkpoint(runtime, role, failure.id, approval)
+
+
+@pytest.mark.parametrize("fault", ["unlinked", "other_child", "semantic", "forged", "duplicate"])
+def test_direct_aggregate_cannot_stand_in_for_transport_failure(tmp_path, monkeypatch, fault):
+    from zf.runtime.reader_restart_checkpoint import inspect_reader_restart_checkpoint
+
+    _, log, _, runtime, role, _, _, _, failure, approval = failed_reader(tmp_path, legacy=True)
+    events = log.read_all()
+    outcome = next(e for e in events if e.type == "prd.plan.failed")
+    aggregate = next(e for e in events if e.type == "fanout.aggregate.completed")
+    if fault == "unlinked":
+        outcome.causation_id = "unknown"
+    elif fault == "other_child":
+        aggregate.payload["failed_children"] = ["second-reader"]
+    elif fault == "semantic":
+        for event in (aggregate, outcome):
+            event.payload["findings"][0]["category"] = "product_failure"
+    elif fault == "forged":
+        aggregate.origin = "worker"
+    else:
+        events.append(aggregate)
+    monkeypatch.setattr(runtime.event_log, "read_all", lambda: events)
+    with pytest.raises(ValueError, match="aggregate"):
+        inspect_reader_restart_checkpoint(runtime, role, failure.id, approval)

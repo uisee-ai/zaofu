@@ -6,12 +6,62 @@ from __future__ import annotations
 
 import re
 import sqlite3
-import uuid
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
-from zf.web.agent_conversation_store import AgentConversationStore
-from zf.web.agent_runtime_db import connect, dumps, loads, transaction, utc_now
+from zf.core.events import EventLog
+from zf.web.agent_conversation_store import AgentConversationStore, ConversationConflict
+from zf.web.agent_runtime_db import connect, digest_json, dumps, loads, transaction, utc_now
+from zf.web.agent_turn_contract import TURN_ACTIVE_STATES, TURN_CLAIMABLE_STATES
+from zf.web.main_agent_history import context_diagnostics, newer_than
+
+
+def overview_task_attention(state_dir: Path) -> dict[str, Any]:
+    """Load the independent workbench summary for consumers that request it."""
+    from zf.web.projections.workbench_cache import WorkbenchProjectionCache
+
+    try:
+        return WorkbenchProjectionCache(state_dir).query_needs_you(limit=30)
+    except Exception:
+        return {"view": "needs_you", "total_count": 0, "needs_you_task_ids": [], "items": []}
+
+
+def derive_thread_bucket(
+    *,
+    meta: dict[str, Any],
+    latest: dict[str, Any],
+    pending_interactions: list[dict[str, Any]],
+) -> tuple[str, int]:
+    """Derive Paseo/T3-aligned priority bucket: needs_you > failed > working > waiting > pinned/active > settled."""
+    if meta.get("archived"):
+        return ("archived", 99)
+    if pending_interactions:
+        return ("needs_you", 0)
+    latest_state = str(latest.get("state") or "")
+    if latest_state in {"waiting_input", "waiting_user", "waiting_approval", "failed", "interrupted"}:
+        return ("attention", 1)
+    if latest_state in TURN_ACTIVE_STATES:
+        return ("working", 2)
+    if meta.get("settled"):
+        return ("settled", 5)
+    if meta.get("pinned"):
+        return ("pinned", 3)
+    return ("active", 4)
+
+
+class IssueLinkChanged(ValueError):
+    """A reviewer confirmed an older link or a different thread scope."""
+
+
+def _decode_goal(raw: str) -> tuple[dict[str, Any], str, int]:
+    goal = loads(raw, {})
+    if not isinstance(goal, dict):
+        return {}, "", 0
+    text = str(goal.get("text") or goal.get("objective") or "").strip()
+    # Older thread metadata has no counter. Give a pre-existing goal revision 1.
+    revision = goal.pop("_zf_revision", None)
+    return goal, text, revision if isinstance(revision, int) else int(bool(text))
 
 
 def _ensure_main_bot_tables(conn: sqlite3.Connection) -> None:
@@ -53,6 +103,16 @@ class MainBotThreadMetaStore:
 
     def __init__(self, state_dir: Path) -> None:
         self.state_dir = Path(state_dir)
+
+    def conversation_for_thread(self, project_id: str, thread_id: str) -> str:
+        """Resolve the legacy chat identity only for a thread bound to this project."""
+        legacy = f"kanban:{project_id}"
+        with closing(connect(self.state_dir)) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM webchat_thread WHERE project_id=? AND thread_id=? AND conversation_id=?",
+                (project_id, thread_id, legacy),
+            ).fetchone()
+        return legacy if row is not None else f"kanban-agent:{project_id}"
 
     def ensure_thread(
         self,
@@ -112,7 +172,8 @@ class MainBotThreadMetaStore:
         self.ensure_thread(project_id=project_id, conversation_id=conversation_id, thread_id=thread_id)
         now = utc_now()
         with transaction(self.state_dir) as conn:
-            _ensure_main_bot_tables(conn)
+            # ensure_thread created the table already. A second executescript here
+            # would implicitly commit the transaction before reading the revision.
             row = conn.execute(
                 "SELECT * FROM main_bot_thread_meta WHERE thread_id = ?", (thread_id,),
             ).fetchone()
@@ -125,14 +186,24 @@ class MainBotThreadMetaStore:
             settled_at = str(row["settled_at"])
             if "settled" in patch:
                 settled_at = now if bool(patch["settled"]) else ""
+            if "linked_issue" in patch and (
+                row["project_id"] != project_id or row["conversation_id"] != conversation_id
+                or ("expected_link_digest" in patch and
+                    patch["expected_link_digest"] != digest_json(loads(row["linked_issue_json"], {})))
+            ):
+                raise IssueLinkChanged
             linked_issue_json = dumps(dict(patch["linked_issue"])) if isinstance(patch.get("linked_issue"), Mapping) else str(row["linked_issue_json"])
-            if "goal_text" in patch:
-                gtext = str(patch["goal_text"] or "").strip()
-                goal_json = dumps({"text": gtext}) if gtext else "{}"
-            elif isinstance(patch.get("goal"), Mapping):
-                goal_json = dumps(dict(patch["goal"]))
-            else:
-                goal_json = str(row["goal_json"])
+            goal_json = str(row["goal_json"])
+            if "goal_text" in patch or isinstance(patch.get("goal"), Mapping):
+                previous, _, revision = _decode_goal(goal_json)
+                if "goal_text" in patch:
+                    text = str(patch["goal_text"] or "").strip()
+                    goal = {"text": text} if text else {}
+                else:
+                    goal = dict(patch["goal"])
+                    goal.pop("_zf_revision", None)
+                if goal != previous:
+                    goal_json = dumps({**goal, "_zf_revision": revision + 1})
             last_read_seq = int(patch["last_read_seq"]) if "last_read_seq" in patch else int(row["last_read_seq"])
 
             conn.execute(
@@ -165,6 +236,21 @@ class MainBotThreadMetaStore:
                 "SELECT * FROM main_bot_thread_meta WHERE thread_id = ?", (thread_id,),
             ).fetchone()
         return self._row_to_dict(updated)
+
+    def goal_snapshot(self, *, project_id: str, conversation_id: str, thread_id: str) -> dict[str, Any]:
+        with closing(connect(self.state_dir)) as conn:
+            _ensure_main_bot_tables(conn)
+            row = conn.execute(
+                """SELECT goal_json FROM main_bot_thread_meta
+                   WHERE project_id = ? AND conversation_id = ? AND thread_id = ?""",
+                (project_id, conversation_id, thread_id),
+            ).fetchone()
+        if not row:
+            return {}
+        _, text, revision = _decode_goal(row["goal_json"])
+        if text:
+            return {"text": text, "revision": revision}
+        return {"revision": revision, "cleared": True} if revision else {}
 
     def auto_title_if_empty(self, *, project_id: str, conversation_id: str, thread_id: str, prompt: str) -> str:
         clean = " ".join(str(prompt or "").strip().split())
@@ -225,6 +311,29 @@ class MainBotThreadMetaStore:
         finally:
             conn.close()
 
+    def visible_turn_heads(self, project_id: str, conversation_id: str) -> dict[str, dict[str, Any]]:
+        """Read each thread's latest visible turn when the recent activity page is full."""
+        with closing(connect(self.state_dir)) as conn:
+            rows = conn.execute(
+                """
+                SELECT thread_id, turn_id, state, backend, updated_at, turn_count FROM (
+                  SELECT t.thread_id, t.turn_id, t.state, t.backend, t.updated_at,
+                    COUNT(*) OVER (PARTITION BY t.thread_id) AS turn_count,
+                    ROW_NUMBER() OVER (
+                      PARTITION BY t.thread_id ORDER BY t.created_at DESC, t.rowid DESC
+                    ) AS position
+                  FROM webchat_turn t
+                  WHERE t.project_id = ? AND t.conversation_id = ?
+                    AND NOT EXISTS (
+                      SELECT 1 FROM webchat_message m WHERE m.message_id = t.input_message_id
+                        AND m.project_id = t.project_id AND m.thread_id = t.thread_id AND m.hidden = 1
+                    )
+                ) WHERE position = 1
+                """,
+                (project_id, conversation_id),
+            )
+            return {row["thread_id"]: dict(row) for row in rows}
+
     def index_message(
         self,
         *,
@@ -253,6 +362,7 @@ class MainBotThreadMetaStore:
         conversation_id: str = "",
         thread_id: str = "",
         limit: int = 30,
+        message_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         cleaned = re.sub(r"[^\w\u4e00-\u9fff]+", " ", str(query or "")).strip()
         if not cleaned:
@@ -262,31 +372,89 @@ class MainBotThreadMetaStore:
         conn = connect(self.state_dir)
         try:
             _ensure_main_bot_tables(conn)
-            where = ["project_id = ?", "main_bot_message_fts MATCH ?"]
-            params: list[Any] = [project_id, fts_query]
+            where = ["project_id = ?", """EXISTS (
+                SELECT 1 FROM webchat_message m
+                WHERE m.message_id = main_bot_message_fts.message_id AND m.hidden = 0
+                  AND m.project_id = main_bot_message_fts.project_id
+                  AND m.thread_id = main_bot_message_fts.thread_id
+            )"""]
+            params: list[Any] = [project_id]
             if conversation_id:
                 where.append("conversation_id = ?")
                 params.append(conversation_id)
             if thread_id:
                 where.append("thread_id = ?")
                 params.append(thread_id)
-            params.append(max(1, min(int(limit), 100)))
+            if message_ids is not None:
+                where.append("message_id IN (SELECT value FROM json_each(?))")
+                params.append(dumps(sorted(message_ids)))
+            cap = max(1, min(int(limit), 100))
+            filters = " AND ".join(where)
             rows = conn.execute(
-                f"""
-                SELECT message_id, project_id, conversation_id, thread_id, role,
+                f"""SELECT message_id, project_id, conversation_id, thread_id, role,
                        snippet(main_bot_message_fts, 5, '<mark>', '</mark>', '…', 20) AS snippet
-                FROM main_bot_message_fts
-                WHERE {' AND '.join(where)}
-                ORDER BY bm25(main_bot_message_fts)
-                LIMIT ?
-                """,
-                params,
+                FROM main_bot_message_fts WHERE {filters} AND main_bot_message_fts MATCH ?
+                ORDER BY bm25(main_bot_message_fts) LIMIT ?""", (*params, fts_query, cap),
             ).fetchall()
-            return [dict(r) for r in rows]
+            hits = {row["message_id"]: dict(row) for row in rows}
+            # FTS5 treats an adjacent CJK phrase and an ASCII code as one
+            # token. Supplement ranked hits with bounded literal excerpts.
+            if len(hits) < cap and " " not in cleaned:
+                extras = conn.execute(
+                    f"""SELECT message_id, project_id, conversation_id, thread_id, role,
+                        substr(content, max(1, instr(lower(content), lower(?)) - 60), 180) AS snippet
+                    FROM main_bot_message_fts WHERE {filters}
+                        AND instr(lower(content), lower(?)) > 0 ORDER BY rowid DESC LIMIT ?""",
+                    (cleaned, *params, cleaned, cap),
+                )
+                for row in extras:
+                    hits.setdefault(row["message_id"], dict(row))
+            return list(hits.values())[:cap]
         except sqlite3.OperationalError:
             return []
         finally:
             conn.close()
+
+    def search_threads(self, *, project_id: str, query: str, thread_id: str, limit: int) -> list[dict]:
+        """Resolve shared messages against each fork's visible prefix without copying content."""
+        threads = self.list_threads(project_id=project_id)
+        available = {t["thread_id"]: t for t in threads}
+        cap = max(1, min(limit, 100))
+        store = AgentConversationStore(self.state_dir)
+
+        def message_ids(thread: dict) -> set[str]:
+            try:
+                return store.thread_message_ids(
+                    project_id=project_id, conversation_id=thread["conversation_id"], thread_id=thread["thread_id"],
+                )
+            except ConversationConflict:
+                return set()
+
+        if thread_id:
+            if thread_id not in available:
+                return []
+            thread = available[thread_id]
+            matches = self.search_fts(project_id=project_id, query=query, limit=cap,
+                                      conversation_id=thread["conversation_id"], message_ids=message_ids(thread))
+            return [{**hit, "thread_id": thread_id, "thread_title": thread["title"]} for hit in matches]
+
+        hits = self.search_fts(project_id=project_id, query=query, limit=cap)
+        results = [{**hit, "thread_title": available[hit["thread_id"]]["title"]}
+                   for hit in hits if hit["thread_id"] in available]
+        # A full page of direct hits takes precedence over inherited duplicates.
+        if not results or len(results) >= cap:
+            return results
+        for fork in threads:
+            if not fork["parent_thread_id"]:
+                continue
+            visible = message_ids(fork)
+            for hit in hits:
+                if (hit["thread_id"] in available and hit["thread_id"] != fork["thread_id"]
+                        and hit["message_id"] in visible):
+                    results.append({**hit, "thread_id": fork["thread_id"], "thread_title": fork["title"]})
+                    if len(results) >= cap:
+                        return results
+        return results
 
     def _backfill_fts_if_needed(self, project_id: str) -> None:
         conn = connect(self.state_dir)
@@ -333,8 +501,7 @@ class MainBotThreadMetaStore:
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         keys = set(row.keys())
-        goal_obj = loads(row["goal_json"], {})
-        goal_text = str(goal_obj.get("text") or "") if isinstance(goal_obj, dict) else ""
+        goal_obj, goal_text, revision = _decode_goal(row["goal_json"])
         return {
             "thread_id": str(row["thread_id"]),
             "project_id": str(row["project_id"]),
@@ -351,10 +518,96 @@ class MainBotThreadMetaStore:
             "linked_issue": loads(row["linked_issue_json"], {}),
             "goal": goal_obj,
             "goal_text": goal_text,
+            "goal_revision": revision,
             "last_read_seq": int(row["last_read_seq"] or 0),
             "created_at": str(row["created_at"]),
             "updated_at": str(row["updated_at"]),
         }
+
+
+@contextmanager
+def _context_change(state_dir: Path, project_root: Path, thread_id: str):
+    from fastapi import HTTPException
+    from zf.web.headless_agent import HeadlessThreadStore
+
+    store = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
+    busy = TURN_ACTIVE_STATES | TURN_CLAIMABLE_STATES
+    try:
+        with store.locked(store.thread_id(thread_key=thread_id), timeout=0):
+            with closing(connect(state_dir)) as conn:
+                active = conn.execute(
+                    "SELECT 1 FROM webchat_turn WHERE thread_id=? AND state IN ("
+                    + ",".join("?" for _ in busy) + ") LIMIT 1", (thread_id, *busy),
+                ).fetchone()
+            if active:
+                raise HTTPException(409, "Finish or cancel the active turn first")
+            yield store, store.load(thread_key=thread_id)
+    except TimeoutError as exc:
+        raise HTTPException(409, "Thread context is busy") from exc
+
+
+def context_dividers(
+    conversations: AgentConversationStore, log: EventLog, *,
+    project_id: str, conversation_id: str, thread_id: str, turns: list[dict[str, Any]], since: str = "",
+) -> list[dict[str, Any]]:
+    """Project Main Agent actions without adding synthetic turns to provider history."""
+    kinds = {"agent.session.compacted": "compact", "agent.session.cleared": "clear"}
+    legacy_conversation = None
+    completed = {t["turn_id"]: t for t in turns if t["state"] == "completed" and t.get("input_message_id")}
+    entries: dict[str, dict[str, Any]] = {}
+    for event in log.read_all_readonly():
+        if event.actor != "web" or event.origin not in ("", "kernel"):
+            continue
+        data = event.payload
+        if event.type == "kanban.agent.reply":
+            # A provider switch alone is not proof that history was delivered.
+            turn = completed.get(data.get("turn_id"))
+            if not turn or not isinstance(data.get("telemetry"), dict):
+                continue
+            stats = context_diagnostics(turn, [event])
+            bridge = data["telemetry"].get("cross_provider_bridge")
+            if (stats.get("bridge") not in ("handoff", "delta") or not stats["turns"]
+                    or not isinstance(bridge, dict) or bridge.get("injected") is not True
+                    or not isinstance(bridge.get("source_backends"), list)):
+                continue
+            sources = [b for b in bridge["source_backends"] if isinstance(b, str) and b and b != turn["backend"]]
+            if sources:
+                key = f"handoff-{turn['turn_id']}"
+                entries[key] = {
+                    "id": key, "kind": "handoff", "message_id": turn["input_message_id"],
+                    "sources": sources, "target": turn["backend"],
+                }
+            continue
+        kind = kinds.get(event.type)
+        if not kind:
+            continue
+        if data.get("project_id") != project_id or data.get("thread_id") != thread_id:
+            continue
+        # Old actions omit conversation_id. Only the owning Main Agent thread can replay them.
+        if "conversation_id" not in data and legacy_conversation is None:
+            legacy_conversation = MainBotThreadMetaStore(conversations.state_dir).conversation_for_thread(
+                project_id, thread_id,
+            )
+        if data.get("conversation_id", legacy_conversation) != conversation_id:
+            continue
+        stamp = event.ts.replace("+00:00", "Z")
+        if since and stamp < since:
+            continue
+        # Compacting without new messages returns the prior summary or no summary.
+        key = event.id if kind == "clear" else data.get("summary_id")
+        if not isinstance(key, str) or not key or key in entries:
+            continue
+        entries[key] = {"id": key, "kind": kind, "created_at": stamp, "summary": ""}
+
+    page = list(entries.values())[-500:]
+    texts = conversations.summary_texts(
+        project_id=project_id, conversation_id=conversation_id, thread_id=thread_id,
+        summary_ids=[entry["id"] for entry in page if entry["kind"] == "compact"],
+    )
+    for entry in page:
+        if entry["kind"] == "compact":
+            entry["summary"] = texts.get(entry["id"], "")
+    return page
 
 
 def execute_thread_compact(
@@ -368,11 +621,37 @@ def execute_thread_compact(
     instructions: str = "",
 ) -> dict[str, Any]:
     """Perform real compaction: synthesize durable summary and reset underlying native sessions."""
-    conv = AgentConversationStore(state_dir)
-    listed = conv.list_messages(
-        project_id=project_id, conversation_id=conversation_id, thread_id=thread_id, limit=200,
-    )
-    items = listed.get("items") or []
+    scope = dict(project_id=project_id, conversation_id=conversation_id, thread_id=thread_id)
+    with _context_change(state_dir, project_root, thread_id) as (store, thread):
+        conv = AgentConversationStore(state_dir)
+        boundary = thread.get("main_context") or {}
+        cutoff = boundary.get("at", "")
+        prior = conv.latest_summary(**scope) if boundary.get("summary_id") else None
+        if prior and prior["summary_id"] != boundary["summary_id"]:
+            raise ConversationConflict("compact summary changed")
+        items = [
+            m for m in conv.list_messages(**scope, limit=200)["items"]
+            if newer_than(m["created_at"], cutoff)
+        ]
+        saved = _summarize(conv, scope, items, prior, custom_summary, instructions)
+        reset_backends = _reset_context(store, thread, summary_id=saved["summary_id"])
+        return {
+            "ok": True,
+            "mode": "compacted",
+            "summary_id": saved["summary_id"],
+            "summary": saved["summary"],
+            "covered_count": len(items),
+            "reset_backends": reset_backends,
+            "created_at": saved["created_at"],
+        }
+
+
+def _summarize(
+    conv: AgentConversationStore, scope: dict[str, str], items: list[dict[str, Any]],
+    prior: dict[str, Any] | None, custom_summary: str, instructions: str,
+) -> dict[str, Any]:
+    if not items:
+        return prior or {"summary_id": "", "summary": "", "created_at": utc_now()}
     covered_ids = [str(m["message_id"]) for m in items if m.get("message_id")]
     summary_text = str(custom_summary or "").strip()
     if not summary_text:
@@ -381,54 +660,29 @@ def execute_thread_compact(
         lines = [
             f"Compacted conversation summary ({len(items)} messages; {len(user_turns)} user, {len(asst_turns)} assistant).",
         ]
+        if prior:
+            lines.append(prior["summary"][-2000:])
         if instructions.strip():
             lines.append(f"Focus: {instructions.strip()}")
         if user_turns:
             lines.append("Initial request: " + " ".join(user_turns[0].split())[:280])
             if len(user_turns) > 1:
                 lines.append("Recent requests:")
-                for u in user_turns[-4:]:
+                for u in user_turns[1:][-4:]:
                     lines.append("- " + " ".join(u.split())[:220])
         if asst_turns:
             lines.append("Latest settled conclusion: " + " ".join(asst_turns[-1].split())[:420])
         summary_text = "\n".join(lines)
 
-    if covered_ids:
-        saved = conv.compact(
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-            summary=summary_text,
-            covered_message_ids=covered_ids,
-        )
-    else:
-        saved = {
-            "summary_id": f"cmp_{uuid.uuid4().hex[:12]}",
-            "summary": summary_text,
-            "covered_message_ids": [],
-            "created_at": utc_now(),
-        }
-
-    reset_backends = _reset_native_sessions_for_thread(state_dir, project_root, thread_id=thread_id)
-    return {
-        "ok": True,
-        "mode": "compacted",
-        "summary_id": saved.get("summary_id", ""),
-        "summary": summary_text,
-        "covered_count": len(covered_ids),
-        "reset_backends": reset_backends,
-        "created_at": saved.get("created_at") or utc_now(),
-    }
+    return conv.compact(**scope, summary=summary_text, covered_message_ids=covered_ids)
 
 
 def execute_thread_clear(
-    state_dir: Path,
-    project_root: Path,
-    *,
-    thread_id: str,
+    state_dir: Path, project_root: Path, *, thread_id: str,
 ) -> dict[str, Any]:
-    """Start a fresh provider session while preserving visual history above a divider."""
-    reset_backends = _reset_native_sessions_for_thread(state_dir, project_root, thread_id=thread_id)
+    """Keep the timeline and durable goals, but start a new dialogue."""
+    with _context_change(state_dir, project_root, thread_id) as (store, thread):
+        reset_backends = _reset_context(store, thread, summary_id="")
     return {
         "ok": True,
         "mode": "cleared",
@@ -438,11 +692,25 @@ def execute_thread_clear(
     }
 
 
+def _reset_context(store, thread: dict[str, Any], *, summary_id: str) -> list[str]:
+    thread["main_context"] = {
+        "after_seq": int(thread.get("turn_seq") or 0),
+        "at": utc_now(),
+        "summary_id": summary_id,
+    }
+    return _reset_providers(store, thread)
+
+
 def _reset_native_sessions_for_thread(state_dir: Path, project_root: Path, *, thread_id: str) -> list[str]:
+    """A checkpoint rewind resets native sessions without moving the dialogue boundary."""
     from zf.web.headless_agent import HeadlessThreadStore
 
     store = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
-    thread = store.load(thread_key=thread_id)
+    with store.locked(store.thread_id(thread_key=thread_id)):
+        return _reset_providers(store, store.load(thread_key=thread_id))
+
+
+def _reset_providers(store, thread: dict[str, Any]) -> list[str]:
     providers = thread.get("providers")
     reset: list[str] = []
     if isinstance(providers, dict):
@@ -452,8 +720,7 @@ def _reset_native_sessions_for_thread(state_dir: Path, project_root: Path, *, th
                 pdata["provider_session_id"] = ""
                 pdata["status"] = "cleared"
                 reset.append(str(backend_id))
-        if reset:
-            store.save(thread)
+    store.save(thread)
     return reset
 
 
@@ -462,6 +729,7 @@ def resolve_thread_native_sessions(
     project_root: Path,
     *,
     thread_id: str,
+    checkout_id: str = "",
 ) -> dict[str, str]:
     """Return active provider_session_id per backend for a Main Bot thread (for Continue in Terminal)."""
     from zf.web.headless_agent import HeadlessThreadStore
@@ -479,6 +747,15 @@ def resolve_thread_native_sessions(
                 continue
             for backend, entry in providers.items():
                 if isinstance(entry, dict):
+                    if checkout_id:
+                        snapshot = entry.get("permission_snapshot") or {}
+                        saved = snapshot.get("chat_checkout_id")
+                        if saved != checkout_id:
+                            # Legacy sessions only carried a cwd. Their original project
+                            # checkout can still be resumed while its binding is current.
+                            from zf.web.chat_checkout import resolve_checkout
+                            if saved or entry.get("workdir") != str(project_root.resolve()) or resolve_checkout(project_root, checkout_id) != project_root.resolve():
+                                continue
                     sid = str(entry.get("provider_session_id") or "").strip()
                     if sid and str(backend) not in out:
                         out[str(backend)] = sid
@@ -494,4 +771,49 @@ __all__ = [
     "execute_thread_clear",
     "execute_thread_compact",
     "resolve_thread_native_sessions",
+    "restore_local_transcripts",
 ]
+
+
+def restore_local_transcripts(state_dir: Path, *, source: str, target: str, apply: bool) -> dict[str, Any]:
+    """Copy visible project chat text inside one restored database. Never import provider or action identities."""
+    from zf.web.agent_runtime_db import database_path
+
+    if not source or not target or source == target or not database_path(state_dir).is_file():
+        raise ValueError("Expected distinct projects and a restored local chat database")
+    meta = MainBotThreadMetaStore(state_dir)
+    store = AgentConversationStore(state_dir)
+    summary = {"source": source, "target": target, "apply": apply, "threads": 0, "visible_messages": 0, "imported": 0}
+    for thread in meta.list_threads(project_id=source, include_archived=False):
+        conversation = thread["conversation_id"]
+        if thread["scope_kind"] != "project" or conversation not in {f"kanban-agent:{source}", f"kanban:{source}"}:
+            continue
+        scope = {"project_id": source, "conversation_id": conversation, "thread_id": thread["thread_id"]}
+        pages = []
+        before = ""
+        while True:
+            page = store.list_messages(**scope, before=before, limit=500)
+            pages.append(page["items"])
+            if not page["has_more"]:
+                break
+            before = page["next_before"]
+        visible = [item for page in reversed(pages) for item in page if item["role"] in {"user", "assistant"}]
+        if not visible:
+            continue
+        summary["threads"] += 1
+        summary["visible_messages"] += len(visible)
+        if not apply:
+            continue
+        restored = {"project_id": target, "conversation_id": f"kanban-agent:{target}",
+                    "thread_id": "restored-" + digest_json([target, scope]).split(":")[-1][:32]}
+        meta.ensure_thread(**restored, title="Restored · " + str(thread.get("title") or thread["thread_id"]))
+        for item in visible:
+            mid = "restored-" + digest_json([restored, item["message_id"]]).split(":")[-1]
+            message, added = store.add_message(**restored, message_id=mid, origin="restored",
+                                               content=item["content"], role=item["role"])
+            if not message.get("hidden"):
+                meta.index_message(**restored, message_id=mid, content=message["content"], role=message["role"])
+            summary["imported"] += int(added)
+    if not summary["threads"]:
+        raise ValueError("No visible local conversations for that original project root")
+    return summary

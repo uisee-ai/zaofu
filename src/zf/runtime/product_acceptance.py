@@ -469,6 +469,8 @@ def bind_product_acceptance_report(
         and operation.get("output_profile_id") == "workflow-read"
         and operation.get("canonical_success_event") == "flow.discovery.child.completed"
     )
+    from zf.core.config.product_acceptance_agent import PRODUCT_AGENT
+    independent = is_discovery and operation.get("role_instance") == PRODUCT_AGENT
     result = dict(getattr(adapted, "payload", {}) or {})
     if schema == "workflow-read-result.v1" and operation.get("judge_specialist_obligation"):
         if result.get("verdict") == "passed" and not (result.get("evidence_refs") or result.get("artifact_refs")):
@@ -524,6 +526,10 @@ def bind_product_acceptance_report(
             and not is_task_verify)
     )
     try:
+        if independent and (not package_ref or not package_digest
+                            or package_ref != identity.get("plan_artifact_package_ref")
+                            or package_digest != identity.get("plan_artifact_package_digest")):
+            raise ProductAcceptanceError("Independent product acceptance requires its frozen Plan package")
         if not package_ref or not package_digest:
             if operation.get("candidate_reader_scope"):
                 raise ProductAcceptanceError("Candidate Reader lacks its frozen Plan package")
@@ -534,7 +540,7 @@ def bind_product_acceptance_report(
             validate_ports=not bool(operation.get("candidate_reader_scope")),
         )
         if not binding.get("spec"):
-            if is_candidate and (binding.get("required") or operation.get("candidate_reader_scope")):
+            if is_candidate and (independent or binding.get("required") or operation.get("candidate_reader_scope")):
                 raise ProductAcceptanceError(
                     "Candidate Verify requires product_acceptance_spec"
                 )
@@ -545,7 +551,7 @@ def bind_product_acceptance_report(
         assigned_readers = "candidate_reader_assignments" in spec
         if operation.get("candidate_reader_scope") and not assigned_readers:
             raise ProductAcceptanceError("Candidate Reader scope lacks a matching Plan assignment")
-        if (not binding.get("required") and not assigned_readers
+        if (not independent and not binding.get("required") and not assigned_readers
                 and not isinstance(result.get("product_acceptance_report"), Mapping)
                 and not result.get("product_acceptance_report_ref")):
             return adapted
@@ -603,15 +609,22 @@ def bind_product_acceptance_report(
                 for descriptor in _objects(raw_report.pop("provider_qualification_receipt_refs", []))
             ]
         if not isinstance(raw_report, Mapping):
-            if binding.get("required") or (assigned_readers and is_discovery):
+            if independent or binding.get("required") or (assigned_readers and is_discovery):
                 raise ProductAcceptanceError(
                     "Candidate Verify requires product_acceptance_report"
                 )
             return adapted
-        report = dict(raw_report)
+        from copy import deepcopy
+        report = deepcopy(dict(raw_report))
         validate_product_acceptance_report(report, spec=spec, expected=expected)
         verification_verdict = str(result.get("verdict") or "")
         product_verdict = str(report.get("verdict") or "")
+        if independent and verification_verdict == "passed":
+            from zf.runtime.product_acceptance_agent import validate_independent_checks
+            validate_independent_checks(report, spec, operation, expected, state_dir=Path(state_dir),
+                                        events=events() if callable(events) else events)
+        elif not independent and "independent_checks" in report:
+            raise ProductAcceptanceError("Only the independent product Reader may submit independent_checks")
         if verification_verdict == "passed" and product_verdict != "passed":
             raise ProductAcceptanceError(
                 "passed Candidate Verify requires passed Product Acceptance"

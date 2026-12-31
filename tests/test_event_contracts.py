@@ -71,9 +71,9 @@ def test_prod_new_yaml_event_contracts_are_clean() -> None:
     repo_root = Path(__file__).resolve().parents[1]
 
     for path in (
-        repo_root / "examples/prod/new/refactor-lane-v2.yaml",
-        repo_root / "examples/prod/new/prd-fanout-v2.yaml",
-        repo_root / "examples/prod/new/issue-fanout-v2.yaml",
+        repo_root / "tests/fixtures/legacy/prod/new/refactor-lane-v2.yaml",
+        repo_root / "tests/fixtures/legacy/prod/new/prd-fanout-v2.yaml",
+        repo_root / "tests/fixtures/legacy/prod/new/issue-fanout-v2.yaml",
     ):
         report = build_event_contract_report(load_config(path))
         assert report["ok"], (path, report["errors"], report["warnings"])
@@ -81,7 +81,7 @@ def test_prod_new_yaml_event_contracts_are_clean() -> None:
 
 def test_prod_controller_prd_accepts_lane_terminal_child_alias() -> None:
     repo_root = Path(__file__).resolve().parents[1]
-    path = repo_root / "examples/prod/controller/prd-fanout-v3.yaml"
+    path = repo_root / "tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml"
 
     report = build_event_contract_report(load_config(path))
 
@@ -94,7 +94,7 @@ def test_prod_controller_prd_accepts_lane_terminal_child_alias() -> None:
 
 def test_prod_controller_general_has_config_owned_failure_consumers() -> None:
     repo_root = Path(__file__).resolve().parents[1]
-    path = repo_root / "examples/prod/controller/general-workflow-v3.yaml"
+    path = repo_root / "tests/fixtures/legacy/prod/controller/general-workflow-v3.yaml"
 
     report = build_event_contract_report(load_config(path))
 
@@ -106,7 +106,7 @@ def test_generic_stage_failures_use_config_local_replan_consumer() -> None:
     # loading it proves compiled stage metadata, not an arbitrary event suffix.
     repo_root = Path(__file__).resolve().parents[1]
     config = load_config(
-        repo_root / "examples/prod/controller/general-workflow-v3.yaml"
+        repo_root / "tests/fixtures/legacy/prod/controller/general-workflow-v3.yaml"
     )
 
     report = build_event_contract_report(config)

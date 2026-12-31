@@ -18,7 +18,8 @@ interface UseLoopViewResourceOptions {
 }
 
 interface LoopViewResource {
-  error: string;
+  failed: boolean;
+  retry: () => void;
   view: LoopViewProjection | null;
 }
 
@@ -37,7 +38,7 @@ export function useLoopViewResource({
   projectId,
 }: UseLoopViewResourceOptions): LoopViewResource {
   const [view, setView] = useState<LoopViewProjection | null>(null);
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
   const scope = projectId ?? "";
   const activeScopeRef = useRef(scope);
   const mountedRef = useRef(false);
@@ -76,7 +77,7 @@ export function useLoopViewResource({
     const requestScope = projectId ?? "";
     if (clearCurrent) {
       setView(null);
-      setError("");
+      setFailed(false);
     }
     const active = inFlightRef.current;
     if (active?.scope === requestScope) {
@@ -93,16 +94,13 @@ export function useLoopViewResource({
       .then((nextView) => {
         if (!mountedRef.current || activeScopeRef.current !== requestScope) return;
         setView(nextView);
-        setError("");
+        setFailed(false);
         retrySchedulerRef.current?.cancel();
       })
       .catch((loadError) => {
         if (isAbortError(loadError) || !mountedRef.current || activeScopeRef.current !== requestScope) return;
-        if (clearCurrent) {
-          setError(String(loadError));
-          return;
-        }
-        retrySchedulerRef.current?.invalidate();
+        setFailed(true);
+        if (!clearCurrent) retrySchedulerRef.current?.invalidate();
       })
       .finally(() => {
         if (inFlightRef.current !== flight) return;
@@ -181,5 +179,10 @@ export function useLoopViewResource({
     ) schedulerRef.current?.invalidate();
   }, [liveState]);
 
-  return { error, view };
+  const retry = () => {
+    if (inFlightRef.current) return;
+    retrySchedulerRef.current?.cancel();
+    loadView(!view);
+  };
+  return { failed, retry, view };
 }

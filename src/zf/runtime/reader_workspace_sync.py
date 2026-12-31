@@ -341,10 +341,11 @@ def fanout_reader_workdir_briefing_lines(
     target_commit: str = "",
 ) -> list[str]:
     """Compact runtime workdir line for fanout reader briefings (budget-safe)."""
+    from zf.runtime.reader_evidence_environment import reader_environment_guidance
+
+    lines = reader_environment_guidance(role, config)
     info = _reader_workdir_snapshot(state_dir, project_root, config, role)
-    if not info:
-        return []
-    reused_tag = ", reused_workspace=true" if info.get("reused_workspace") else ""
-    return [
-        f"Runtime workdir: `{info['workdir_path']}` (`{info['checkout_policy']}`{reused_tag})",
-    ]
+    if info:
+        reused_tag = ", reused_workspace=true" if info.get("reused_workspace") else ""
+        lines.append(f"Runtime workdir: `{info['workdir_path']}` (`{info['checkout_policy']}`{reused_tag})")
+    return lines

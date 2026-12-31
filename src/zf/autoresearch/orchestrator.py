@@ -65,7 +65,7 @@ FATAL_EVENT_TYPES = frozenset({
 })
 
 DEFAULT_CONTROLLER_TEMPLATE = Path(
-    "examples/prod/controller/prd-task-pipeline-v4-canary.yaml"
+    "zf-prd-v5.yaml"
 )
 DEFAULT_FLOW_SOURCE_REF = "docs/prd/autoresearch.md"
 
@@ -317,11 +317,15 @@ def _apply_autoresearch_controller_overrides(
             continue
         source = dict(raw_source)
         name = str(source.get("name") or "")
-        local_root = worktree / {"zaofu-skills": "skills", "yoke": "yoke"}.get(name, "")
+        folder = "yoke" if name == "yoke" or Path(str(source.get("path") or "")).name == "yoke" else "skills"
+        local_root = worktree / folder
+        if name == "zaofu-skills" and not local_root.is_dir():
+            local_root = worktree / ("yoke" if folder == "skills" else "skills")
         if name in {"zaofu-skills", "yoke"} and local_root.is_dir():
             source["path"] = str(local_root)
         elif name == "zaofu-skills":
-            source["path"] = str(repo_root() / "skills")
+            launcher = repo_root()
+            source["path"] = str(launcher / ("yoke" if (launcher / "yoke/publication.json").is_file() else folder))
         root = Path(source["path"]).expanduser()
         root = (root if root.is_absolute() else worktree / root).resolve()
         if root == worktree / "skills" or root in seen_roots:
@@ -595,7 +599,12 @@ def prepare_worktree(
 ) -> Path:
     root = repo_root()
     worktree = cfg.worktree.resolve()
-    branch = cfg.branch or f"experiment/autoresearch-{run_id}"
+    from zf.runtime.rsi_worktree_lifecycle import autoresearch_private_ref_name
+
+    explicit_branch = str(cfg.branch or "").strip()
+    private_ref = autoresearch_private_ref_name(run_id)
+    base_head_proc = _run(["git", "rev-parse", "HEAD"], cwd=root)
+    base_commit = base_head_proc.stdout.strip() if base_head_proc.returncode == 0 else ""
     config_src = cfg.config_template
     if not config_src.is_absolute():
         config_src = root / config_src
@@ -609,10 +618,12 @@ def prepare_worktree(
                 "(use --reuse-worktree to keep it)"
             )
     else:
-        created = _run(
-            ["git", "worktree", "add", "-b", branch, str(worktree), "HEAD"],
-            cwd=root,
+        add_cmd = (
+            ["git", "worktree", "add", "-b", explicit_branch, str(worktree), "HEAD"]
+            if explicit_branch
+            else ["git", "worktree", "add", "--detach", str(worktree), "HEAD"]
         )
+        created = _run(add_cmd, cwd=root)
         if created.returncode != 0:
             detail = (created.stderr or created.stdout or "").strip()
             raise RuntimeError(f"git worktree add failed: {detail}")
@@ -638,6 +649,10 @@ def prepare_worktree(
         "schema_version": "autoresearch-worktree-preparation.v2",
         "phase": "initialized",
         "worktree": str(worktree),
+        "detached": not bool(explicit_branch),
+        "branch": explicit_branch,
+        "private_ref": private_ref,
+        "base_commit": base_commit,
         "zf_yaml": str(zf_yaml),
         "zf_existed": zf_existed,
         "original_zf": str(original_zf) if zf_existed else "",
@@ -773,7 +788,9 @@ def prepare_worktree(
         "scenario": scenario.name,
         "description": scenario.description,
         "worktree": str(worktree),
-        "branch": branch,
+        "branch": explicit_branch,
+        "private_ref": private_ref,
+        "detached": not bool(explicit_branch),
         "config_template": str(config_src),
         "zf_yaml": str(zf_yaml),
         "seed_file": str(seed_path),
@@ -823,7 +840,21 @@ def cleanup_autoresearch_run(
         if cfg.output_dir is not None
         else cfg.worktree.resolve() / ".zf" / "autoresearch" / "runs" / run_id
     )
-    return cleanup_prepared_worktree(worktree=cfg.worktree, run_dir=run_dir)
+    outcome = cleanup_prepared_worktree(worktree=cfg.worktree, run_dir=run_dir)
+    if (
+        not cfg.reuse_worktree
+        and not cfg.keep_running
+        and cfg.output_dir is not None
+        and cfg.worktree.exists()
+    ):
+        from zf.autoresearch.runtime_cleanup import finalize_resident_worktree
+
+        outcome["worktree_finalize"] = finalize_resident_worktree(
+            worktree=cfg.worktree,
+            loop_request_id=run_id,
+            archive_required=False,
+        )
+    return outcome
 
 
 def build_inner_runner_command(

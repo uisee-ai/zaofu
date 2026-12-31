@@ -186,6 +186,30 @@ def test_channel_conversation_compacts_internal_synthesis_repair_message(
     assert message["refs"]["synthesis_repair_revision"] == 2
 
 
+def test_conversation_retains_recovery_identity_without_the_repair_prompt(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "events.jsonl")
+    _append(log, "channel.created", {"name": "Recovery"})
+    _append(log, "channel.synthesis.repair.requested", {
+        "thread_id": "main", "request_id": "s1", "repair_id": "repair-2",
+        "prompt": "private repair details", "invalid_reply_ref": {"path": "private-ref"},
+    })
+    _append(log, "channel.message.posted", {
+        "message_id": "m1", "thread_id": "main", "role": "user", "member_id": "operator",
+        "refs": {"synthesis_request_id": "s1", "synthesis_repair_id": "repair-2"},
+    })
+    reply = {"request_id": "r1", "message_id": "m1", "target_member_id": "pm", "run_generation": 1}
+    _append(log, "channel.agent.reply.requested", reply)
+    _append(log, "channel.agent.reply.failed", {**reply, "failure_status": "delivery_unknown"})
+    _append(log, "channel.agent.reply.remediation.exhausted", reply)
+    page = project_channel_conversation(tmp_path, CHANNEL_ID)
+    request = page["synthesis_requests"][-1]
+    assert request["status"] == "failed"
+    assert request["request_id"] == page["messages"][0]["refs"]["synthesis_request_id"] == "s1"
+    assert request["repair_id"] == page["messages"][0]["refs"]["synthesis_repair_id"] == "repair-2"
+    assert request["recovery_reply_id"] == page["reply_requests"][0]["request_id"] == "r1"
+    assert "prompt" not in request and "invalid_reply_ref" not in request
+
+
 def test_channel_conversation_paginates_without_duplicates(tmp_path: Path) -> None:
     state_dir = tmp_path / ".zf"
     state_dir.mkdir()
@@ -392,3 +416,80 @@ def test_restart_source_and_attachments_survive_public_conversation(tmp_path: Pa
     assert 'data_base64' not in original['refs']['attachments'][0]
     assert review['refs']['consensus_review_id'] == 'review-1'
     assert review['refs']['source_requirement_message_id'] == 'original'
+
+
+def test_open_fact_keeps_directed_reply_when_messages_leave_the_page(tmp_path: Path) -> None:
+    log = EventLog(tmp_path / "events.jsonl")
+    _append(log, "channel.created", {"name": "Review"})
+    _append(log, "channel.member.added", {"member_id": "dev", "member_type": "provider_agent"})
+    _append(log, "channel.question.opened", {
+        "question_id": "q-sla", "thread_id": "main", "question": "What is the equality rule?",
+        "kind": "fact", "category": "boundary", "asked_by": "critic", "target_member_id": "dev",
+    })
+    _append(log, "channel.message.posted", {
+        "message_id": "ask", "thread_id": "main", "role": "user", "member_id": "operator",
+        "text": "@dev check q-sla", "mentions": ["dev"],
+    })
+    request = {"message_id": "ask", "request_id": "req", "thread_id": "main", "target_member_id": "dev"}
+    _append(log, "channel.agent.reply.requested", request)
+    _append(log, "channel.message.posted", {
+        "message_id": "answer", "thread_id": "main", "role": "assistant", "member_id": "dev",
+        "text": "Missing a boundary test.", "refs": {"request_id": "req", "run_id": "run-1"},
+    })
+    _append(log, "channel.agent.reply.completed", {**request, "run_id": "run-1"})
+    _append(log, "channel.message.posted", {
+        "message_id": "later", "thread_id": "main", "role": "user", "member_id": "operator",
+        "text": "Another subject",
+    })
+
+    page = project_channel_conversation(tmp_path, CHANNEL_ID, limit=1)
+    assert [m["message_id"] for m in page["messages"]] == ["later"]
+    assert page["open_questions"][0]["status"] == "open"
+    assert page["fact_reply_refs"] == [{
+        "thread_id": "main", "question_id": "q-sla", "member_id": "dev",
+        "request_id": "req", "run_id": "run-1", "message_id": "answer",
+    }]
+
+
+def test_channel_page_only_serializes_visible_messages(tmp_path: Path, monkeypatch) -> None:
+    from zf.runtime import channel_projection as projection
+
+    events = [ZfEvent(type="channel.created", payload={"channel_id": CHANNEL_ID})]
+    for i in range(200):
+        events.append(ZfEvent(type="channel.message.posted", payload={
+            "channel_id": CHANNEL_ID, "message_id": f"msg-{i}", "thread_id": "main",
+            "role": "user", "member_id": "operator", "text": f"msg {i}",
+            "refs": {"api_key": "private-value"}, "mentions": ["reviewer"],
+        }))
+    events.append(ZfEvent(type="channel.message.read", payload={
+        "channel_id": CHANNEL_ID, "member_id": "reviewer", "message_id": "msg-189",
+    }))
+    events.append(events[50])
+    full = projection.project_channel(tmp_path, CHANNEL_ID, events=events)
+    assert full is not None
+    serialized = []
+    redact = projection.redact_obj
+
+    def observe(value, **kwargs):
+        if isinstance(value, dict) and "text" in value and "message_id" in value:
+            serialized.append(value["message_id"])
+        return redact(value, **kwargs)
+
+    monkeypatch.setattr(projection, "redact_obj", observe)
+    page = project_channel_conversation(tmp_path, CHANNEL_ID, limit=10, before="msg-180", events=events)
+    assert page is not None
+    assert page["message_count"] == 200
+    assert [item["message_id"] for item in page["messages"]] == [f"msg-{i}" for i in range(170, 180)]
+    assert page["next_before"] == "msg-170"
+    assert page["read_state"] == full["read_state"]
+    assert page["threads"] == full["threads"]
+    assert "private-value" not in json.dumps(page)
+    assert events[-1].payload["refs"]["api_key"] == "private-value"
+    assert len(serialized) <= 10
+
+    serialized.clear()
+    summary = projection.project_channels(tmp_path, events=events)["channels"][0]
+    assert summary["message_count"] == 200
+    assert [m["message_id"] for m in summary["recent_messages"]] == [f"msg-{i}" for i in range(195, 200)]
+    assert "private-value" not in json.dumps(summary)
+    assert len(serialized) <= 5

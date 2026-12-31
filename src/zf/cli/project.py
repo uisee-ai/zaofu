@@ -57,6 +57,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
             "clarified before selecting and igniting issue/prd/refactor."
         ),
     )
+    init.add_argument("--tier", choices=["standard", "light"], default="", help="Select a registered delivery controller")
     init.add_argument("--name", required=True)
     init.add_argument(
         "--description",
@@ -91,6 +92,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         choices=["", "backend", "frontend", "fullstack", "library"],
         help="Optional surface override for a declared stack",
     )
+    from zf.cli.project_controller import PROJECT_CONTROLLERS
+    init.add_argument("--controller", choices=PROJECT_CONTROLLERS, default="",
+                      help="Install a registered controller for --kind prd or issue")
     init.add_argument("--lanes", type=int, default=0)
     init.add_argument("--state-dir", default="")
     init.add_argument("--strictness", default="standard")
@@ -200,6 +204,7 @@ def init_flow_project(
     with_instruction_docs: bool = True,
     notes: str = "",
     controller_id: str = "",
+    tier: str = "",
 ) -> dict[str, Any]:
     """Single implementation of kind-based project init, shared by
     `zf project init` and the Web wizard (doc 125 §4/§8). Raises ValueError /
@@ -212,6 +217,9 @@ def init_flow_project(
     kind = str(kind or "multi").strip().lower()
     if kind not in {"multi", "issue", "prd", "refactor"}:
         raise ValueError("kind must be one of multi, issue, prd, refactor")
+    from zf.cli.project_controller import delivery_controller, draft_project_controller
+
+    controller_id = delivery_controller(kind, tier, controller_id=controller_id)
     backend = canonical_backend_id(backend)
     verify_backend = canonical_backend_id(verify_backend)
     if verify_backend == backend:
@@ -291,10 +299,6 @@ def init_flow_project(
     if kind == "prd" and not config_target_root:
         config_target_root = "."
     if controller_id:
-        from zf.cli.project_controller import draft_project_controller
-
-        if kind != "prd":
-            raise ValueError("registered project controller requires kind=prd")
         docs = draft_project_controller(
             controller_id=controller_id, project_root=project_root, project_name=name,
             project_description=description, backend=backend, verify_backend=verify_backend,
@@ -333,12 +337,9 @@ def init_flow_project(
         yaml.safe_dump_all(docs, sort_keys=False, allow_unicode=True),
         encoding="utf-8",
     )
-    from zf.core.profile.apply import materialize_config_skills, materialize_flow_assets
+    from zf.core.profile.apply import materialize_project_assets
 
-    materialized_assets = (
-        materialize_flow_assets(controller_id, project_root, config_path=yaml_path)
-        if controller_id else materialize_config_skills(yaml_path, project_root)
-    )
+    materialized_assets = materialize_project_assets(controller_id, project_root)
     result = ProjectInitializer(workspace=workspace).initialize(
         cwd=project_root,
         force=force,
@@ -582,6 +583,7 @@ def _run_project_init(args: argparse.Namespace) -> int:
     try:
         payload = init_flow_project(
             kind=args.kind,
+            tier=args.tier,
             name=args.name,
             project_root=args.root,
             description=args.description,
@@ -595,6 +597,7 @@ def _run_project_init(args: argparse.Namespace) -> int:
             stack=args.stack,
             surface=args.surface,
             lanes=args.lanes,
+            controller_id=args.controller,
             state_dir=args.state_dir,
             strictness=args.strictness,
             parity_scope=_parse_csv(args.parity_scope),

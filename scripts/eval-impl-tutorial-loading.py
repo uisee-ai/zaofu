@@ -37,7 +37,7 @@ def prepare(directory, config, role, deferred, declared):
     """Materialize the frozen role and add only the methods explicitly named in this task."""
     project = directory / "project"
     subprocess.run(["git", "init", "-q", str(project)], check=True)
-    source = (ROOT / "skills" / ROLE / "SKILL.md").read_text()
+    source = (ROOT / "yoke" / ROLE / "SKILL.md").read_text()
     lines = source.splitlines(keepends=True)
     for name in deferred:
         needle = f"{name}, "
@@ -49,7 +49,7 @@ def prepare(directory, config, role, deferred, declared):
     entry.write_text("".join(lines))
     # Exercise the production stage/pool/profile/task composition before materialization.
     role = _effective_pipeline_role(
-        SimpleNamespace(state_dir=directory / "state", project_root=project), role,
+        SimpleNamespace(state_dir=directory / "state", project_root=ROOT, config=config), role,
         workflow_run_id="tutorial-study", task_map_generation="generation-1", stage="impl",
         policy=task_pipeline_policy(config, flow_kind="prd"),
         task=Task(id="tutorial-task", title="Implementation handoff", skills_required=list(declared)),

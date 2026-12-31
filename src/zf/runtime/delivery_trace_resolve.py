@@ -131,6 +131,7 @@ def resolve_delivery_trace(
         if task_map_generation:
             projection_task_map["task_map_generation"] = task_map_generation
         trace["goal_coverage_graph"] = build_goal_coverage_graph(
+            state_dir=state_dir,
             task_map=projection_task_map or None,
             tasks=inp["tasks"],
             events=inp["events"],

@@ -148,7 +148,7 @@ def test_config_render_preserves_environment_reference_names(tmp_path, capsys):
 
 
 def test_config_rendered_controller_yaml_is_reloadable(tmp_path, capsys):
-    source = "examples/prod/controller/issue-fanout-v3.yaml"
+    source = "tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml"
     output = tmp_path / "issue-rendered.yaml"
     lock = tmp_path / "issue-lock.json"
 
@@ -231,9 +231,9 @@ def test_config_rendered_controller_yaml_uses_single_execution_representation(
     tmp_path,
 ):
     for source in (
-        Path("examples/prod/controller/prd-fanout-v3.yaml"),
-        Path("examples/prod/controller/issue-fanout-v3.yaml"),
-        Path("examples/prod/controller/refactor-lane-v3.yaml"),
+        Path("tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml"),
+        Path("tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml"),
+        Path("tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml"),
     ):
         config = load_config(source)
         rendered = renderable_config_to_primitive(config)
@@ -271,17 +271,17 @@ def test_config_rendered_controller_yaml_preserves_affinity_assignment(
 ):
     cases = [
         (
-            "examples/prod/controller/prd-fanout-v3.yaml",
+            "tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml",
             "prd-lanes-impl",
             "prd-lanes-verify",
         ),
         (
-            "examples/prod/controller/issue-fanout-v3.yaml",
+            "tests/fixtures/legacy/prod/controller/issue-fanout-v3.yaml",
             "issue-lanes-impl",
             "issue-lanes-verify",
         ),
         (
-            "examples/prod/controller/refactor-lane-v3.yaml",
+            "tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml",
             "flow-lanes-impl",
             "flow-lanes-verify",
         ),
@@ -340,7 +340,7 @@ def test_config_inspect_recognizes_flow_discovery_bridge_producer(capsys):
         "inspect",
         "--expanded",
         "--config",
-        "examples/prod/controller/prd-fanout-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml",
         "--format",
         "json",
     ])
@@ -648,7 +648,7 @@ def test_config_inspect_classifies_refactor_flow_expected_event_sinks(capsys):
         "inspect",
         "--expanded",
         "--config",
-        "examples/prod/controller/refactor-lane-v3.yaml",
+        "tests/fixtures/legacy/prod/controller/refactor-lane-v3.yaml",
         "--format",
         "json",
     ])

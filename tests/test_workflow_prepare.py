@@ -473,7 +473,7 @@ def test_kanban_prd_v4_request_produces_bound_yaml_candidate(tmp_path, monkeypat
     from tests.test_workflow_proposal import _synthesis_result
     from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
-    def probe_auth(backend):
+    def probe_auth(backend, *, codex_home=None):
         assert backend == "codex"
         return provider_ready, "simulated authentication state"
 

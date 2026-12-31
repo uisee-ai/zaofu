@@ -222,3 +222,78 @@ class TestWireUpProof:
             )
         )
         assert "_hard_cap_exceeded" in src
+
+
+@pytest.mark.parametrize("stale_cache", [False, True])
+def test_idle_codex_lanes_reject_another_session_in_same_project(
+    state_dir, transport, monkeypatch, stale_cache,
+):
+    import json
+    from zf.runtime import backend_session_reader
+
+    cfg = ZfConfig(
+        project=ProjectConfig(name="t"), session=SessionConfig(tmux_session="t"),
+        roles=[RoleConfig(name=role, backend="codex") for role in ("writer", "verify")],
+    )
+    registry = RoleSessionRegistry(state_dir / "role_sessions.yaml", project_root=str(state_dir.parent))
+    session = str(registry.get_or_create("writer", backend="codex"))
+    registry.get_or_create("verify", backend="codex")
+    root = state_dir / "sessions"
+    monkeypatch.setattr(backend_session_reader, "CODEX_SESSIONS_ROOT", root)
+    path = root / "2026/12/13" / f"rollout-2026-12-13T04-48-44-{session}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in (
+        {"type": "session_meta", "payload": {"id": session, "cwd": str(state_dir.parent)}},
+        {"type": "event_msg", "timestamp": "2026-12-13T04:48:44Z",
+         "payload": {"type": "token_count", "info": {"model_context_window": 258400,
+                      "last_token_usage": {"input_tokens": 236574, "output_tokens": 17}}}},
+    )))
+    if stale_cache:
+        registry.update_instance_meta("verify", session_path=str(path))
+    orch = Orchestrator(state_dir, cfg, transport)
+    recycled = []
+    monkeypatch.setattr(orch, "_start_recycle", lambda role: recycled.append(role.instance_id))
+    orch._check_context_thresholds()
+    assert set(orch._hard_cap_exceeded) == {"writer"}
+    assert [e.actor for e in orch.event_log.read_all() if e.type == "agent.usage"] == ["writer"]
+    assert recycled == ["writer"]
+    # The real reuse path aligns the cwd, sets idle, then emits worker.recycled.
+    orch._set_worker_state("writer", "idle", reason="realigned workspace", force=True)
+    assert not orch._worker_dispatchable("writer")
+    assert orch._worker_dispatchable("verify")
+    for event in (
+        ZfEvent(type="worker.recycled", actor="zf-cli",
+                payload={"instance_id": "writer", "old_session": "a-different-session"}),
+        ZfEvent(type="worker.recycled", actor="zf-cli", ts="2000-01-01T00:00:00Z",
+                payload={"instance_id": "writer"}),
+    ):
+        orch._apply_housekeeping(event)
+        assert not orch._worker_dispatchable("writer")
+    orch._apply_housekeeping(ZfEvent(
+        type="worker.recycled", actor="zf-cli",
+        payload={"instance_id": "writer", "old_session": session},
+    ))
+    orch._check_context_thresholds()
+    assert orch._worker_dispatchable("writer")
+
+
+def test_recycled_instance_ignores_replayed_usage_and_accepts_new_cap(
+    state_dir, config, transport, monkeypatch,
+):
+    _prep_worker(state_dir)
+    orch = Orchestrator(state_dir, config, transport)
+    monkeypatch.setattr(orch, "_start_recycle", lambda role: None)
+    orch._session_readers = {"claude-code": _FakeReader([
+        _usage(0.95), _usage(0.95), _usage(0.95, ts="2026-04-19T10:03:00Z"),
+    ])}
+    orch._check_context_thresholds()
+    assert "dev" in orch._hard_cap_exceeded
+    orch._apply_housekeeping(ZfEvent(
+        type="worker.recycled", actor="zf-cli",
+        payload={"instance_id": "dev", "reason": "reader_workdir_cwd_drift"},
+    ))
+    assert "dev" not in orch._hard_cap_exceeded
+    orch._check_context_thresholds()
+    assert "dev" not in orch._hard_cap_exceeded
+    orch._check_context_thresholds()
+    assert "dev" in orch._hard_cap_exceeded

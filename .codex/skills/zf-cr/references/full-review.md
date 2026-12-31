@@ -1,17 +1,15 @@
-# 全面审查与重构准备
+# Comprehensive review and refactor readiness
 
-只有明确要求 full review、全面扫描或重构计划时使用。
-先完成架构地图，再根据实际目录构造 Review Prompt V2；继续深查和覆盖审计，
-不要只交 bootstrap。按缺口生成 supplement，最终区分 confirmed / inferred /
-uncovered / known defer。报告和任务切片在回复中给出；写文件需要当前任务授权。
+Use when explicitly requested. Map the architecture first and derive review scopes
+from current directories. Complete the deep review and coverage audit before reporting.
+Write files or delegate only with explicit authorization.
 
-## 历史范围
+## History
 
-先用 `git log -30 --oneline` 和目标路径的 `git log -20 -- <path>` 找到变更与 owner。
-需要判定历史兼容或架构漂移时，明确相关时间段或 commit range 后再扩大。
-只有用户要求全历史考古或缺陷溯源确有需要，才读取 `git log --all`；
-没有足够提交的公开导出不能假定 `HEAD~30` 存在。
-输出简短 History Map：相关演进、热点、漂移、仍缺失的历史证据。
+Start with `git log -30 --oneline` and `git log -20 -- <path>`. Expand a specific range
+when necessary for drift or compatibility. Reserve `git log --all` for an explicit history
+audit or necessary root-cause research. Exports may lack older commits. Report relevant
+changes, owners, hotspots and missing history.
 
 ### Step 8 — Coverage Audit
 
@@ -67,11 +65,9 @@ Supplement prompt must include:
 - stop condition
 
 
-## 收敛与交付
+## Delivery
 
-有意义的缺口只补查目标路径；工具/时间限制下明确未覆盖，不承诺全覆盖。
-输出：系统地图、核心不变量、按严重度的问题、coverage matrix、测试缺口、
-可选 refactor slices（allowed_paths / 依赖 / gate / 验证方法）、剩余疑问。
-没有证据支持缺陷时允许“本次范围未发现”；不要为凑任务数制造建议。
-
-只有用户明确要求并行审查才拆分只读子任务；每个切片交还具体文件证据和未覆盖项。
+Report the system map, invariants, findings by severity, coverage matrix, test gaps and
+open questions. Separate confirmed, inferred, uncovered and deferred items. Limit any
+supplement to real gaps. Accept a clean review within scope. If requested, include
+refactor slices with allowed_paths, dependencies, gates and verification.

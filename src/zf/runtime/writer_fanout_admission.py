@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 import json
+import logging
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping
@@ -12,6 +13,7 @@ from typing import Any, Mapping
 from zf.core.events.model import ZfEvent
 from zf.core.task.schema import Task
 from zf.core.task.store import TaskStore
+from zf.runtime.task_contract_snapshot import criterion_text
 from zf.runtime.task_map import task_verification_commands
 from zf.runtime.task_map_successor import (
     task_map_successor_base_commit,
@@ -77,7 +79,7 @@ class WriterFanoutAdmission:
 
 
 class WriterTaskMapPolicyError(ValueError):
-    """A parsed task map failed run policy before writer dispatch."""
+    """Report full-map violations and only the selected tasks eligible for parking."""
 
     def __init__(self, errors: list[str], task_items: list[dict[str, Any]]) -> None:
         super().__init__(
@@ -299,6 +301,7 @@ def load_writer_task_map(
     candidate_quality_source: str = "auto",
     work_units_config: Any = None,
     independent_task_bases: bool = False,
+    skill_config: Any | None = None,
 ) -> LoadedWriterTaskMap:
     payload = _payload(event)
     event_task_map_ref = str(payload.get("task_map_ref") or "").strip()
@@ -377,31 +380,47 @@ def load_writer_task_map(
         or str(payload.get("prd_readiness") or (data.get("prd_readiness") if isinstance(data, Mapping) else "") or "").lower()
         == "approved"
     )
+    items, requested_task_ids, wave, resume_scope = select_writer_task_items(
+        data, all_items, payload,
+    )
+    gap_ids = (
+        set(requested_task_ids) if resume_scope == "gap_tasks_only" and requested_task_ids else None
+    )
+    if gap_ids:
+        # An earlier writer still running can overlap a resumed gap task.
+        gap_ids = gap_ids.union(
+            task.id for task in TaskStore(state_dir / "kanban.json").list_all()
+            if task.status == "in_progress"
+        )
+    skills = getattr(getattr(skill_config, "runtime", None), "skills", None)
     mech_gate = evaluate_task_map_mechanical_gate(
         data if isinstance(data, Mapping) else None,
         all_items,
         prd_path=prd_path,
         strict_ac_coverage=strict_ac,
         strict_write_scope=True,
+        parallel_task_ids=gap_ids,
         require_verification=False,
+        project_root=project_root,
+        state_dir=state_dir,
+        skill_config=skill_config if skills is not None else None,
+        strict_stage_skills=bool(getattr(skills, "strict", False)),
+        skill_task_items=items,
     )
     if not mech_gate.passed:
-        raise WriterTaskMapPolicyError(mech_gate.errors, all_items)
+        raise WriterTaskMapPolicyError(mech_gate.errors, items)
+    for issue in mech_gate.missing_stage_skills:
+        logging.getLogger(__name__).warning("Writer skill preflight: %s", issue)
     policy_errors = writer_task_map_policy_errors(
         all_items,
         candidate_quality_source=candidate_quality_source,
         work_units_config=work_units_config,
     )
     if policy_errors:
-        raise WriterTaskMapPolicyError(policy_errors, all_items)
+        raise WriterTaskMapPolicyError(policy_errors, items)
     completed_task_ids = _string_list(payload.get("completed_task_ids"))
-    items, requested_task_ids, wave, resume_scope = select_writer_task_items(
-        data, all_items, payload,
-    )
     validate_writer_task_items(items)
-    if pipeline_spec is not None and not (
-        resume_scope == "gap_tasks_only" and requested_task_ids
-    ):
+    if pipeline_spec is not None and not gap_ids:
         # doc 90 §3.3.1 / A6:assembly/根 owner 内容校验在 admission 期
         # fail-closed(task_map 解析后才可校验,非编译期)。
         from zf.core.workflow.lane_pipeline import (
@@ -1145,15 +1164,7 @@ def _acceptance_criteria_list(value: Any) -> list[Any]:
     out: list[Any] = []
     for item in value:
         if isinstance(item, dict):
-            text = str(
-                item.get("text")
-                or item.get("statement")
-                or item.get("criterion")
-                or item.get("description")
-                or item.get("acceptance")
-                or ""
-            ).strip()
-            if text:
+            if criterion_text(item):
                 out.append(dict(item))
         elif str(item).strip():
             out.append(str(item).strip())

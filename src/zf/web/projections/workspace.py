@@ -516,3 +516,19 @@ def _projection_reply_if_requested(
         "mutates_task_state": False,
         "runtime_followup": "queued_no_runtime",
     }
+
+
+def empty_runtime_projection() -> dict:
+    return {
+        "live": False,
+        "mode": "snapshot-light",
+        "actions": {
+            "mutation_enabled": False,
+            "requires_token": True,
+            "allowed": [],
+        },
+        "web_session": {},
+        "agent_surface": {},
+        "sessions": {},
+        "workdirs": {},
+    }

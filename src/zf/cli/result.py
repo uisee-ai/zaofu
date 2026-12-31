@@ -25,7 +25,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser("result", help="Durable call-result commands")
     nested = parser.add_subparsers(dest="result_command")
     submit = nested.add_parser("submit", help="Submit one operation semantic result")
-    _add_result_input_arguments(submit)
+    _add_result_input_arguments(submit, allow_binding=True)
     submit.set_defaults(func=_run_submit)
     validate = nested.add_parser(
         "validate",
@@ -38,15 +38,22 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help="Print bounded diagnostics; omit this option for the complete preflight report",
     )
     validate.set_defaults(func=_run_validate)
+    deliver = nested.add_parser("deliver", help="Run explicit local writer checks and optionally submit")
+    deliver.add_argument("--operation", required=True)
+    deliver.add_argument("--command", action="append", required=True, help="Literal check in contract order")
+    deliver.add_argument("--accept", action="append", required=True, help="Local criterion ID you affirm")
+    deliver.add_argument("--summary", required=True)
+    deliver.add_argument("--state-dir", type=Path)
+    deliver.add_argument("--submit", action="store_true", help="Submit the checked implementation for independent review")
+    deliver.set_defaults(func=_run_deliver)
     parser.set_defaults(func=_run_help)
 
 
-def _add_result_input_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--operation",
-        required=True,
-        help="Pinned workflow operation id",
-    )
+def _add_result_input_arguments(parser: argparse.ArgumentParser, *, allow_binding: bool = False) -> None:
+    identity = parser.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--operation", help="Pinned workflow operation id")
+    if allow_binding:
+        identity.add_argument("--binding", help="Dispatch selector issued with a signed scratch")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--stdin",
@@ -67,6 +74,7 @@ def _add_result_input_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _run_help(_args: argparse.Namespace) -> int:
+    print("usage: zf result deliver --operation ID --command CMD --accept ID --summary TEXT [--submit]")
     print(
         "usage: zf result {validate,submit} --operation ID "
         "(--stdin|--result-file PATH|--scratch)"
@@ -88,7 +96,31 @@ def _print_error(exc: Exception, *, fallback_code: str) -> None:
         }, ensure_ascii=False, sort_keys=True), file=sys.stderr)
 
 
+def _run_deliver(args: argparse.Namespace) -> int:
+    from subprocess import SubprocessError
+    from zf.cli.writer_delivery import check_delivery
+
+    try:
+        context = resolve_project_context(explicit_state_dir=args.state_dir,
+                                          load_config_with_explicit=args.state_dir is not None)
+        log = event_log_from_project(context.state_dir, config=context.config, warn=False)
+        role, credential = credential_from_environment()
+        report = check_delivery(
+            SemanticResultSubmitService(state_dir=context.state_dir, event_log=log, event_writer=EventWriter(log)),
+            operation_id=args.operation, role=role, credential=credential,
+            commands=args.command,
+            accepted=args.accept, summary=args.summary, submit=args.submit,
+        )
+    except (ConfigError, ResultSubmitError, OSError, ValueError, SubprocessError) as exc:
+        _print_error(exc, fallback_code="writer_delivery_failed")
+        return 1
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
 def _run_validate(args: argparse.Namespace) -> int:
+    from zf.runtime.worker_load_receipt import record_plan_validation_load
+
     try:
         context = resolve_project_context(
             explicit_state_dir=args.state_dir,
@@ -109,6 +141,9 @@ def _run_validate(args: argparse.Namespace) -> int:
         )
         outcome = service.validate_plan_candidate(
             operation_id=str(args.operation),
+            on_plan_input=lambda operation, draft: record_plan_validation_load(
+                context.state_dir, log, operation, draft, _run_validate,
+            ),
             semantic_result=semantic_result,
             result_file=args.result_file,
             use_operation_scratch=bool(args.scratch),
@@ -230,6 +265,9 @@ def _run_submit(args: argparse.Namespace) -> int:
             warn=False,
         )
         role, credential = credential_from_environment()
+        binding = getattr(args, "binding", None)
+        if binding is not None and not (args.scratch or args.stdin):
+            raise ResultSubmitError("input_mode_invalid", "--binding requires --scratch or --stdin")
         semantic_result = (
             parse_semantic_result_bytes(sys.stdin.buffer.read())
             if args.stdin else None
@@ -239,7 +277,8 @@ def _run_submit(args: argparse.Namespace) -> int:
             event_log=log,
             event_writer=EventWriter(log),
         ).submit(
-            operation_id=str(args.operation),
+            operation_id=args.operation or "",
+            dispatch_binding_id=binding,
             semantic_result=semantic_result,
             result_file=args.result_file,
             use_operation_scratch=bool(args.scratch),

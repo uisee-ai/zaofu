@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 from typing import Any
 
+DELIVERY_KEYS = {"deliveryPolicy", "delivery_policy"}
 SCALAR_FIELDS = {"lanes", "strictness", "backend", "verifyBackend", "topology"}
 
 
@@ -39,6 +40,21 @@ def flow_input_roles(documents: list, index: int, family: str, *, config_path: P
             alias = "fix" if family == "issue" and spec.get("topology", "light") == "fanout" and stage == "impl" else stage
             result.setdefault(alias, list(skills))
     return result
+
+
+def delivery_review_field(index: int, spec: dict, policy: str) -> dict:
+    """Only the current Flow may switch between reviewed local delivery and report-only."""
+    keys = DELIVERY_KEYS & spec.keys()
+    if len(keys) > 1 or policy not in {"ship_candidate", "report_only"}:
+        return {}
+    key = next(iter(keys), "deliveryPolicy")
+    if spec.get(key, policy) != policy:
+        return {}
+    return {f"config.{index}.{key}": {
+        "value": policy, "editable": True,
+        "replacement": "ship_candidate" if policy == "report_only" else "report_only",
+        "reason": "只调整当前流程的产出方式。交付候选版本需要重新审核配置，目标分支与验证要求保持不变。",
+    }}
 
 
 def config_review_fields(index: int, spec: dict, *, role_names: list[str], family: str = "", inherited_skills: dict | None = None) -> dict:

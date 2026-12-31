@@ -101,7 +101,12 @@ class EventWriter:
             violations = self._schema_registry.validate(enriched)
             if violations:
                 if self._schema_mode == "blocking":
-                    return self._emit_discriminator_failed(enriched, violations)
+                    return self._emit_discriminator_failed(
+                        enriched,
+                        violations,
+                        expected_offset=expected_offset,
+                        allow_intervening=allow_intervening,
+                    )
                 # warning mode: write original first, then write the warning
                 self._append_with_projectors(enriched, expected_offset, allow_intervening)
                 self._emit_schema_violated_warning(enriched, violations)
@@ -151,6 +156,9 @@ class EventWriter:
         self,
         event: ZfEvent,
         violations: "list[SchemaViolation]",
+        *,
+        expected_offset: EventOffset | None = None,
+        allow_intervening: frozenset[str] = frozenset(),
     ) -> ZfEvent:
         """REPLACE the original event with ``discriminator.failed``.
 
@@ -180,7 +188,11 @@ class EventWriter:
                 "mode": "blocking",
             },
         )
-        self._append_with_projectors(failure)
+        self._append_with_projectors(
+            failure,
+            expected_offset=expected_offset,
+            allow_intervening=allow_intervening,
+        )
         return failure
 
     def emit(
@@ -249,10 +261,11 @@ class EventWriter:
         return None
 
     def _latest_task_event(self, task_id: str) -> ZfEvent | None:
-        # Cheap path: index records the latest event per task, return it
-        # directly without reading the log.
+        # Cheap path: only trust in-process index when events.jsonl has not
+        # been appended by another process since this instance last synced.
         index = getattr(self.event_log, "index", None)
-        if index is not None:
+        fresh = getattr(self.event_log, "index_is_fresh", None)
+        if index is not None and (fresh() if callable(fresh) else True):
             cached = index.latest_event_for_task(task_id)
             if cached is not None:
                 return cached

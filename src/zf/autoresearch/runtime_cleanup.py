@@ -69,8 +69,31 @@ def finalize_resident_worktree(
             "event_type": "autoresearch.worktree.retained",
         }
     from zf.autoresearch.worktree_preparation import (
+        PREPARATION_MANIFEST,
         cleanup_interrupted_prepared_worktree,
     )
+    from zf.runtime.rsi_worktree_lifecycle import (
+        delete_private_ref,
+        materialize_private_ref,
+    )
+
+    private_ref = ""
+    prep_base_commit = ""
+    prep_manifests = sorted(
+        (path / ".zf" / "autoresearch" / "runs").glob(f"*/worktree-preparation/{PREPARATION_MANIFEST}"),
+        key=lambda p: p.stat().st_mtime_ns if p.exists() else 0,
+        reverse=True,
+    )
+    if prep_manifests:
+        try:
+            import json as _json
+
+            mdata = _json.loads(prep_manifests[0].read_text(encoding="utf-8"))
+            if isinstance(mdata, dict):
+                private_ref = str(mdata.get("private_ref") or "")
+                prep_base_commit = str(mdata.get("base_commit") or "")
+        except Exception:
+            pass
 
     preparation_cleanup = cleanup_interrupted_prepared_worktree(worktree=path)
     if preparation_cleanup.get("status") not in {"not_prepared", "not_needed"}:
@@ -104,6 +127,7 @@ def finalize_resident_worktree(
             "status": "retained",
             "reason": "candidate_diff_present",
             "branch": branch,
+            "private_ref": private_ref,
             "dirty_paths": dirty[:100],
             "event_type": "autoresearch.worktree.retained",
         }
@@ -123,6 +147,36 @@ def finalize_resident_worktree(
             "branch": branch,
             "event_type": "autoresearch.worktree.retained",
         }
+    harness_dir = Path(common_dir).parent if Path(common_dir).name == ".git" else Path(common_dir)
+    if prep_base_commit:
+        head_proc = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        head_sha = (head_proc.stdout or "").strip()
+        if head_sha and head_sha != prep_base_commit:
+            ahead_proc = subprocess.run(
+                ["git", "-C", str(path), "rev-list", "--count", "HEAD", f"^{prep_base_commit}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            ahead_count = int((ahead_proc.stdout or "0").strip() or "0") if ahead_proc.returncode == 0 else 0
+            if ahead_count > 0:
+                if private_ref:
+                    materialize_private_ref(harness_dir, ref_name=private_ref, commit=head_sha)
+                return {
+                    **base,
+                    "status": "retained",
+                    "reason": "candidate_commits_present",
+                    "branch": branch,
+                    "private_ref": private_ref,
+                    "commits_ahead": ahead_count,
+                    "head": head_sha,
+                    "event_type": "autoresearch.worktree.retained",
+                }
     removed = subprocess.run(
         ["git", "--git-dir", common_dir, "worktree", "remove", str(path)],
         capture_output=True,
@@ -148,11 +202,14 @@ def finalize_resident_worktree(
             check=False,
         )
         branch_deleted = deleted.returncode == 0
+    ref_deleted = bool(private_ref and delete_private_ref(harness_dir, private_ref))
     return {
         **base,
         "status": "cleaned",
         "reason": "terminal_worktree_clean",
         "branch": branch,
+        "private_ref": private_ref,
         "branch_deleted": branch_deleted,
+        "private_ref_deleted": ref_deleted,
         "event_type": "autoresearch.worktree.cleaned",
     }

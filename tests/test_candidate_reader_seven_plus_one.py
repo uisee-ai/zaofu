@@ -115,7 +115,7 @@ def test_seven_admitted_candidate_readers_survive_replay_of_eighth(evidence, mon
                                                         "tmux_session": "seven-plus-one"})
     writer.emit("run.manager.resident.prompted", payload={"prompted": True, "briefing_path": str(briefing)})
     writer.emit("run.manager.agent.observation", actor="run-manager", payload={"status": "watching"})
-    monkeypatch.setattr(run_manager, "_resident_pane_display", lambda *a: {"ok": True, "current_command": "codex"})
+    monkeypatch.setattr(run_manager, "_resident_pane_display", lambda target, *, socket_path=None: {"ok": True, "current_command": "codex"})
     monkeypatch.setattr(run_manager, "_send_tmux_prompt", lambda *a, **kw: {"ok": True})
     tick()
     diagnosis, = [e for e in log.read_all() if e.type == "run.manager.resident.prompted" and e.payload.get("reprompt")]

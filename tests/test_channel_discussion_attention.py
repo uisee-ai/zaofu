@@ -499,3 +499,26 @@ def test_closed_discussion_evaluation_summary_is_done():
         {"main": {"state": "done", "can_synthesize": False}},
     )
     assert summary["threads"]["main"]["result_status"] == "done"
+
+
+def test_owner_returned_draft_allows_one_new_synthesis_after_feedback():
+    channel = _channel()
+    channel["discussions"]["main"]["state"] = "active"
+    channel["open_questions"] = {}
+    channel["consensus"]["main"] = {
+        "ts": "2026-08-19T02:01:00Z", "artifact_ref": "v1.json", "prd_revision": 1,
+        "blocked": [{"blocker_kind": "owner_decision", "ts": "2026-08-19T02:02:00Z"}],
+    }
+    request = {"thread_id": "main", "status": "proposed", "ts": "2026-08-19T02:01:00Z"}
+    channel["synthesis_requests"] = [request]
+    channel["syntheses"] = [dict(request)]
+    reply = {"thread_id": "main", "status": "completed", "created_at": "2026-08-19T02:00:20Z"}
+    def attention():
+        return project_discussion_attention(channel, [reply], {})["main"]
+    assert not attention()["can_synthesize"]
+    reply.update(created_at="2026-08-19T02:03:00Z", status="running")
+    assert not attention()["can_synthesize"]
+    reply["status"] = "completed"
+    assert attention()["can_synthesize"] and attention()["next_action"] == "synthesize"
+    request["status"] = "requested"
+    assert not attention()["can_synthesize"]

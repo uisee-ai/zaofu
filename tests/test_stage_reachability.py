@@ -29,7 +29,7 @@ _RACING_STAGE_ORDER = [
     "test.passed",
     "judge.passed",
 ]
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[1] / "tests/fixtures/legacy"
 
 
 def _racing_config(*, with_triggers: bool) -> ZfConfig:

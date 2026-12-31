@@ -6,11 +6,12 @@ export const NAV_PAGES = [
   "inbox",
   "channels",
   "board",
+  "issues",
+  "features",
   "workflows",
   "triage",
   "observability",
   "events",
-  "agents",
   "automations",
   "backlogs",
   "workdirs",
@@ -29,6 +30,7 @@ export const NAV_PAGES = [
   "runtime",
   "settings",
 ] as const;
+export type OverviewTab = "home" | "agents" | "usage";
 export const PAGES = ["project", ...NAV_PAGES, "task"] as const;
 export const OPERATOR_BACKENDS = [
   { id: "claude-headless", title: "Claude" },

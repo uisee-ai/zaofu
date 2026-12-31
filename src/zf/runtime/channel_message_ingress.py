@@ -654,7 +654,7 @@ def dispatch_channel_replies_background(
 
     def run() -> None:
         try:
-            dispatch_pending_replies(
+            result = dispatch_pending_replies(
                 state_dir=state_dir,
                 writer=writer,
                 channel_id=channel_id,
@@ -668,6 +668,15 @@ def dispatch_channel_replies_background(
             )
         except Exception as exc:
             fail(exc)
+            return
+        if result and result.completed and source in {"web", "runtime"}:
+            from zf.runtime.channel_web_reviews import continue_question_reviews
+
+            continue_question_reviews(
+                state_dir=state_dir, writer=writer, channel_id=channel_id,
+                completed=result.completed, source=source, project_root=project_root,
+                config=config, openclaw_client=openclaw_client,
+            )
 
     thread = threading.Thread(
         target=run,

@@ -42,12 +42,13 @@ export function WorkflowBadges({
   compact?: boolean;
   task: Task;
 }) {
+  const { t: uiText } = useUiPreferences();
   const badges = task.workflow_badges ?? task.workflow_projection?.badges ?? [];
   const lanes = task.verify_lanes ?? task.workflow_projection?.verify_lanes ?? [];
   const visible = badges.slice(0, compact ? 3 : 6);
   if (!visible.length && !lanes.length) {
     const phase = task.workflow_phase || task.phase || taskColumn(task);
-    return <span className="badge badge-muted">phase {phase}</span>;
+    return <span className="badge badge-muted">{uiText("phase")} {phase}</span>;
   }
   const laneTitle = lanes
     .map((lane) => `${lane.lane}: ${lane.state}${lane.event_type ? ` (${lane.event_type})` : ""}`)
@@ -65,7 +66,7 @@ export function WorkflowBadges({
       ))}
       {lanes.length ? (
         <span className="badge badge-info" title={laneTitle}>
-          lanes {lanes.length}
+          {uiText("lanes")} {lanes.length}
         </span>
       ) : null}
     </>
@@ -117,8 +118,9 @@ export function RouteSummaryStrip({
   compact?: boolean;
   route?: Task["route_summary"] | null;
 }) {
+  const { t: uiText } = useUiPreferences();
   if (!route || route.empty || !route.summary) {
-    return compact ? null : <p className="empty-text route-empty">No execution route yet.</p>;
+    return compact ? null : <p className="empty-text route-empty">{uiText("No execution route yet.")}</p>;
   }
   const steps = route.summary.split(" -> ").filter(Boolean);
   return (
@@ -202,8 +204,8 @@ export function TaskCard({
           <span>{task.child_progress.done}/{task.child_progress.total} ({task.child_progress.percent}%)</span>
         </span>}
         {(task.receipt?.is_stale || (task.landing?.behind_count ?? 0) > 0) && <span className="task-chip-row">
-          {task.receipt?.is_stale && <span className="badge badge-warn">Receipt Stale</span>}
-          {(task.landing?.behind_count ?? 0) > 0 && <span className="badge badge-warn">Behind {task.landing?.base_branch || "main"} ({task.landing?.behind_count})</span>}
+          {task.receipt?.is_stale && <span className="badge badge-warn">{t("Receipt Stale")}</span>}
+          {(task.landing?.behind_count ?? 0) > 0 && <span className="badge badge-warn">{t("Behind")} {task.landing?.base_branch || "main"} ({task.landing?.behind_count})</span>}
         </span>}
         {waiting && <span className="card-execution-row"><span>{t("Waiting for")}</span><span>{waiting}</span></span>}
         {(effectiveTerminal || (currentColumn !== "blocked" && attention.label)) && <span className="task-chip-row">{effectiveTerminal

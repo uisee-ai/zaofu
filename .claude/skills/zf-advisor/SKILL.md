@@ -1,6 +1,7 @@
 ---
 name: zf-advisor
-description: Spawn or consult a read-only cross-provider advisor agent for an independent second opinion before committing to a risky design, refactor, or fix. Use when the user invokes $zf-advisor or asks for a second opinion without editing files.
+description: "Request an independent read-only second opinion from a different provider before a risky decision."
+disable-model-invocation: true
 ---
 
 # Cross-Provider Read-Only Advisor

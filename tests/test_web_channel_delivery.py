@@ -308,6 +308,7 @@ def test_delivery_joins_current_prd_tasks_plans_and_run_states():
     ]
     view = delivery_evidence(events, channel, "main", prd)
     assert len(view["plans"]) == 1
+    assert view["plans"][0]["event_id"] == events[0].id
     assert [row["status"] for row in view["runs"]] == ["queued"]
     for kind, status in [("run.admission.admitted", "running"), ("run.paused", "paused"), ("run.resumed", "running"), ("run.cancelled", "cancelled")]:
         events.append(event(kind, {"run_id": "run2"}, task_id="T2"))
@@ -334,7 +335,8 @@ def test_proposal_stays_awaiting_approval_after_plan_answer():
     event = ZfEvent(type="kanban.agent.action.proposed", actor="web", payload={"proposal": {
         "proposal_id": "proposal", "valid": True, "action": "create-task", "payload": {"channel_authority": authority}}})
     view = delivery_evidence([event], {"channel_id": "ch-a"}, "main", prd)
-    assert view["plans"] == [{"request_id": "proposal", "task_id": "", "subject_type": "task_create", "status": "awaiting_approval"}]
+    assert view["plans"] == [{"event_id": event.id, "revision": 1, "agent_thread": "",
+                              "request_id": "proposal", "task_id": "", "subject_type": "task_create", "status": "awaiting_approval"}]
 
 
 @pytest.mark.parametrize("fault", ["none", "content", "channel", "thread", "revision", "binding"])
@@ -374,3 +376,47 @@ def test_preview_exposes_complete_bound_readiness_or_rejects_invalid_risk_eviden
         assert result["risks"][-1] == "Risk 24"
         assert response.json()["markdown"] == markdown
     assert (state / "events.jsonl").read_bytes() == before
+
+
+def test_prd_inbox_link_tracks_one_live_review_per_topic(fixture):
+    from urllib.parse import parse_qs, urlsplit
+    from zf.runtime.operator_inbox import build_operator_inbox
+
+    client, state, writer, prd, _, _ = fixture
+
+    def pending():
+        result = client.get("/api/projects/default/operator/inbox")
+        assert result.status_code == 200, result.text
+        data = result.json()
+        assert data["pending"] == build_operator_inbox(state, EventLog(state / "events.jsonl").read_all())["pending"]
+        return data["pending"]
+
+    assert not pending()
+    proposal = writer.emit("channel.consensus.proposed", actor="leader", payload=prd)
+    item, = pending()
+    assert item["actions"] == [] and item["unread"] and item["reviewable"]
+    assert parse_qs(urlsplit(item["deep_link"]).query) == {
+        "channel": ["ch-preview"], "thread": ["kanban:project"], "preview": ["prd"],
+        "page": ["channels"], "review": [proposal.id],
+    }
+    writer.emit("inbox.item.read", actor="web", payload={
+        "item_id": item["id"], "read_version": item["read_version"],
+    })
+    assert not pending()[0]["unread"]
+    newer = {**prd, "prd_revision": 3, "artifact_digest": "new"}
+    writer.emit("channel.synthesis.proposed", actor="leader", payload=newer)
+    assert not pending()
+    writer.emit("channel.consensus.proposed", actor="leader", payload=newer)
+    second = {**prd, "thread_id": "topic&2"}
+    writer.emit("channel.synthesis.proposed", actor="leader", payload=second)
+    writer.emit("channel.consensus.proposed", actor="leader", payload=second)
+    assert {row["thread_id"] for row in pending() if row["unread"]} == {"kanban:project", "topic&2"}
+    writer.emit("channel.consensus.signed", actor="owner:operator", payload={**newer, "member_id": "owner:operator"})
+    remaining, = pending()
+    assert "topic%262" in remaining["deep_link"]
+    writer.emit("channel.consensus.blocked", actor="owner:operator", payload={**second, "blocker_question": "Missing scope"})
+    assert not pending()
+    writer.emit("channel.consensus.proposed", actor="leader", payload=second)
+    assert len(pending()) == 1
+    writer.emit("channel.archived", actor="web", payload={"channel_id": "ch-preview"})
+    assert not pending()

@@ -121,10 +121,22 @@ def hydrate_task_integration_receipt(
 ) -> dict[str, Any]:
     """Hydrate and currentness-check one immutable integration receipt."""
 
-    body = hydrate_sidecar_ref(
-        rebuilder.state_dir,
-        dict(descriptor),
-    ).payload
+    receipt = _frozen_integration_receipt(rebuilder, descriptor, task_id=task_id,
+        workflow_run_id=workflow_run_id, task_map_generation=task_map_generation)
+    index = rebuilder._task_index().get(str(receipt["task_id"]), {})
+    if (not isinstance(index, Mapping)
+            or str(index.get("task_ref") or "") != str(receipt["task_ref"])
+            or str(index.get("source_commit") or "") != str(receipt["task_commit"])):
+        raise CandidateIncrementalError("integration receipt TaskRef is stale")
+    return receipt
+
+
+def _frozen_integration_receipt(
+    rebuilder: CandidateRebuilder, descriptor: Mapping[str, Any], *,
+    task_id: str, workflow_run_id: str, task_map_generation: str,
+) -> dict[str, Any]:
+    """Validate immutable receipt, smoke tests and ancestry. Callers must pin the TaskRef."""
+    body = hydrate_sidecar_ref(rebuilder.state_dir, dict(descriptor)).payload
     if not isinstance(body, Mapping):
         raise CandidateIncrementalError("integration receipt is not an object")
     receipt = dict(body)
@@ -155,13 +167,6 @@ def hydrate_task_integration_receipt(
             raise CandidateIncrementalError(
                 f"integration receipt currentness mismatch: {key}"
             )
-    index = rebuilder._task_index().get(str(receipt["task_id"]), {})
-    if (
-        not isinstance(index, Mapping)
-        or str(index.get("task_ref") or "") != str(receipt["task_ref"])
-        or str(index.get("source_commit") or "") != str(receipt["task_commit"])
-    ):
-        raise CandidateIncrementalError("integration receipt TaskRef is stale")
     refs = receipt.get("rolling_smoke_receipt_refs")
     if not isinstance(refs, list) or not refs:
         raise CandidateIncrementalError(

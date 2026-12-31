@@ -22,11 +22,13 @@ from zf.runtime.result_submit import (
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 
 
-def _case(tmp_path, *, handoff_log=None, result_occurrence=None):
+def _case(tmp_path, *, handoff_log=None, result_occurrence=None, with_feedback=True):
     runtime, trigger, frozen = _diagnosis(tmp_path)
     run = trigger["trace_id"]
-    feedback = ["Owner confirmed the existing domain for this candidate"]
-    trigger.update(workflow_run_id=run, operator_feedback=feedback)
+    feedback = ["Owner confirmed the existing domain for this candidate"] if with_feedback else []
+    trigger.update(workflow_run_id=run)
+    if feedback:
+        trigger["operator_feedback"] = feedback
     findings = trigger["rework_summary"]["candidate_obligations"]
     source = {
         "candidate_kind": "diagnosis_review",
@@ -163,7 +165,7 @@ def _case(tmp_path, *, handoff_log=None, result_occurrence=None):
 
     basis = {
         "obligation": "Use the confirmed frozen requirement",
-        "requirement_evidence": [cite("plan-rework-context", feedback[0])],
+        "requirement_evidence": [cite("plan-rework-context", feedback[0] if feedback else trigger["resume_scope"])],
         "current_evidence": [cite("child-result-planner", "Resolved by the frozen contract")],
     }
     rows = [
@@ -244,9 +246,11 @@ def test_diagnosis_verdict_fails_closed_before_admission(tmp_path, fault):
     assert len(runtime.event_log.read_all()) == before
 
 
-@pytest.mark.parametrize("outcome", ["accept", "reject", "superseded"])
-def test_frozen_diagnosis_settles_only_its_aggregate(tmp_path, outcome):
-    runtime, manifest, result, service, args = _case(tmp_path)
+@pytest.mark.parametrize("outcome,with_feedback", [
+    ("accept", True), ("accept", False), ("reject", True), ("superseded", True),
+])
+def test_frozen_diagnosis_settles_only_its_aggregate(tmp_path, outcome, with_feedback):
+    runtime, manifest, result, service, args = _case(tmp_path, with_feedback=with_feedback)
     if outcome == "reject":
         basis = result["report"].pop("diagnosis_assessments")[0]["basis"]
         result["recommendation"] = "reject"

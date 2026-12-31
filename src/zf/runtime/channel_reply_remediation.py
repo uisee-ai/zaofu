@@ -19,6 +19,10 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
 from zf.core.events import EventWriter, ZfEvent
+from zf.core.state.locks import locked_path
+from zf.runtime.channel_dispatch_claim import reply_claim_path
+from zf.runtime.channel_dispatch_capacity import channel_dispatch_lock
+from zf.runtime.channel_synthesis_currentness import retired_synthesis_input
 from zf.runtime.channel_reply_queue import current_review_reply_bindings
 from zf.runtime.channel_cross_review_outcomes import rejected_review_reply
 from zf.runtime.channel_run_owner import stale_reply_transition
@@ -207,6 +211,9 @@ def fold_channel_reply_states(events: Iterable[ZfEvent]) -> dict[tuple[str, str]
             "updated_at": "",
             "last_event_id": "",
         })
+        if event.type == _REQUESTED and payload.get("status") == "queued":
+            # A queued mention has no provider deadline. The terminal and cold drains own it.
+            status = "queued"
         current = _positive_int(item.get("run_generation"), default=1)
         incoming = _positive_int(payload.get("run_generation"), default=current)
         if stale_reply_transition(item, generation=incoming, status=status):
@@ -219,6 +226,7 @@ def fold_channel_reply_states(events: Iterable[ZfEvent]) -> dict[tuple[str, str]
                 "terminal_disposition": "",
                 "retryable": True,
                 "provider_timeout_seconds": 0,
+                "provider_session_id": "",
             })
         failure = (
             classify_channel_reply_failure(
@@ -231,6 +239,7 @@ def fold_channel_reply_states(events: Iterable[ZfEvent]) -> dict[tuple[str, str]
         )
         if event.type == "channel.agent.reply.started":
             item["provider_timeout_seconds"] = payload.get("provider_timeout_seconds", 0)
+            item["provider_session_id"] = payload.get("provider_session_id", "")
         item.update({
             "thread_id": str(payload.get("thread_id") or item["thread_id"] or "main"),
             "message_id": str(payload.get("message_id") or item["message_id"]),
@@ -348,72 +357,27 @@ def remediate_channel_replies(
     for candidate in candidates:
         channel_id = str(candidate["channel_id"])
         request_id = str(candidate["request_id"])
-        generation = _positive_int(candidate.get("run_generation"), default=1)
+        # Dispatch and reconciliation take these locks in the same order. A
+        # timeout observed before acquiring ownership cannot retire a live turn.
+        state = writer.event_log.path.parent
+        try:
+            with locked_path(reply_claim_path(state, channel_id, request_id), timeout_seconds=0.05):
+                with channel_dispatch_lock(state, channel_id):
+                    fresh = writer.event_log.read_all()
+                    if not any(item == candidate for item in channel_reply_remediation_candidates(
+                            fresh, now=now, stuck_after_seconds=stuck_after_seconds, max_generation=max_generation)):
+                        continue
+                    original = next((e.payload for e in reversed(fresh) if e.type == _REQUESTED
+                                     and e.payload.get("channel_id") == channel_id
+                                     and e.payload.get("request_id") == request_id), {})
+                    if candidate["kind"] == "redispatch" and _retired_input(state, fresh, channel_id, candidate):
+                        continue
+                    _emit_recovery(writer, channel_id, request_id, candidate, original)
+        except TimeoutError:
+            continue
         if candidate["kind"] == "exhaust":
-            # A stale pending/running request has no terminal provider event.
-            # Close it before emitting the diagnostic, otherwise the UI and
-            # cold-resume sweep keep treating it as live forever.
-            if str(candidate.get("status") or "") in {"pending", "running"}:
-                emit_channel_reply_failed(
-                    writer=writer,
-                    request=candidate,
-                    request_id=request_id,
-                    started_event_id=str(candidate.get("last_event_id") or ""),
-                    actor="orchestrator-remediation",
-                    source="runtime:timeout",
-                    channel_id=channel_id,
-                    reason=(
-                        f"channel reply timed out after bounded retries "
-                        f"(generation {generation}); {candidate.get('reason') or ''}"
-                    ),
-                    provider_session_id=str(candidate.get("provider_session_id") or ""),
-                    failure_status=str(candidate.get("failure_status") or "timeout"),
-                )
-            writer.emit(
-                CHANNEL_REPLY_EXHAUSTED_EVENT,
-                actor="orchestrator-remediation",
-                correlation_id=channel_id,
-                causation_id=str(candidate.get("last_event_id") or "") or None,
-                payload={
-                    "channel_id": channel_id,
-                    "thread_id": str(candidate.get("thread_id") or "main"),
-                    "request_id": request_id,
-                    "target_member_id": str(candidate.get("target_member_id") or ""),
-                    "run_generation": generation,
-                    "last_status": str(candidate.get("status") or ""),
-                    "reason": str(candidate.get("reason") or "")
-                    or f"reply stuck in {candidate.get('status')} after {generation} generations",
-                    "failure_status": str(candidate.get("failure_status") or ""),
-                    "failure_class": str(candidate.get("failure_class") or ""),
-                    "retryable": bool(candidate.get("retryable", True)),
-                    "source": "runtime",
-                },
-            )
             exhausted.append(request_id)
             continue
-        prior_reason = str(candidate.get("reason") or "").strip()
-        writer.emit(
-            _REQUESTED,
-            actor="orchestrator-remediation",
-            correlation_id=channel_id,
-            causation_id=str(candidate.get("last_event_id") or "") or None,
-            payload={
-                "channel_id": channel_id,
-                "thread_id": str(candidate.get("thread_id") or "main"),
-                "request_id": request_id,
-                "message_id": str(candidate.get("message_id") or ""),
-                "target_member_id": str(candidate.get("target_member_id") or ""),
-                "status": "pending",
-                "run_generation": generation + 1,
-                "routing_reason": "remediation_redispatch",
-                "reason": (
-                    f"remediation redispatch after {candidate.get('status')} "
-                    f"(gen {generation})"
-                    + (f"; diagnostic: {prior_reason}" if prior_reason else "")
-                ),
-                "source": "runtime",
-            },
-        )
         redispatched.append(request_id)
         if dispatch is not None and not candidate.get("queue_recovery"):
             try:
@@ -424,6 +388,86 @@ def remediate_channel_replies(
                 # starve the others.
                 continue
     return {"redispatched": redispatched, "exhausted": exhausted}
+
+
+def _retired_input(state, events: list[ZfEvent], channel_id: str, candidate: dict) -> bool:
+    message = next((e.payload for e in reversed(events) if e.type == "channel.message.posted"
+                    and e.payload.get("channel_id") == channel_id
+                    and e.payload.get("message_id") == candidate["message_id"]), {})
+    if not (message.get("refs") or {}).get("synthesis_request_id"):
+        return False
+    from zf.runtime.channel_projection import project_channel
+
+    return retired_synthesis_input(events, project_channel(state, channel_id) or {}, channel_id, message)
+
+
+def _emit_recovery(writer: EventWriter, channel_id: str, request_id: str, candidate: dict, original: dict) -> None:
+    generation = _positive_int(candidate.get("run_generation"), default=1)
+    if candidate["kind"] == "exhaust":
+        # A stale pending/running request has no terminal provider event.
+        # Close it before emitting the diagnostic, otherwise the UI and
+        # cold-resume sweep keep treating it as live forever.
+        if str(candidate.get("status") or "") in {"pending", "running"}:
+            emit_channel_reply_failed(
+                writer=writer,
+                request=candidate,
+                request_id=request_id,
+                started_event_id=str(candidate.get("last_event_id") or ""),
+                actor="orchestrator-remediation",
+                source="runtime:timeout",
+                channel_id=channel_id,
+                reason=(
+                    f"channel reply timed out after bounded retries "
+                    f"(generation {generation}); {candidate.get('reason') or ''}"
+                ),
+                provider_session_id=str(candidate.get("provider_session_id") or ""),
+                failure_status=str(candidate.get("failure_status") or "timeout"),
+            )
+        writer.emit(
+            CHANNEL_REPLY_EXHAUSTED_EVENT,
+            actor="orchestrator-remediation",
+            correlation_id=channel_id,
+            causation_id=str(candidate.get("last_event_id") or "") or None,
+            payload={
+                "channel_id": channel_id,
+                "thread_id": str(candidate.get("thread_id") or "main"),
+                "request_id": request_id,
+                "target_member_id": str(candidate.get("target_member_id") or ""),
+                "run_generation": generation,
+                "last_status": str(candidate.get("status") or ""),
+                "reason": str(candidate.get("reason") or "")
+                or f"reply stuck in {candidate.get('status')} after {generation} generations",
+                "failure_status": str(candidate.get("failure_status") or ""),
+                "failure_class": str(candidate.get("failure_class") or ""),
+                "retryable": bool(candidate.get("retryable", True)),
+                "source": "runtime",
+            },
+        )
+        return
+    prior_reason = str(candidate.get("reason") or "").strip()
+    writer.emit(
+        _REQUESTED,
+        actor="orchestrator-remediation",
+        correlation_id=channel_id,
+        causation_id=str(candidate.get("last_event_id") or "") or None,
+        payload={
+            **original,
+            "channel_id": channel_id,
+            "thread_id": str(candidate.get("thread_id") or "main"),
+            "request_id": request_id,
+            "message_id": str(candidate.get("message_id") or ""),
+            "target_member_id": str(candidate.get("target_member_id") or ""),
+            "status": "pending",
+            "run_generation": generation + 1,
+            "routing_reason": "remediation_redispatch",
+            "reason": (
+                f"remediation redispatch after {candidate.get('status')} "
+                f"(gen {generation})"
+                + (f"; diagnostic: {prior_reason}" if prior_reason else "")
+            ),
+            "source": "runtime",
+        },
+    )
 
 
 def pending_channel_reply_exhausted_actions(events: list[ZfEvent]) -> list[dict[str, Any]]:

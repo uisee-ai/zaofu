@@ -171,6 +171,11 @@ _HANDOFF_REF_FIELDS = (
     "prd_ref", "task_map_ref", "artifact_refs", "evidence_refs", "source_index_ref",
 )
 
+_ATTEMPT_READ_KEYS = (
+    "attempt_source_manifest_ref", "attempt_source_manifest_digest", "attempt_source_manifest",
+    "input_consumption_policy_ref", "input_consumption_policy", "input_consumption_policy_digest",
+    "required_reads",
+)
 _CONTRACT_HANDOFF_KEYS = (
     "verify_specialist_obligation",
     "contract_authority_revision",
@@ -208,13 +213,7 @@ _CONTRACT_HANDOFF_KEYS = (
     "request_hash",
     "attempt_id",
     "result_protocol_mode",
-    "attempt_source_manifest_ref",
-    "attempt_source_manifest_digest",
-    "attempt_source_manifest",
-    "input_consumption_policy_ref",
-    "input_consumption_policy",
-    "input_consumption_policy_digest",
-    "required_reads",
+    *_ATTEMPT_READ_KEYS,
     "admitted_call_result_ref",
     "admitted_call_result_digest",
     "control_result_ref",
@@ -386,11 +385,11 @@ class FanoutCoordinationMixin(
     WriterPreparationRecoveryMixin,
     WriterFanoutResultBindingMixin,
 ):
-    def _recover_unrecorded_writer_fanout_results(self) -> None:
+    def _recover_unrecorded_writer_fanout_results(self, *, events: list[ZfEvent] | None = None) -> None:
         try:
             from zf.runtime.event_window import read_runtime_events
-
-            events = read_runtime_events(self.event_log, self.state_dir)
+            if events is None:
+                events = read_runtime_events(self.event_log, self.state_dir)
         except Exception:
             return
         self._recover_durable_fanout_aggregate_results(events)
@@ -433,8 +432,8 @@ class FanoutCoordinationMixin(
             return None
     def _task_has_active_writer_fanout_dispatch(self, task_id: str) -> bool:
         return task_has_active_writer_fanout_dispatch(self, task_id)
-    def _recover_unrecorded_reader_fanout_results(self) -> None:
-        recover_unrecorded_reader_fanout_results(self)
+    def _recover_unrecorded_reader_fanout_results(self, *, events: list[ZfEvent] | None = None) -> None:
+        recover_unrecorded_reader_fanout_results(self, events=events)
 
     def _has_nonterminal_reader_fanouts(self) -> bool:
         return has_nonterminal_reader_fanouts(self)
@@ -512,6 +511,15 @@ class FanoutCoordinationMixin(
             prepared_call = prepared_dispatch.get("prepared_call")
             from zf.runtime.reader_initial_delivery import prior_reader_delivery
 
+            if prepared_call is not None and prepared_call.replay_hit:
+                from zf.runtime.reader_checkpoint_dispatch import initial_reader_transport
+
+                delivery = initial_reader_transport(
+                    self, prepared_call, run_id, causation_id, fanout_id=context.fanout_id, child_id=child.child_id,
+                )
+                if delivery is None:
+                    return False
+                run_id, causation_id = delivery
             prior = prior_reader_delivery(self, context, child, role, prepared_call, run_id, causation_id)
             if prior is not None and prior.context is None:
                 return True
@@ -543,6 +551,10 @@ class FanoutCoordinationMixin(
                     prompt_kind="fanout_child",
                 ):
                     return False
+                if prepared_dispatch.get("skill_entries_deferred"):
+                    skill_entries = self._record_skill_provenance(
+                        role=role, task_id=str((child.payload or {}).get("task_id") or "") or None,
+                    )
                 if prepared_call is not None:
                     if prepared_call.role_instance != role.instance_id:
                         raise ValueError("Reader activation differs from the registered role")
@@ -2769,6 +2781,9 @@ class FanoutCoordinationMixin(
                             else {}
                         )
                         for key in _CONTRACT_HANDOFF_KEYS:
+                            # A new consumer binds its own trigger reads and source manifest.
+                            if key in _ATTEMPT_READ_KEYS:
+                                continue
                             value = upstream_child.get(key) or upstream_payload.get(key)
                             if value not in (None, ""):
                                 child_payload[key] = value
@@ -2966,7 +2981,7 @@ class FanoutCoordinationMixin(
                 context.expected_children,
             )
             apply_stage_attempt_domain(stage, context.expected_children)
-            apply_stage_result_semantics(stage, context.expected_children)
+            apply_stage_result_semantics(stage, context.expected_children, trigger_payload=trigger_payload)
             identity_diagnostics = self._fanout_child_identity_diagnostics(context)
             if identity_diagnostics:
                 self.event_writer.append(ZfEvent(
@@ -3037,18 +3052,13 @@ class FanoutCoordinationMixin(
                 causation_id=started.id,
                 aggregate=stage.aggregate,
             )
-            for child in context.expected_children:
-                role = role_by_instance.get(child.role_instance)
-                if role is None:
-                    continue
-                self._dispatch_reader_fanout_child(
-                    context=context,
-                    child=child,
-                    role=role,
-                    aggregate=stage.aggregate,
-                    causation_id=started.id,
-                    prepared_dispatch=prepared_dispatches.get(child.child_id),
-                )
+            from zf.runtime.fanout_parallel_dispatch import dispatch_reader_fanout_batch
+            dispatch_reader_fanout_batch(
+                self, context=context,
+                children=[(c, role_by_instance[c.role_instance]) for c in context.expected_children if c.role_instance in role_by_instance],
+                aggregate=stage.aggregate, causation_id=started.id,
+                prepared_dispatches=prepared_dispatches,
+            )
         return started_any
     def _writer_source_index_gate(
         self,
@@ -3459,6 +3469,7 @@ class FanoutCoordinationMixin(
             try:
                 loaded = load_writer_task_map(
                     stage=stage,
+                    skill_config=self.config,
                     event=event,
                     independent_task_bases=blocking_task_pipeline,
                     pdd_id=pdd_id,
@@ -4207,7 +4218,7 @@ class FanoutCoordinationMixin(
                     release_slot=True,
                 )
                 return False
-            if not self._ensure_fanout_role_dispatchable(
+            if (prepared_dispatch or {}).get("dispatch_deferred") or not self._ensure_fanout_role_dispatchable(
                 role=role,
                 fanout_id=context.fanout_id,
                 stage_id=context.stage_id,
@@ -4478,6 +4489,7 @@ class FanoutCoordinationMixin(
             self._handle_fanout_synth_completed(event)
             return
         if event.type in {
+            "agent.turn.completed",  # Transport receipt, never a reader result.
             "fanout.requested",
             "fanout.started",
             "fanout.child.queued",
@@ -4794,9 +4806,14 @@ class FanoutCoordinationMixin(
                 "signal",
             ) or "signal") == "fail_closed"
         )
-        if failed_result or not report_result.valid or evidence_fail_closed:
+        from zf.runtime.reader_snapshot_runtime import fanout_snapshot_rejection
+
+        taint_reason = fanout_snapshot_rejection(self, payload, base_payload, child_payload)
+        if failed_result or not report_result.valid or evidence_fail_closed or taint_reason:
             reason = (
-                "malformed_report"
+                taint_reason
+                if taint_reason
+                else "malformed_report"
                 if not report_result.valid
                 else "report_evidence_missing"
                 if evidence_fail_closed and not failed_result
@@ -5100,6 +5117,10 @@ class FanoutCoordinationMixin(
                 adopted_from=fanout_id,
                 reason=stale_reason,
             )
+            if target.child.get("assignment_strategy") == "affinity_stage_slots":
+                payload["lane_id"] = self._adopted_writer_lane(
+                    child or {}, target.child, str(target.manifest.get("stage_id") or ""),
+                )
             manifest = target.manifest
             child = target.child
             fanout_id = str(manifest.get("fanout_id") or fanout_id)
@@ -5232,10 +5253,13 @@ class FanoutCoordinationMixin(
                     manifest=manifest,
                 )
                 return
-        if event.type in {"dev.build.done", "task.ref.updated"}:
+            task_ref = self._writer_current_task_ref(
+                self._task_ref_entry(base_payload["task_id"]), event=event, payload=payload,
+            )
             try:
                 self._ensure_writer_completion_contract_identity(
                     event=event,
+                    task_ref=task_ref,
                     child=child or {},
                     base_payload=base_payload,
                 )
@@ -5344,15 +5368,8 @@ class FanoutCoordinationMixin(
                 manifest=manifest,
             )
             return
-        task_ref = self._writer_current_task_ref(
-            self._task_ref_entry(base_payload["task_id"]), event=event, payload=payload,
-        )
         if not task_ref:
-            # Task-ref creation is a separate mechanical projection and may
-            # settle a few seconds after this event when recovery/watcher
-            # processes overlap. Keep the writer child pending until the
-            # canonical task.ref.updated/rejected signal arrives; treating
-            # this interval as a semantic failure wastes a rework attempt.
+            # Wait for the canonical update or rejection for this attempt.
             if event.type == "dev.build.done":
                 return
             self._record_writer_fanout_child_failed(
@@ -5669,38 +5686,9 @@ class FanoutCoordinationMixin(
             )
         ):
             return
-        from zf.runtime.fanout_aggregate_recovery import candidate_binding_current
-        from zf.runtime.run_scope import resolve_run_for_event
+        from zf.runtime.fanout_aggregate_recovery import replay_current_aggregate
 
-        if any(item.type == "fanout.cancelled" and item.origin in {"", "kernel"}
-               and item.payload.get("fanout_id") == fanout_id for item in events):
-            return
-        stale_reason, _superseded_by = self._fanout_identity_stale_reason(fanout_id)
-        if stale_reason or not candidate_binding_current(self, events, source, resolve_run_for_event(events, event)):
-            return
-        existing = next((item for item in events if item.type == "fanout.aggregate.completed"
-            and item.payload.get("fanout_id") == fanout_id
-            and item.payload.get("rebuild_of") == source_event_id), None)
-        if existing is not None:
-            if existing.payload.get("rebuild_publication_ref"):
-                from zf.runtime.reader_aggregate_publication import publish_prepared
-
-                publish_prepared(self, existing, events)
-            return
-        children = [
-            child
-            for child in manifest.get("children", []) or []
-            if isinstance(child, dict)
-        ]
-        if not children or not all(
-            str(child.get("status") or "") in {"completed", "failed"}
-            for child in children
-        ):
-            return
-        self._evaluate_reader_fanout(
-            fanout_id,
-            rebuild_request=event,
-        )
+        replay_current_aggregate(self, events, event, source, manifest)
 
     def _evaluate_reader_fanout(
         self,
@@ -5741,7 +5729,20 @@ class FanoutCoordinationMixin(
             from zf.runtime.candidate_reader_observation import observe_partial_candidate_failure
 
             observe_partial_candidate_failure(self, fanout_id, manifest)
-        if synth_role:
+        def _child_has_findings(child: dict) -> bool:
+            rep = child.get("report")
+            return isinstance(rep, dict) and bool(
+                rep.get("findings") or rep.get("evidence_refs") or rep.get("artifact_refs")
+            )
+
+        all_failed_without_reports = (
+            all_terminal
+            and all(status == "failed" for status in statuses)
+            and not any(_child_has_findings(child) for child in children)
+        )
+        from zf.runtime.plan_reader_preregistration import needs_preregistration_verdict
+
+        if synth_role and (not all_failed_without_reports or needs_preregistration_verdict(self, manifest, synth_role)):
             if not all_terminal:
                 return
             if self._fanout_synth_dispatched(manifest):
@@ -6371,11 +6372,8 @@ class FanoutCoordinationMixin(
                     dispatch_epoch = max(self._event_epoch(last_dispatch), resume_epoch)
                     # Two independent staleness signals: the stage budget (time
                     # since dispatch) and per-child liveness (time since the
-                    # child's last sign of life). A reader that engages then
-                    # freezes — e.g. on a transient backend API error — is caught
-                    # by the tighter idle threshold instead of waiting out the
-                    # full stage timeout (R15: a frozen scan reader stranded the
-                    # fanout ~26min before the 30min budget would have fired).
+                    # child's last sign of life). A frozen reader can reach
+                    # the idle limit before the stage deadline.
                     stale_reason = ""
                     if timeout_seconds > 0 and now - dispatch_epoch >= timeout_seconds:
                         stale_reason = "timeout"
@@ -6383,7 +6381,7 @@ class FanoutCoordinationMixin(
                         idle_threshold = self._fanout_child_idle_threshold(child)
                         if idle_threshold > 0:
                             last_activity = self._fanout_child_last_activity(
-                                child, events, dispatch_epoch
+                                child, events, dispatch_epoch, dispatch=last_dispatch.payload
                             )
                             if now - last_activity >= idle_threshold:
                                 # An open provider turn may be quiet during compaction;
@@ -6395,9 +6393,13 @@ class FanoutCoordinationMixin(
                                     now=now,
                                     last_activity_epoch=last_activity,
                                     events=events,
+                                    dispatch=last_dispatch,
                                 ):
                                     stale_reason = "idle"
-                    if not stale_reason:
+                    deadline = dispatch_epoch + timeout_seconds if timeout_seconds > 0 else 0.0
+                    if not stale_reason or self._reader_result_preempts_timeout(
+                        manifest, last_dispatch, deadline=deadline, now=now,
+                    ):
                         continue
                     from zf.runtime.reader_retry_budget import reader_fault_dispatch_count
 
@@ -6644,7 +6646,7 @@ class FanoutCoordinationMixin(
             and now - last_activity >= idle_threshold
             and not self._fanout_child_idle_grace_active(
                 synth, dispatch_epoch=dispatch_epoch, idle_threshold=idle_threshold, now=now,
-                last_activity_epoch=last_activity, events=events,
+                last_activity_epoch=last_activity, events=events, dispatch=dispatched[-1],
             )
         )
         if not timed_out and not idle:
@@ -6874,6 +6876,8 @@ class FanoutCoordinationMixin(
             briefing_path,
             prompt_kind="fanout_child",
         )
+        from zf.runtime.browser_runner import browser_retry_guidance
+        prompt += browser_retry_guidance(role.instance_id)
         if manifest.get("topology") == "fanout_reader" and not fresh_operation:
             from zf.runtime.reader_respawn_continuation import reader_transport_retry_guidance
 
@@ -7161,10 +7165,15 @@ class FanoutCoordinationMixin(
         )
         if not report_result.valid:
             recommendation = "reject"
-        final_status = "completed" if recommendation_is_success(recommendation) else "failed"
         config = manifest.get("aggregate_config") or {}
         success_event = str(config.get("success_event") or "")
         failure_event = str(config.get("failure_event") or "")
+        is_research_stage = success_event in {"research.fanout.completed", "research.adaptive.completed"}
+        synth_exec_failed = str(payload.get("status") or "").lower() in {"failed", "failure", "blocked"}
+        if is_research_stage:
+            final_status = "completed" if (report_result.valid and not synth_exec_failed) else "failed"
+        else:
+            final_status = "completed" if recommendation_is_success(recommendation) else "failed"
         trace_id = str(manifest.get("trace_id") or payload.get("trace_id") or "")
         stage_id = str(manifest.get("stage_id") or payload.get("stage_id") or "")
         artifact_payload: dict = {}
@@ -7755,18 +7764,12 @@ class FanoutCoordinationMixin(
 
         return pin_reader_target_or_defer(self, **kwargs)
 
-    def _checkout_fanout_reader(self, role: RoleConfig, target_ref: str) -> None:
-        if not target_ref:
+    def _checkout_fanout_reader(self, role: RoleConfig, target_ref: str, **kwargs) -> None:
+        if not target_ref or self._fanout_target_ref_is_project_path(target_ref):
             return
-        if self._fanout_target_ref_is_project_path(target_ref):
-            return
-        from zf.runtime.workdirs import WorkdirManager
+        from zf.runtime.reader_snapshot_runtime import checkout_fanout_reader_target
 
-        WorkdirManager(
-            state_dir=self.state_dir,
-            project_root=self.project_root,
-            config=self.config,
-        ).checkout_reader_ref(role, target_ref)
+        checkout_fanout_reader_target(self, role, target_ref, **kwargs)
 
     def _fanout_target_ref_is_project_path(self, target_ref: str) -> bool:
         """Return true when target_ref is a project-local file/dir input.
@@ -8097,6 +8100,7 @@ class FanoutCoordinationMixin(
                 f"- handoff_ref: `{self.config.runtime.git.task_ref_prefix}/{task_id}`",
                 "",
                 "Work only in the assigned workdir and branch.",
+                "handoff-evidence only reads a pinned predecessor.",
                 "Do not update main, candidate refs, or .zf truth files directly.",
                 "",
                 *rework_section,
@@ -8131,6 +8135,8 @@ class FanoutCoordinationMixin(
                 *writer_completion_discipline_lines(
                     completion_command=completion_command,
                     blocked_command=blocked_command,
+                    contract=None if rework_feedback else contract_snapshot,
+                    self_check=completion_payload.get("impl_self_check"),
                 ),
             ])
         write_briefing_with_metrics(
@@ -8465,7 +8471,7 @@ class FanoutCoordinationMixin(
                                 "The child plan reached this critic only after deterministic pre-submit validation. Treat mechanical schema and required-port presence as admitted facts unless the supplied evidence shows post-admission tampering; review semantic coverage, slicing, dependencies, risk, and acceptance quality instead.",
                                 "`goal_claim_set` and `planning_result` are Kernel-derived, `task_map_ref` supplies the `task_map` port, and issue flows adapt `requirement_spec` to `issue_spec`. Do not require these as duplicate `plan_ports` entries.",
                                 "Do not write child refs, the configured state dir, or the root project. Edit only the signed result scratch file named by the completion command.",
-                                "Return a semantic verdict delta: recommendation, summary, findings, fix_items, evidence refs, and an explicit top-level `plan_content_profile` judged under the Critic skill. This coverage claim is verdict metadata, not a structural plan body. Leave structural plan fields empty; the Kernel preserves the admitted Planner task map, plan ports, and artifact refs.",
+                                "Return a semantic verdict delta: recommendation, summary, findings, fix_items, evidence refs, and an explicit top-level `plan_content_profile` judged under the Critic skill. This coverage claim is verdict metadata, not a structural plan body. Leave structural plan fields empty; the Kernel preserves the admitted task map, plan ports, and artifact refs.",
                                 'Every `findings` item must be an object with a non-empty `message`; use `{"message": "...", "severity": "..."}` and never replace `message` with `observation`, `title`, or a prose-only row.',
                             ]
                             if runner_policy.get("applies")

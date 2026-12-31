@@ -349,6 +349,51 @@ def test_ready_event_cannot_drop_a_previously_pinned_plan_digest(setup, admissio
     assert response.json()['goal_coverage']['identity']['goal_id'] == 'runtime-goal'
 
 
+@pytest.mark.parametrize("change", ["", "run", "source", "admission", "digest", "stale", "no_terminal", "damaged"])
+def test_workbench_binds_pipeline_generation_to_the_admitted_map(tmp_path, change):
+    import hashlib
+    from types import SimpleNamespace
+    from zf.core.task.store import TaskStore
+    from zf.web.projections.workflow_workbench_sources import read_workbench_sources
+
+    state = tmp_path / "state"
+    path = state / "artifacts/graph-map.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"tasks":[{"task_id":"T1"}]}')
+    TaskStore(state / "kanban.json").add(Task(id="T1", title="Task", status="done"))
+    context = SimpleNamespace(state_dir=state, project_root=tmp_path)
+    detail = {"result": {"request_id": "R", "run_id": "run-a"}}
+    binding = {"task_map_ref": "artifacts/graph-map.json", "task_map_digest": hashlib.sha256(path.read_bytes()).hexdigest()}
+    if change == "damaged":
+        path.write_text('{"tasks":[]}')
+    admission = ZfEvent(id="map", type="task_map.admitted", origin="kernel", task_id="T1",
+                        correlation_id="run-a", payload=binding)
+    generation = ZfEvent(id="pipeline", type="task.pipeline.generation.admitted", causation_id=admission.id,
+                         origin="worker" if change == "source" else "kernel", payload={
+        **binding, "schema_version": "task-pipeline-generation.v1", "task_ids": ["T1"],
+        "task_map_admitted_event_id": "other" if change == "admission" else admission.id,
+        "workflow_run_id": "run-b" if change == "run" else "run-a", "task_map_generation": "G2",
+    })
+    if change == "digest":
+        generation.payload.pop("task_map_digest")
+    events = [admission, generation]
+    if change != "no_terminal":
+        events.append(ZfEvent(id="goal", type="run.goal.completed", origin="kernel", payload={
+            "workflow_run_id": "run-a", "task_map_generation": "G1" if change == "stale" else "G2",
+            "completed_task_ids": ["T1"]}))
+    before = read_workbench_sources(context, detail, all_events=events, as_of=1)
+    if change == "damaged":
+        current = read_workbench_sources(context, detail, all_events=events)
+        assert not current["versions"] and any("task map unavailable" in row for row in current["diagnostics"])
+        return
+    assert not before["versions"][-1]["task_map_generation"]
+    graph = build_sdlc_graph(read_workbench_sources(context, detail, all_events=events))
+    assert len(graph["versions"]) == 1
+    task = next(n for n in graph["nodes"] if n["id"] == "task:T1")
+    assert task["status"] == ("evidence_missing" if change else "done")
+    assert task["data"]["accepted_event_ids"] == ([] if change else ["goal"])
+
+
 @pytest.mark.parametrize('latest_status', ['settled', 'cancelled', 'superseded'])
 def test_rework_updates_stage_without_erasing_failed_operation(latest_status):
     events = []
@@ -459,3 +504,293 @@ def test_partial_generation_preserves_completion_only_for_the_unchanged_task_con
     tasks["A"].contract.behavior = "new acceptance obligation"
     assert status(settled_only)["task:A"] == ("evidence_missing",[])
     assert status(current)["task:A"] == ("evidence_missing",[])
+
+
+def _pipeline_completion(tmp_path, fault):
+    from zf.core.task.store import TaskStore
+    from zf.runtime.call_result_envelope import write_immutable_json_sidecar
+    from zf.runtime.task_contract_snapshot import effective_contract_revision
+
+    task = Task(id="T1", title="Build", status="done")
+    TaskStore(tmp_path / "kanban.json").add(task)
+    run = {"workflow_run_id": "run-a", "task_map_generation": "gen-1"}
+    generation = ZfEvent(type="task.pipeline.generation.admitted", origin="kernel", payload={
+        **run, "schema_version": "task-pipeline-generation.v1", "task_ids": ["T1"]})
+    common = {**run, "candidate_generation": "cg-1"}
+    receipt = {**common, "schema_version": "task-integration-receipt.v1", "task_id": "T1",
+               "new_candidate_head": "c" * 40, "task_commit": "d" * 40, "status": "integrated",
+               "contract_revision": "other" if fault == "changed_contract" else effective_contract_revision(task)}
+    ref = write_immutable_json_sidecar(tmp_path, receipt, root="task-integration-receipts",
+        kind="task_integration_receipt", schema_version=receipt["schema_version"], created_by="candidate-integrator")
+    integration = ZfEvent(type="integration.queue.integrated", task_id="T2" if fault == "foreign_task" else "T1",
+        origin="worker" if fault == "worker" else "kernel", payload={
+            **common, "task_id": "T1", "schema_version": receipt["schema_version"], "task_commit": "d" * 40,
+            "workflow_run_id": "run-b" if fault == "foreign_run" else "run-a", "candidate_head": "c" * 40,
+            "receipt_ref": ref, "receipt_digest": ref["sha256"], "status": "integrated"})
+    done = ZfEvent(type="task.done", task_id="T1", origin="kernel", causation_id=integration.id, payload={
+        **common, "authority": "task_integration_receipt", "integration_receipt_ref": ref,
+        "integration_receipt_digest": "0" * 64 if fault == "wrong_digest" else ref["sha256"],
+        "candidate_head": "b" * 40 if fault == "foreign_head" else "c" * 40,
+        "integration_event_id": "unrelated" if fault == "unbound" else integration.id})
+    if fault == "changed_receipt":
+        (tmp_path / ref["ref"]).write_text("{}")
+    if fault == "missing_receipt":
+        (tmp_path / ref["ref"]).unlink()
+    events = [integration, done] if fault == "unadmitted" else [generation, integration, done]
+    if fault == "out_of_order":
+        events = [generation, done, integration]
+    if fault in {"partial", "stale"}:
+        events.append(ZfEvent(type=generation.type, origin="kernel", payload={
+            **generation.payload, "task_map_generation": "gen-2", "task_ids": ["T1" if fault == "stale" else "T2"]}))
+    return events, done, tmp_path / ref["ref"]
+
+
+@pytest.mark.parametrize("fault", [
+    "", "partial", "worker", "foreign_run", "foreign_task", "unbound", "wrong_digest", "changed_receipt",
+    "missing_receipt", "foreign_head", "stale", "unadmitted", "changed_contract", "out_of_order",
+])
+def test_workbench_task_pipeline_completion_requires_bound_integration(tmp_path, fault):
+    from types import SimpleNamespace
+    from zf.web.projections.workflow_workbench_sources import read_workbench_sources
+
+    events, done, _ = _pipeline_completion(tmp_path, fault)
+    source = read_workbench_sources(SimpleNamespace(state_dir=tmp_path, project_root=tmp_path),
+        {"result": {"request_id": "req", "run_id": "run-a"}}, all_events=events)
+    node = next(n for n in build_sdlc_graph(source)["nodes"] if n["id"] == "task:T1")
+    valid = fault in {"", "partial"}
+    assert node["status"] == ("done" if valid else "evidence_missing")
+    assert node["data"]["accepted_event_ids"] == ([done.id] if valid else [])
+
+
+def test_graph_etag_tracks_reopened_task_over_its_audit_archive(setup):
+    from zf.core.task.store import TaskStore
+    from tests.test_workflow_workbench_cache import submit, url
+
+    client, service, binding = setup
+    submit(service, binding)
+    events, _, _ = _pipeline_completion(service.state_dir, "stale")
+    store = TaskStore(service.state_dir / "kanban.json")
+    store.update("T1", status="done")
+    for event in events:
+        service.writer.append(event)
+    headers = {}
+    for status in ("evidence_missing", "in_progress", "evidence_missing"):
+        if status == "in_progress":
+            store.reopen(Task(id="T1", title="Fix", status=status,
+                              execution_binding=TaskExecutionBinding(workflow_run_id="run-a")))
+        elif headers:
+            store.update("T1", status="done")
+        response = client.get(url(binding), headers=headers)
+        assert response.status_code == 200
+        node = next(n for n in response.json()["nodes"] if n["id"] == "task:T1")
+        assert node["status"] == status
+        assert node["data"]["actual"]["title"] == store.get("T1").title
+        assert not node["data"]["accepted_event_ids"]
+        headers = {"If-None-Match": response.headers["etag"]}
+
+
+def test_rebound_task_preserves_explicit_history_without_adopting_unscoped_events(tmp_path):
+    from types import SimpleNamespace
+    from zf.core.task.store import TaskStore
+    from zf.web.projections.workflow_workbench_sources import read_workbench_sources
+
+    store = TaskStore(tmp_path / "kanban.json")
+    store.add(Task(id="T1", title="First", execution_binding=TaskExecutionBinding(workflow_run_id="run-a")))
+    store.update("T1", status="done")
+    store.reopen(Task(id="T1", title="Next", status="in_progress",
+                      execution_binding=TaskExecutionBinding(workflow_run_id="run-b")))
+    events = [ZfEvent(id="old", type="task.dispatched", task_id="T1", payload={"workflow_run_id": "run-a"}),
+              ZfEvent(id="current", type="task.dispatched", task_id="T1")]
+    for run_id, expected, title in [("run-a", "old", "First"), ("run-b", "current", "Next")]:
+        source = read_workbench_sources(SimpleNamespace(state_dir=tmp_path, project_root=tmp_path),
+            {"result": {"request_id": "req", "run_id": run_id}}, all_events=events)
+        assert [e.id for _, e in source["events"]] == [expected]
+        assert source["tasks"]["T1"].title == title
+
+
+def test_graph_etag_tracks_integration_receipt_damage_and_repair(setup):
+    from tests.test_workflow_workbench_cache import submit, url
+
+    client, service, binding = setup
+    submit(service, binding)
+    events, done, path = _pipeline_completion(service.state_dir, "")
+    for event in events:
+        service.writer.append(event)
+    raw = path.read_bytes()
+    headers = {}
+    for content, status in [(raw, "done"), (b"{}", "evidence_missing"), (raw, "done")]:
+        path.write_bytes(content)
+        result = client.get(url(binding), headers=headers)
+        assert result.status_code == 200
+        node = next(n for n in result.json()["nodes"] if n["id"] == "task:T1")
+        assert node["status"] == status
+        assert node["data"]["accepted_event_ids"] == ([done.id] if status == "done" else [])
+        headers = {"If-None-Match": result.headers["etag"]}
+
+
+def _workflow_parent_receipts():
+    run = {"workflow_run_id": "run-a"}
+    link = {**run, "source": "workflow_run_terminal", "trigger_event": "run.goal.completed",
+            "trigger_event_id": "terminal"}
+    return [
+        ZfEvent(id="parent-admit", type="run.admission.admitted", origin="kernel", task_id="PRD", payload=run),
+        ZfEvent(id="terminal", type="run.goal.completed", origin="kernel", payload={
+            **run, "pdd_id": "default", "feature_id": "default", "task_map_generation": "G2",
+            "completed_task_ids": ["T1"]}),
+        ZfEvent(id="status", type="task.status_changed", origin="kernel", task_id="PRD", correlation_id="run-a",
+                causation_id="terminal", payload={**link, "from": "in_progress", "to": "done"}),
+        ZfEvent(id="proof", type="task.done.evidence", origin="kernel", task_id="PRD", correlation_id="run-a",
+                causation_id="status", payload={**link, "evidence_refs": ["terminal"]}),
+    ]
+
+
+@pytest.mark.parametrize("fault", [
+    "", "worker", "missing", "missing_status", "unbound", "wrong_trigger", "foreign", "wrong_task",
+    "stale", "blocked", "missing_reference", "wrong_source", "swapped", "conflict", "request", "revision",
+    "rebound", "unmanaged", "reopened",
+])
+def test_goal_receipt_follows_only_the_actual_workflow_parent(fault):
+    from dataclasses import replace
+
+    task = Task(id="PRD", status="done", execution_binding=TaskExecutionBinding(
+        owner="workflow", request_id="r", request_revision=1))
+    events = _workflow_parent_receipts()
+    if fault == "worker":
+        events[-1] = replace(events[-1], origin="worker")
+    elif fault == "missing":
+        events.pop()
+    elif fault == "missing_status":
+        events.pop(2)
+    elif fault == "unbound":
+        events[-1] = replace(events[-1], causation_id="other")
+    elif fault == "wrong_trigger":
+        events[-2].payload["trigger_event_id"] = "old"
+    elif fault == "foreign":
+        events[-1].payload["workflow_run_id"] = "run-b"
+    elif fault == "wrong_task":
+        events[-2] = replace(events[-2], task_id="T1")
+    elif fault == "stale":
+        events[1].payload["task_map_generation"] = "G1"
+    elif fault == "blocked":
+        events[-2].payload["to"] = "blocked"
+    elif fault == "missing_reference":
+        events[-1].payload["evidence_refs"] = ["another"]
+    elif fault == "wrong_source":
+        events[-1].payload["source"] = "other"
+    elif fault == "swapped":
+        events[-1], events[-2] = events[-2], events[-1]
+    elif fault == "conflict":
+        events.insert(1, replace(events[0], id="different", task_id="T1"))
+    elif fault == "request":
+        task.execution_binding.request_id = "other"
+    elif fault == "revision":
+        task.execution_binding.request_revision = 2
+    elif fault == "rebound":
+        task.execution_binding.workflow_run_id = "run-b"
+    elif fault == "unmanaged":
+        task.execution_binding.owner = ""
+    elif fault == "reopened":
+        events.append(replace(events[-2], id="reopen", payload={"to": "in_progress"}))
+    graph = build_sdlc_graph(sources(tasks={"PRD": task}, events=list(enumerate(events, 1)),
+                                     versions=[{"body": {}, "task_map_generation": "G2"}]))
+    node = next(n for n in graph["nodes"] if n["id"] == "task:PRD")
+    assert node["status"] == ("evidence_missing" if fault else "done")
+    assert node["data"]["accepted_event_ids"] == ([] if fault else ["terminal", "proof"])
+
+
+def test_module_graph_updates_on_workflow_parent_evidence_and_respects_as_of(setup):
+    import hashlib
+    from zf.core.task.store import TaskStore
+    from tests.test_workflow_workbench_cache import submit, url
+
+    client, service, binding = setup
+    submit(service, binding)
+    parent = Task(id="PRD", status="done", execution_binding=TaskExecutionBinding(
+        owner="workflow", request_id=binding["request_id"], request_revision=binding["revision"]))
+    TaskStore(service.state_dir / "kanban.json").add(parent)
+    task_map = service.state_dir / "artifacts/parent-map.json"
+    task_map.parent.mkdir(exist_ok=True)
+    task_map.write_text('{"tasks":[{"task_id":"T1"}]}')
+    events = _workflow_parent_receipts()
+    events.insert(1, ZfEvent(id="map", type="task_map.admitted", origin="kernel", payload={
+        "workflow_run_id": "run-a", "task_map_generation": "G2", "task_map_ref": "artifacts/parent-map.json",
+        "task_map_digest": hashlib.sha256(task_map.read_bytes()).hexdigest()}))
+    for e in events[:-1]:
+        service.writer.append(e)
+
+    def parent_node(response):
+        assert response.status_code == 200
+        return next(n for n in response.json()["nodes"] if n["id"] == "task:PRD")
+
+    first = client.get(url(binding))
+    assert parent_node(first)["status"] == "evidence_missing"
+    cursor = first.json()["scope"]["head_seq"]
+    service.writer.append(events[-1])
+    current = parent_node(client.get(url(binding), headers={"If-None-Match": first.headers["etag"]}))
+    assert current["status"] == "done"
+    assert current["data"]["accepted_event_ids"] == ["terminal", "proof"]
+    past = parent_node(client.get(url(binding), params={"as_of": cursor}))
+    assert past["status"] != "done" and past["data"]["accepted_event_ids"] == []
+
+
+def test_studio_timeline_exposes_only_scoped_attempt_and_plan_facts():
+    identity = {"attempt_id": "attempt-1", "workflow_run_id": "run-a", "lease_id": "private"}
+    contract = {"scope": ["src"], "behavior": "save", "verification": "check", "notes": "private"}
+    rows = [
+        ZfEvent(type="task.created", task_id="C", payload={
+            "task": {"contract": contract, "blocked_by": ["P"], "title": "private"}}),
+        ZfEvent(type="task.updated", task_id="C", payload={"updates": {"blocked_by": [], "notes": "private"}}),
+        ZfEvent(type="task.contract.update", task_id="C", payload={
+            "contract": contract, "contract_authority_sequence": 2, "reopened_from_terminal": True}),
+        ZfEvent(type="task_map.admitted", payload={
+            "task_ids": ["C"], "task_map_digest": "digest", "task_map": "private"}),
+        ZfEvent(type="task.attempt.started", task_id="C", origin="kernel", payload=identity),
+        ZfEvent(type="task.attempt.succeeded", task_id="C", origin="kernel", payload=identity, causation_id="op-end"),
+        ZfEvent(type="task.attempt.started", task_id="C", origin="worker", payload=identity),
+        ZfEvent(type="task.attempt.failed", task_id="C", payload={**identity, "workflow_run_id": "other"}),
+        ZfEvent(type="task.attempt.failed", task_id="C", payload={**identity, "task_id": "other"}),
+        ZfEvent(type="task.attempt.heartbeat", task_id="C", payload=identity),
+    ]
+    inputs = sources(events=list(enumerate(rows, 1)))
+    headers = build_sdlc_graph(inputs)["timeline"]
+    assert all(set(e) == {"seq", "id", "ts", "type", "task_id", "actor", "origin"} for e in headers)
+    timeline = build_sdlc_graph(inputs, studio=True)["timeline"]
+    assert "private" not in repr(timeline)
+    assert all("payload" not in e for e in timeline)
+    assert timeline[0]["plan"]["task"] == {
+        "blocked_by": ["P"], "contract": {"scope": ["src"], "behavior": "save", "verification": "check"}}
+    assert timeline[1]["plan"] == {"updates": {"blocked_by": []}}
+    assert timeline[2]["plan"] == {"contract": timeline[0]["plan"]["task"]["contract"],
+                                   "contract_authority_sequence": 2, "reopened_from_terminal": True}
+    assert timeline[3]["plan"] == {"task_ids": ["C"], "task_map_digest": "digest"}
+    assert timeline[4]["attempt_id"] == timeline[5]["attempt_id"] == "attempt-1"
+    assert timeline[5]["workflow_run_id"] == "run-a"
+    assert timeline[5]["causation_id"] == "op-end"
+    assert all("attempt_id" not in e for e in timeline[6:])
+    assert "notes" in contract
+
+
+@pytest.mark.parametrize("key", ["operation_id", "lease_id", "dispatch_id", "workflow_run_id", "task_id"])
+def test_studio_rejects_conflicting_late_terminal_and_keeps_redispatch(key):
+    identity = {key: "private-old", "attempt_id": "A", "workflow_run_id": "run-a", "task_id": "T"}
+    retry = {**identity, "attempt_id": "B", "lease_id": "private-retry"}
+    events = [
+        ("started", identity), ("started", retry), ("succeeded", {k: v for k, v in retry.items() if k != "lease_id"}),
+        ("failed", {**identity, key: "private-new"}),
+    ]
+    rows = [ZfEvent(id=f"e{i}", type=f"task.attempt.{kind}", task_id="T", origin="kernel", payload=p)
+            for i, (kind, p) in enumerate(events, 1)]
+    timeline = build_sdlc_graph(sources(events=list(enumerate(rows, 1))), studio=True)["timeline"]
+    assert timeline[0]["attempt_conflict"] and timeline[3]["attempt_conflict"]
+    assert timeline[2]["attempt_start_id"] == "e2"
+    assert "private-" not in repr(timeline)
+
+
+@pytest.mark.parametrize("kinds", [("started", "started", "succeeded"), ("started", "failed", "succeeded"),
+                                   ("started", "superseded", "failed"), ("started", "deadlettered", "succeeded"),
+                                   ("failed", "started")])
+def test_studio_ambiguous_attempts_are_never_paired(kinds):
+    rows = [ZfEvent(type=f"task.attempt.{kind}", task_id="T", origin="kernel",
+                    payload={"attempt_id": "A", "workflow_run_id": "run-a"}) for kind in kinds]
+    timeline = build_sdlc_graph(sources(events=list(enumerate(rows, 1))), studio=True)["timeline"]
+    assert all(row.get("attempt_conflict") and "attempt_start_id" not in row for row in timeline)

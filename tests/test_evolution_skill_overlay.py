@@ -171,15 +171,16 @@ def test_scoped_overlay_requires_exact_task_cohort(tmp_path: Path) -> None:
     assert set(selected.paths) == {"demo-method"}
 
 
+@pytest.mark.parametrize("folder", ["skills", "yoke"])
 def test_scoped_overlay_and_owner_retain_preserve_source_boundary(
-    tmp_path: Path,
+    tmp_path: Path, folder: str,
 ) -> None:
     project = tmp_path / "project"
     state_dir = project / ".zf"
     state_dir.mkdir(parents=True)
     current = _skill("demo-method", "current")
     candidate = _skill("demo-method", "candidate")
-    source = project / "skills" / "demo-method" / "SKILL.md"
+    source = project / folder / "demo-method" / "SKILL.md"
     source.parent.mkdir(parents=True)
     source.write_text(current, encoding="utf-8")
     coordinator, row = _canary_asset(
@@ -246,6 +247,7 @@ def test_scoped_overlay_and_owner_retain_preserve_source_boundary(
         asset_id=row["asset_id"],
         version=row["version"],
     )
+    assert proposal["proposal"]["target_ref"] == f"{folder}/demo-method/SKILL.md"
     with pytest.raises(PermissionError, match="owner token"):
         apply_skill_retain_proposal(
             state_dir,

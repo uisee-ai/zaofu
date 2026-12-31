@@ -23,7 +23,7 @@ from zf.web.projections.workflow_workbench_snapshot import capture_snapshot, sna
 
 # Change when cached graph or Plan projection semantics change.  The version
 # participates in the storage key and ETag, isolating older running servers.
-CACHE_VERSION = "workflow-workbench.v9-team-observations"
+CACHE_VERSION = "workflow-workbench.v21-studio-attempts"
 
 
 class WorkbenchSourceChanged(RuntimeError):
@@ -88,7 +88,7 @@ def _references(value, context) -> set[str]:
 
 
 def _cache_key(context, project_id, request_id, request, as_of, *,
-               structure_only=False, structure_node_id=None, execution_only=False):
+               structure_only=False, structure_node_id=None, execution_only=False, studio=False):
     identity_parts = [str(context.project_root.resolve()), project_id, request_id,
                       request.get("run_id"), request.get("revision"),
                       request.get("proposal_digest"), as_of]
@@ -98,6 +98,8 @@ def _cache_key(context, project_id, request_id, request, as_of, *,
         identity_parts.append("execution-v1")
     elif structure_only:
         identity_parts.append("structure-v1")
+    elif studio:
+        identity_parts.append("studio-v1")
     identity = json.dumps(identity_parts, sort_keys=True)
     return CACHE_VERSION + ":" + hashlib.sha256(identity.encode()).hexdigest()
 
@@ -135,14 +137,14 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
                               detail: Callable, *, if_none_match: str | None = None,
                               structure_only: bool = False,
                               structure_node_id: str | None = None,
-                              execution_only: bool = False,
+                              execution_only: bool = False, studio: bool = False,
                               event_snapshot: dict | None = None) -> tuple[dict, str] | JSONResponse:
     request = load_workflow_request(context.state_dir, request_id)
     if not request:
         return JSONResponse({"ok": False, "status": "not_found"}, status_code=404)
     key = _cache_key(context, project_id, request_id, request, as_of,
                      structure_only=structure_only, structure_node_id=structure_node_id,
-                     execution_only=execution_only)
+                     execution_only=execution_only, studio=studio)
     if event_snapshot is not None:
         if not snapshot_is_prefix(event_snapshot):
             raise WorkbenchSourceChanged()
@@ -167,7 +169,7 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
         # Conditional reads must not deserialize a multi-MB graph just to
         # discover that the browser already has this exact source generation.
         try:
-            read_model.set_cached_projection(context.state_dir, key + ":source", kind="workflow-workbench-source",
+            read_model.set_cached_projection(context.state_dir, key + ":source", kind="workflow-workbench-source", timeout=0.025,
                 source_seq=0, payload={"fingerprint": current, "dependencies": sorted(dependencies),
                     "event_snapshot": snapshot, "side_fingerprint": side_fingerprint,
                     "generation": tag(current)})
@@ -175,13 +177,16 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
             pass
 
     def cached_read():
-        if if_none_match:
+        source = None
+        if if_none_match or studio:
             source = read_model.get_cached_projection(context.state_dir, key + ":source")
             if source and isinstance(source.get("dependencies"), list) and all(
                 isinstance(path, str) for path in source["dependencies"]
             ):
                 dependencies.update(source["dependencies"])
                 current = version()
+                if studio and source.get("fingerprint") != current:
+                    return None
                 if source.get("fingerprint") == current and if_none_match == tag(current) and current == version():
                     return {}, if_none_match
         cached = read_model.get_cached_projection(context.state_dir, key)
@@ -194,7 +199,8 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
         dependencies.update(cached.get("dependencies") or [])
         current = version()
         if cached.get("fingerprint") == current and current == version():
-            receipt(current, cached["event_snapshot"], cached["side_fingerprint"])
+            if not studio or not source or source.get("generation") != tag(current):
+                receipt(current, cached["event_snapshot"], cached["side_fingerprint"])
             return cached["value"], tag(current)
         return None
 
@@ -212,7 +218,7 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
         for _attempt in range(3):
             if events is None:
                 capture_side = side_version()
-                read = event_log_from_project(context.state_dir, config=context.config).read_all
+                read = event_log_from_project(context.state_dir, config=context.config).read_all_readonly
                 if snapshot is None:
                     events, snapshot = capture_snapshot(context, read)
                 else:
@@ -236,13 +242,15 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
                     from zf.web.projections.workflow_workbench_structure import read_structure_sources
                     inputs = read_structure_sources(context, body, as_of=as_of, all_events=events)
                 else:
-                    inputs = read_workbench_sources(context, body, as_of=as_of, all_events=events)
+                    inputs = read_workbench_sources(context, body, as_of=as_of, all_events=events, studio=studio)
                 # Imported/legacy Requests can omit project_id. The resolved API
                 # route still binds the snapshot to the project being inspected.
                 if not inputs["scope"].get("project_id"):
                     inputs["scope"]["project_id"] = project_id
                 from zf.web.projections.workflow_team_sources import read_stage_team_inputs
-                inputs["stage_team_inputs"], team_refs = read_stage_team_inputs(context.state_dir, inputs)
+                team_refs = []
+                if not studio:
+                    inputs["stage_team_inputs"], team_refs = read_stage_team_inputs(context.state_dir, inputs)
             # Ordinary tool/trace events carry many opaque refs which the graph
             # never hydrates. Follow only the semantic readers' inputs/outputs.
             artifact_events = [event.payload for _, event in inputs["events"] if event.type in {
@@ -254,6 +262,12 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
                 body, inputs["plans"], inputs["versions"], inputs["goal_claim_set"], artifact_events,
             ], context)
             discovered.update(_references(team_refs, context))
+            if not structure_only and not execution_only:
+                discovered.update(_references([
+                    e.payload.get("integration_receipt_ref") for _, e in inputs["events"]
+                    if e.type == "task.done" and e.origin == "kernel"
+                    and e.payload.get("authority") == "task_integration_receipt"
+                ], context))
             added = discovered - dependencies
             changed = before != version(snapshot)
             dependencies.update(discovered)
@@ -271,14 +285,16 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
                     value = redact_obj(raw, memoize=True)
                 elif execution_only:
                     value = redact_obj(build_sdlc_graph(inputs, execution_only=True), memoize=True)
+                elif studio:
+                    value = redact_obj(build_sdlc_graph(inputs, studio=True), memoize=True)
                 else:
                     value = redact_obj(build_sdlc_graph(inputs), memoize=True)
             if graph_failures or before != version(snapshot) or not snapshot_is_prefix(snapshot):
                 events, snapshot = None, event_snapshot
                 continue
             try:
-                read_model.set_cached_projection(context.state_dir, key,
-                    kind="workflow-workbench-execution" if execution_only else "workflow-workbench-structure" if structure_only else "workflow-workbench",
+                read_model.set_cached_projection(context.state_dir, key, timeout=0.025,
+                    kind="workflow-workbench-studio" if studio else "workflow-workbench-execution" if execution_only else "workflow-workbench-structure" if structure_only else "workflow-workbench",
                     source_seq=value["scope"]["head_seq"], payload={
                         "fingerprint": before, "dependencies": sorted(dependencies), "value": value,
                         "event_snapshot": snapshot, "side_fingerprint": side_before,

@@ -16,7 +16,7 @@ from zf.core.workflow.run_program_schema import RunProgramError, validate_value
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = ROOT / "examples/workflow-programs/cli-compatibility.py"
+EXAMPLE = ROOT / "tests/fixtures/legacy/workflow-programs/cli-compatibility.py"
 CONTRACT = EXAMPLE.with_suffix(".contract.json")
 SOURCE = EXAMPLE.read_text()
 CALL = 'await run.agent("agent.read", step="read", task="Inspect", output="manifest")'

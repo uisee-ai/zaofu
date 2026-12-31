@@ -19,6 +19,12 @@ _PRIVATE_KEY_RE = re.compile(
 )
 _JWT_RE = re.compile(r"\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
 _API_KEY_RE = re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b")
+_BEARER_TOKEN_RE = re.compile(r"(?i)(\bBearer\s+)(?!\[REDACTED)([A-Za-z0-9._~+/=-]{8,})")
+_QUOTED_SECRET_RE = re.compile(
+    r"(?i)([\"']?\b[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*\b[\"']?)"
+    r"(\s*[:=]\s*)"
+    r"([\"'])([^\"'\r\n]+)(\3)"
+)
 _ENV_SECRET_RE = re.compile(
     r"(?i)\b([A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*)"
     r"(\s*[:=]\s*)"
@@ -94,12 +100,70 @@ def _redact_jwt(match: re.Match[str]) -> str:
     return match.group(0)
 
 
-def redact_text(text: str) -> str:
+def _redact_quoted_secret(match: re.Match[str]) -> str:
+    key, separator, quote, value, _ = match.groups()
+    raw_key = key.strip("\"'").lower()
+    if raw_key in _NUMERIC_TOKEN_FIELDS and value.isdigit():
+        return match.group(0)
+    return f"{key}{separator}{quote}[REDACTED_SECRET]{quote}"
+
+
+def _redact_observation(match: re.Match[str]) -> str:
+    """Only the product Reader publishes derived flags and zero counts as bare literals."""
+    key, separator, value = match.groups()
+    # A JSON report nested in a work record ends its last value with an escaped quote.
+    if value.endswith("\\") and match.string.startswith('"', match.end()):
+        value = value[:-1]
+    if (separator == "=" and value in {"false", "true", "0"} and not _sensitive_key(key)
+            and re.fullmatch(r"[a-z][a-z0-9_]*_(?:api_key|secrets?|tokens?|passwords?|private_key|access_key)_[a-z][a-z0-9_]*", key)):
+        return match[0]
+    return _redact_secret_assignment(match)
+
+
+def redact_text(text: str, *, product_observations: bool = False) -> str:
     redacted = _PRIVATE_KEY_RE.sub("[REDACTED_PRIVATE_KEY]", text)
     redacted = _JWT_RE.sub(_redact_jwt, redacted)
     redacted = _API_KEY_RE.sub("[REDACTED_API_KEY]", redacted)
-    redacted = _ENV_SECRET_RE.sub(_redact_secret_assignment, redacted)
+    redacted = _BEARER_TOKEN_RE.sub(r"\1[REDACTED_SECRET]", redacted)
+    redacted = _QUOTED_SECRET_RE.sub(_redact_quoted_secret, redacted)
+    redacted = _ENV_SECRET_RE.sub(_redact_observation if product_observations else _redact_secret_assignment, redacted)
     return redacted
+
+
+_EXACT_HOST_SECRET_ENV_KEYS = frozenset({
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "CURSOR_API_KEY",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GITLAB_TOKEN",
+    "ZF_WEB_ACTION_TOKEN",
+    "ZF_WEB_PASSCODE",
+    "LARKSUITE_CLI_TENANT_ACCESS_TOKEN",
+})
+
+
+def scrub_host_secrets_from_env(env: dict[str, str]) -> dict[str, str]:
+    """Strip host/provider/signing/channel credentials from subprocess envs."""
+    for key in list(env.keys()):
+        upper = key.upper()
+        if (
+            upper in _EXACT_HOST_SECRET_ENV_KEYS
+            or upper.startswith("ZF_EVENT_SIGNING_")
+            or upper.endswith((
+                "_API_KEY",
+                "_SECRET",
+                "_PASSWORD",
+                "_PRIVATE_KEY",
+                "_ACCESS_KEY",
+                "_TOKEN",
+            ))
+            or "_SECRET_" in upper
+        ):
+            env.pop(key, None)
+    return env
 
 
 def redact_obj(value: Any, *, memoize: bool = False) -> Any:

@@ -82,7 +82,7 @@ export function OperatorXterm({
 
   function sendResize() {
     const controlSocket = controlSocketRef.current;
-    if (!controlSocket || controlSocket.readyState !== WebSocket.OPEN) return;
+    if (!controlSocket || controlSocket.readyState !== controlSocket.OPEN) return;
     fitRef.current?.fit();
     controlSocket.send(JSON.stringify({
       type: "resize",
@@ -184,12 +184,12 @@ export function OperatorXterm({
     };
 
     terminal.onData((data) => {
-      if (ioSocket.readyState === WebSocket.OPEN) {
+      if (ioSocket.readyState === ioSocket.OPEN) {
         ioSocket.send(data);
       }
     });
     terminal.onBinary((data) => {
-      if (ioSocket.readyState === WebSocket.OPEN) {
+      if (ioSocket.readyState === ioSocket.OPEN) {
         ioSocket.send(binaryStringToBytes(data));
       }
     });

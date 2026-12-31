@@ -1,0 +1,26 @@
+{
+  "Task": [
+    ["创建新任务时，请求自动准备工作流的布尔字段是什么？仅写 payload 内字段名。", "On a new delivery Task, what boolean requests automatic Workflow preparation? Give the field name inside payload.", "prepare_workflow"],
+    ["初始 Git 基线已修复，重试同一失败请求应设哪个布尔字段？仅写键名。", "The initial Git baseline is repaired. Give the boolean field name to retry that same failed Request.", "retry_failed"]
+  ],
+  "Workflow": [
+    ["已有任务显式选择目录路线，方案的 subject_type 值是什么？", "Which subject_type value represents the choice of a catalog route on an existing Task?", "task_workflow"],
+    ["原先只授权规划，负责人现在明确批准开始。仅写 parameters 内用于解除这个限制的字段名。", "A planning-only Channel PRD now has explicit owner start approval. Give the authorization key inside parameters.", "authorize_channel_execution"]
+  ],
+  "Handoff": [
+    ["由已确认的通道需求创建仅限验收彩排的任务。channel_prd_scope 应取什么值？", "For a bounded rehearsal from a confirmed Channel PRD, give the channel_prd_scope value.", "approved_task"],
+    ["通道交接时，contract.evidence_contract 内接收来源 PRD 摘要的键名是什么？", "During Channel handoff, give the key inside contract.evidence_contract that receives the source PRD digest.", "channel_prd_digest"]
+  ],
+  "Channel": [
+    ["新建并启动通道时，Plan 的 submit_action 值是什么？", "Give the Plan submit_action value for setting up and starting a new Channel.", "channel-create-and-start"],
+    ["多角色独立盲评再综合，选项中的 mode 值是什么？", "For independent blind multi-role review followed by synthesis, give the option mode value.", "multi_lens"]
+  ],
+  "document": [
+    ["已绑定 execution_spec 时，每个任务可供人阅读的模块规格存放在哪？给出以 tasks[] 开头的完整字段路径。", "For bound execution_spec, give the complete field path starting with tasks[] that holds each task’s human-readable module spec.", "tasks[].body.human_review.module_spec_markdown"],
+    ["若不用绑定的 execution_spec，任务编号为 ABC 时，Markdown 中的任务规格二级标题应该怎么写？只给出带井号的标题。", "Without a bound execution_spec for task ABC, give the exact Markdown level-two task spec heading including hashes.", "## Task Spec: ABC"]
+  ],
+  "prd-draft": [
+    ["修订同一需求时，prd_draft 内接收上版序号的字段名是什么？", "When revising the same requirement, give the field name inside prd_draft for the preceding revision number.", "revises_revision"],
+    ["修订同一需求时，prd_draft 内接收上版摘要的字段名是什么？", "When revising the same requirement, give the field name inside prd_draft for the preceding artifact digest.", "revises_digest"]
+  ]
+}

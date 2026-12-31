@@ -1,24 +1,38 @@
 from pathlib import Path
 
+import pytest
+
 from zf.core.config.loader import load_config
 
 
-def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path):
+@pytest.mark.parametrize("template", ["zf-prd-v5.yaml", "zf-prd-v5.2.yaml"])
+def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path, template):
     from dataclasses import replace
 
     from zf.core.skills import build_skill_lock_entries, materialize_role_skills
 
     root = Path(__file__).parents[1]
-    config = load_config(root / "zf-prd-v5.yaml")
+    config = load_config(root / template)
     roles = config.roles
     entries = [
         build_skill_lock_entries(project_root=root, state_dir=tmp_path, role=role, config=config)
         for role in roles
     ]
-    assert len(roles) == 29
-    assert len({entry.name for group in entries for entry in group}) == 12
-    assert sum(map(len, entries)) == 29
-    assert len({entry.name for group in entries for entry in group if entry.auto_inject}) == 6
+    legacy = template == "zf-prd-v5.yaml"
+    assert len(roles) == (29 if legacy else 25)
+    names = {entry.name for group in entries for entry in group}
+    assert "zf-project-suggest" in names and "zf-cr" not in names
+    assert ("zf-yoke-planner-role-context" in names) == legacy
+    assert len(names) == (11 if legacy else 8)
+    assert sum(map(len, entries)) == len(roles)
+    required = {role.instance_id: [e.name for e in group if e.auto_inject] for role, group in zip(roles, entries)}
+    assert required["risk_critic"] == ["zf-project-suggest"]
+    if legacy:
+        assert required["plan-critic"] == ["zf-yoke-critic-role-context"]
+    else:
+        assert {"product-scan", "tech-scan", "planner", "plan-critic"}.isdisjoint(required)
+        assert {"zf-document-reading", "zf-yoke-critic-role-context"}.isdisjoint(names)
+    assert sum(map(len, required.values())) == (21 if legacy else 19)
     for role, group in zip(roles, entries):
         if role.instance_id.startswith("dev-lane-"):
             assert len(group) == 1
@@ -31,7 +45,7 @@ def test_v5_impl_handoff_loading_and_explicit_git_binding(tmp_path):
     assert tdd.read_bytes() == (root / "yoke/tdd-evidence/SKILL.md").read_bytes()
 
 
-def test_git_method_removal_only_applies_in_the_paired_trial(tmp_path):
+def test_git_handoff_trial_uses_only_the_consolidated_role(tmp_path):
     import runpy
 
     root = Path(__file__).parents[1]
@@ -40,6 +54,33 @@ def test_git_method_removal_only_applies_in_the_paired_trial(tmp_path):
     assert set(merged) == {"zf-yoke-dev-worker-role-context"}
     assert "git-evidence" not in merged
     assert "zf-harness-done-contract" not in merged
+
+
+def test_git_handoff_cli_scores_only_witnessed_current_role_reads(tmp_path, monkeypatch):
+    import json
+    import runpy
+    import sys
+
+    root = Path(__file__).parents[1]
+    main = runpy.run_path(str(root / "scripts/eval-impl-git-handoff.py"))["main"]
+    study = main.__globals__
+    case = json.loads(study["SUITE"].read_text())[0]
+    suite = tmp_path / "case.json"
+    suite.write_text(json.dumps([case]))
+    output = tmp_path / "results"
+    monkeypatch.setitem(study, "SUITE", suite)
+    monkeypatch.setattr(sys, "argv", ["trial", "--output", str(output), "--repeats", "1"])
+    monkeypatch.setattr(study["subprocess"], "check_output", lambda *a, **kw: "stub")
+    monkeypatch.setitem(study, "witnessed", lambda path, name: False)
+    monkeypatch.setitem(study, "run_one", lambda *a: {
+        "answers": [json.dumps(dict(zip(("action", "evidence"), case["expected"])))],
+        "returncode": 0, "turn_completed": True, "errors": [], "timed_out": False,
+        "changed_paths": [], "usage": {}, "seconds": 1, "trace_sha256": "stub",
+    })
+    assert main() == 1
+    [row] = json.loads((output / "report.json").read_text())
+    assert row["complete"] and row["arm"] == "merged"
+    assert row["reads"] == {study["ROLE"]: False} and not row["passed"]
 
 
 def test_tutorial_trial_defers_companions_and_recovers_explicit_task_methods(tmp_path):

@@ -24,6 +24,7 @@ def write_task_pipeline_briefing(
 ) -> Path:
     from zf.runtime.cli_command import zf_cli_cmd
     from zf.runtime.stage_execution_card import (
+        BOOLEAN_AUTHORIZATION_GUIDANCE,
         compact_stage_context,
         prepare_profiled_stage_result,
         prepare_writer_execution_card,
@@ -33,6 +34,7 @@ def write_task_pipeline_briefing(
     commit = ""
     if stage == "impl":
         from zf.runtime.impl_self_check import completion_payload_template
+        from zf.runtime.reader_evidence_environment import implementation_browser_guidance
         from zf.runtime.implementation_commit import published_retry_commit
 
         publication_error = ""
@@ -80,6 +82,23 @@ def write_task_pipeline_briefing(
             "Set target_commit and every self-check target to the exact HEAD.",
             "Do not update candidate/main refs or runtime truth directly.",
         ]
+        stage_instructions.extend(implementation_browser_guidance(role, getattr(runtime, "config", None)))
+        publication = getattr(getattr(getattr(runtime, "config", None), "runtime", None), "task_publication", None)
+        if publication and publication.enabled and not commit and not publication_error:
+            stage_instructions.append(
+                "If the implementation delta is ready but the sandbox denies Git publication, preserve the "
+                "unstaged changes and submit the blocked result with failure_class=host_publication_required, "
+                "target_commit from git rev-parse HEAD (full hash), and changed_files listing the entire delta "
+                "including untracked files. Cite the denial. Never bypass Git protections. The kernel checks "
+                "the exact authorized paths and budget. Other blockers do not request publication."
+            )
+        if commit and payload.get("task_handoff_ref"):
+            stage_instructions.append(
+                "Inspect task-handoff.host_execution_evidence_reads before repeating any sandbox-limited "
+                "self-check. Cite the receipt and output for each matching command and exact published commit, "
+                "including the observed exit code. Run any uncovered checks. A host receipt supplies execution "
+                "evidence only. Assess the result yourself."
+            )
         if publication_error:
             stage_instructions.append(f"Host publication evidence is unavailable: {publication_error}. "
                                       "Report a blocker if this prevents validating the result.")
@@ -106,25 +125,35 @@ def write_task_pipeline_briefing(
             cli_command=zf_cli_cmd(),
         )
         display = compact_stage_context(payload)
+        # The template already routes frozen-only and later obligations with
+        # the same predicate used to validate a submitted verdict.
+        requirements = success_payload["verification_result"]["requirement_results"]
+        here = [r["acceptance_id"] for r in requirements if r["status"] != "not_applicable"]
+        later = [r["acceptance_id"] for r in requirements if r["status"] == "not_applicable"]
         stage_instructions = [
             "Independently verify only this Task Contract against target_commit.",
             "Do not edit product files or substitute another branch/HEAD.",
             f"Run only checks owned by this task's {verification_owner} layer; "
             "a command produced by another Task or owned by another layer is "
             "retained evidence and must not be rerun by this stage.",
-            "Adjudicate acceptance criteria owned by earlier layers (such as "
-            "impl_self_check) from their retained passing receipts for this "
-            "target_commit (mark passed with those evidence_refs, or rejected "
-            "if retained evidence is missing or failing); keep only downstream "
-            "verification layers (candidate_verify, human) as not_applicable "
-            "and do not claim they passed or reject/block this Task for "
-            "evidence those downstream layers will produce.",
+            "Adjudicate here: " + (", ".join(here) or "none"),
+            "Defer as not_applicable: " + (", ".join(later) or "none"),
+            "Use retained target_commit receipts for earlier checks such as impl_self_check. "
+            "Reject missing or failing evidence for required rows. Leave deferred rows to their owners. "
+            "A test command selecting zero tests supplies no passing evidence.",
             "Attach durable evidence to every result adjudicated by this stage.",
             "For a product gap, submit verdict=rejected with exact rework_items.",
             "Rework allowed_scope must cover the fix and its required evidence "
             "updates within the admitted contract; do not omit outputs or expand "
             "the contract's write authority.",
         ]
+        from zf.runtime.execution_preflight import reader_execution_route
+        from zf.runtime.reader_evidence_environment import reader_environment_guidance
+
+        stage_instructions.extend(reader_environment_guidance(role, getattr(runtime, "config", None)))
+        stage_instructions.extend(reader_execution_route(
+            getattr(runtime, "config", None), contract_snapshot, payload, candidate=False,
+        ))
         if payload.get("external_evidence_bindings"):
             stage_instructions.append(
                 "Before running a command that references an external evidence "
@@ -287,6 +316,8 @@ def write_task_pipeline_briefing(
         "```",
         "",
     ]
+    if stage in {"impl", "verify"}:
+        lines.extend([BOOLEAN_AUTHORIZATION_GUIDANCE, ""])
     assignment = payload.get("orchestration_assignment") or {}
     if stage == "verify" and assignment.get("verification_scope"):
         scope = assignment["verification_scope"]

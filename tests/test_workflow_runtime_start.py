@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import json
 import os
 import subprocess
+import sys
+import time
 
 import pytest
 
@@ -105,6 +107,126 @@ def test_slow_start_keeps_accepted_submission_pending(tmp_path, workflow_runtime
     assert "ready" not in result["next_action"]
 
 
+@pytest.mark.parametrize("web_restart", [False, True])
+def test_web_start_exits_after_202_and_retries_only_original_approval(tmp_path, monkeypatch, web_restart):
+    from fastapi.testclient import TestClient
+    from tests.test_web_workflow_proposals import _action_body, _client
+    from zf.web.server import create_app
+
+    client, state = _client(tmp_path, monkeypatch)
+    events = EventLog(state / "events.jsonl")
+    base = "/api/projects/default/"
+    path = base + "workflow-requests/REQ-LATE"
+
+    def action(name, key, payload):
+        headers = {"x-zf-web-token": "test-token", "x-idempotency-key": key}
+        return client.post(base + "actions/" + name, headers=headers, json=_action_body(key, payload))
+
+    prepared = action("workflow-request", "prepare", {
+        "request_id": "REQ-LATE", "kind": "issue", "backend": "mock", "allow_missing_env": True,
+        "objective": "Fix checkout expiry and add a regression test",
+        "acceptance": ["Checkout remains valid for an active session."],
+    }).json()
+    approval = {k: prepared[k] for k in ("request_id", "proposal_digest", "proposal_ref", "intake_ref")}
+    approval.update(kind="issue", allow_missing_env=True)
+    # Hold the real detached process until the HTTP handler and its EventLog have closed.
+    children = []
+
+    def launch(argv, **kwargs):
+        assert argv[-1] == "start"
+        script = "import time, pathlib\nwhile not pathlib.Path('release').exists(): time.sleep(.02)\nraise SystemExit(1)"
+        child = subprocess.Popen([sys.executable, "-c", script], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(runtime, "ensure_project_runtime", ensure_project_runtime)
+    monkeypatch.setattr(runtime.subprocess, "Popen", launch)
+    if web_restart:
+        # Simulate the Web process losing its observer before the child exits.
+        monkeypatch.setattr(runtime, "threading", SimpleNamespace(Thread=Mock()))
+    try:
+        submitted = action("workflow-submit", "approve", approval)
+        assert submitted.status_code == 202, submitted.text
+        assert submitted.json()["runtime_start"]["status"] == "starting"
+        assert not client.get(path).json()["lifecycle"]["runtime_start_failed"]
+    finally:
+        (tmp_path / "release").touch()
+        for child in children:
+            assert child.wait(timeout=5) == 1
+    start, = [e for e in events.read_all() if e.type == "runtime.start.requested"]
+    assert start.causation_id == submitted.json()["workflow_invoke_event_id"]
+    if web_restart:
+        client = TestClient(create_app(state, config=runtime.load_config(tmp_path / "zf.yaml"), project_root=tmp_path))
+        assert not client.get(path).json()["lifecycle"]["runtime_start_failed"]
+        with monkeypatch.context() as lost:
+            lost.setattr(runtime, "_process_identity", lambda pid: "reused")
+            lost.setattr(runtime, "_runtime_owner", lambda _: {"owner_pid": 321})
+            assert not client.get(path).json()["lifecycle"]["runtime_start_failed"]
+        monkeypatch.setattr(runtime, "_process_identity", lambda pid: "reused")
+        recovery_id = start.id
+    else:
+        deadline = time.monotonic() + 3
+        while not any(e.type == "runtime.start.failed" for e in events.read_all()) and time.monotonic() < deadline:
+            time.sleep(.03)
+        failure, = [e for e in events.read_all() if e.type == "runtime.start.failed"]
+        assert failure.causation_id == start.causation_id
+        assert failure.payload["start_event_id"] == start.id
+        assert "exit_code=1" in failure.payload["reason"]
+        recovery_id = failure.id
+    before = events.read_all()
+    lifecycle = client.get(path).json()["lifecycle"]
+    assert lifecycle["runtime_start_failed"] and lifecycle["submitted"] and not lifecycle["run_started"]
+    assert lifecycle["runtime_start_failure_event_id"] == ("" if web_restart else recovery_id)
+    assert lifecycle["runtime_start_recovery_event_id"] == (recovery_id if web_restart else "")
+    assert before == events.read_all()
+    retry = Mock(return_value=Mock(pid=777, poll=Mock(return_value=None)))
+    monkeypatch.setattr(runtime.subprocess, "Popen", retry)
+    monkeypatch.setattr(runtime, "_ready_owner", lambda _: 777 if retry.called else 0)
+    key = "web-recover-" + recovery_id
+    restarted = action("workflow-submit", key, approval)
+    assert restarted.status_code == 202, restarted.text
+    assert restarted.json()["workflow_invoke_event_id"] == start.causation_id
+    assert not client.get(path).json()["lifecycle"]["runtime_start_failed"]
+    assert action("workflow-submit", key, approval).json()["idempotency"]["status"] == "replayed"
+    retry.assert_called_once()
+    kinds = [e.type for e in events.read_all()]
+    assert kinds.count("workflow.request.approved") == kinds.count("workflow.invoke.requested") == 1
+    assert kinds.count("runtime.start.requested") == 2
+    assert kinds.count("runtime.start.failed") == int(not web_restart)
+
+
+@pytest.mark.parametrize("outcome", ["ready_then_idle", "replaced", "consumed"])
+def test_late_observer_does_not_fail_a_resolved_launch(tmp_path, monkeypatch, outcome):
+    root, state, writer = _context(tmp_path)
+    monitor = Mock()
+    monkeypatch.setattr(runtime, "threading", SimpleNamespace(Thread=monitor))
+    child = Mock(pid=os.getpid(), poll=Mock(return_value=None))
+    monkeypatch.setattr(runtime.subprocess, "Popen", Mock(return_value=child))
+    args = dict(project_root=root, state_dir=state, writer=writer, timeout_seconds=0, causation_id="invoke")
+    assert ensure_project_runtime(**args)["status"] == "starting"
+    start, = writer.event_log.read_all()
+    captured = monitor.call_args.kwargs
+    child.poll.return_value = 1
+    if outcome == "ready_then_idle":
+        processes = state / "processes"
+        guard = {"owner_pid": child.pid, "epoch": "current"}
+        (processes / "watcher.pid.json").write_text(json.dumps(guard))
+        runtime.mark_runtime_ready(state)
+        (processes / "runtime-ready.json").unlink()
+        monkeypatch.setattr(runtime, "_process_identity", lambda _: "")
+        assert not runtime.orphaned_start_event_id(state, start, writer.event_log.read_all())
+    elif outcome == "replaced":
+        monkeypatch.setattr(runtime, "_process_identity", lambda _: "new-process")
+        child.poll.return_value = None
+        assert ensure_project_runtime(**args)["launched"]
+        child.poll.return_value = 1
+        assert not runtime.orphaned_start_event_id(state, start, writer.event_log.read_all())
+    else:
+        writer.emit("workflow.invoke.accepted", actor="kernel", payload={"source_event_id": "invoke"})
+    captured["target"](*captured["args"])
+    assert not any(e.type == "runtime.start.failed" for e in writer.event_log.read_all())
+
+
 def test_concurrent_requests_share_one_launcher(tmp_path, monkeypatch):
     root, state, writer = _context(tmp_path)
     ready = []
@@ -192,3 +314,156 @@ def test_failed_start_preserves_proposal_for_retry_without_duplicate_invoke(
     assert json.loads(capsys.readouterr().out)["status"] == "already_resolved"
     assert workflow_runtime_launcher.call_count == 2
     assert sum(e.type == "workflow.invoke.requested" for e in service.writer.event_log.read_all()) == 1
+
+
+def test_cold_start_declares_resources_before_detaching(tmp_path, monkeypatch):
+    from zf.runtime.environment_resources import read_resource_paths
+    root, state, writer = _context(tmp_path)
+    (root / "zf.yaml").write_text(
+        'version: "1.0"\nproject: {name: demo, state_dir: .custom-state}\n'
+        'runtime:\n  workdirs:\n    enabled: true\n    provision_paths: [deps]\n    copy_paths: [seed]\n'
+    )
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(runtime, "_ready_owner", Mock(side_effect=[0, 123]))
+    monkeypatch.setattr(runtime, "_process_identity", lambda _: "runtime")
+
+    def launch(*args, **kwargs):
+        assert read_resource_paths(root) == ["deps", "seed"]
+        return Mock(pid=123)
+
+    monkeypatch.setattr(runtime.subprocess, "Popen", launch)
+    result = ensure_project_runtime(project_root=root, state_dir=state, writer=writer)
+    assert result["ok"], result
+
+
+@pytest.fixture
+def cold_pool(tmp_path, monkeypatch):
+    import sys
+    from zf.web import codex_app_server_pool as pools
+    from zf.web.codex_rpc_mux import CodexSharedServerKey
+
+    root, state, writer = _context(tmp_path)
+    (root / "zf.yaml").write_text(
+        'version: "1.0"\nproject: {name: demo, state_dir: .custom-state}\n'
+        'runtime:\n  workdirs:\n    enabled: true\n    provision_paths: [deps]\n'
+    )
+    pool = pools.CodexAppServerPool()
+    monkeypatch.setattr(pools, 'CODEX_APP_SERVER_POOL', pool)
+    spawn = Mock(return_value=Mock(pid=123))
+    monkeypatch.setattr(runtime.subprocess, 'Popen', spawn)
+    monkeypatch.setattr(runtime, '_ready_owner', lambda _: 123 if spawn.called else 0)
+    monkeypatch.setattr(runtime, '_process_identity', lambda _: 'runtime')
+
+    def acquire(directory):
+        echo = """import sys,json
+for line in sys.stdin:
+    body=json.loads(line)
+    if 'id' in body:
+        print(json.dumps({'jsonrpc':'2.0','id':body['id'],'result':{}}),flush=True)
+"""
+        return pool.acquire(key=CodexSharedServerKey.build(binary_path=sys.executable, skill_root=directory),
+                            args=[sys.executable, '-u', '-c', echo], cwd=directory, env=None, init_params={})
+
+    def launch(timeout=1.5):
+        return ensure_project_runtime(project_root=root, state_dir=state, writer=writer,
+                                      causation_id='invoke-original', timeout_seconds=timeout)
+    try:
+        yield root, writer, spawn, pool, acquire, launch
+    finally:
+        pool.shutdown_all()
+
+
+def test_start_reclaims_only_the_blocking_idle_pool_child(cold_pool):
+    root, writer, spawn, pool, acquire, launch = cold_pool
+    sibling = acquire(root.parent)
+    sibling.release_handle()
+    idle = acquire(root)
+    idle.release_handle()
+    assert launch()['ok']
+    assert sibling.is_alive() and not idle.is_alive()
+    assert launch()['ok']
+    spawn.assert_called_once()
+    events = writer.event_log.read_all()
+    assert [(e.type, e.causation_id) for e in events] == [('runtime.start.requested', 'invoke-original')]
+    assert events[0].payload['environment_retries'] == 1
+
+
+@pytest.mark.parametrize('bound', [True, False])
+def test_active_handles_and_threads_remain_fenced_on_timeout(cold_pool, bound):
+    root, writer, spawn, pool, acquire, launch = cold_pool
+    active = acquire(root)
+    if bound:
+        pool.bind_thread('busy', active)
+        active.release_handle()
+    failed = launch(0.01)
+    assert not failed['ok'] and active.is_alive()
+    spawn.assert_not_called()
+    assert failed['failure_class'] == 'environment_resource_busy'
+    assert failed['holder_pids'] == [active.process.pid]
+    assert failed['resource_paths'] == [str(root)]
+    failure = writer.event_log.read_all()[-1]
+    assert failure.causation_id == 'invoke-original'
+    assert failure.payload['holder_pids'] == failed['holder_pids']
+    if bound:
+        pool.unbind_thread('busy', active)
+    else:
+        active.release_handle()
+    assert launch()['ok']
+    spawn.assert_called_once()
+
+
+def test_transient_external_holder_is_retried_without_terminating_it(cold_pool, monkeypatch):
+    from zf.runtime import environment_resources
+
+    root, writer, spawn, _, _, launch = cold_pool
+    with subprocess.Popen(['cat'], cwd=root, stdin=subprocess.PIPE) as proc:
+        def release(_):
+            assert proc.poll() is None
+            proc.communicate(timeout=3)
+            assert proc.returncode == 0
+
+        monkeypatch.setattr(environment_resources, 'time', SimpleNamespace(
+            sleep=release, monotonic=runtime.time.monotonic,
+        ), raising=False)
+        result = launch()
+    assert result['ok'], result
+    spawn.assert_called_once()
+    assert writer.event_log.read_all()[0].payload['environment_retries'] == 1
+
+
+def test_registration_retry_rejects_config_drift(cold_pool, monkeypatch):
+    root, writer, spawn, _, _, launch = cold_pool
+    config = root / "zf.yaml"
+
+    def change_config(*args, **kwargs):
+        config.write_text(config.read_text().replace("[deps]", "[new-path]"))
+        return 1
+
+    monkeypatch.setattr(runtime, "register_with_recovery", change_config)
+    result = launch()
+    assert not result["ok"] and "configuration changed" in result["reason"]
+    spawn.assert_not_called()
+    assert [e.type for e in writer.event_log.read_all()] == ["runtime.start.failed"]
+
+
+def test_registration_retry_adopts_a_watcher_that_started_while_waiting(cold_pool, monkeypatch):
+    _, writer, spawn, _, _, launch = cold_pool
+    monkeypatch.setattr(runtime, "register_with_recovery", lambda *a, **kw: 1)
+    monkeypatch.setattr(runtime, "_runtime_owner", Mock(side_effect=[{}, {"owner_pid": 314}]))
+    result = launch()
+    assert result["status"] == "starting" and result["pid"] == 314
+    assert result["environment_retries"] == 1
+    spawn.assert_not_called()
+    assert not writer.event_log.read_all()
+
+
+def test_handoff_keeps_live_bound_thread_but_evicts_a_dead_process(cold_pool):
+    root, _, _, pool, acquire, _ = cold_pool
+    bound = acquire(root)
+    pool.bind_thread("busy", bound)
+    bound.release_handle()
+    assert pool.reap_idle(project_root=root) == 0
+    assert bound.is_alive()
+    bound.close()
+    assert pool.reap_idle(project_root=root) == 1
+    assert pool.stats()["active_threads"] == 0

@@ -125,6 +125,7 @@ def normalize_channel_task_submit_payload(
         "acceptance_criteria",
         "channel_authority",
         "explicit_non_goals",
+        "execution_mode",
         "constraints",
         "objective",
         "priority",
@@ -140,6 +141,8 @@ def normalize_channel_task_submit_payload(
         "verification_tiers",
         "validation",
     }
+    if raw_payload.get("execution_mode", "workflow") != "workflow":
+        return {}, {}, "Channel PRD execution_mode must be workflow"
     unknown = sorted(set(raw_payload) - allowed_keys)
     if unknown:
         return (

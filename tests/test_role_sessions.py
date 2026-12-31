@@ -73,3 +73,30 @@ def test_uses_uuid5_namespace_dns(tmp_path: Path):
     reg = RoleSessionRegistry(tmp_path / "x.yaml", project_root="/proj/x")
     expected = uuid.uuid5(uuid.NAMESPACE_DNS, "/proj/x:dev")
     assert reg.get_or_create("dev") == expected
+
+
+@pytest.mark.parametrize("reason", ["graceful_stop", "run_completed"])
+def test_only_a_new_placement_can_restore_a_gracefully_stopped_stage(tmp_path, reason):
+    from zf.runtime.session_archival import archive_terminal_run_sessions
+
+    registry = RoleSessionRegistry(tmp_path / "role_sessions.yaml", project_root=str(tmp_path))
+    args = dict(workflow_run_id="run", task_id="task", stage="impl", rework_affinity_id="map:impl",
+                role_instance="worker", role_config_digest="hash", workspace_generation=1, backend="codex")
+    original = registry.bind_task_stage_session(**args, placement_epoch=1)
+    assert archive_terminal_run_sessions(tmp_path, tmp_path, reason=reason) == 1
+    with pytest.raises(ValueError, match="archived"):
+        registry.bind_task_stage_session(**args, placement_epoch=1)
+    if reason == "run_completed":
+        with pytest.raises(ValueError, match="archived"):
+            registry.bind_task_stage_session(**args, placement_epoch=2)
+        return
+    with pytest.raises(ValueError, match="digest changed"):
+        registry.bind_task_stage_session(**{**args, "role_config_digest": "other"}, placement_epoch=2)
+    restored = registry.bind_task_stage_session(**args, placement_epoch=2)
+    assert restored["status"] == "active" and restored["session_id"] == original["session_id"]
+    assert restored["placement_history"][0]["archived_reason"] == "graceful_stop"
+    assert "archived_reason" not in restored
+    registry.seal_task_stage_session(**{k: args[k] for k in ("workflow_run_id", "task_id", "stage", "rework_affinity_id")})
+    registry.archive_task_stage_session(**{k: args[k] for k in ("workflow_run_id", "task_id", "stage", "rework_affinity_id")})
+    with pytest.raises(ValueError, match="archived"):
+        registry.bind_task_stage_session(**args, placement_epoch=3)

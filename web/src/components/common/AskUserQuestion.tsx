@@ -5,8 +5,9 @@ import {
   MessageCircle,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { useUiPreferences } from "../../app/UiPreferences";
 import { readQuestionDraft, writeQuestionDraft } from "./questionDraft";
 
 export interface AskUserQuestionOption {
@@ -56,6 +57,8 @@ interface AskUserQuestionProps {
   otherDescription?: string;
   otherLabel?: string;
   questions: AskUserQuestionItem[];
+  renderHeader?: (question: AskUserQuestionItem, step: number, total: number) => ReactNode;
+  requiredHint?: ReactNode;
   requestId: string;
   submitLabel?: string | ((answers: AskUserQuestionAnswer[]) => string);
   variant?: "embedded" | "shelf";
@@ -79,10 +82,13 @@ function QuestionForm({
   otherDescription = "Provide another constraint or decision.",
   otherLabel = "Other",
   questions,
+  renderHeader,
+  requiredHint,
   requestId,
   submitLabel = "Continue",
   variant = "embedded",
 }: AskUserQuestionProps) {
+  const { t } = useUiPreferences();
   const signature = JSON.stringify(questions);
   const [initialDraft] = useState(() => {
     try { return draftStorageKey ? readQuestionDraft(window.localStorage, draftStorageKey, signature) : undefined; }
@@ -203,7 +209,7 @@ function QuestionForm({
       data-request-id={requestId}
       data-testid="ask-user-question"
     >
-      <div className="ask-user-head">
+      {renderHeader ? renderHeader(question, activeIndex + 1, safeQuestions.length) : <div className="ask-user-head">
         <div>
           <div className="ask-user-kicker">
             <span>{question.header || "Question"}</span>
@@ -237,7 +243,7 @@ function QuestionForm({
         >
           <X aria-hidden="true" size={15} />
         </button>
-      </div>
+      </div>}
 
       <fieldset
         className="ask-user-fieldset agent-plan-question"
@@ -353,7 +359,7 @@ function QuestionForm({
             onClick={() => setActiveIndex((index) => Math.max(index - 1, 0))}
           >
             <ArrowLeft aria-hidden="true" size={14} />
-            Back
+            {t("Back")}
           </button>
         ) : null}
         {onDiscuss ? (
@@ -380,7 +386,7 @@ function QuestionForm({
             {question.skipLabel || "Skip"}
           </button>
         ) : (
-          <span className="ask-user-required">Required to continue</span>
+          <span className="ask-user-required">{requiredHint ?? "Required to continue"}</span>
         )}
         <button
           className="agent-inline-button primary ask-user-submit"
@@ -390,7 +396,7 @@ function QuestionForm({
           onClick={continueQuestion}
         >
           {isLast ? <Check aria-hidden="true" size={14} /> : null}
-          {isLast ? resolvedSubmitLabel : "Next question"}
+          {isLast ? resolvedSubmitLabel : t("Next question")}
           {!isLast ? <ChevronRight aria-hidden="true" size={14} /> : null}
         </button>
       </div>

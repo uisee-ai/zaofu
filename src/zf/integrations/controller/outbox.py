@@ -96,6 +96,15 @@ class Outbox:
                         result['request_namespace'] = routes[1]
             return result
 
+    def turn_observation(self, enabled: bool | None = None) -> bool:
+        key = "turn-observation:" + self.config.deployment_id
+        with self.connect() as db:
+            if enabled is not None:
+                db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, str(int(enabled))))
+                return enabled
+            row = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+            return bool(row and row[0] == "1")
+
     def has_reservations(self):
         with self.connect() as db:
             return db.execute('SELECT 1 FROM capacity LIMIT 1').fetchone() is not None
@@ -137,11 +146,14 @@ class Outbox:
                        (seq, source_key, message_id, body, size, time.time(), origin_id, wire_seq))
         return True
 
-    def pending(self, limit: int, *, receipt_only: bool = False) -> list[dict]:
+    def pending(self, limit: int, *, receipt_only: bool = False, include_turns: bool = True,
+                include_sync_diagnostics: bool = True) -> list[dict]:
         with self.connect() as db:
             rows = db.execute("SELECT body FROM messages WHERE status='pending' "
-                              "AND (?=0 OR json_extract(body,'$.payload.kind')='usage') ORDER BY seq LIMIT ?",
-                              (int(receipt_only), limit)).fetchall()
+                              "AND (?=0 OR json_extract(body,'$.payload.kind')='usage') "
+                              "AND (?=1 OR json_extract(body,'$.payload.kind')!='turn') "
+                              "AND (?=1 OR json_type(body,'$.payload.sync_diagnostics') IS NULL) ORDER BY seq LIMIT ?",
+                              (int(receipt_only), int(include_turns), int(include_sync_diagnostics), limit)).fetchall()
         result, size = [], 100
         for row in rows:
             size += len(row[0].encode()) + 1
@@ -239,14 +251,18 @@ class Outbox:
                 raise ValueError('duplicate Controller stream watermark')
             watermark = matching[0] if matching else {'contiguous_seq': 0, 'processed_seq': 0}
             received, processed = watermark.get('contiguous_seq'), watermark.get('processed_seq')
+            highest = db.execute("SELECT COALESCE(MAX(wire_seq),0) FROM messages WHERE origin_id=?",
+                                 (origin_id,)).fetchone()[0]
             if (type(received) is not int or type(processed) is not int
-                    or not 0 <= processed <= received):
+                    or not 0 <= received <= highest or not 0 <= processed <= highest):
                 raise ValueError('invalid Controller stream watermark')
-            # A restored database can forget any retained receipt. Replay with its original ID.
+            # A closed rejection advances processed but leaves a permanent gap in accepted ACKs.
+            # Use both prefixes for restore detection. Only an explicit disposition can close a rejection.
+            retained = max(received, processed)
             db.execute("UPDATE messages SET status='pending' WHERE origin_id=? AND wire_seq>? "
-                       "AND status='acked' AND body!=''", (origin_id, received))
+                       "AND status='acked' AND body!=''", (origin_id, retained))
             missing = db.execute("SELECT COUNT(*) FROM messages WHERE origin_id=? AND wire_seq>? "
-                                 "AND status='acked' AND body=''", (origin_id, received)).fetchone()[0]
+                                 "AND status='acked' AND body=''", (origin_id, retained)).fetchone()[0]
             if missing:
                 raise ValueError('Controller recovery exceeds local retained receipt coverage')
             for decision in response.get('dispositions', []):

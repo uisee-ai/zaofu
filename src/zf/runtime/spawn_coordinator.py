@@ -45,6 +45,7 @@ from zf.runtime.codex_session_ownership import codex_launch_observation_since
 from zf.runtime.launch_artifact import write_launch_artifact
 from zf.runtime.provider_session_config import ProviderSessionPreparationMixin
 from zf.runtime.session_tailer import attach_codex_session_tailer
+from zf.runtime.task_workspace_handoff import bind_task_browser_lifetime
 from zf.runtime.transport import TransportAdapter
 
 if TYPE_CHECKING:
@@ -196,11 +197,6 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
                         ),
                     )
 
-        if role.backend == "antigravity" and is_respawn:
-            from zf.runtime.antigravity_session_observer import resolve_antigravity_respawn
-
-            is_respawn, session_id = resolve_antigravity_respawn(self.registry, role.instance_id)
-
         if role.backend == "codex":
             # Codex shows a blocking "Update available! Press enter to
             # continue" prompt at TUI start when latest_version differs
@@ -226,11 +222,12 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
                 )
 
         adapter = get_adapter(role.backend)
-        spawn_cwd = (
-            Path(cwd).resolve()
-            if cwd is not None
-            else Path(self.project_root).resolve()
-        )
+        spawn_cwd = Path(cwd if cwd is not None else self.project_root).resolve()
+        if role.backend == "antigravity" and is_respawn:
+            from zf.runtime.antigravity_session_observer import resolve_antigravity_respawn
+
+            is_respawn, session_id = resolve_antigravity_respawn(self.registry, role.instance_id, cwd=spawn_cwd)
+
         # DID-6 (2026-06-19 e2e): a fresh Claude ``--session-id`` spawn whose
         # deterministic id is still held by a live process aborts with "Session
         # ID is already in use".  A single rotation is insufficient because a
@@ -248,7 +245,7 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             resume_index = argv.index("resume")
             argv[resume_index:resume_index] = ["-C", str(spawn_cwd)]
         env_prefix = [
-            "env",
+            "env", "PYTHONDONTWRITEBYTECODE=1",
             f"ZF_PROJECT_ROOT={Path(self.project_root).resolve()}",
             f"ZF_STATE_DIR={self.state_dir.resolve()}",
             f"ZF_ROLE_NAME={role.name}",
@@ -257,9 +254,12 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             f"ZF_PROVIDER_SESSION_CONFIG_REF={provider_config.ref}",
             f"ZF_PROVIDER_SESSION_CONFIG_DIGEST={provider_config.digest}",
         ]
-        env_prefix.extend(self.provider_session_environment(role))
+        from zf.runtime.reader_snapshot_runtime import reader_snapshot_env_assignments
+        env_prefix.extend(self.provider_session_environment(role) + reader_snapshot_env_assignments(self.state_dir, role.instance_id))
+        from zf.runtime.reader_evidence_environment import bind_reader_environment
+        bind_reader_environment(role, self.config, Path(self.project_root), spawn_cwd, env_prefix, argv)
+        bind_task_browser_lifetime(self.registry, role, spawn_cwd, env_prefix, argv)
         from zf.runtime.result_submit import provision_role_submit_credential
-
         submit_token_file = provision_role_submit_credential(
             self.state_dir,
             role.instance_id,
@@ -280,6 +280,9 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         env_prefix.append(
             f"ZF_ARTIFACT_READ_TOKEN_FILE={artifact_read_token_file}"
         )
+        from zf.runtime.restricted_worker_cli import bind_worker_pipe
+
+        bind_worker_pipe(role, env_prefix)
         zf_cli_cmd = os.environ.get("ZF_CLI_CMD", "").strip()
         if zf_cli_cmd:
             env_prefix.append(f"ZF_CLI_CMD={zf_cli_cmd}")
@@ -287,19 +290,20 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         env_prefix.append(f"ZF_LAUNCH_NONCE={uuid.uuid4().hex[:16]}")
         env_prefix.append(f"ZF_HOOK_TOKEN={role.instance_id}")
         if role.backend == "codex":
-            codex_home = self._prepare_codex_home(
-                role,
-                hook_project_root=spawn_cwd,
-            )
+            codex_home = self._prepare_codex_home(role, hook_project_root=spawn_cwd)
             env_prefix.append(f"CODEX_HOME={codex_home}")
+            if role.transport == "tmux":
+                from zf.runtime.provider_home_shared import codex_project_trust_args
+
+                argv[1:1] = codex_project_trust_args(
+                    self.config, Path(self.project_root), self.state_dir, spawn_cwd, codex_home,
+                )
         if role.backend == "claude-code":
             claude_home = self._prepare_claude_home()
             if claude_home is not None:
                 env_prefix.append(f"CLAUDE_CONFIG_DIR={claude_home}")
         argv = [*env_prefix, *argv]
-        # Phase 1: if a hook settings file exists, wire it to the claude
-        # backend. Codex loads project `.codex/hooks.json`; its per-role
-        # CODEX_HOME receives hook trust state in `_prepare_codex_home`.
+        # Claude uses the hooks file directly. Codex trust is set in _prepare_codex_home.
         if role.backend == "claude-code":
             hooks_settings = self.state_dir / "hooks" / "settings.json"
             if hooks_settings.exists():
@@ -343,6 +347,9 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             except Exception:  # noqa: BLE001 — launch artifact is best-effort telemetry
                 pass
         self.transport.spawn(role, argv, cwd=cwd)
+        if role.backend == "antigravity" and not is_respawn and self.registry.get_native_session_id(role.instance_id):
+            # A fresh CLI process owns neither a rotation placeholder nor the archived handle.
+            self.registry.clear(role.instance_id)
         self.registry.mark_spawned(role.instance_id)
 
     def _apply_runner_policy(self, role: RoleConfig) -> RoleConfig:
@@ -633,16 +640,17 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
     def _codex_sessions_root(self, role: RoleConfig) -> Path:
         return self._codex_home(role) / "sessions"
 
-    def notify_first_dispatch(self, role: RoleConfig) -> None:
+    def notify_first_dispatch(
+        self, role: RoleConfig, *, briefing_path: Path | None = None, dispatch_id: str = "",
+    ) -> None:
         """Schedule post-dispatch session observation for Codex and Antigravity workers."""
         if role.backend == "antigravity":
             from zf.runtime.antigravity_session_observer import schedule_antigravity_observation
 
             schedule_antigravity_observation(
-                registry=self.registry,
-                inflight=self._antigravity_observe_inflight,
-                instance_id=role.instance_id,
-                since_ts=self._spawn_ts.get(role.instance_id, 0.0),
+                registry=self.registry, inflight=self._antigravity_observe_inflight,
+                briefing_path=briefing_path, dispatch_id=dispatch_id,
+                instance_id=role.instance_id, since_ts=self._spawn_ts.get(role.instance_id, 0.0),
                 target_cwd=self._spawn_cwd.get(role.instance_id) or Path(self.project_root).resolve(),
                 on_warning=lambda code, msg: self._emit_warning(role, code, msg),
             )

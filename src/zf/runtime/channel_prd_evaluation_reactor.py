@@ -382,8 +382,9 @@ def react_channel_prd_evaluation_requested(host: Any, event: ZfEvent) -> None:
             lock.__exit__(None, None, None)
 
 
-def reconcile_channel_prd_evaluations(host: Any) -> None:
-    events = host.event_log.read_all()
+def reconcile_channel_prd_evaluations(host: Any, *, events: list[ZfEvent] | None = None) -> None:
+    if events is None:
+        events = host.event_log.read_all()
     terminal = {row.payload.get("request_id") for row in events
                 if row.type in TERMINAL_EVALUATION_EVENTS}
     for event in events:

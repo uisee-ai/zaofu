@@ -1,12 +1,43 @@
 """Release settled task-stage occupants without weakening workspace exclusivity."""
+import json
+import os
 from pathlib import Path
+import tempfile
 
+from zf.core.config.schema import RoleConfig
+from zf.core.state.role_sessions import RoleSessionRegistry
 from zf.runtime import environment_usage
 from zf.runtime.task_attempt_runtime import active_task_attempt_identities_for_role
 from zf.runtime.workflow_operation import reduce_workflow_operations
 
 
 _ACTIVE = {'requested', 'reserved', 'running', 'suspended'}
+
+
+def bind_task_browser_lifetime(
+    registry: RoleSessionRegistry, role: RoleConfig, cwd: Path, env_prefix: list[str], argv: list[str],
+) -> None:
+    """Keep native browser daemons private to one placement and expire idle probes."""
+    meta = registry.instance_meta().get(role.instance_id, {})
+    key = meta.get('active_task_stage_binding_key')
+    if not key or meta.get('active_task_workspace') != str(cwd):
+        return
+    binding = registry.task_stage_bindings().get(key, {})
+    if binding.get('status') != 'active' or binding.get('current_role_instance') != role.instance_id:
+        return
+
+    # A session name alone can be reused by other tasks. Keep Unix socket paths
+    # short even if the task or temporary directory has a long absolute path.
+    parent = Path(tempfile.gettempdir()).resolve()
+    if (len(os.fsencode(parent)) > 40 or parent.is_relative_to(cwd)
+            or parent.is_relative_to(Path(registry.project_root).resolve())):
+        parent = Path('/tmp')
+    directory = tempfile.mkdtemp(prefix='zf-ab-', dir=parent)
+    browser_env = {'AGENT_BROWSER_SOCKET_DIR': directory, 'AGENT_BROWSER_IDLE_TIMEOUT_MS': '60000'}
+    env_prefix.extend(f'{k}={v}' for k, v in browser_env.items())
+    if role.backend == 'codex' and role.transport == 'tmux':
+        for key, value in browser_env.items():
+            argv[1:1] = ['-c', f'shell_environment_policy.set.{key}={json.dumps(value)}']
 
 
 def _prior_workspace_transferred(runtime, role, prior_path, metadata, operations):
@@ -75,16 +106,38 @@ def ensure_stage_workspace_idle(runtime, registry, role, task, run_id, map_id, p
         if not settled or active_task_attempt_identities_for_role(runtime,
                 role_name=old_role.name, instance_id=old_role.instance_id):
             continue
+        from zf.core.config.provider_registry import get_provider_descriptor
+
+        desc = get_provider_descriptor(old_role.backend)
+        expects_turn_close = bool(desc is not None and desc.supports_hooks)
         ids = {op['operation_id'] for op in settled}
         requested = [i for i, event in enumerate(events) if event.type == 'workflow.operation.requested'
                      and event.payload.get('operation_id') in ids]
-        closed = [i for i, event in enumerate(events) if event.type == 'provider.turn.closed'
-                  and event.actor == old_role.instance_id]
-        if not requested or not closed or max(closed) <= max(requested):
+        if not requested:
             continue
+        if expects_turn_close:
+            closed = [i for i, event in enumerate(events) if event.type == 'provider.turn.closed'
+                      and event.actor == old_role.instance_id]
+            if not closed or max(closed) <= max(requested):
+                continue
+            fence_index = max(closed)
+        else:
+            # Providers without hooks/turn-close signals (e.g. antigravity)
+            # never emit provider.turn.closed; retire once the operation is
+            # settled and the worker returned to idle.
+            if getattr(runtime, '_last_worker_state', {}).get(old_role.instance_id, 'idle') != 'idle':
+                continue
+            settled_indices = [
+                i for i, event in enumerate(events)
+                if event.type == 'workflow.operation.settled'
+                and event.payload.get('operation_id') in ids
+            ]
+            if not settled_indices or max(settled_indices) <= max(requested):
+                continue
+            fence_index = max(settled_indices)
         if any(event.actor == old_role.instance_id and event.type in {
                 'provider.turn.started', 'agent.tool.use', 'codex.hook.pre_tool_use', 'agent.text',
-        } for event in events[max(closed) + 1:]):
+        } for event in events[fence_index + 1:]):
             continue
         # Use the existing lifecycle owner to preserve session and workdir records.
         # The subsequent process-holder probe still rejects surviving children.
@@ -106,6 +159,11 @@ def ensure_stage_workspace_idle(runtime, registry, role, task, run_id, map_id, p
             candidates.discard(str(prior_path))
         for candidate in candidates:
             environment_usage.assert_workspace_idle(Path(candidate))
-    except (OSError, ValueError, environment_usage.EnvironmentInUse) as exc:
+    except environment_usage.EnvironmentInUse as exc:
+        # Only expose actionable guidance, never the holder's paths or command line.
         raise TaskPipelineWaiting('waiting_for_worker_exit',
-                                  'workspace still has a process holder or its exit cannot be confirmed') from exc
+                                  'A workspace process holder remains. Please check for lingering test processes. '
+                                  'Dispatch retries automatically after all holders exit.') from exc
+    except (OSError, ValueError) as exc:
+        raise TaskPipelineWaiting('waiting_for_worker_exit',
+                                  'Cannot confirm process holder exit. Check workspace and process access.') from exc

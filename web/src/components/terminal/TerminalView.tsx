@@ -6,7 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 import type { ThemeMode } from "../../app/sharedTypes";
-import { TerminalRequestError, issueTerminalAttachment, terminalWebSocketUrl } from "./api";
+import { type TerminalRejectionHandler, TerminalRequestError, issueTerminalAttachment, terminalWebSocketUrl } from "./api";
 import {
   acceptsTerminalFrame,
   terminalModifierBits,
@@ -24,15 +24,22 @@ import type {
 
 import { TerminalQuote, type QuoteDestinationProps } from "./TerminalQuote";
 
+// Browser wrappers can replace the constructor without copying its static constants.
+function isOpenSocket(socket: WebSocket | null): socket is WebSocket {
+  return socket !== null && socket.readyState === socket.OPEN;
+}
+
 interface TerminalViewProps extends QuoteDestinationProps {
   mouse: boolean;
   expectedClose: boolean;
   mode: TerminalAttachmentMode;
+  onRejected: TerminalRejectionHandler;
   onStatusChange: (sessionId: string, status: string, error: string) => void;
   projectId: string;
   session: TerminalSession;
   themeMode: ThemeMode;
   takeoverNonce: number;
+  onObserve: () => void;
   onTakeOver?: () => void;
   visible: boolean;
 }
@@ -158,10 +165,12 @@ export function TerminalView({
   expectedClose,
   mode,
   onStatusChange,
+  onRejected,
   projectId,
   session,
   themeMode,
   takeoverNonce,
+  onObserve,
   onTakeOver,
   visible,
 }: TerminalViewProps) {
@@ -173,7 +182,7 @@ export function TerminalView({
   const modeRef = useRef(mode);
   const mouseRef = useRef(mouse);
   const visibleRef = useRef(visible);
-  const takeoverSeenRef = useRef(0);
+  const takeoverSeenRef = useRef(takeoverNonce);
   const expectedCloseRef = useRef(expectedClose);
   const resumeOverloadOnShow = useRef(false);
   const retryTimerRef = useRef<number | null>(null);
@@ -222,12 +231,12 @@ export function TerminalView({
     const sendTerminalText = (text: string): void => {
       const socket = socketRef.current;
       if (modeRef.current !== "control") return;
-      if (!socket || socket.readyState !== WebSocket.OPEN || writableSocket.current !== socket) {
+      if (!isOpenSocket(socket) || writableSocket.current !== socket) {
         setInputNotice("Disconnected. Input was not sent.");
         return;
       }
       for (const chunk of terminalInputChunks(text)) {
-        if (socket.readyState !== WebSocket.OPEN) break;
+        if (!isOpenSocket(socket)) break;
         socket.send(JSON.stringify({ type: "terminal.input", text: chunk }));
         lastInputSocket.current = socket;
       }
@@ -246,7 +255,7 @@ export function TerminalView({
       if (
         !command
         || modeRef.current !== "control"
-        || socket?.readyState !== WebSocket.OPEN
+        || !isOpenSocket(socket)
       ) return false;
       socket.send(JSON.stringify({ ...command, ...metadata }));
       return true;
@@ -257,14 +266,14 @@ export function TerminalView({
     const startClick = (event: MouseEvent) => {
       const socket = socketRef.current;
       press = mouseRef.current && modeRef.current === "control" && event.button === 0
-        && !event.shiftKey && !event.metaKey && socket?.readyState === WebSocket.OPEN
+        && !event.shiftKey && !event.metaKey && isOpenSocket(socket)
         && terminal.modes.mouseTrackingMode === "none"
         ? { x: event.clientX, y: event.clientY, socket } : null;
     };
     const finishClick = (event: MouseEvent) => {
       const start = press;
       press = null;
-      if (!start || start.socket !== socketRef.current || start.socket.readyState !== WebSocket.OPEN
+      if (!start || start.socket !== socketRef.current || !isOpenSocket(start.socket)
         || modeRef.current !== "control" || !mouseRef.current || event.button !== 0 || event.shiftKey || event.metaKey
         || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 3 || terminal.hasSelection()) return;
       const cell = terminalCellAtPointer(terminal, host, event);
@@ -283,7 +292,7 @@ export function TerminalView({
       const socket = socketRef.current;
       if (
         modeRef.current !== "control"
-        || socket?.readyState !== WebSocket.OPEN
+        || !isOpenSocket(socket)
         || event.deltaY === 0
         || Math.abs(event.deltaX) > Math.abs(event.deltaY)
       ) return true;
@@ -328,7 +337,7 @@ export function TerminalView({
     });
     const binary = terminal.onBinary((value) => {
       const socket = socketRef.current;
-      if (modeRef.current === "control" && socket?.readyState === WebSocket.OPEN && writableSocket.current === socket) {
+      if (modeRef.current === "control" && isOpenSocket(socket) && writableSocket.current === socket) {
         socket.send(JSON.stringify({ type: "terminal.input", bytes: window.btoa(value) }));
         lastInputSocket.current = socket;
       }
@@ -341,7 +350,7 @@ export function TerminalView({
         resizeTimer = null;
         if (modeRef.current === "control") fit.fit();
         const socket = socketRef.current;
-        if (modeRef.current === "control" && socket?.readyState === WebSocket.OPEN) {
+        if (modeRef.current === "control" && isOpenSocket(socket)) {
           socket.send(JSON.stringify({
             type: "terminal.resize",
             cols: terminal.cols,
@@ -385,7 +394,7 @@ export function TerminalView({
       if (modeRef.current === "control") fitRef.current?.fit();
       if (!terminal) return;
       const socket = socketRef.current;
-      if (modeRef.current === "control" && socket?.readyState === WebSocket.OPEN) {
+      if (modeRef.current === "control" && isOpenSocket(socket)) {
         socket.send(JSON.stringify({
           type: "terminal.resize",
           cols: terminal.cols,
@@ -458,7 +467,7 @@ export function TerminalView({
           }
         };
         socket.onmessage = (event) => {
-          if (cancelled || socket?.readyState !== WebSocket.OPEN) return;
+          if (cancelled || !isOpenSocket(socket)) return;
           if (event.data instanceof ArrayBuffer) {
             if (!pendingFrame) {
               setError("terminal bridge returned an unexpected binary payload");
@@ -538,22 +547,29 @@ export function TerminalView({
             return;
           }
           if (socketRef.current === socket) socketRef.current = null;
-          if (ended || expectedCloseRef.current || [1000, 1008, 4401, 4403].includes(event.code)) {
+          const rejected = event.code === 4401 || event.code === 4403;
+          if (ended || expectedCloseRef.current || rejected || [1000, 1008].includes(event.code)) {
             setStatus("closed");
             if (event.code !== 1000) setError(event.reason || "Terminal access ended.");
+            if (rejected && !ended && !expectedCloseRef.current) onRejected();
             return;
           }
           scheduleRetry();
         };
       } catch (reason) {
         if (!cancelled) {
+          if (!expectedCloseRef.current && reason instanceof TerminalRequestError && reason.sessionRejected) {
+            onRejected(reason);
+            return;
+          }
           if (!expectedCloseRef.current && (!(reason instanceof TerminalRequestError) || reason.status >= 500)) scheduleRetry();
           else setStatus("unavailable");
           setError(reason instanceof Error ? reason.message : String(reason));
         }
       }
     };
-    void connect();
+    // A discarded mount must not spend a ticket or consume the takeover nonce.
+    queueMicrotask(() => { if (!cancelled) void connect(); });
     return () => {
       cancelled = true;
       writableSocket.current = null;
@@ -567,7 +583,7 @@ export function TerminalView({
       if (socketRef.current === socket) socketRef.current = null;
       socket?.close(1000, "attachment detached");
     };
-  }, [mode, projectId, retryGeneration, session.session_id, session.state, takeoverNonce]);
+  }, [mode, onRejected, projectId, retryGeneration, session.session_id, session.state, takeoverNonce]);
 
   useEffect(() => {
     if (status !== "overloaded" || !resumeOverloadOnShow.current) return;
@@ -581,6 +597,8 @@ export function TerminalView({
     return () => document.removeEventListener("visibilitychange", resume);
   }, [status]);
 
+  const occupied = !expectedClose && mode === "control" && status === "closed"
+    && error.includes("already has an attached client");
   const visibleNotice = error || (status.startsWith("reconnecting") ? status : "");
 
   return (
@@ -600,7 +618,13 @@ export function TerminalView({
         <div className="web-terminal-takeover-feedback" role="status">Control transferred. You can type now.</div>
       )}
       {inputNotice && <div role="status" className="web-terminal-input-notice">{inputNotice} <button type="button" onClick={() => setInputNotice("")}>Dismiss</button></div>}
-      {visibleNotice ? (
+      {occupied ? (
+        <div className="web-terminal-observer-bar" role="status">
+          <span>Another window controls this terminal.</span>
+          <button type="button" onClick={onObserve}>Observe</button>
+          {onTakeOver && <button type="button" onClick={onTakeOver}>Take over control</button>}
+        </div>
+      ) : visibleNotice ? (
         <div className="web-terminal-connection-notice" role="status">
           {visibleNotice} {status === "overloaded" && <button type="button" onClick={() => setRetryGeneration(value => value + 1)}>Reconnect</button>}
         </div>

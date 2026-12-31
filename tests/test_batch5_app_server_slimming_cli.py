@@ -415,6 +415,15 @@ def test_zf_prd_run_preview_propose_and_token_gated_apply(tmp_path: Path, monkey
     assert rc_bad == 3
     assert out_bad["status"] == "authorization_invalid"
 
+    # Keep this authorization test independent of the developer's provider login.
+    probes = []
+
+    def provider_probe(backend, *, codex_home: Path | None = None):
+        assert codex_home is None or isinstance(codex_home, Path)
+        probes.append(backend)
+        return backend == "codex", "isolated CLI fixture"
+
+    monkeypatch.setattr("zf.runtime.preflight._probe_provider_auth", provider_probe)
     # 3. --apply WITH valid token executes full canonical propose + apply transaction
     args_ok = parser.parse_args([
         "prd", "run", "docs/prd/mini-calc.md",
@@ -424,6 +433,7 @@ def test_zf_prd_run_preview_propose_and_token_gated_apply(tmp_path: Path, monkey
     ])
     rc_ok = args_ok.func(args_ok)
     out_ok = json.loads(capsys.readouterr().out)
+    assert probes and set(probes) == {"codex"}
     assert rc_ok == 0
     assert out_ok["ok"] is True
     assert TaskStore(tmp_path / ".zf" / "kanban.json").get("PRD-MINI-CALC") is not None
@@ -497,5 +507,102 @@ def test_codex_app_server_starts_fresh_thread_on_cwd_or_credential_rotation_and_
     assert start_calls[-1]["cwd"] == str(wt_cand)
     assert start_calls[-1]["config"]["shell_environment_policy"]["set"]["ZF_ARTIFACT_READ_TOKEN_FILE"] == "/tmp/tok-2"
     assert not any(m == "thread/resume" for m, _ in clients[0].calls)
+
+
+def test_zf_prd_run_light_route_uses_executable_verification_command(tmp_path: Path, monkeypatch, capsys) -> None:
+    import subprocess
+    from zf.cli.main import build_parser
+    from zf.core.config.loader import load_config
+    from zf.core.events import EventLog, EventWriter, ZfEvent
+    from zf.core.task.store import TaskStore
+    from zf.runtime.light_flow import maybe_synthesize_light_task_map
+
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True)
+    (tmp_path / "docs" / "prd").mkdir(parents=True)
+    (tmp_path / "docs" / "prd" / "billing.md").write_text(
+        "# Billing PRD\n\n- AC-1: Reconcile invoices.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "zf.yaml").write_text(
+        "apiVersion: zaofu.dev/v1\n"
+        "kind: PrdFlow\n"
+        "metadata:\n"
+        "  name: prd-light-test\n"
+        "  version: '5.2.0'\n"
+        "spec:\n"
+        "  topology: light\n"
+        "  lanes: 1\n"
+        "  backend: codex\n"
+        "  prdRef: docs/prd/billing.md\n"
+        "---\n"
+        "apiVersion: zaofu.dev/v1\n"
+        "kind: ZfConfig\n"
+        "metadata:\n"
+        "  name: prd-light-test\n"
+        "  version: '5.2.0'\n"
+        "spec:\n"
+        "  version: '5.2.0'\n"
+        "  project:\n"
+        "    name: prd-light-test\n"
+        "    state_dir: .zf\n"
+        "  quality_gates:\n"
+        "    static:\n"
+        "      enabled: true\n"
+        "      required_checks:\n"
+        "        - python3 -m compileall -q src tests\n"
+        "        - npm --prefix web run typecheck\n"
+        "  workflow:\n"
+        "    candidate_quality_source: task_contract_required\n"
+        "    kind_routes:\n"
+        "      prd:\n"
+        "        pattern_id: prd-lanes-impl\n"
+        "        default_tier: light\n"
+        "    dag:\n"
+        "      external_triggers: [prd.requested, task_map.ready]\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_path, check=True)
+    state_dir = tmp_path / ".zf"
+    state_dir.mkdir()
+
+    monkeypatch.chdir(tmp_path)
+    parser = build_parser()
+    args = parser.parse_args(["prd", "run", "docs/prd/billing.md", "--propose", "--format", "json"])
+    rc = args.func(args)
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0, json.dumps(out, ensure_ascii=False)
+
+    store = TaskStore(state_dir / "kanban.json")
+    anchor = store.get("PRD-BILLING")
+    assert anchor is not None
+    # Must NEVER emit prose "Verify all acceptance criteria..." into light-flow verification
+    assert anchor.contract.verification == "python3 -m compileall -q src tests"
+
+    cfg = load_config(tmp_path / "zf.yaml")
+    log = EventLog(state_dir / "events.jsonl")
+    emitted = maybe_synthesize_light_task_map(
+        event=ZfEvent(
+            type="prd.requested",
+            actor="zf-cli",
+            task_id="PRD-BILLING",
+            payload={"task_id": "PRD-BILLING", "pdd_id": "wf-light", "objective": "Billing PRD"},
+        ),
+        config=cfg,
+        state_dir=state_dir,
+        event_writer=EventWriter(log),
+        events=[],
+        task_store=store,
+    )
+    assert emitted is not None
+    task_map = json.loads((state_dir / "artifacts" / "wf-light" / "task_map.json").read_text())
+    cmds = [c["command"] for c in task_map["tasks"][0]["validation"]["commands"]]
+    assert cmds == [
+        "python3 -m compileall -q src tests",
+        "npm --prefix web run typecheck",
+    ]
+
 
 

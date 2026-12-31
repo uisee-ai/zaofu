@@ -1,20 +1,106 @@
-"""Project profile Web API (doc 102 B6) — read-only detect + recommend.
+"""Project profile Web API (doc 102 B6) — detect + recommend.
 
-Sibling router (server oversized 纪律). Read-only projections, no token: they
-only *read* the filesystem to detect stack. Materialize/init mutations go through
-the server's existing token-gated init action, not here.
+Sibling router (server oversized 纪律). Materialize/init mutations go through
+the server's existing token-gated init action, and filesystem probing honors
+read_only, configured Web credentials, and sensitive-path exclusions.
 """
 
 from __future__ import annotations
 
+import os
+from collections.abc import Callable
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
+_SENSITIVE_SYSTEM_PREFIXES = (
+    "/etc",
+    "/proc",
+    "/sys",
+    "/root",
+    "/boot",
+    "/dev",
+    "/run",
+    "/var/run",
+)
+_SENSITIVE_HOME_REL = (
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".config/gcloud",
+)
 
-def build_profile_router() -> APIRouter:
+
+def _sensitive_probe_roots() -> tuple[Path, ...]:
+    roots = [Path(prefix) for prefix in _SENSITIVE_SYSTEM_PREFIXES]
+    try:
+        home = Path.home().resolve(strict=False)
+        roots.extend((home / rel).resolve(strict=False) for rel in _SENSITIVE_HOME_REL)
+    except Exception:
+        pass
+    return tuple(roots)
+
+
+def _resolve_safe_probe_root(raw_path: str) -> Path:
+    try:
+        candidate = Path(raw_path).expanduser().resolve(strict=False)
+    except OSError as exc:
+        raise HTTPException(status_code=403, detail="invalid probe path") from exc
+    if candidate == Path("/"):
+        raise HTTPException(status_code=403, detail="probing sensitive host path is forbidden")
+    for blocked in _sensitive_probe_roots():
+        try:
+            resolved_blocked = blocked.resolve(strict=False)
+        except OSError:
+            resolved_blocked = blocked
+        if candidate == resolved_blocked or candidate.is_relative_to(resolved_blocked):
+            raise HTTPException(status_code=403, detail="probing sensitive host path is forbidden")
+    try:
+        exists = candidate.exists() and candidate.is_dir()
+    except OSError as exc:
+        raise HTTPException(status_code=403, detail="probe path access denied") from exc
+    if not exists:
+        raise HTTPException(status_code=404, detail="path not found")
+    return candidate
+
+
+def build_profile_router(
+    *,
+    read_only: bool = False,
+    authorize_probe: Callable[..., dict | None] | None = None,
+    session_cookie: Callable[[Request], str | None] | None = None,
+) -> APIRouter:
     router = APIRouter()
+
+    def _require_probe_access(
+        request: Request,
+        authorization: str | None,
+        x_zf_web_token: str | None,
+    ) -> None:
+        if read_only:
+            raise HTTPException(status_code=403, detail="filesystem probing disabled in read-only mode")
+        from zf.web.local_login import current_grant
+
+        auth_configured = bool(
+            os.environ.get("ZF_WEB_ACTION_TOKEN", "")
+            or os.environ.get("ZF_WEB_PASSCODE", "")
+            or "zf.access" in request.scope
+            or current_grant.get() is not None
+        )
+        if auth_configured and authorize_probe is not None:
+            error = authorize_probe(
+                "profile-detect",
+                authorization=authorization,
+                x_zf_web_token=x_zf_web_token,
+                web_session_token=session_cookie(request) if session_cookie is not None else None,
+            )
+            if error is not None:
+                raise HTTPException(
+                    status_code=int(error.get("_status_code", 403)),
+                    detail=str(error.get("reason") or "unauthorized"),
+                )
 
     @router.get("/profile-bootstrap", response_class=HTMLResponse)
     def profile_bootstrap_ui() -> str:
@@ -43,22 +129,29 @@ def build_profile_router() -> APIRouter:
         return {"presets": items}
 
     @router.get("/api/profile/detect")
-    def profile_detect(path: str = Query(default=".")) -> dict:
-        root = Path(path).expanduser()
-        if not root.exists() or not root.is_dir():
-            raise HTTPException(status_code=404, detail="path not found")
+    def profile_detect(
+        request: Request,
+        path: str = Query(default="."),
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> dict:
+        _require_probe_access(request, authorization, x_zf_web_token)
+        root = _resolve_safe_probe_root(path)
         from zf.core.profile.detector import detect
 
         return detect(root).to_dict()
 
     @router.get("/api/profile/recommend")
     def profile_recommend(
+        request: Request,
         path: str = Query(default="."),
         intent: str = Query(default="build"),
         stack: str | None = Query(default=None),
         surface: str | None = Query(default=None),
         scale: str | None = Query(default=None),
         backend: str = Query(default="claude"),
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
     ) -> dict:
         from zf.core.profile.detector import declared_profile, detect
         from zf.core.profile.recommender import recommend
@@ -70,9 +163,8 @@ def build_profile_router() -> APIRouter:
                 raise HTTPException(status_code=400, detail=str(exc))
             declared = True
         else:
-            root = Path(path).expanduser()
-            if not root.exists() or not root.is_dir():
-                raise HTTPException(status_code=404, detail="path not found")
+            _require_probe_access(request, authorization, x_zf_web_token)
+            root = _resolve_safe_probe_root(path)
             profile = detect(root)
             declared = False
         rec = recommend(profile, intent, declared=declared, scale=scale, backend=backend)
@@ -127,27 +219,30 @@ _BOOTSTRAP_HTML = """<!DOCTYPE html>
 
 <script>
 const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function detect() {
   const path = $('profile-path').value.trim();
   const intent = $('profile-intent').value;
+  const token = $('init-token')?.value.trim() || '';
+  const headers = token ? { 'X-Zf-Web-Token': token } : {};
   $('result').innerHTML = '<p class="muted">探测中…</p>';
-  const resp = await fetch(`/api/profile/recommend?path=${encodeURIComponent(path)}&intent=${intent}`);
-  if (!resp.ok) { $('result').innerHTML = `<div class="warn">探测失败:${resp.status}</div>`; return; }
+  const resp = await fetch(`/api/profile/recommend?path=${encodeURIComponent(path)}&intent=${encodeURIComponent(intent)}`, { headers });
+  if (!resp.ok) { $('result').innerHTML = `<div class="warn">探测失败:${esc(resp.status)}</div>`; return; }
   const { profile, recommendation } = await resp.json();
-  const units = profile.units.map(u => `<span class="pill" data-testid="unit">${u.root}: ${u.language}/${u.surface}</span>`).join('');
-  const checks = recommendation.required_checks.map(c => `<code>${c}</code>`).join(' ');
-  const roles = recommendation.roles.join(', ');
+  const units = profile.units.map(u => `<span class="pill" data-testid="unit">${esc(u.root)}: ${esc(u.language)}/${esc(u.surface)}</span>`).join('');
+  const checks = recommendation.required_checks.map(c => `<code>${esc(c)}</code>`).join(' ');
+  const roles = recommendation.roles.map(esc).join(', ');
   $('result').innerHTML = `
     <div class="card">
-      <div>探测: layout=<b>${profile.layout}</b> · confidence=<b>${profile.confidence}</b> · fullstack=<b data-testid="fullstack">${profile.is_fullstack}</b></div>
+      <div>探测: layout=<b>${esc(profile.layout)}</b> · confidence=<b>${esc(profile.confidence)}</b> · fullstack=<b data-testid="fullstack">${esc(profile.is_fullstack)}</b></div>
       <div style="margin:.4rem 0">${units}</div>
       <hr/>
-      <div>推荐 archetype: <b data-testid="archetype">${recommendation.archetype}</b>
-        <span class="muted">(${profile.units.length} 个单元)</span></div>
-      <div>roles(<b data-testid="role-count">${recommendation.roles.length}</b> 个): ${roles}</div>
-      <div>harness_profile: <b data-testid="harness-profile">${recommendation.harness_profile}</b></div>
+      <div>推荐 archetype: <b data-testid="archetype">${esc(recommendation.archetype)}</b>
+        <span class="muted">(${esc(profile.units.length)} 个单元)</span></div>
+      <div>roles(<b data-testid="role-count">${esc(recommendation.roles.length)}</b> 个): ${roles}</div>
+      <div>harness_profile: <b data-testid="harness-profile">${esc(recommendation.harness_profile)}</b></div>
       <div>required_checks: ${checks || '(空)'}</div>
-      ${recommendation.misroute ? `<div class="warn" data-testid="misroute">⚠ ${recommendation.misroute}</div>` : ''}
+      ${recommendation.misroute ? `<div class="warn" data-testid="misroute">⚠ ${esc(recommendation.misroute)}</div>` : ''}
     </div>`;
   $('init-card').style.display = 'block';
 }
@@ -162,8 +257,8 @@ async function doInit() {
   });
   const body = await resp.json().catch(() => ({}));
   $('init-result').innerHTML = resp.ok
-    ? `<span data-testid="init-ok">✅ initialized: ${body.state_dir || ''}</span>`
-    : `<span class="warn" data-testid="init-err">❌ ${resp.status}: ${body.reason || body.reason || 'unauthorized'}</span>`;
+    ? `<span data-testid="init-ok">✅ initialized: ${esc(body.state_dir || '')}</span>`
+    : `<span class="warn" data-testid="init-err">❌ ${esc(resp.status)}: ${esc(body.reason || body.detail || 'unauthorized')}</span>`;
 }
 $('detect-btn').addEventListener('click', detect);
 $('init-btn').addEventListener('click', doInit);

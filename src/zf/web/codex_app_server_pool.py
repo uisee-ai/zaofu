@@ -23,6 +23,10 @@ from zf.web.codex_rpc_mux import CodexMultiplexedRouter, CodexSharedServerKey
 DEFAULT_IDLE_TTL_SECONDS = 600.0
 
 
+class CodexRpcRejected(RuntimeError):
+    """The provider returned a negative JSON-RPC acknowledgement."""
+
+
 def codex_pool_enabled(args: list[str]) -> bool:
     """Return True when the persistent Codex App Server pool should be used."""
     raw = str(os.environ.get("ZF_CODEX_POOL_ENABLED", "auto")).strip().lower()
@@ -164,7 +168,7 @@ class PooledCodexAppServer:
                     suffix = f": {tail}" if tail else ""
                     raise RuntimeError(f"codex app-server exited with code {code}{suffix}")
                 if "error" in frame:
-                    raise RuntimeError(str(frame["error"]))
+                    raise CodexRpcRejected(str(frame["error"]))
                 result = frame.get("result")
                 return result if isinstance(result, dict) else {}
         finally:
@@ -312,27 +316,6 @@ class CodexAppServerPool:
             if self._thread_to_server.get(tid) is server:
                 self._thread_to_server.pop(tid, None)
 
-    def steer_thread(self, thread_id: str, prompt: str, *, turn_id: str = "") -> bool:
-        """Send native mid-turn ``turn/steer`` directly over the live pooled server."""
-        tid = str(thread_id or "").strip()
-        if not tid or not str(prompt or "").strip():
-            return False
-        with self._lock:
-            server = self._thread_to_server.get(tid)
-        if server is None or not server.is_alive():
-            return False
-        params: dict[str, Any] = {
-            "threadId": tid,
-            "input": [{"type": "text", "text": str(prompt)}],
-        }
-        if turn_id:
-            params["turnId"] = turn_id
-        try:
-            server.request("turn/steer", params, timeout_s=10.0)
-            return True
-        except Exception:
-            return False
-
     def interrupt_thread(self, thread_id: str, *, turn_id: str = "") -> bool:
         """Send native ``turn/interrupt`` on one thread without killing sibling threads."""
         tid = str(thread_id or "").strip()
@@ -361,16 +344,42 @@ class CodexAppServerPool:
         if server is not None:
             server.close()
 
-    def reap_idle(self) -> int:
+    def _in_use(self, server: PooledCodexAppServer) -> bool:
+        """Check handle and thread ownership while holding the pool lock."""
+        return bool(server.active_handles) or (server in self._thread_to_server.values() and server.is_alive())
+
+    def release_idle_holders(self, project_root: Path, holder_pids: list[int]) -> int:
+        """Detach only our idle children observed blocking this project."""
+        root = project_root.resolve()
+        detached = []
+        with self._lock:
+            for key, server in list(self._servers.items()):
+                proc = server.process
+                if (proc is not None and proc.pid in holder_pids and server.is_alive()
+                        and not self._in_use(server)
+                        and server.cwd.resolve() == root):
+                    detached.append(self._servers.pop(key))
+        for server in detached:
+            server.close()
+        return len(detached)
+
+    def reap_idle(self, *, project_root: Path | None = None) -> int:
+        """At workflow handoff, release only idle holders of the exact workspace."""
         now = time.monotonic()
+        target = project_root.resolve() if project_root is not None else None
         reaped: list[PooledCodexAppServer] = []
         with self._lock:
             for key, server in list(self._servers.items()):
-                if server.active_handles == 0 and (
-                    not server.is_alive() or (now - server.last_used_at) >= self.idle_ttl_s
+                if target is not None and server.cwd.resolve() != target:
+                    continue
+                if not self._in_use(server) and (
+                    target is not None or not server.is_alive() or (now - server.last_used_at) >= self.idle_ttl_s
                 ):
                     self._servers.pop(key, None)
                     reaped.append(server)
+            for tid, owner in list(self._thread_to_server.items()):
+                if owner in reaped:
+                    self._thread_to_server.pop(tid, None)
         for server in reaped:
             server.close()
         return len(reaped)
@@ -395,9 +404,29 @@ class CodexAppServerPool:
 class PooledProcessProxy:
     """Thread-scoped process handle so cancelling one turn interrupts ONLY its thread."""
 
-    def __init__(self, server: PooledCodexAppServer, get_thread_id: Any) -> None:
+    def __init__(self, server: PooledCodexAppServer, get_thread_id: Any, get_turn_id: Any) -> None:
         self._server = server
         self._get_thread_id = get_thread_id
+        self._get_turn_id = get_turn_id
+
+    @property
+    def steer_ready(self) -> bool:
+        return bool(self._get_thread_id() and self._get_turn_id() and self._server.is_alive())
+
+    def steer(self, message: str) -> str:
+        """Only steer the turn started by this particular process handle."""
+        tid, turn = self._get_thread_id(), self._get_turn_id()
+        if not tid or not turn or not self._server.is_alive():
+            return "unavailable"
+        try:
+            reply = self._server.request("turn/steer", {
+                "threadId": tid,
+                "expectedTurnId": turn,
+                "input": [{"type": "text", "text": message}],
+            }, timeout_s=10.0)
+        except CodexRpcRejected:
+            return "rejected"
+        return "delivered" if reply.get("turnId") == turn else "unknown"
 
     @property
     def pid(self) -> int:

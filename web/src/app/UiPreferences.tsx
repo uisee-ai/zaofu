@@ -2,14 +2,17 @@ import { createContext, useContext, useLayoutEffect, useMemo, useState } from "r
 import type { ReactNode } from "react";
 import { DEFAULT_PREFERENCES, UI_PREFERENCES_KEY, normalizePreferences, readPreferences, resolvedLanguage, setCurrentPreferences } from "../lib/uiPreferences";
 import type { UiPreferences } from "../lib/uiPreferences";
+import { studioText, type StudioText } from "../lib/studioMessages";
 import { translate } from "../lib/uiMessages";
 interface PreferencesContext {
   preferences: UiPreferences;
   updatePreferences: (patch: Partial<UiPreferences>) => void;
   t: (message: string) => string;
   storageError: boolean;
+  text: StudioText;
+  language: "en" | "zh-CN";
 }
-const Context = createContext<PreferencesContext>({ preferences: DEFAULT_PREFERENCES, updatePreferences: () => {}, t: (s) => s, storageError: false });
+const Context = createContext<PreferencesContext>({ preferences: DEFAULT_PREFERENCES, updatePreferences: () => {}, t: (s) => s, language: "en", text: studioText("en"), storageError: false });
 export function UiPreferencesProvider({ children }: { children: ReactNode }) {
   const [preferences, setPreferences] = useState(() => {
     const initial = readPreferences();
@@ -47,7 +50,7 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
     return () => { window.removeEventListener("storage", onStorage); window.removeEventListener("languagechange", onLanguage); };
   }, []);
   const value = useMemo<PreferencesContext>(() => ({
-    preferences, storageError, t: (message) => translate(message, language),
+    preferences, storageError, language, text: studioText(language), t: (message) => translate(message, language),
     updatePreferences: (patch) => {
       const next = normalizePreferences({ ...preferences, ...patch });
       setCurrentPreferences(next);

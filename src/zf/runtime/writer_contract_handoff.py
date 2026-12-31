@@ -278,6 +278,7 @@ class WriterContractHandoffMixin:
         self,
         *,
         event: ZfEvent,
+        task_ref: dict,
         child: dict,
         base_payload: dict,
     ) -> None:
@@ -297,13 +298,10 @@ class WriterContractHandoffMixin:
         target_commit = str(
             source_payload.get("target_commit")
             or source_payload.get("source_commit")
+            or task_ref.get("source_commit")
             or ""
         ).strip()
         task_id = str(base_payload.get("task_id") or "").strip()
-        if not target_commit:
-            raise TaskContractSnapshotError(
-                f"adopted writer completion lacks target commit for {task_id}"
-            )
         task = self.task_store.get(task_id) if task_id else None
         if task is None:
             raise TaskContractSnapshotError(
@@ -333,6 +331,15 @@ class WriterContractHandoffMixin:
                 "task contract snapshot task_map_generation mismatch: "
                 f"expected {expected_identity['task_map_generation']!r}, "
                 f"got {reported_generation!r}"
+            )
+
+        if not target_commit:
+            # A writer may leave commit resolution to the task-ref projection.
+            # Validate the contract now and bind the target when the ref arrives.
+            if event.type == "dev.build.done" and not task_ref:
+                return
+            raise TaskContractSnapshotError(
+                f"adopted writer completion lacks target commit for {task_id}"
             )
 
         descriptor_payload = next(

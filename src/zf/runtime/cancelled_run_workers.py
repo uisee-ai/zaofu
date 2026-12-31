@@ -74,6 +74,12 @@ def stop_cancelled_dispatch(
                 "operation_id", "request_hash", "active_attempt_id",
             )})
             break
+    from zf.runtime.reader_snapshot_runtime import (
+        cancel_active_setups,
+        release_reader_snapshot_leases,
+    )
+
+    cancel_active_setups(role_instance=role_instance)
     runtime._set_worker_state(
         role_instance, "cancelling", task_id=task_id, force=True,
         reason="cancelled dispatch stopping provider", extra_payload=context,
@@ -83,6 +89,14 @@ def stop_cancelled_dispatch(
         is_alive = getattr(runtime.transport, "is_alive", None)
         if not callable(is_alive) or is_alive(role_instance) is not False:
             raise RuntimeError("provider termination not confirmed")
+        release_reader_snapshot_leases(
+            state_dir=getattr(runtime, "state_dir", None),
+            project_root=getattr(runtime, "project_root", None),
+            config=getattr(runtime, "config", None),
+            role_instance=role_instance,
+            operation_id=str(context.get("operation_id") or ""),
+            release_all_for_role=True,
+        )
         runtime._set_worker_state(
             role_instance, "idle", task_id=task_id, force=True,
             reason="cancelled dispatch stopped provider",

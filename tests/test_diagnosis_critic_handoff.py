@@ -91,6 +91,27 @@ def ready(tmp_path, monkeypatch):
     return runtime, manifest, sem, admit
 
 
+def test_planner_with_empty_feedback_can_recover_an_omitted_trigger(tmp_path, monkeypatch):
+    original = producer._diagnosis_trigger
+
+    def without_feedback(runtime):
+        trigger = original(runtime)
+        trigger.pop("operator_feedback")
+        return trigger
+
+    monkeypatch.setattr(producer, "_diagnosis_trigger", without_feedback)
+    runtime, manifest, sem, admit = ready.__wrapped__(tmp_path, monkeypatch)
+    assert sem["operator_feedback"] == []
+    events = runtime.event_log.read_all()
+    kwargs = dict(fanout_id=manifest["fanout_id"], trigger_event_id=manifest["trigger_event_id"])
+    binding = admitted_unissued_planner(runtime.state_dir, events, **kwargs)
+    assert binding and binding["planner_admitted_event_id"] == admit.id
+    for value in (None, ["not in the signed request"]):
+        revised = [replace(e, payload={**e.payload, "operator_feedback": value})
+                   if e.id == kwargs["trigger_event_id"] else e for e in events]
+        assert admitted_unissued_planner(runtime.state_dir, revised, **kwargs) is None
+
+
 def test_handoff_failure_reaches_reactor_and_resident_without_restarting_planner(
     ready, tmp_path, monkeypatch
 ):
@@ -106,7 +127,7 @@ def test_handoff_failure_reaches_reactor_and_resident_without_restarting_planner
     harness.config.runtime.run_manager.resident_agent.enabled = True
     harness.project_root, harness.state_dir = runtime.project_root, runtime.state_dir
     harness.event_log, harness.event_writer = runtime.event_log, runtime.event_writer
-    harness._checkout_fanout_reader = lambda *args: None
+    harness._checkout_fanout_reader = lambda role, target_ref, **kwargs: None
 
     def unavailable(**kwargs):
         raise ValueError("fixture exercises any mechanical input failure")

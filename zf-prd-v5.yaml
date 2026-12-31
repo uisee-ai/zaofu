@@ -102,13 +102,14 @@ metadata:
       order: 160
 spec:
   profile_sources:
-    - examples/prod/controller/common/profiles.yaml
+    - controllers/common/profiles.yaml
   uses: [prod-runtime/v1, kanban-collaboration/v1]
   version: "5.1.0"
   project:
     name: zaofu
     state_dir: .zf
   channel:
+    skill_guidance_policy: phase-v2
     codex_model: gpt-6.2-sol
     codex_reasoning_effort: high
   orchestrator:
@@ -132,7 +133,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [zf-research-adaptive-root]
     - name: source_researcher
       instance_id: source_researcher
@@ -145,7 +145,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [source-verification]
     - name: product_analyst
       instance_id: product_analyst
@@ -158,7 +157,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [zf-project-suggest]
     - name: technical_analyst
       instance_id: technical_analyst
@@ -171,8 +169,7 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
-      skills: [zf-cr]
+      skills: [zf-project-suggest]
     - name: risk_critic
       instance_id: risk_critic
       role_kind: reader
@@ -184,8 +181,8 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
-      skills: [zf-yoke-critic-role-context]
+      skills: [zf-project-suggest]
+      skill_loading: {zf-project-suggest: required}
     - name: synthesizer
       instance_id: synthesizer
       role_kind: reader
@@ -197,7 +194,6 @@ spec:
       lifecycle: {mode: on_demand}
       stuck_threshold_seconds: 900
       spawn_ready_timeout_seconds: 240
-      budget_usd: 25
       skills: [zf-project-suggest]
     # OA owns semantic checkpoints and re-planning proposals. Kernel/WRC owns
     # normal frontier dispatch, leases, workspace, evidence, and terminal state.
@@ -246,7 +242,7 @@ spec:
       skill_loading: {zf-yoke-orchestrator-role-context: on_demand}
   skill_sources:
     - name: zaofu-skills
-      path: skills
+      path: yoke
       mode: readonly
   quality_gates:
     static:
@@ -288,11 +284,12 @@ spec:
         limits:
           timeout_seconds: 0  # Execution age is unlimited; role liveness remains checked.
           max_usage_samples: 0  # No per-operation usage-sample cap.
-          token_budget: 0  # Disable the operation token cap; keep other limits.
-          cost_budget_usd: 8
+          token_budget: 0
+          cost_budget_usd: 0
     run_limits:
       timeout_seconds: 0
-      token_budget: 0  # Override the inherited aggregate Run token cap.
+      token_budget: 0
+      cost_budget_usd: 0
     harness_profile: strict
     # Plan admission remains automatic; enable this explicitly when an
     # operator approval gate is required for a particular deployment.

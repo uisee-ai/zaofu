@@ -30,13 +30,19 @@ def test_timeout_kills_child_process_group(tmp_path):
 
 
 def test_timeout_kills_provider_descendants_in_shared_group(tmp_path):
-    import os
+    import time
     code = "import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); print(p.pid,flush=True); time.sleep(30)"
     result = run_process([sys.executable, "-u", "-c", code], cwd=tmp_path, timeout=.2)
     pid = int(result["stdout"].strip())
     state = Path(f"/proc/{pid}/stat")
     try:
         process_state = state.read_text().split()[2]
+        # Linux can briefly report a dead task (X) while releasing its PID.
+        # Keep the same terminal assertion and never accept an active child.
+        deadline = time.monotonic() + 0.5
+        while process_state == "X" and time.monotonic() < deadline:
+            time.sleep(0.01)
+            process_state = state.read_text().split()[2]
     except (FileNotFoundError, ProcessLookupError):
         # The child can disappear between observing /proc and reading it.
         return

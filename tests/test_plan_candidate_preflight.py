@@ -361,7 +361,7 @@ def test_valid_candidate_delivers_execution_facts_to_actual_critic_caller(tmp_pa
         "task_map": _task_map(), "source_index": _source_index(),
         "source_index_ref": "inline:source-index", "plan_md": "# Plan",
     }}])
-    harness._checkout_fanout_reader = lambda *args: None
+    harness._checkout_fanout_reader = lambda role, target_ref, **kwargs: None
     from zf.core.cost.tracker import CostTracker
     CostTracker(harness.state_dir / "cost.jsonl").record_usage(
         "planner", 100, 20, model="unknown-model",
@@ -1404,4 +1404,10 @@ def test_blocking_plan_checks_candidate_reader_seats_and_paths_before_critic(tmp
     row.update(role_instance="verify-lane-1", plan_reads={"task_map": ["$.tasks[0]"]})
     assert len(reader_errors()) == 1
     row["role_instance"] = "verify-lane-0"
+    # A valid seat does not cover another task's same-named, task-local AC.
+    row["acceptance"][0]["task_id"] = "TASK-2"
+    mismatch, = reader_errors()
+    assert "missing=[('TASK-1', 'AC-1')]" in mismatch["message"]
+    assert "unknown=[('TASK-2', 'AC-1')]" in mismatch["message"]
+    row["acceptance"][0]["task_id"] = "TASK-1"
     assert reader_errors() == []

@@ -91,6 +91,59 @@ def fail_reader_child_operations(
 
 
 class FanoutTimeoutOperationsMixin:
+    def _reader_result_preempts_timeout(
+        self, manifest: dict, dispatch: ZfEvent, *, deadline: float, now: float,
+    ) -> bool:
+        """Give a durable admission priority over silence in the same watcher tick."""
+        from zf.runtime.reader_respawn_continuation import reader_dispatch_call_identity
+
+        if manifest.get("topology") != "fanout_reader" or dispatch.origin != "kernel" or dispatch.actor != "zf-cli":
+            return False
+        identity = reader_dispatch_call_identity(dispatch.payload)
+        if not identity or not all(identity.values()):
+            return False
+        # The idle check and the provider can race. Re-read at the failure
+        # boundary, including a result that arrived after the sweep snapshot.
+        events = self.event_log.read_all()
+        index = next((i for i, e in enumerate(events) if e.id == dispatch.id), None)
+        if index is None:
+            return False
+        tail = events[index + 1:]
+        slot = ("fanout_id", "child_id")
+        if any(e.type in {"fanout.child.dispatched", "fanout.child.completed", "fanout.child.failed"}
+               and e.origin == "kernel" and all(e.payload.get(k) == dispatch.payload.get(k) for k in slot)
+               for e in tail):
+            return True
+        admitted = [e for e in tail if e.type == "workflow.call.result.admitted"
+                    and e.origin == "kernel" and e.actor == "zf-cli"
+                    and e.payload.get("admission_status") == "admitted"
+                    and all(e.payload.get(k) == v for k, v in identity.items())]
+        if len(admitted) != 1:
+            return False
+        receipt = admitted[0]
+        at = self._event_epoch(receipt)
+        now = max(now, self._now())
+        source_id = receipt.payload.get("source_event_id")
+        if not source_id or at <= 0 or at > now or (deadline and at >= deadline):
+            return False
+        sources = [e for e in tail if e.id == source_id]
+        if not sources:
+            # Semantic submit writes admission before the child result. A crash
+            # in this gap cannot extend the stage deadline or wait indefinitely.
+            return (not deadline or now < deadline) and now - at < self._fanout_child_idle_threshold(dispatch.payload)
+        if len(sources) != 1:
+            return False
+        source = sources[0]
+        if (source.actor != dispatch.payload.get("role_instance")
+                or any(source.payload.get(k) != v for k, v in identity.items())
+                or any(source.payload.get(k) != dispatch.payload.get(k) for k in slot)):
+            return False
+        # Reuse normal report validation, including negative semantic verdicts.
+        self._maybe_update_reader_fanout(source)
+        return any(e.type in {"fanout.child.completed", "fanout.child.failed"} and e.origin == "kernel"
+                   and all(e.payload.get(k) == dispatch.payload.get(k) for k in slot)
+                   for e in self.event_log.read_all()[index + 1:])
+
     def _reconcile_partial_reader_timeouts(self, events: list[ZfEvent]) -> bool:
         """Repair the legacy premature aggregate, retaining every child outcome.
 

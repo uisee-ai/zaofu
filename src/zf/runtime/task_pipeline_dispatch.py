@@ -81,7 +81,7 @@ def dispatch_task_pipeline_stage(
             f"Task Pipeline role {role.instance_id} must be on_demand"
         )
 
-    workspace_generation = 1
+    workspace_generation = operation_generation if entry_mode == "verify_only" else 1
     from zf.runtime.task_workspaces import TaskWorkspaceBusyError, TaskWorkspaceManager
 
     workspace_manager = TaskWorkspaceManager(
@@ -113,6 +113,7 @@ def dispatch_task_pipeline_stage(
             task,
             generation_context,
             project_root=Path(runtime.project_root),
+            runtime=runtime,
         )
     )
     try:
@@ -222,6 +223,13 @@ def dispatch_task_pipeline_stage(
         operation_ids=stage_operation_ids | {operation_identity.operation_id},
         attempt_rows=attempt_rows,
     )
+    if resume := assignment.get("resume_placement_epoch"):
+        if placement_epoch != resume + 1:
+            raise TaskPipelineWaiting("placement_changed", "Unsent placement is no longer current")
+        from zf.runtime.provider_interactive_prompt import live_provider_interactive_prompt_marker
+        if marker := live_provider_interactive_prompt_marker(runtime.transport, role.instance_id):
+            raise TaskPipelineWaiting(f"provider_interactive:{marker}", "provider input not sent")
+        placement_epoch = resume
     role_config_digest = _role_config_digest(runtime, role, task)
     from zf.runtime.execution_profiles import resolve_execution_profile
 
@@ -267,7 +275,6 @@ def dispatch_task_pipeline_stage(
     operation_payload: dict[str, Any] = {
         "workflow_run_id": workflow_run_id,
         "frontier_owner": normal_frontier_owner(runtime.config),
-        "flow_kind": str(generation_context.get("flow_kind") or ""),
         "trace_id": workflow_run_id,
         # Result protocol selection is scoped by Flow kind in composite
         # configs.  Carry the admitted kind into the stage operation so the

@@ -194,3 +194,65 @@ def test_only_a_binding_oa_decision_exposes_hydratable_team_sources(evidence):
     applied.payload["applied"] = True
     plan.payload["plan_artifact_package_digest"] = "stale"
     assert current() == {}
+
+
+@pytest.mark.parametrize("fault", [
+    "", "private", "stale_generation", "other_attempt", "other_commit", "wrong_ref", "other_source",
+    "not_selected", "modified_bytes",
+])
+def test_judge_can_read_only_the_current_admitted_candidate_report(evidence, fault):
+    from zf.runtime.artifact_read_ledger import build_attempt_source_manifest, read_attempt_artifact
+    from zf.runtime.goal_closure_bridge import GoalClosureBridgeMixin
+
+    e = evidence
+    invocation = {"operation_id": "qa-op", "attempt_id": "qa-attempt", "dispatch_id": "qa-dispatch",
+                  "request_hash": "b" * 64}
+    identity = {**invocation, **e.candidate, "workflow_run_id": e.run, "target_commit": e.target,
+                "task_map_generation": e.generation, "producer_role": "candidate-reader"}
+    result = {**identity, "schema_version": "verification-result.v1", "verification_owner": "candidate_verify",
+              "verdict": "passed", "summary": "Python 3.11 discovered 25 tests"}
+    for name, field in (("stale_generation", "task_map_generation"), ("other_attempt", "attempt_id"),
+                        ("other_commit", "target_commit")):
+        if fault == name:
+            result[field] = "unrelated"
+
+    def store(body):
+        return write_immutable_json_sidecar(e.state, body, root="test/verify", kind="fixture",
+                                            schema_version=body["schema_version"], created_by="test")
+
+    control = store(result)
+    envelope = store({"schema_version": "call-result-envelope.v1", "identity": identity,
+                      "source_event_ids": ["qa-finished"], "execution": {"status": "completed"},
+                      "control_result": control})
+    e.reader.payload.update(**invocation, admission_status="admitted", envelope_ref=envelope,
+                            control_result_ref=control, source_event_id="qa-finished")
+    if fault == "private":
+        control["access_scope"] = {"role": "private"}
+    if fault == "other_source":
+        e.reader.payload["source_event_id"] = "elsewhere"
+    if fault == "wrong_ref":
+        e.reader.payload["control_result_ref"] = e.control
+    if fault == "modified_bytes":
+        (e.state / control["ref"]).write_text("{}", encoding="utf-8")
+    if fault == "not_selected":
+        e.batch["readers"] = []
+    bridge = GoalClosureBridgeMixin()
+    bridge.state_dir, bridge.project_root, bridge.config = e.state, e.runtime.project_root, e.runtime.config
+    scope = {"workflow_run_id": e.run, "candidate_head_commit": e.target, "task_map_generation": e.generation}
+    contract = bridge._goal_closure_read_contract(
+        e.events, workflow_run_id=e.run, goal_id="goal", identity={**scope, "judge_batch_admissions": e.batch},
+        claim_set={}, payload=scope,
+    )
+    grants = [d for d in contract["input_refs"] if d["kind"] == "candidate_verification_result"]
+    if fault:
+        assert grants == []
+        return
+    (grant,) = grants
+    assert contract["input_result_refs"] == [envelope["ref"]]
+    assert all(r["source_id"] != grant["source_id"] for r in contract["required_reads"])
+    manifest = build_attempt_source_manifest(workflow_run_id=e.run, task_id="anchor", attempt_id="judge",
+                                             dispatch_id="judge", sources=contract["input_refs"])
+    read = read_attempt_artifact(e.state, manifest=manifest, source_id=grant["source_id"],
+                                 artifact_id=grant["artifact_id"], json_path="$", actor="judge",
+                                 purpose="thin-judge-goal-closure", record=False)
+    assert json.loads(read["content"])["summary"] == result["summary"]

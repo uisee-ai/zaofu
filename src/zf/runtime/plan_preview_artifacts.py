@@ -63,6 +63,28 @@ def approval_artifact_refs(
     return refs
 
 
+def verify_review_task_map(
+    payload: Mapping[str, Any], package: Mapping[str, Any], port: Mapping[str, Any], *,
+    state_dir: Path, project_root: Path | None,
+) -> None:
+    """Accept a fanout copy only when it matches the immutable port in the same run."""
+    from zf.runtime.call_result_envelope import canonical_json_sha256
+
+    declared = str(payload.get("task_map_ref") or "")
+    run = payload.get("workflow_run_id") or payload.get("trace_id")
+    if run and run != package["workflow_run_id"]:
+        raise ValueError("plan package workflow mismatch")
+    if declared == port["ref"]:
+        return
+    bound = json.loads(read_preview_artifact(
+        port["ref"], digest=port["sha256"], state_dir=state_dir, project_root=project_root))
+    incoming = json.loads(read_preview_artifact(
+        declared, state_dir=state_dir, project_root=project_root))
+    if (not run or not isinstance(bound, dict) or not isinstance(bound.get("tasks"), list)
+            or canonical_json_sha256(incoming) != canonical_json_sha256(bound)):
+        raise ValueError("plan package task map mismatch")
+
+
 def preview_package_artifacts(
     payload: Mapping[str, Any], *, state_dir: Path, project_root: Path | None,
 ) -> tuple[list[dict[str, str]], str]:
@@ -121,11 +143,31 @@ def preview_package_artifacts(
         ports = [*package["produced"], *package["inherited"]]
         task_map = next((p for p in ports if p["logical_name"] == "task_map"), None)
         if task_map and payload.get("task_map_ref"):
-            expected = preview_artifact_path(str(payload["task_map_ref"]), state_dir=state_dir, project_root=project_root)
-            actual = preview_artifact_path(task_map["ref"], state_dir=state_dir, project_root=project_root)
-            if expected != actual:
-                raise ValueError("plan package task map mismatch")
-        return [{"name": p["logical_name"], "ref": p["ref"], "sha256": p["sha256"]} for p in ports], ""
+            verify_review_task_map(payload, package, task_map, state_dir=state_dir, project_root=project_root)
+        rows = [{"name": p["logical_name"], "ref": p["ref"], "sha256": p["sha256"]} for p in ports]
+        # The engineering package owns executable ports. A separately signed
+        # review bundle can supply the original PRD for this exact approval.
+        if payload.get("plan_preview_bundle_ref"):
+            bundle, error = read_plan_preview_bundle(payload, state_dir=state_dir, project_root=project_root)
+            if error:
+                return rows, error
+            if (payload.get("plan_id") and bundle.get("source_event_id") == payload["plan_id"]
+                    and bundle.get("workflow_run_id") == package["workflow_run_id"]):
+                for item in bundle.get("artifacts") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    name = str(item.get("name") or "")
+                    ref = str(item.get("ref") or "")
+                    digest = str(item.get("sha256") or "")
+                    if not (name.startswith("requirement_") and ref.lower().endswith((".md", ".markdown"))
+                            and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)):
+                        continue
+                    source = {"name": name, "ref": ref, "sha256": digest}
+                    if any(row["name"] == name and row != source for row in rows):
+                        return rows, "conflicting approval source"
+                    if source not in rows:
+                        rows.append(source)
+        return rows, ""
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return [], str(exc)
 

@@ -98,7 +98,9 @@ def test_new_reader_checkpoint_supersedes_inherited_history_without_fallback(tmp
         assert body['report_draft'] == 'New report'
 
 
-def test_fresh_reader_retry_reads_pinned_checkpoint_without_accepting_it(tmp_path):
+@pytest.mark.parametrize("launcher", ["zf", "/opt/releases/zaofu/workflow/.venv/bin/zf"])
+def test_fresh_reader_retry_reads_pinned_checkpoint_without_accepting_it(tmp_path, monkeypatch, launcher):
+    monkeypatch.setenv("ZF_CLI_CMD", launcher)
     values = checkpoint_and_fail(tmp_path)
     state, log, runtime, old, token, record, _ = values
     current, binding, manifest = retry(values)
@@ -112,7 +114,8 @@ def test_fresh_reader_retry_reads_pinned_checkpoint_without_accepting_it(tmp_pat
     pack = build_input_recovery(state_dir=state, manifest=manifest, events=log.read_all(),
         identity={'actor': 'verify'}, required=[], reads=[])
     assert '--predecessor' in pack['commands']['predecessor_work_record_read']
-    assert len(json.dumps(pack).encode()) <= 8192
+    # Match the CLI's UTF-8 JSON and the trailing newline emitted by print().
+    assert len((json.dumps(pack, ensure_ascii=False) + "\n").encode("utf-8")) <= 8192
     assert not any(e.type == 'task.done' for e in log.read_all())
 
 
@@ -178,3 +181,60 @@ def test_handoff_replay_keeps_frozen_digest(tmp_path):
     replay = next(s for s in payload['input_refs'] if s['source_id'] == 'reader-handoff')
     assert replay['sha256'] == original['sha256']
     assert hydrate_sidecar_ref(state, replay).payload['target']['operation_id'] == current['operation_id']
+
+
+def test_product_retry_rebinds_only_derived_handoff_reads(tmp_path):
+    from tests.test_product_acceptance_agent import _product_reader
+    from zf.core.config.product_acceptance_agent import PRODUCT_AGENT
+    from zf.runtime.reader_retry_reads import explicit_retry_reads
+
+    runtime, token, op, _, _ = _product_reader(tmp_path, 'Answer 42')
+    state, log = runtime.state_dir, runtime.event_log
+    record = publish_work_record(state_dir=state, event_log=log, operation_id=op['operation_id'],
+        role=PRODUCT_AGENT, credential=token, request_id='first', record_body={
+            'completed_actions': ['Checked the first product journey'], 'pending': ['Check the rest'],
+            'next_step': 'Recheck current requirements', 'evidence_files': [], 'report_draft': 'Not final'})
+    values = state, log, runtime, op, token, record, None
+    from zf.runtime.workflow_activity import project_workflow_activity
+
+    run = op['workflow_run_id']
+    runtime.event_writer.emit('run.started', payload={'workflow_run_id': run})
+    digests, previous = set(), set()
+    for _ in range(3):
+        previous.add(op['operation_id'])
+        values = fail_current(values, op)
+        dispatch = values[-1]
+        result = runtime._rerun_fanout_child(dispatch.payload['fanout_id'], dispatch.payload['child_id'])
+        assert result.action == 'rerun_fanout_child', result.reason
+        events = log.read_all()
+        fresh = next(e for e in reversed(events) if e.type == 'fanout.child.dispatched')
+        op = reduce_workflow_operations(events)[fresh.payload['operation_id']]
+        service = SemanticResultSubmitService(state_dir=state, event_log=log, event_writer=runtime.event_writer)
+        binding, manifest, _ = authorize_work_record(service, op['operation_id'], PRODUCT_AGENT, token)
+        assert predecessor_work_record(state, manifest, binding)[0] == record['work_record_ref']
+        handoff, = [s for s in manifest['sources'] if s['source_id'] == 'reader-handoff']
+        child = fresh.payload['payload']
+        row, = [r for r in child['required_reads'] if r['source_id'] == 'reader-handoff']
+        assert row['artifact_sha256'] == handoff['sha256'] and handoff['sha256'] not in digests
+        digests.add(handoff['sha256'])
+        activity, live = project_workflow_activity(events, run)
+        assert op['operation_id'] in activity['active_operation_ids']
+        assert previous.isdisjoint(activity['blocked_operation_ids'])
+        assert previous.isdisjoint(item['operation_id'] for item in live)
+        assert all(reduce_workflow_operations(events)[key]['status'] == 'failed' for key in previous)
+    from dataclasses import replace
+
+    # Keep the preceding failure visible if the last dispatch is absent,
+    # unauthenticated or inconsistent with its admitted operation.
+    predecessor = op['parent_operation_id']
+    for altered in [None, replace(fresh, origin='agent'), replace(fresh, causation_id='unrelated'),
+                    replace(fresh, payload={**fresh.payload, 'retry_of_run_id': 'other'}),
+                    *(replace(fresh, payload={**fresh.payload, 'payload': {**child, key: 'other'}})
+                      for key in ('target_commit', 'retry_of_operation_id', 'task_map_generation', 'request_hash'))]:
+        replay = [altered if e is fresh else e for e in events if e is not fresh or altered]
+        assert predecessor in project_workflow_activity(replay, run)[0]['blocked_operation_ids']
+    without_start = [e for e in events if e.id != op['started_event_id']]
+    assert predecessor in project_workflow_activity(without_start, run)[0]['blocked_operation_ids']
+    custom = {**row, 'min_returned_bytes': 256}
+    retained = explicit_retry_reads(runtime, {**child, 'required_reads': [row, custom]}, op['operation_id'])
+    assert retained == [custom]

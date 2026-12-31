@@ -25,8 +25,9 @@ def finish(c, rows):
 
 def test_public_answer_items_survive_without_commentary_or_duplicate_completion():
     part = completed("one", "设计\n\n```py\nx = 1\n```", "partial_answer")
-    reply, _ = finish(client(), [completed("progress", "正在检查", "commentary"),
+    reply, live = finish(client(), [completed("progress", "正在检查", "commentary"),
                                  part, part, completed("two", "验证\n尾部约束")])
+    assert any(msg.type == "status" and msg.raw.get("public_commentary_id") == "progress" for msg in live)
     assert reply == "设计\n\n```py\nx = 1\n```\n\n验证\n尾部约束"
 
 

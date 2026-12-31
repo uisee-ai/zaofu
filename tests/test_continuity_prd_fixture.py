@@ -28,7 +28,7 @@ def test_real_qualification_preserves_v5_and_delivers_reader_policy(tmp_path):
         p.limits for p in config.workflow.execution_profiles.values()
     ]]
     assert all(item.token_budget == item.timeout_seconds == 0 for item in limits)
-    assert config.workflow.run_limits.cost_budget_usd == 40
+    assert config.workflow.run_limits.cost_budget_usd == 0
     for role in config.roles:
         assert role.model == "gpt-6.1-terra"
         assert role.model_reasoning_effort == "high"

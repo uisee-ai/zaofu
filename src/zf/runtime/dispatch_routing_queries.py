@@ -421,8 +421,12 @@ class DispatchRoutingQueriesMixin:
                 return role
             return None
 
-        # Unassigned with no topology metadata: first available non-orchestrator.
+        # Light fanout roles have no task.assigned trigger. A fresh code change
+        # must not occupy a reviewer or fall through to one while a writer is busy.
+        writer_scope = self._scope_suggests_writer_role(list(getattr(task.contract, "scope", []) or []))
         for role in self.config.roles:
+            if writer_scope and role.role_kind == "reader":
+                continue
             if is_configured_orchestrator_role(self.config, role):
                 continue
             if not self._role_supports_task_skills(role, task):

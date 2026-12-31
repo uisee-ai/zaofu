@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import subprocess
 from pathlib import Path
@@ -68,11 +69,7 @@ def build_flow_submit_preview(
             "artifact_refs": [str(intake_path)],
         }
     request_id = str(manifest.get("request_id") or _request_id_from_path(intake_path))
-    # Intake/matrix artifacts are durable request inputs and may intentionally
-    # live in the project tree.  Submit preflight and preview are runtime
-    # projections: rewriting them on every submit must not dirty a project and
-    # block its subsequent ship.  Keep explicit --output as the caller's
-    # deliberate escape hatch, otherwise place them under the configured state.
+    # Keep runtime projections in the configured state directory to avoid dirtying the ship target.
     config = load_config(config_path)
     state_dir = _state_dir_for_config(config_path, config)
     projection_dir = state_dir / "artifacts" / "workflow" / request_id
@@ -171,11 +168,8 @@ def build_flow_submit_preview(
                 allow_missing_env=allow_missing_env,
             )
     elif request_projection and flow_parameters and _normalize_request_kind(flow_kind or str(manifest.get("kind") or "")) == "prd":
-        from zf.runtime.workflow_controller_candidate import materialize_controller_candidate
-        effective_config_path = materialize_controller_candidate(
-            base_path=config_path.resolve(), request_id=request_id,
-            short_spec={"flow_family": "PrdFlow", "parameters": dict(flow_parameters)},
-        )
+        from zf.runtime.full_prd_review import prd_candidate
+        effective_config_path = prd_candidate(config_path, state_dir, request_projection, flow_parameters)
         if effective_config_path != config_path.resolve():
             report = build_flow_preflight_report(
                 effective_config_path, flow_kind="prd", intake_path=intake_path,
@@ -184,6 +178,10 @@ def build_flow_submit_preview(
     resolved_kind = _normalize_request_kind(
         flow_kind or str(manifest.get("kind") or report.get("flow_kind") or "")
     )
+    if resolved_kind == "prd" and task_id:
+        from zf.runtime.light_prd_admission import check_preview_task
+        if conflict := check_preview_task(load_config(effective_config_path), state_dir, task_id):
+            request_blockers.append(conflict)
     if resolved_kind == "auto":
         from zf.runtime.workflow_request_routing import unresolved_route_blocker
         request_blockers.append(unresolved_route_blocker())
@@ -200,9 +198,11 @@ def build_flow_submit_preview(
                 "severity": "STOP", "kind": "workflow_selected_route_inputs_missing",
                 "message": ", ".join(missing), "safe_auto_fix": False,
             })
+    from zf.runtime.workflow_registered_controller import submit_reader_source
+    reader_source = submit_reader_source(config_path.parent, config, request_projection, manifest, resolved_kind)
     source_ref_blockers = _submit_source_ref_blockers(
         config_path=config_path,
-        source_ref=str(manifest.get("source_ref") or ""),
+        source_ref=reader_source,
         flow_kind=resolved_kind,
     )
     resolved_task_id = _resolve_submit_task_id(task_id, request_id=request_id, kind=resolved_kind)
@@ -295,7 +295,7 @@ def build_flow_submit_preview(
                 if isinstance(manifest.get("source_refs"), dict)
                 else {}
             ),
-            "source_ref": str(manifest.get("source_ref") or ""),
+            "source_ref": reader_source,
             "source_root": str(manifest.get("source_root") or ""),
             "target_root": str(manifest.get("target_root") or ""),
             "intake_ref": canonical_intake_ref,
@@ -332,7 +332,7 @@ def build_flow_submit_preview(
                 synthesis_result_ref=synthesis_result_ref,
                 preflight={
                     **_public_preflight_report(report),
-                    "blockers": blockers,
+                    "status": status, "blockers": blockers,
                     "resolved_pattern_id": resolved_pattern_id,
                 },
                 flow_kind=resolved_kind,
@@ -514,13 +514,22 @@ def apply_flow_submit(
     output: Path | None = None,
     allow_missing_env: bool = False,
     runtime_timeout_seconds: float | None = None,
+    causation_id: str | None = None,
     project_root: Path | None = None,
+    integration_manifest_sha256: str = "",
 ) -> dict[str, Any]:
     config_path, intake_path, bound_root = bind_project_paths(config_path, intake_path, project_root)
     config = load_config(config_path)
     state_dir = _state_dir_for_config(config_path, config)
     state_dir.mkdir(parents=True, exist_ok=True)
     manifest_path, _manifest = _load_manifest_for_intake(intake_path)
+    # Only the integration action can recheck the actor, source version and route before admission.
+    refs = _manifest.get("source_refs")
+    if manifest_path and isinstance(refs, dict) and refs.get("integration_review"):
+        if integration_manifest_sha256 != sha256(manifest_path.read_bytes()).hexdigest():
+            message = "Review this external request from Issues or Features before submitting"
+            return {"status": "STOP", "reason": message, "blockers": [
+                {"severity": "STOP", "kind": "integration_review_required", "message": message}]}
     if manifest_path is not None:
         from zf.runtime.workflow_requests import (
             register_workflow_intake,
@@ -571,10 +580,12 @@ def apply_flow_submit(
     task = str(payload.get("task_id") or "")
     handoff = {}
     if preview["status"] != "STOP":
+        from zf.runtime.execution_preflight import environment_blockers
+        if missing := environment_blockers(config, check_tools=True):
+            return {**preview, "status": "STOP", "reason": missing[0]["message"], "blockers": missing}
         handoff = prepare_workflow_consumer(config_path=config_path, state_dir=state_dir, writer=writer, payload=payload)
         if handoff.get("status") == "STOP":
             return {**preview, **handoff}
-    if preview["status"] != "STOP":
         _pin_submitted_run_contract(
             state_dir=state_dir,
             preview=preview,
@@ -614,6 +625,7 @@ def apply_flow_submit(
             )
     submit_requested = writer.append(ZfEvent(
         type="workflow.submit.requested",
+        causation_id=causation_id,
         actor=str(payload.get("requested_by") or "zf-cli"),
         task_id=task,
         correlation_id=correlation_id,
@@ -780,7 +792,7 @@ def apply_flow_submit(
         entry_payload = {
             **payload,
             "pdd_id": correlation_id,
-            "feature_id": correlation_id,
+            "feature_id": invoke_payload.get("feature_id") or correlation_id,
             "workflow_run_id": correlation_id,
             "trace_id": correlation_id,
             "flow_kind": kind,
@@ -912,6 +924,8 @@ def _submit_payload_to_workflow_invoke(payload: dict[str, Any]) -> dict[str, Any
         "requested_by": str(payload.get("requested_by") or "zf-cli"),
         "reason": str(payload.get("reason") or "workflow submit accepted"),
         "source": "workflow-submit",
+        **({"feature_id": source_refs["feature_id"], "pdd_id": source_refs["integration_review"]}
+           if source_refs.get("integration_review") and source_refs.get("feature_id") else {}),
         **({"software_program_ref": dict(payload["software_program_ref"])} if payload.get("software_program_ref") else {}),
         "source_refs": dict(source_refs),
         "workflow_input_manifest_ref": str(payload.get("workflow_input_manifest_ref") or ""),

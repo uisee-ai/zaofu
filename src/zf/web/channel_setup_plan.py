@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from zf.runtime.channel_contracts import discussion_engine_mode
@@ -13,6 +14,8 @@ def normalize_channel_setup_submit_payload(
     raw_payload: dict[str, Any],
     *,
     config: Any | None = None,
+    main_backend: str = "",
+    main_model: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
     allowed_keys = {
         "channel_id",
@@ -39,6 +42,13 @@ def normalize_channel_setup_submit_payload(
     )
     if override_error:
         return {}, {}, override_error
+    provider = {
+        "codex-headless": "codex",
+        "claude-headless": "claude-code",
+        "antigravity-headless": "antigravity",
+    }.get(main_backend)
+    if provider and not overrides.get("backend") and not overrides.get("model"):
+        overrides.setdefault("backend", provider)
     materialized, error = materialize_channel_template(
         template_id,
         overrides=overrides,
@@ -54,6 +64,21 @@ def normalize_channel_setup_submit_payload(
     )
     if profile_error:
         return {}, {}, profile_error
+    # Resolve pins and provider identity before freezing the selection. The
+    # second pass signs the same ordinary role overrides that execution reads.
+    if provider and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,127}", main_model):
+        roles = dict(overrides.get("role_overrides") or {})
+        inherited = {}
+        for row in profile_rows:
+            role = row["channel_role"]
+            slot = roles.get(role, {})
+            if row["provider"] == provider and not row["model"] and not slot.get("profile_id"):
+                inherited[role] = {**slot, "model": main_model}
+        if inherited:
+            overrides["role_overrides"] = {**roles, **inherited}
+            return normalize_channel_setup_submit_payload(
+                {**raw_payload, "overrides": overrides}, config=config,
+            )
 
     mode = str(raw_payload.get("mode") or "").strip()
     if not mode:
@@ -181,6 +206,13 @@ def _normalize_channel_setup_overrides(
     if not isinstance(raw_overrides, dict):
         return {}, "submit_payload.overrides must be a mapping"
     overrides = dict(raw_overrides)
+    if "provider" in overrides:
+        provider = overrides.pop("provider")
+        if not isinstance(provider, str) or not provider.strip():
+            return {}, "overrides.provider must be a non-empty backend name"
+        if "backend" in overrides and overrides["backend"] != provider.strip():
+            return {}, "overrides.provider conflicts with overrides.backend"
+        overrides["backend"] = provider.strip()
     disabled_roles = overrides.pop("disabled_roles", None)
     if disabled_roles is None:
         return overrides, ""

@@ -1,3 +1,6 @@
+import { deliveryLabel, useDeliveries } from "./useThreadDelivery";
+import type { ThreadUpdates } from "./useThreadUnread";
+import { useUiPreferences } from "../../app/UiPreferences";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
@@ -6,11 +9,9 @@ import {
   ChevronDown,
   ChevronRight,
   Edit3,
-  FilePlus2,
   MoreHorizontal,
   Pin,
   PinOff,
-  Plus,
   Search,
   ShieldCheck,
   Sparkles,
@@ -23,25 +24,25 @@ import {
   type MainBotThreadSummary,
   type ThreadAttentionBucket,
 } from "../../api/mainBotClient";
-import { providerLabel, relativeTimeShort } from "./types";
+import { chatTitle, providerLabel, relativeTimeShort } from "./types";
 
 interface ThreadAttentionSidebarProps {
   projectId: string;
   threads: MainBotThreadSummary[];
+  unread: ThreadUpdates;
   counts: Record<ThreadAttentionBucket, number>;
   activeThreadId: string;
   gitHooks?: MainBotGitHooksStatus | null;
   includeArchived: boolean;
   onToggleIncludeArchived: () => void;
+  onClose?: () => void;
   onSelectThread: (threadId: string) => void;
-  onCreateThread: (scopeKind: "project" | "scratch") => void;
+  newChatActions?: React.ReactNode;
   onRenameThread: (threadId: string, title: string) => Promise<void>;
   onTogglePin: (thread: MainBotThreadSummary) => Promise<void>;
   onPromoteScratch: (thread: MainBotThreadSummary) => Promise<void>;
   onSettleThread: (thread: MainBotThreadSummary) => Promise<void>;
   onArchiveThread: (thread: MainBotThreadSummary) => Promise<void>;
-  collapsed?: boolean;
-  onToggleCollapse?: () => void;
 }
 
 function renderHighlightedSnippet(snippet: string) {
@@ -64,6 +65,7 @@ const BUCKET_META: Record<
   { label: string; tone: string }
 > = {
   needs_you: { label: "Needs You", tone: "err" },
+  attention: { label: "Needs attention", tone: "warn" },
   working: { label: "Working", tone: "brand" },
   pinned: { label: "Pinned", tone: "warn" },
   active: { label: "Active", tone: "neutral" },
@@ -72,19 +74,22 @@ const BUCKET_META: Record<
 export function ThreadAttentionSidebar({
   projectId,
   threads,
+  unread,
   counts,
   activeThreadId,
   gitHooks,
   includeArchived,
   onToggleIncludeArchived,
+  onClose,
   onSelectThread,
-  onCreateThread,
+  newChatActions,
   onRenameThread,
   onTogglePin,
   onPromoteScratch,
   onSettleThread,
   onArchiveThread,
 }: ThreadAttentionSidebarProps) {
+  const { t } = useUiPreferences();
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<MainBotSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -134,6 +139,7 @@ export function ThreadAttentionSidebar({
   const grouped = useMemo(() => {
     const map: Record<ThreadAttentionBucket, MainBotThreadSummary[]> = {
       needs_you: [],
+      attention: [],
       working: [],
       pinned: [],
       active: [],
@@ -154,8 +160,19 @@ export function ThreadAttentionSidebar({
     await onRenameThread(threadId, trimmed);
   };
 
+  const deliveries = useDeliveries();
   const renderThreadRow = (thread: MainBotThreadSummary) => {
+    const latest = deliveries?.feed?.items.find(item => item.thread_id === thread.thread_id);
     const isActive = thread.thread_id === activeThreadId;
+    const update = unread.get(thread.thread_id);
+    const state = thread.latest_state;
+    const reply = thread.pending_count > 0 || state?.startsWith("waiting_") ? "Waiting for input"
+      : thread.bucket === "working" ? "Running"
+      : state === "failed" ? "Reply failed"
+      : ["interrupted", "cancelled", "abandoned"].includes(state) ? "Reply interrupted"
+      : update === "reply" ? "New reply" : "";
+    const progress = latest && !deliveries?.error && (!reply || update === "delivery" || latest.status === "running")
+      ? deliveryLabel(latest) : reply;
     const isEditing = editingId === thread.thread_id;
     const isScratch = thread.scope_kind === "scratch";
 
@@ -164,13 +181,14 @@ export function ThreadAttentionSidebar({
         key={thread.thread_id}
         className={`mb-thread-row ${isActive ? "is-active" : ""} bucket-${thread.bucket}`}
         data-testid={`mb-thread-item-${thread.thread_id}`}
+        data-unread={!!update}
       >
         {isEditing ? (
           <div className="mb-thread-edit-wrap">
             <input
               ref={editInputRef}
               className="mb-thread-edit-input"
-              aria-label="Rename thread"
+              aria-label={t("Rename thread")}
               value={editDraft}
               onChange={(e) => setEditDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -187,7 +205,7 @@ export function ThreadAttentionSidebar({
             <button
               type="button"
               className="mb-icon-btn"
-              aria-label="Save thread title"
+              aria-label={t("Save thread title")}
               onMouseDown={(e) => {
                 e.preventDefault();
                 void commitRename(thread.thread_id);
@@ -200,6 +218,8 @@ export function ThreadAttentionSidebar({
           <button
             type="button"
             className="mb-thread-select"
+            aria-current={isActive || undefined}
+            aria-description={update ? t("Unread updates") : undefined}
             onClick={() => onSelectThread(thread.thread_id)}
           >
             <div className="mb-thread-line-top">
@@ -207,40 +227,42 @@ export function ThreadAttentionSidebar({
                 className={`mb-thread-dot dot-${thread.bucket}`}
                 aria-hidden="true"
               />
-              <span className="mb-thread-title" title={thread.title}>
-                {thread.title || "Untitled chat"}
+              <span className="mb-thread-title" title={chatTitle(thread.title, thread.thread_id, projectId, t)}>
+                {chatTitle(thread.title, thread.thread_id, projectId, t)}
               </span>
               {thread.pending_count > 0 ? (
-                <span className="mb-count-pill tone-err" title="Needs your input">
+                <span className="mb-count-pill tone-err" title={t("Needs your input")}>
                   {thread.pending_count}
                 </span>
               ) : (
                 <span className="mb-thread-age">
-                  {relativeTimeShort(thread.latest_updated_at || thread.updated_at)}
+                  {t(relativeTimeShort(thread.latest_updated_at || thread.updated_at))}
                 </span>
               )}
             </div>
             <div className="mb-thread-line-sub">
               {isScratch ? (
-                <span className="mb-scope-tag scope-scratch">Scratch</span>
+                <span className="mb-scope-tag scope-scratch">{t("Scratch")}</span>
               ) : thread.scope_kind === "task" ? (
-                <span className="mb-scope-tag scope-task">Task</span>
+                <span className="mb-scope-tag scope-task">{t("Task")}</span>
               ) : null}
               {thread.latest_backend ? (
                 <span className="mb-thread-provider">
                   {providerLabel(thread.latest_backend)}
                 </span>
               ) : null}
-              {thread.goal_text ? (
+              {progress ? (
+                <span className="mb-thread-progress" title={t(progress)}>{t(progress)}</span>
+              ) : thread.goal_text ? (
                 <span className="mb-thread-goal-preview" title={thread.goal_text}>
-                  Goal: {thread.goal_text}
+                  {t("Goal:")} {thread.goal_text}
                 </span>
               ) : thread.turn_count > 0 ? (
                 <span className="mb-thread-turns">
-                  {thread.turn_count} {thread.turn_count === 1 ? "turn" : "turns"}
+                  {thread.turn_count} {thread.turn_count === 1 ? t("turn") : t("turns")}
                 </span>
               ) : (
-                <span className="mb-thread-turns">Ready</span>
+                <span className="mb-thread-turns">{t("Ready")}</span>
               )}
             </div>
           </button>
@@ -251,8 +273,8 @@ export function ThreadAttentionSidebar({
             <button
               type="button"
               className={`mb-icon-btn mb-thread-more-btn ${menuOpenId === thread.thread_id ? "is-active" : ""}`}
-              title="Thread options"
-              aria-label="Thread options"
+              title={t("Thread options")}
+              aria-label={t("Thread options")}
               aria-expanded={menuOpenId === thread.thread_id}
               onClick={(e) => {
                 e.stopPropagation();
@@ -277,7 +299,7 @@ export function ThreadAttentionSidebar({
                       void onPromoteScratch(thread);
                     }}
                   >
-                    <Sparkles size={13} /> Promote to Project
+                    <Sparkles size={13} /> {t("Promote to Project")}
                   </button>
                 )}
                 <button
@@ -286,11 +308,11 @@ export function ThreadAttentionSidebar({
                   className="mb-thread-menu-item"
                   onClick={() => {
                     setMenuOpenId(null);
-                    setEditDraft(thread.title);
+                    setEditDraft(chatTitle(thread.title, thread.thread_id, projectId, t));
                     setEditingId(thread.thread_id);
                   }}
                 >
-                  <Edit3 size={13} /> Rename
+                  <Edit3 size={13} /> {t("Rename")}
                 </button>
                 <button
                   type="button"
@@ -301,7 +323,7 @@ export function ThreadAttentionSidebar({
                     void onTogglePin(thread);
                   }}
                 >
-                  {thread.pinned ? <><PinOff size={13} /> Unpin</> : <><Pin size={13} /> Pin to top</>}
+                  {thread.pinned ? <><PinOff size={13} /> {t("Unpin")}</> : <><Pin size={13} /> {t("Pin to top")}</>}
                 </button>
                 <button
                   type="button"
@@ -312,7 +334,7 @@ export function ThreadAttentionSidebar({
                     void onSettleThread(thread);
                   }}
                 >
-                  <CheckCircle2 size={13} /> {thread.settled ? "Mark active" : "Mark settled"}
+                  <CheckCircle2 size={13} /> {thread.settled ? t("Mark active") : t("Mark settled")}
                 </button>
                 <button
                   type="button"
@@ -323,7 +345,7 @@ export function ThreadAttentionSidebar({
                     void onArchiveThread(thread);
                   }}
                 >
-                  <Archive size={13} /> {thread.archived ? "Restore" : "Archive"}
+                  <Archive size={13} /> {thread.archived ? t("Restore") : t("Archive")}
                 </button>
               </div>
             )}
@@ -336,28 +358,19 @@ export function ThreadAttentionSidebar({
   const settledAndArchived = [...grouped.settled, ...grouped.archived];
 
   return (
-    <aside className="mb-sidebar" aria-label="Agent Threads" data-testid="mb-sidebar">
+    <aside className="mb-sidebar" aria-label={t("Conversations")} data-testid="mb-sidebar">
+      {deliveries?.error && <button type="button" className="mb-btn-ghost" onClick={() => void deliveries.refresh()}>
+        {t("Delivery status unavailable")} · {t("Retry")}
+      </button>}
       <div className="mb-sidebar-head">
         <div className="mb-sidebar-cta-row">
-          <button
-            type="button"
-            className="mb-btn-primary mb-new-chat-btn"
-            data-testid="mb-new-chat-btn"
-            onClick={() => onCreateThread("project")}
-          >
-            <Plus size={14} strokeWidth={2.2} />
-            <span>New chat</span>
-          </button>
-          <button
-            type="button"
-            className="mb-btn-ghost mb-scratch-btn"
-            data-testid="mb-new-scratch-btn"
-            title="Start a lightweight scratch chat"
-            onClick={() => onCreateThread("scratch")}
-          >
-            <FilePlus2 size={14} strokeWidth={1.9} />
-            <span>Scratch</span>
-          </button>
+          <strong>{t("Conversations")}</strong>
+          {newChatActions}
+          {onClose && (
+            <button type="button" className="mb-icon-btn" aria-label={t("Close thread list")} onClick={onClose}>
+              <X size={16} />
+            </button>
+          )}
         </div>
 
         <div className="mb-search-box">
@@ -365,9 +378,9 @@ export function ThreadAttentionSidebar({
           <input
             type="search"
             className="mb-search-input"
-            aria-label="Search messages (FTS5)"
+            aria-label={t("Search messages")}
             data-testid="mb-fts-search-input"
-            placeholder="Search conversations…"
+            placeholder={t("Search conversations…")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -375,7 +388,7 @@ export function ThreadAttentionSidebar({
             <button
               type="button"
               className="mb-icon-btn"
-              aria-label="Clear search"
+              aria-label={t("Clear search")}
               onClick={() => setSearchQuery("")}
             >
               <X size={12} />
@@ -387,7 +400,7 @@ export function ThreadAttentionSidebar({
       {searchQuery.trim() ? (
         <div className="mb-search-results" data-testid="mb-fts-search-results">
           <div className="mb-bucket-header">
-            <span>Search results</span>
+            <span>{t("Search results")}</span>
             <span className="mb-bucket-count">
               {searching ? "…" : searchHits.length}
             </span>
@@ -405,7 +418,7 @@ export function ThreadAttentionSidebar({
               >
                 <div className="mb-search-hit-top">
                   <span className="mb-search-hit-title">
-                    {hit.thread_title || hit.thread_id}
+                    {chatTitle(hit.thread_title, hit.thread_id, projectId, t)}
                   </span>
                   <span className="mb-search-hit-role">{hit.role}</span>
                 </div>
@@ -416,13 +429,13 @@ export function ThreadAttentionSidebar({
             ))
           ) : (
             <p className="mb-empty-note">
-              {searching ? "Searching index…" : "No matching messages."}
+              {t(searching ? "Searching messages…" : "No matching messages.")}
             </p>
           )}
         </div>
       ) : (
         <div className="mb-thread-scroll">
-          {(["needs_you", "working", "pinned", "active"] as const).map((bucket) => {
+          {(["needs_you", "attention", "working", "pinned", "active"] as const).map((bucket) => {
             const list = grouped[bucket];
             if (!list.length && bucket !== "needs_you") return null;
             if (!list.length && bucket === "needs_you" && (counts.needs_you ?? 0) === 0) {
@@ -434,11 +447,11 @@ export function ThreadAttentionSidebar({
                 key={bucket}
                 className={`mb-bucket mb-bucket-${bucket}`}
                 data-testid={`mb-bucket-${bucket}`}
-                aria-label={meta.label}
+                aria-label={t(meta.label)}
               >
                 <div className="mb-bucket-header">
                   <span className={`mb-bucket-label tone-${meta.tone}`}>
-                    {meta.label}
+                    {t(meta.label)}
                   </span>
                   <span className={`mb-bucket-count tone-${meta.tone}`}>
                     {list.length}
@@ -458,7 +471,9 @@ export function ThreadAttentionSidebar({
                 onClick={() => setSettledOpen((open) => !open)}
               >
                 {settledOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>Settled & Archived</span>
+                <span>{t("Settled & Archived")}</span>
+                {!settledOpen && settledAndArchived.some(item => unread.has(item.thread_id)) &&
+                  <span className="mb-thread-dot dot-unread" role="img" aria-label={t("Unread updates")} />}
                 <span className="mb-bucket-count">{settledAndArchived.length}</span>
               </button>
               {settledOpen && (
@@ -469,7 +484,7 @@ export function ThreadAttentionSidebar({
                     className="mb-text-link mb-archive-toggle"
                     onClick={onToggleIncludeArchived}
                   >
-                    {includeArchived ? "Hide archived" : "Show archived threads"}
+                    {includeArchived ? t("Hide archived") : t("Show archived threads")}
                   </button>
                 </div>
               )}
@@ -484,7 +499,7 @@ export function ThreadAttentionSidebar({
           title={
             gitHooks?.has_hooks
               ? `Verified pre-push hook SHA-256: ${gitHooks.digest}`
-              : "No custom pre-push git hook detected"
+              : t("No custom pre-push git hook detected")
           }
           data-testid="mb-git-hooks-badge"
         >
@@ -492,7 +507,7 @@ export function ThreadAttentionSidebar({
           <span>
             {gitHooks?.has_hooks
               ? `Hooks · ${gitHooks.digest.replace(/^sha256:/i, "").slice(0, 8)}`
-              : "Git hooks · clean"}
+              : t("Git hooks · clean")}
           </span>
         </div>
         {!includeArchived && (counts.archived ?? 0) > 0 && (
@@ -501,7 +516,7 @@ export function ThreadAttentionSidebar({
             className="mb-text-link"
             onClick={onToggleIncludeArchived}
           >
-            +{counts.archived} archived
+            +{counts.archived} {t("archived")}
           </button>
         )}
       </footer>

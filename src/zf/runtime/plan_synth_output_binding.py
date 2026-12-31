@@ -18,7 +18,7 @@ def plan_synth_output_binding_issues(
 
     Older requests retain their original authority. New pure-critic requests
     permit verdict metadata and evidence citations, including historical
-    comparisons, while the current Planner owns executable structure.
+    comparisons, while the plan author owns executable structure.
     """
     if identity.get("plan_synth_verdict_only") is not True:
         return []
@@ -29,7 +29,7 @@ def plan_synth_output_binding_issues(
         "field": prefix + field,
         "code": "plan_synth_structural_output_forbidden",
         "message": f"Pure Plan critic cannot author {prefix}{field}; leave structural fields "
-                   "empty. The Kernel preserves the current admitted Planner artifacts. "
+                   "empty. The Kernel preserves the admitted plan artifacts. "
                    "Cite reviewed or historical inputs in evidence_refs instead.",
     } for prefix, body in bodies for field in _STRUCTURAL_FIELDS
       if body.get(field) not in (None, "", [], {})]

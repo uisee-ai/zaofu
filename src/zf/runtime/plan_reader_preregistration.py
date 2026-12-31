@@ -4,6 +4,14 @@ from zf.core.events import ZfEvent
 from zf.runtime.failure_kind import FAILURE_KIND_INFRA, failure_kind_from_payload
 
 
+def reportless_plan_failure(stage, children: list[dict]) -> bool:
+    """Let the Plan handler check the full roster before classifying a failed registration."""
+    return getattr(stage, "attempt_domain", "") == "plan" and all(
+        child.get("failure_class") == "reader_execution_failure"
+        and child.get("failure_kind") == FAILURE_KIND_INFRA for child in children
+    )
+
+
 def _same_run(event: ZfEvent, run: str) -> bool:
     ids = [v for v in (event.payload.get("workflow_run_id"), event.payload.get("trace_id"),
                        event.correlation_id) if v]
@@ -78,6 +86,24 @@ def preregistration_failures(
             return []
         failed[child] = event
     return list(failed.values()) if failed.keys() == roster.keys() else []
+
+
+def needs_preregistration_verdict(runtime, manifest: dict, synth_role: str) -> bool:
+    """Only a proven, unissued Plan batch can synthesize without any reports."""
+    stage_id = manifest.get("stage_id")
+    stage = next((s for s in runtime.config.workflow.stages if s.id == stage_id), None)
+    if not reportless_plan_failure(stage, manifest["children"]):
+        return False
+    role = next(iter(runtime._fanout_roles([synth_role])), None)
+    if not role or not runtime._is_plan_artifact_stage(
+        role=role, stage_id=stage_id, success_event=manifest["aggregate_config"].get("success_event", ""),
+        child_success_event="fanout.synth.completed",
+    ):
+        return False
+    return bool(preregistration_failures(
+        runtime.event_log.read_all(), fanout=manifest["fanout_id"], stage=stage_id,
+        run=manifest.get("trace_id"), trigger=manifest.get("trigger_event_id"),
+    ))
 
 
 def plan_failure_kind(events: list[ZfEvent], failure: ZfEvent) -> str:

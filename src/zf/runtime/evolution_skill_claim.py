@@ -52,6 +52,8 @@ def skill_comparison_claim(
     rows: Sequence[Mapping[str, Any]],
     *,
     status: str,
+    raw_status: str,
+    paired_lifts: Mapping[str, Any],
     attempt: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return a fail-closed claim scope for generic or Skill comparisons."""
@@ -120,6 +122,13 @@ def skill_comparison_claim(
     if required_arms not in ({"raw", "candidate"}, {"raw", "current", "candidate"}):
         reasons.append("skill_required_arms_invalid")
     coverage = _case_replicate_coverage(rows)
+    if set(coverage) != required_arms:
+        reasons.append("skill_arm_set_mismatch")
+    if raw_status != "candidate_better":
+        reasons.append(f"candidate_vs_raw_{raw_status}")
+    for comparison, pairs in paired_lifts["comparisons"].items():
+        if comparison.startswith("candidate_vs_") and pairs["regressed_pairs"]:
+            reasons.append(f"paired_gate_regression:{comparison}")
     for key in _duplicate_case_replicate_keys(rows):
         reasons.append(f"duplicate_case_replicate:{key}")
     candidate_cases = set(coverage.get("candidate", {}))
@@ -164,8 +173,8 @@ def skill_comparison_claim(
     }
 
 
-def _case_score_index(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
-    index: dict[str, float] = {}
+def _case_score_index(rows: Sequence[Mapping[str, Any]]) -> dict[str, tuple[float, bool | None]]:
+    index: dict[str, tuple[float, bool | None]] = {}
     for position, row in enumerate(rows, start=1):
         pairing = row.get("pairing") if isinstance(row.get("pairing"), Mapping) else {}
         replicate = int(pairing.get("replicate") or position)
@@ -175,15 +184,26 @@ def _case_score_index(rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
             key = f"{str(case.get('case_id') or '')}::{replicate}"
             if key in index:
                 raise EvolutionContractError(f"duplicate paired Skill observation {key}")
-            index[key] = float(case.get("score") or 0.0)
+            gate = case.get("gate_passed")
+            index[key] = (float(case["score"]), gate if isinstance(gate, bool) else None)
     return index
 
 
-def _paired_delta(left: Mapping[str, float], right: Mapping[str, float]) -> dict[str, Any]:
+def _paired_delta(
+    left: Mapping[str, tuple[float, bool | None]], right: Mapping[str, tuple[float, bool | None]],
+) -> dict[str, Any]:
     keys = sorted(set(left).intersection(right))
-    deltas = [left[key] - right[key] for key in keys]
+    deltas = [left[key][0] - right[key][0] for key in keys]
+    unknown = [key for key in keys if left[key][1] is None or right[key][1] is None]
+    rescued = [key for key in keys if left[key][1] and right[key][1] is False]
+    regressed = [key for key in keys if right[key][1] and left[key][1] is False]
     return {
         "matched_pair_count": len(keys),
+        "unmatched_pairs": sorted(set(left) ^ set(right)),
+        "unknown_gate_pairs": unknown,
+        "rescued_pairs": rescued,
+        "regressed_pairs": regressed,
+        "net_pass_rate_delta": (len(rescued) - len(regressed)) / len(keys) if keys and not unknown else None,
         "pair_keys": keys,
         "deltas": deltas,
         "median_delta": _median(deltas),

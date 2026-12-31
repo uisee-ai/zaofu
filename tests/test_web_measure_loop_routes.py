@@ -488,3 +488,79 @@ def test_loop_view_cache_invalidates_on_config_and_signer_identity(
 
     assert signer_changed["run"]["event_count"] == 1
     assert signer_changed["tasks"] == []
+
+
+def test_loop_evidence_uses_explicit_revision_and_separates_cause(state_dir: Path) -> None:
+    log = event_log_from_project(state_dir, config=None, warn=False)
+
+    def add(kind, key, task="", trace="run-a", cause=None, **payload):
+        log.append(ZfEvent(type=kind, origin="kernel", id=key, task_id=task or None,
+                           correlation_id=trace, causation_id=cause, payload=payload))
+
+    add("run.goal.started", "goal", run_id="run-a")
+    add("task_map.admitted", "initial", task_map_ref="first", task_map_digest="1"*64, task_ids=["A", "B"])
+    add("task.attempt.started", "a1", "A", attempt_id="a")
+    add("worker.state.changed", "observed", "A", stage_id="verify")
+    add("flow.discovery.child.failed", "source", "A", workflow_run_id="run-a")
+    add("task.attempt.failed", "end", "A", attempt_id="a", source_event_id="source",
+        failure_class="semantic_result_failed", private_detail="never-project-this")
+    add("task.superseded", "replaced", "A", superseded_by_task_map_ref="second")
+    add("task_map.admitted", "next", trace="replan", task_map_ref="second",
+        task_map_digest="2"*64, task_ids=["C"])
+    add("task_map.admitted", "other", trace="replan", task_map_ref="third",
+        task_map_digest="3"*64, task_ids=["D"])
+    add("ship.completed", "alias")
+    add("run.goal.completed", "done", run_id="run-a")
+    response = _loop_only_client(state_dir).get("/api/projects/default/loop-view")
+    assert "never-project-this" not in response.text
+    view = response.json()
+    assert next(s for s in view["stages"] if s["id"] == "verify")["observation"]["id"] == "observed"
+    signal = view["timeline"]["tasks"][0]["signals"][0]
+    assert signal["id"] == "observed" and signal["trace_id"] == "run-a"
+    evidence = view["timeline"]["evidence"]
+    assert [p["id"] for p in evidence["plans"]] == ["initial", "next"]
+    assert evidence["plans"][1]["replaces"]["A"]["id"] == "replaced"
+    assert evidence["goal"]["end"]["id"] == "done"
+    refs = {r["id"]: r for r in evidence["refs"].values()}
+    assert refs["end"]["cause"]["id"] == "source"
+    assert refs["alias"]["type"] == "ship.completed"
+
+
+def test_concurrent_loop_misses_share_one_generation(state_dir, monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, local
+
+    from zf.web import measure_loop_routes
+    from zf.web.projections import read_model
+
+    log = event_log_from_project(state_dir, config=None, warn=False)
+    log.append(ZfEvent(type="run.goal.started", id="start", payload={"run_id": "R"}))
+    client = _loop_only_client(state_dir)
+    get_cached = read_model.get_cached_projection
+    read_source = measure_loop_routes.read_stable_loop_view_source
+    missed = Barrier(2, timeout=10)
+    request = local()
+    builds = []
+
+    def simultaneous_miss(*args, **kwargs):
+        cached = get_cached(*args, **kwargs)
+        if not getattr(request, "seen", False):
+            request.seen = True
+            assert cached is None
+            missed.wait()
+        return cached
+
+    def count_builds(*args, **kwargs):
+        builds.append(True)
+        return read_source(*args, **kwargs)
+
+    monkeypatch.setattr(read_model, "get_cached_projection", simultaneous_miss)
+    monkeypatch.setattr(measure_loop_routes, "read_stable_loop_view_source", count_builds)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(client.get, ["/api/projects/default/loop-view"] * 2))
+    assert len(builds) == 1
+    assert all(response.status_code == 200 for response in responses)
+    first, second = [response.json() for response in responses]
+    assert first["timeline"]["evidence"]["goal"]["start"]["id"] == "start"
+    assert first["timeline"] == second["timeline"]
+    assert first["generated_at"] == second["generated_at"]

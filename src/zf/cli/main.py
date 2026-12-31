@@ -149,6 +149,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
 
+    if argv and argv[0] in {"result", "artifact", "emit", "recover"}:
+        from zf.runtime.restricted_worker_cli import forward
+        forwarded = forward(argv)
+        if forwarded is not None:
+            return forwarded
     return args.func(args)
 
 

@@ -59,7 +59,7 @@ def test_failed_legacy_resume_reuses_its_producer_once(tmp_path):
     for event in rows:
         log.append(event)
     dispatch = []
-    config = load_config(Path("examples/prod/controller/prd-fanout-v3.yaml"))
+    config = load_config(Path("tests/fixtures/legacy/prod/controller/prd-fanout-v3.yaml"))
     args = {"checkpoint_id": cp.checkpoint_id, "gate_dispatcher": dispatch.append}
     result = apply_workflow_resume(tmp_path, config, **args)
     assert result["applied"] == 1 and len(dispatch) == 1

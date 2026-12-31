@@ -137,12 +137,12 @@ def sync_channel_question_cards(
     ledger: dict | None = None,
 ) -> dict:
     """Send one card per open question; flip it to a receipt when resolved."""
-    from zf.core.events.log import EventLog
+    from zf.core.events.factory import event_log_for_state_dir
 
     state_dir = Path(state_dir)
     ledger = dict(ledger or {})
     try:
-        events = EventLog(state_dir / "events.jsonl").read_all()
+        events = event_log_for_state_dir(state_dir).read_all()
     except Exception:
         events = []
     sent: list[str] = []
@@ -249,9 +249,9 @@ def handle_question_decision(
     The clicking Feishu user is the owner surface (not a channel agent
     member), so the kernel's owner-only `answered` gate passes.
     """
-    from zf.core.events.log import EventLog
+    from zf.core.events.factory import event_log_for_state_dir
 
-    events = EventLog(Path(state_dir) / "events.jsonl").read_all()
+    events = event_log_for_state_dir(Path(state_dir)).read_all()
     question = fold_open_questions(events).get(question_id)
     if not question:
         return {"ok": False, "reason": "unknown_question", "question_id": question_id}

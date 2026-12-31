@@ -18,11 +18,15 @@ def _module(name):
 
 
 def test_live_projects_have_executable_routes_before_provider_call(tmp_path):
+    from zf.core.config.loader import load_config
+
     runner = _module("intake_live_validation")
     root, evidence = tmp_path / "products", tmp_path / "evidence"
     root.mkdir()
     runner.prepare(root, ROOT, evidence)
     for kind in ("issue", "prd"):
+        config = load_config(root / kind / "zf.yaml")
+        assert [s.path for s in config.skill_sources] == [str(ROOT / "yoke")]
         report = json.loads((evidence / kind / "preflight.json").read_text())
         assert report["status"] in {"GO", "WARN"}
         frozen = json.loads((evidence / kind / "freeze.json").read_text())

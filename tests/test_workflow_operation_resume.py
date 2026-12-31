@@ -291,7 +291,7 @@ def test_operation_resume_apply_rechecks_new_live_retry_before_cancel(
 
 @pytest.mark.parametrize(
     "interruption_reason",
-    ["graceful_stop", "task_pipeline_attempt_lease_expired"],
+    ["graceful_stop", "fast_stop", "zf_start_boot_reconcile", "task_pipeline_attempt_lease_expired"],
 )
 def test_interrupted_task_pipeline_operation_redrives_after_restart(
     tmp_path: Path,
@@ -837,7 +837,7 @@ def test_budget_amendment_before_block_does_not_authorize_redrive(
     assert projection["operation_checkpoints"] == []
 
 
-@pytest.mark.parametrize("reason", ["fast_stop", "graceful_stop"])
+@pytest.mark.parametrize("reason", ["fast_stop", "graceful_stop", "zf_start_boot_reconcile"])
 @pytest.mark.parametrize("started", [False, True])
 @pytest.mark.parametrize("operation_type", ["fanout_reader_child", "fanout_synth"])
 def test_stopped_reader_resumes_same_request_without_repeating_settled_sibling(

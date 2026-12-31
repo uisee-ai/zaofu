@@ -75,6 +75,10 @@ def dispatch_candidate_waves(
             ) as pool:
                 results = list(pool.map(dispatch_one, batch))
         collected.extend(results)
+        # A peer can claim or finish the first request after this snapshot.
+        # Skips consume no slots. Recheck capacity for untouched candidates.
+        if all(getattr(result, "skipped", None) and not result.dispatched for result in results):
+            continue
         if not any(
             bool(getattr(result, "completed", None))
             or bool(getattr(result, "failed", None))

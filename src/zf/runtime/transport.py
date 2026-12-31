@@ -270,7 +270,15 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
         # WindowPerRoleLayout issues new-window (legacy behavior),
         # PaneGridLayout issues new-window for the first role and
         # split-window for every subsequent role.
-        self.tmux.layout.create_slot(self.tmux, role)
+        from zf.runtime.provider_credentials import tmux_codex_key
+        from zf.runtime.tmux_launch_environment import pane_credential_key
+
+        key = tmux_codex_key(argv) if role.backend == "codex" and not self.tmux.dry_run else ""
+        token = pane_credential_key.set(key)
+        try:
+            self.tmux.layout.create_slot(self.tmux, role)
+        finally:
+            pane_credential_key.reset(token)
         if cwd is not None:
             expected = Path(cwd).resolve()
             self._expected_cwds[role.instance_id] = expected
@@ -288,7 +296,11 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
             from zf.core.config.provider_registry import target_workflow_backends
             from zf.runtime.provider_adapters_extra import prepare_provider_launch_argv
 
-            provider_argv = prepare_provider_launch_argv(role.backend, argv, cwd)
+            launch_cwd = cwd if cwd is not None else (self._project_root or Path.cwd())
+            provider_argv = prepare_provider_launch_argv(
+                role.backend, argv, launch_cwd,
+                project_root=self._project_root, state_dir=self._state_dir,
+            )
             if cwd is not None and role.backend in set(target_workflow_backends()):
                 from zf.runtime.environment_usage import guarded_provider_argv
 
@@ -500,7 +512,9 @@ class TmuxTransport(TmuxReadinessMixin, TransportAdapter):
                             *, context: DispatchContext | None = None) -> None:
         backend = context.backend if context else self.pane_current_command(role_name).strip()
         submit_options = {}
-        if context and context.mailbox_notice:
+        # Trust dialogs can appear between paste and Enter. A dry run
+        # records commands only and has no live pane to inspect.
+        if (context and context.mailbox_notice) or (backend == "codex" and not self.tmux.dry_run):
             self._assert_mailbox_notice_screen(role_name, input_started=False)
             submit_options["before_submit"] = lambda: self._assert_mailbox_notice_screen(
                 role_name, input_started=True
@@ -843,7 +857,7 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
     try:
         from zf.runtime.run_manager_resident import build_resident_run_manager_role
 
-        resident_role = build_resident_run_manager_role(config)
+        resident_role = build_resident_run_manager_role(config, project_root=_Path(project_root), state_dir=state_dir)
         if resident_role is not None and all(
             role.instance_id != resident_role.instance_id for role in roles
         ):
@@ -896,7 +910,7 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
             resident_run_manager_tmux_session,
         )
 
-        resident_role = build_resident_run_manager_role(config)
+        resident_role = build_resident_run_manager_role(config, project_root=_Path(project_root), state_dir=state_dir)
     except ImportError:
         resident_role = None
     if resident_role is not None and all(
@@ -904,7 +918,7 @@ def make_transport(config: ZfConfig, *, dry_run: bool = False) -> TransportAdapt
     ):
         if resident_run_manager_session_mode(config) == "dedicated":
             resident_tmux = TmuxSession(session_name=resident_run_manager_tmux_session(config), dry_run=dry_run, layout=WindowPerRoleLayout(), socket_path=socket_path, remain_on_exit=(socket_path is not None))
-            by_role[resident_role.instance_id] = TmuxTransport(resident_tmux)
+            by_role[resident_role.instance_id] = TmuxTransport(resident_tmux, project_root=_Path(project_root), state_dir=state_dir)
         else:
             by_role[resident_role.instance_id] = tmux_transport
     return CompositeTransport(by_role)

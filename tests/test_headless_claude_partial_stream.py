@@ -171,3 +171,11 @@ def test_build_args_partial_flag_disabled_by_env(monkeypatch):
     monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_PARTIAL_MESSAGES", "0")
     args = ClaudeHeadlessBackend(command="claude").build_args(thread_id="t1")
     assert "--include-partial-messages" not in args
+
+
+def test_upstream_request_ids_are_exact_and_survive_result_frames():
+    acc, _ = _make_accumulator()
+    for request in ("req_0123456789abcdef", "req_0123456789abcdef", "short", "req_fedcba9876543210"):
+        acc.observe_message({**_assistant([]), "requestId": request})
+    acc.observe_message(_result("done"))
+    assert acc.to_result().usage["_observed_request_ids"] == ["req_0123456789abcdef","req_fedcba9876543210"]

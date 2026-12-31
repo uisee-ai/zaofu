@@ -18,6 +18,7 @@ from zf.runtime.provider_interactive_prompt import (
     provider_interactive_prompt_marker,
 )
 from zf.runtime.tmux import TmuxSession
+from zf.runtime.tmux_socket import read_tmux_socket_metadata
 
 
 PANE_PROBE_SCHEMA_VERSION = "runtime.pane_probe.v0"
@@ -44,6 +45,10 @@ def build_runtime_pane_probe(
     bindings = _read_bindings(Path(state_dir))
     role_meta = _role_session_meta(Path(state_dir))
     run = runner or subprocess.run
+    socket = read_tmux_socket_metadata(Path(state_dir))
+    prefix = ["tmux"]
+    if socket.get("socket_path") and socket.get("session_name") == session_name:
+        prefix.extend(["-S", socket["socket_path"]])
 
     panes: list[dict[str, Any]] = []
     for role in roles:
@@ -66,6 +71,7 @@ def build_runtime_pane_probe(
             role_threshold=float(role.get("stuck_threshold_seconds") or 300.0),
             now=current,
             runner=run,
+            tmux_prefix=prefix,
             capture_lines=max(10, min(capture_lines, 300)),
         ))
     status_counts = Counter(str(item.get("activity_status") or "unknown") for item in panes)
@@ -316,6 +322,7 @@ def _probe_role(
     role_threshold: float,
     now: datetime,
     runner: Runner,
+    tmux_prefix: list[str],
     capture_lines: int,
 ) -> dict[str, Any]:
     target = str(target_ref.get("target") or "")
@@ -350,7 +357,7 @@ def _probe_role(
     display = _tmux(
         runner,
         [
-            "tmux", "display-message",
+            *tmux_prefix, "display-message",
             "-p", "-t", target,
             "#{pane_id}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_dead}",
         ],
@@ -360,18 +367,25 @@ def _probe_role(
     pane_id, current_command, current_path, pane_dead = _split_display(display.stdout)
     capture = _tmux(
         runner,
-        ["tmux", "capture-pane", "-t", target, "-p", "-S", str(-capture_lines)],
+        [*tmux_prefix, "capture-pane", "-t", target, "-p", "-S", str(-capture_lines)],
     )
     excerpt = ""
     digest = ""
+    text = ""
     if capture.returncode == 0:
         text = TmuxSession.strip_ansi(capture.stdout or "")
-        excerpt = _excerpt(text)
+        excerpt = ("[private verification link]" if "accounts.google.com/" in text.lower()
+                   else _excerpt(text))
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
     alive = pane_dead != "1"
     prompt_marker = (
-        provider_interactive_prompt_marker(excerpt) if alive else ""
+        provider_interactive_prompt_marker(text, backend=backend) if alive else ""
     )
+    if prompt_marker:
+        # Keep the historical excerpt for diagnostics, but confirm any prompt on the live screen.
+        live = _tmux(runner, [*tmux_prefix, "capture-pane", "-t", target, "-p", "-S", "0"])
+        if live.returncode == 0:
+            prompt_marker = provider_interactive_prompt_marker(TmuxSession.strip_ansi(live.stdout), backend=backend)
     status = _activity_status(
         alive=alive,
         capture_ok=capture.returncode == 0,
@@ -480,7 +494,7 @@ def _role_session_meta(state_dir: Path) -> dict[str, dict[str, Any]]:
     if not path.exists():
         return {}
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     except Exception:
         return {}
     meta = data.get("instance_meta") if isinstance(data, dict) else {}

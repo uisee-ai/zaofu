@@ -18,6 +18,7 @@ Options:
   --workspace-only        Start Web shell without binding default Project.
   --read-only             Disable dashboard mutations (default: authenticated local account).
   --no-build              Skip npm web build.
+  --use-venv              Run the installed zf directly without syncing dependencies.
   --no-restart            Fail if tmux session or port is already in use.
   --stop                  Stop the tmux session and exit.
   --status                Print session, port, token file, and API status.
@@ -58,6 +59,7 @@ codex_headless_sandbox="${ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX:-}"
 codex_headless_approval_policy="${ZF_KANBAN_AGENT_CODEX_HEADLESS_APPROVAL_POLICY:-}"
 claude_headless_permission_mode="${ZF_KANBAN_AGENT_CLAUDE_HEADLESS_PERMISSION_MODE:-}"
 build=1
+use_venv=0
 restart=1
 workspace_only="${ZF_WEB_WORKSPACE_ONLY:-0}"
 read_only=0
@@ -111,6 +113,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-build)
       build=0
+      shift
+      ;;
+    --use-venv)
+      use_venv=1
       shift
       ;;
     --no-restart)
@@ -346,6 +352,11 @@ if [[ "$mode" == "status" ]]; then
   exit 0
 fi
 
+web_command="uv run --extra web zf"
+if [[ "$use_venv" == 1 ]]; then
+  [[ -x "$repo_root/.venv/bin/zf" ]] || { echo 'Missing .venv/bin/zf' >&2; exit 2; }
+  web_command="$(shell_quote "$repo_root/.venv/bin/zf")"
+fi
 mkdir -p "$workspace_home"
 if [[ -z "$token" ]]; then
   token="$(dotenv_value ZF_WEB_ACTION_TOKEN || true)"
@@ -440,7 +451,7 @@ for item in "${launch_env[@]}"; do
 done
 
 tmux new-session -d -s "$session" -c "$repo_root" \
-  ". $(shell_quote "$runtime_env_file"); uv run --extra web zf ${web_args[*]} 2>&1 | tee $(shell_quote "$log_file")"
+  ". $(shell_quote "$runtime_env_file"); $web_command ${web_args[*]} 2>&1 | tee $(shell_quote "$log_file")"
 
 for _ in $(seq 1 30); do
   if curl -fsS "http://127.0.0.1:${port}/readyz" >/dev/null 2>&1; then

@@ -63,6 +63,7 @@ _RUN_MANAGER_NOOP_INPUT_EVENTS = frozenset({
     "workflow.fragment.cancelled",
     "channel.result.receipt.recorded",
     "channel.result.receipt.failed",
+    "recovery.signal.recorded",
 })
 _RUN_MANAGER_REACTIVE_SELF_EVENTS = frozenset({
     "run.manager.agent.recommendation",
@@ -400,13 +401,41 @@ def run_standard_tick_services(
         try:
             # G1(灰度):goal active 且空转 N 个心跳 tick → 有界 rescan
             from zf.runtime.goal_idle_driver import maybe_emit_goal_idle_rescan
-
-            maybe_emit_goal_idle_rescan(
-                event_log.read_all(),
-                config=config,
-                state=state,
-                event_writer=event_writer,
+            from zf.runtime.recovery_signal_gate import (
+                outer_recovery_mutation_blocked,
+                record_recovery_signal,
             )
+            from zf.runtime.run_manager import build_run_goal_projection
+
+            _goal_events = event_log.read_all()
+            _goal_proj = build_run_goal_projection(_goal_events)
+            _goal_run_id = (
+                str(_goal_proj.get("run_id") or "")
+                if str(_goal_proj.get("status") or "") == "active"
+                else ""
+            )
+            _goal_blocked, _goal_blocked_by, _goal_detail = outer_recovery_mutation_blocked(
+                state_dir,
+                _goal_events,
+                source="goal_idle_driver",
+                workflow_run_id=_goal_run_id,
+            )
+            if _goal_blocked:
+                record_recovery_signal(
+                    event_writer,
+                    source="goal_idle_driver",
+                    reason="goal_idle_rescan_suppressed",
+                    blocked_by=_goal_blocked_by,
+                    detail=_goal_detail,
+                    events=_goal_events,
+                )
+            else:
+                maybe_emit_goal_idle_rescan(
+                    _goal_events,
+                    config=config,
+                    state=state,
+                    event_writer=event_writer,
+                )
         except Exception:
             pass
         heartbeat_sweep = True
@@ -442,6 +471,7 @@ def run_standard_tick_services(
                 state_dir=state_dir,
                 state=state,
                 intervals=intervals,
+                config=config,
             )
         except Exception:
             pass
@@ -593,10 +623,23 @@ def run_standard_tick_services(
             )
             stillness_state_label = _report.state
             if _report.state == "stalled":
-                _emitted = emit_stalled_and_redrive(
-                    event_writer, _st_events, _report,
+                from zf.runtime.recovery_signal_gate import (
+                    filter_stillness_report_by_recovery_gate,
                 )
-                stillness_redriven = _emitted.get("redriven", 0)
+
+                _filtered_report, _st_suppressed = filter_stillness_report_by_recovery_gate(
+                    state_dir,
+                    _st_events,
+                    _report,
+                    event_writer=event_writer,
+                )
+                if _filtered_report is None:
+                    stillness_redriven = 0
+                else:
+                    _emitted = emit_stalled_and_redrive(
+                        event_writer, _st_events, _filtered_report,
+                    )
+                    stillness_redriven = _emitted.get("redriven", 0)
             # 恢复案卷:三表对账矛盾投影,供 RM resident 裁决
             try:
                 import yaml as _yaml
@@ -1155,17 +1198,37 @@ def _emit_stall_recoveries(
 ) -> bool:
     try:
         from zf.runtime.event_window import read_runtime_events
-        from zf.runtime.stall_detector import emit_stall_recoveries, stages_from_config
+        from zf.runtime.recovery_signal_gate import (
+            filter_stall_findings_by_recovery_gate,
+        )
+        from zf.runtime.stall_detector import (
+            detect_structural_stalls,
+            emit_stall_recoveries,
+            stages_from_config,
+        )
 
         stages = stages_from_config(config)
         if not stages:
             return False
-        emit_stall_recoveries(
-            read_runtime_events(event_log, state_dir),
-            writer,
-            stages=stages,
+        all_events = event_log.read_all()
+        window_events = read_runtime_events(event_log, state_dir)
+        findings = detect_structural_stalls(window_events, stages=stages)
+        admitted, _suppressed = filter_stall_findings_by_recovery_gate(
+            state_dir,
+            all_events,
+            findings,
+            event_writer=writer,
         )
-        return True
+        if not admitted:
+            return False
+        return bool(
+            emit_stall_recoveries(
+                window_events,
+                writer,
+                stages=stages,
+                findings=admitted,
+            )
+        )
     except Exception:
         return False
 
@@ -1573,6 +1636,65 @@ def _emit_blocked_role_burn_if_needed(
     return emitted
 
 
+def _workflow_usage_reader_supported(
+    events: list,
+    last_dispatch,
+    config,
+) -> bool:
+    """Return False when the active dispatch/project only uses providers without workflow usage readers."""
+    from zf.core.config.provider_registry import get_provider_descriptor
+
+    payload = last_dispatch.payload if isinstance(last_dispatch.payload, dict) else {}
+    explicit_backend = str(payload.get("backend") or payload.get("provider") or "").strip()
+    if explicit_backend:
+        desc = get_provider_descriptor(explicit_backend)
+        if desc is not None:
+            return desc.supports_usage_reader_workflow
+
+    target_roles = {
+        str(v).strip()
+        for v in (
+            payload.get("role_instance"),
+            payload.get("role"),
+            payload.get("target_role"),
+            payload.get("child_id"),
+            getattr(last_dispatch, "actor", None),
+        )
+        if isinstance(v, str) and v.strip()
+    }
+    role_backends: dict[str, str] = {}
+    if config is not None:
+        for role in getattr(config, "roles", ()) or ():
+            backend = str(getattr(role, "backend", "") or "").strip()
+            if not backend:
+                continue
+            for key in (getattr(role, "instance_id", ""), getattr(role, "name", "")):
+                if key:
+                    role_backends[str(key)] = backend
+    for ev in events:
+        if getattr(ev, "type", "") != "provider.session.config.resolved":
+            continue
+        p = ev.payload if isinstance(ev.payload, dict) else {}
+        backend = str(p.get("backend") or p.get("provider") or "").strip()
+        role_id = str(p.get("role_instance") or p.get("role") or "").strip()
+        if role_id and backend:
+            role_backends[role_id] = backend
+
+    matched = [role_backends[r] for r in target_roles if r in role_backends]
+    if matched:
+        descs = [get_provider_descriptor(b) for b in matched]
+        known = [d for d in descs if d is not None]
+        if known:
+            return any(d.supports_usage_reader_workflow for d in known)
+
+    if role_backends:
+        descs = [get_provider_descriptor(b) for b in set(role_backends.values())]
+        known = [d for d in descs if d is not None]
+        if known:
+            return any(d.supports_usage_reader_workflow for d in known)
+    return True
+
+
 def _emit_cost_blackout_if_needed(
     *,
     event_log,
@@ -1580,6 +1702,7 @@ def _emit_cost_blackout_if_needed(
     state_dir,
     state: TickServiceState,
     intervals: TickServiceIntervals,
+    config=None,
 ) -> bool:
     """P0-8: dispatch 活跃但 usage 停更超过阈值 → cost.usage.blackout。
 
@@ -1599,6 +1722,8 @@ def _emit_cost_blackout_if_needed(
 
     last_dispatch = last_open_cost_dispatch(events)
     if last_dispatch is None:
+        return False
+    if not _workflow_usage_reader_supported(events, last_dispatch, config):
         return False
     # A terminal from the same run closes the accounting surface.  Do not let
     # a completed run's historical dispatch/usage window poison a later run.

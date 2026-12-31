@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.events import ZfEvent
 from zf.core.security.redaction import redact_obj, redact_text
 from zf.web.agent_artifact_store import AgentArtifactStore
 from zf.web.agent_conversation_store import AgentConversationStore, ConversationNotFound
@@ -22,6 +24,7 @@ from zf.web.agent_turn_store import (
     TurnClaim,
 )
 from zf.web.headless_agent import HeadlessMessage
+from zf.web.main_bot_continuity import thread_context_snapshot
 
 
 def durable_webchat_enabled() -> bool:
@@ -41,6 +44,7 @@ class DurableWebChatRun:
     claim: TurnClaim
     tool_catalog_digest: str
     permission_digest: str = ""
+    review_checkpoint: dict[str, Any] | None = None
 
 
 def prepare_durable_webchat_run(
@@ -54,6 +58,7 @@ def prepare_durable_webchat_run(
     turn_id: str,
     user_message_id: str,
     task_id: str = "",
+    events: Sequence[ZfEvent] = (),
 ) -> DurableWebChatRun:
     project_id = str(payload.get("project_id") or project_root.name or "default")
     conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
@@ -86,8 +91,9 @@ def prepare_durable_webchat_run(
         if requested_profile_digest and requested_profile_digest != current_profile_digest:
             raise AgentTurnConflict("requested profile digest is stale")
     selected_tools = profile_body.get("tools") if isinstance(profile_body.get("tools"), list) else None
+    text_only = payload.get("text_only") is True
     tool_catalog = AgentToolCatalog().projection(
-        surface="kanban_agent", selected_tools=selected_tools,
+        surface="kanban_agent", selected_tools=[] if text_only else selected_tools,
     )
     conversations = AgentConversationStore(state_dir)
     retry_message_id = str(payload.get("retry_message_id") or "").strip()
@@ -166,12 +172,22 @@ def prepare_durable_webchat_run(
             )
         except Exception:
             pass
+    boundary = {}
+    if (payload.get("source") == "main-bot" and payload.get("actor", "web") == "web"
+            and not task_id and not text_only and not payload.get("channel_id") and not payload.get("worker_followup")):
+        from zf.web.headless_agent import HeadlessThreadStore
+
+        threads = HeadlessThreadStore(state_dir=state_dir, project_root=project_root)
+        boundary = threads.load(thread_key=thread_id).get("main_context") or {}
     compact_summary = conversations.latest_summary(
         project_id=project_id,
         conversation_id=conversation_id,
         thread_id=thread_id,
     )
-    permission_digest = digest_json({"permission_profile": permission_profile})
+    if boundary and (compact_summary or {}).get("summary_id") != boundary["summary_id"]:
+        compact_summary = None
+    permission_digest = digest_json({"permission_profile": permission_profile,
+                                     **({"text_only": True} if text_only else {})})
     profile_digest = str(
         (current_profile or {}).get("profile_digest")
         or payload.get("profile_digest")
@@ -180,12 +196,25 @@ def prepare_durable_webchat_run(
             "permission_profile": permission_profile,
         })
     )
-    context_digest = str(payload.get("context_digest") or digest_json({
+    base_digest = str(payload.get("context_digest") or digest_json({
         "task_id": task_id,
         "context_refs": payload.get("context_refs") or [],
         "workflow_context": payload.get("workflow_context") or {},
         "compact_summary_digest": (compact_summary or {}).get("summary_digest") or "",
     }))
+    thread_context = thread_context_snapshot(
+        state_dir, project_id=project_id, conversation_id=conversation_id,
+        thread_id=thread_id, task_id=task_id, events=events, decisions_since=boundary.get("at", ""),
+        task_conversation=(
+            payload.get("scope", "project") == "project" and payload.get("actor", "web") == "web"
+            and not payload.get("channel_id") and not payload.get("worker_followup")
+            and not payload.get("source") and not text_only
+        ),
+    )
+
+    def context_digest(snapshot: dict[str, Any]) -> str:
+        return digest_json({"base": base_digest, "thread": snapshot}) if snapshot else base_digest
+
     store = AgentTurnStore(state_dir)
     turn, _ = store.submit(
         project_id=project_id,
@@ -203,12 +232,13 @@ def prepare_durable_webchat_run(
         permission_digest=permission_digest,
         tool_catalog_digest=str(tool_catalog["digest"]),
         profile_digest=profile_digest,
-        context_digest=context_digest,
+        context_digest=context_digest(thread_context),
         request={
             "message": message,
             "payload": redact_obj(dict(payload)),
             "project_root": str(project_root),
             "compact_summary": compact_summary or {},
+            "thread_context": thread_context,
             "retry_message_id": retry_message_id,
             "profile_revision": {
                 "profile_id": (current_profile or {}).get("profile_id") or "",
@@ -218,6 +248,10 @@ def prepare_durable_webchat_run(
             "agent_profile": redact_obj(profile_body),
         },
     )
+    if (turn["project_id"], turn["conversation_id"], turn["thread_id"], turn["backend"]) != (
+        project_id, conversation_id, thread_id, backend,
+    ):
+        raise AgentTurnConflict("turn identity reused across runtime scope")
     claim = store.claim(
         str(turn["turn_id"]),
         owner=f"web:{os.getpid()}",
@@ -226,7 +260,9 @@ def prepare_durable_webchat_run(
             "permission_digest": permission_digest,
             "tool_catalog_digest": str(tool_catalog["digest"]),
             "profile_digest": profile_digest,
-            "context_digest": context_digest,
+            # Recovery/answers resume the original turn. Newly saved goals and
+            # decisions apply to the next turn, never mutate an in-flight one.
+            "context_digest": context_digest(turn["request"].get("thread_context", {})),
         },
     )
     return DurableWebChatRun(
@@ -262,7 +298,11 @@ class DurablePartRecorder:
             isinstance(message.raw, dict)
             and (message.raw.get("replay") or message.raw.get("origin_kind") == "replay")
         )
-        if message.type == "question" and native is not None and not is_replay:
+        # Loaded history already belongs to earlier turns, including its
+        # questions and tool output. Do not append it to the current stream.
+        if is_replay:
+            return
+        if message.type == "question" and native is not None:
             try:
                 request_id = str(native.get("request_id") or "")
                 self.pending_interaction = self.store.request_interaction(
@@ -300,6 +340,17 @@ class DurablePartRecorder:
             if fpath:
                 refs["file_path"] = fpath[:240]
         if isinstance(message.raw, dict):
+            if message.type == "tool_result" and message.raw.get("tool_outcome") in (
+                "completed", "failed", "cancelled", "unknown",
+            ):
+                refs["tool_outcome"] = message.raw["tool_outcome"]
+                from zf.web.project_tool_results import feedback_fields
+
+                refs.update(feedback_fields(message))
+            if message.type == "status" and message.raw.get("public_commentary_id"):
+                refs["commentary_id"] = str(message.raw["public_commentary_id"])[:256]
+            if message.raw.get("item_type") == "collabAgentToolCall" and message.raw.get("native_children"):
+                refs["native_children"] = message.raw["native_children"]
             call_id = str(message.raw.get("call_id") or message.raw.get("tool_call_id") or "").strip()
             if call_id:
                 refs["tool_call_id"] = call_id
@@ -356,6 +407,10 @@ def mark_durable_run_running(
 
 
 def fail_durable_run(state_dir: Path, run: DurableWebChatRun, *, reason: str) -> bool:
+    if run.review_checkpoint:
+        from zf.web.main_bot_review import finish_turn_review
+
+        finish_turn_review(state_dir, run.review_checkpoint)
     try:
         AgentTurnStore(state_dir).settle(run.claim, state="failed", reason=reason)
     except AgentTurnConflict:
@@ -436,6 +491,11 @@ def settle_durable_reply(
         )
     except AgentTurnConflict:
         return {"state": store.get(run.turn_id)["state"], "applied": False}
+
+    if run.review_checkpoint:
+        from zf.web.main_bot_review import finish_turn_review
+
+        finish_turn_review(state_dir, run.review_checkpoint)
 
     pending = store.list_interactions(
         turn_id=run.turn_id, status="pending", limit=2,

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Generate and validate task-oriented manual reference artifacts."""
+"""Check the public guides and report release coverage for maintainers."""
 
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 from urllib.parse import unquote
 
 import yaml
@@ -16,14 +15,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MANUAL_DIR = ROOT / "docs" / "manual"
-REFERENCE_DIR = MANUAL_DIR / "reference"
+REFERENCE_DIR = ROOT / "scripts" / "manual"
 COVERAGE_SOURCE = REFERENCE_DIR / "capability-coverage.yaml"
-GENERATED_FILES = {
-    REFERENCE_DIR / "cli-command-index.md": "cli-zh",
-    REFERENCE_DIR / "cli-command-index.en.md": "cli-en",
-    REFERENCE_DIR / "capability-coverage.md": "coverage-zh",
-    REFERENCE_DIR / "capability-coverage.en.md": "coverage-en",
-}
+README_BY_LANGUAGE = {"zh": ROOT / "README.zh-CN.md", "en": ROOT / "README.md"}
 ALLOWED_COVERAGE_STATUSES = {
     "implemented",
     "partial",
@@ -32,7 +26,8 @@ ALLOWED_COVERAGE_STATUSES = {
     "superseded",
 }
 REQUIRED_RELEASE_FIELDS = ("activation", "readback", "rollback", "authority")
-MARKDOWN_LINK_RE = re.compile(r"!?(?:\[[^\]]*\])\(([^)]+)\)")
+# Match the image and its enclosing video link, plus HTML navigation links.
+LINK_RE = re.compile(r"""\]\(([^)]+)\)|\b(?:href|src)=["']([^"']+)["']""", re.IGNORECASE)
 CAPABILITY_BLOCK_RE = re.compile(
     r"<!--\s*ZF-CAPABILITY:\s*([a-z0-9][a-z0-9-]*)\s*-->"
     r"(.*?)"
@@ -58,100 +53,9 @@ STALE_MANUAL_PATTERNS = {
 }
 
 
-def _subparser_actions(parser: argparse.ArgumentParser) -> list[argparse._SubParsersAction]:
-    return [
-        action
-        for action in parser._actions
-        if isinstance(action, argparse._SubParsersAction)
-    ]
-
-
-def _choice_help(action: argparse._SubParsersAction) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for choice in action._choices_actions:
-        help_text = choice.help
-        if isinstance(help_text, str) and help_text != argparse.SUPPRESS:
-            result[str(choice.dest)] = help_text
-    return result
-
-
-def _command_children(
-    parser: argparse.ArgumentParser,
-) -> list[tuple[str, argparse.ArgumentParser, str]]:
-    children: list[tuple[str, argparse.ArgumentParser, str]] = []
-    for action in _subparser_actions(parser):
-        help_by_name = _choice_help(action)
-        for name, child in sorted(action.choices.items()):
-            summary = help_by_name.get(name) or child.description or ""
-            children.append((name, child, str(summary).strip()))
-    return children
-
-
-def _walk_commands(
-    parser: argparse.ArgumentParser,
-    prefix: tuple[str, ...] = ("zf",),
-) -> Iterable[tuple[tuple[str, ...], str]]:
-    for name, child, summary in _command_children(parser):
-        path = (*prefix, name)
-        yield path, summary
-        yield from _walk_commands(child, path)
-
-
 def _table_text(value: str) -> str:
-    compact = " ".join(value.split()) or "No parser summary."
+    compact = " ".join(value.split()) or "Unnamed capability"
     return compact.replace("|", "\\|").replace("`", "\\`")
-
-
-def render_cli_inventory(language: str) -> str:
-    from zf.cli.main import build_parser
-
-    parser = build_parser()
-    entries = list(_walk_commands(parser))
-    direct = _command_children(parser)
-    descendants_by_family: dict[str, list[tuple[tuple[str, ...], str]]] = {
-        name: [] for name, _, _ in direct
-    }
-    for path, summary in entries:
-        descendants_by_family[path[1]].append((path, summary))
-
-    if language == "zh":
-        lines = [
-            "# ZaoFu CLI 命令目录",
-            "",
-            "> 本文件由 `src/zf/cli/main.py::build_parser()` 生成，禁止手工修改。",
-            "> 重新生成：`uv run python scripts/manual-docs.py generate`。",
-            "",
-            f"当前共 **{len(direct)}** 个顶层命令 family、**{len(entries)}** 条可寻址命令路径。",
-            "命令描述直接取自 argparse parser，因此描述语言以代码中的 help 为准。",
-            "",
-        ]
-    else:
-        lines = [
-            "# ZaoFu CLI Command Inventory",
-            "",
-            "> Generated from `src/zf/cli/main.py::build_parser()`; do not edit by hand.",
-            "> Regenerate with `uv run python scripts/manual-docs.py generate`.",
-            "",
-            f"The parser currently exposes **{len(direct)}** top-level families and **{len(entries)}** addressable command paths.",
-            "Descriptions come directly from argparse help text.",
-            "",
-        ]
-
-    for family, _, family_summary in direct:
-        lines.extend(
-            [
-                f"## `zf {family}`",
-                "",
-                _table_text(family_summary),
-                "",
-                "| Command | Parser description |",
-                "|---|---|",
-            ]
-        )
-        for path, summary in descendants_by_family[family]:
-            lines.append(f"| `{' '.join(path)}` | {_table_text(summary)} |")
-        lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
 
 
 def load_coverage() -> dict[str, Any]:
@@ -165,28 +69,14 @@ def _repo_path(value: Any) -> Path:
     return ROOT / str(value)
 
 
-def _relative_link(repo_path: str, output: Path) -> str:
-    return Path(os.path.relpath(ROOT / repo_path, output.parent)).as_posix()
-
-
-def _markdown_links(paths: list[str], output: Path) -> str:
-    return "<br>".join(
-        f"[`{Path(path).name}`]({_relative_link(path, output)})" for path in paths
-    )
-
-
 def render_coverage(language: str) -> str:
     data = load_coverage()
     capabilities = data.get("capabilities", [])
-    output = REFERENCE_DIR / (
-        "capability-coverage.md" if language == "zh" else "capability-coverage.en.md"
-    )
     if language == "zh":
         lines = [
             "# ZaoFu 能力覆盖清单",
             "",
-            "> 从 `capability-coverage.yaml` 生成，禁止手工修改。",
-            "> 它是发布面能力到 manual/code/test 的证据目录，不是全仓库模块清单。",
+            "> 本报告将发布能力关联到使用指南、实现和测试。",
             "",
             f"最后人工核实：`{data.get('last_verified', '-')}`。",
             "",
@@ -197,8 +87,7 @@ def render_coverage(language: str) -> str:
         lines = [
             "# ZaoFu Capability Coverage Catalog",
             "",
-            "> Generated from `capability-coverage.yaml`; do not edit by hand.",
-            "> This maps release-facing capabilities to manual/code/test evidence; it is not a module inventory.",
+            "> This report maps release capabilities to guides, implementations and tests.",
             "",
             f"Last manually verified: `{data.get('last_verified', '-')}`.",
             "",
@@ -216,7 +105,7 @@ def render_coverage(language: str) -> str:
                 [
                     f"`{capability['id']}`<br>{_table_text(str(name))}",
                     f"`{capability['status']}`",
-                    _markdown_links(manual_paths, output),
+                    "<br>".join(f"[`{Path(path).name}`]({path})" for path in manual_paths),
                     "<br>".join(f"`{path}`" for path in capability["code"]),
                     "<br>".join(f"`{path}`" for path in capability["tests"]),
                 ]
@@ -243,24 +132,6 @@ def render_coverage(language: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def generated_content(kind: str) -> str:
-    if kind == "cli-zh":
-        return render_cli_inventory("zh")
-    if kind == "cli-en":
-        return render_cli_inventory("en")
-    if kind == "coverage-zh":
-        return render_coverage("zh")
-    if kind == "coverage-en":
-        return render_coverage("en")
-    raise ValueError(f"unknown generated document kind: {kind}")
-
-
-def generate() -> None:
-    for path, kind in GENERATED_FILES.items():
-        path.write_text(generated_content(kind), encoding="utf-8")
-        print(path.relative_to(ROOT))
-
-
 def _extract_link_target(raw: str) -> str:
     value = raw.strip()
     if value.startswith("<") and ">" in value:
@@ -282,25 +153,28 @@ def _resolve_local_link(source: Path, raw: str) -> Path | None:
     return (source.parent / target).resolve()
 
 
-def _linked_manual_docs(source: Path) -> list[Path]:
-    result: list[Path] = []
-    for raw in MARKDOWN_LINK_RE.findall(source.read_text(encoding="utf-8")):
+def _local_links(source: Path, text: str) -> dict[str, Path]:
+    links = {}
+    for markdown, html in LINK_RE.findall(text):
+        raw = markdown or html
         target = _resolve_local_link(source, raw)
-        if target is not None and target.suffix == ".md" and target.is_relative_to(MANUAL_DIR):
-            result.append(target)
-    return result
+        if target is not None:
+            links[raw] = target
+    return links
 
 
-def _reachable_manual_docs(start: Path) -> set[Path]:
-    seen: set[Path] = set()
-    queue = [start.resolve()]
-    while queue:
-        current = queue.pop()
-        if current in seen or not current.exists():
-            continue
-        seen.add(current)
-        queue.extend(path for path in _linked_manual_docs(current) if path not in seen)
-    return seen
+def _guide_links(language: str) -> set[Path]:
+    source = README_BY_LANGUAGE[language]
+    if not source.is_file():
+        return set()
+    targets = _local_links(source, source.read_text(encoding="utf-8"))
+    return {
+        path
+        for path in targets.values()
+        if path.is_relative_to(MANUAL_DIR)
+        and path.suffix == ".md"
+        and path.name.endswith(".en.md") == (language == "en")
+    }
 
 
 def coverage_errors(data: dict[str, Any]) -> list[str]:
@@ -312,8 +186,7 @@ def coverage_errors(data: dict[str, Any]) -> list[str]:
         return [*errors, "coverage capabilities must be a non-empty list"]
 
     ids: set[str] = set()
-    reachable_zh = _reachable_manual_docs(MANUAL_DIR / "00-index.md")
-    reachable_en = _reachable_manual_docs(MANUAL_DIR / "00-index.en.md")
+    guide_links = {lang: _guide_links(lang) for lang in README_BY_LANGUAGE}
     for index, capability in enumerate(capabilities):
         label = f"capabilities[{index}]"
         if not isinstance(capability, dict):
@@ -337,7 +210,7 @@ def coverage_errors(data: dict[str, Any]) -> list[str]:
         if not isinstance(manuals, dict):
             errors.append(f"{label}: manuals must be an object")
             manuals = {}
-        for language, reachable in (("zh", reachable_zh), ("en", reachable_en)):
+        for language, reachable in guide_links.items():
             paths = manuals.get(language)
             if not isinstance(paths, list) or not paths:
                 errors.append(f"{label}: manuals.{language} must be non-empty")
@@ -348,7 +221,7 @@ def coverage_errors(data: dict[str, Any]) -> list[str]:
                     errors.append(f"{label}: missing manuals.{language} path {path_value}")
                 elif path not in reachable:
                     errors.append(
-                        f"{label}: manuals.{language} path is not reachable from its manual index: {path_value}"
+                        f"{label}: manuals.{language} path must match the language and link from its README: {path_value}"
                     )
 
         for field in ("code", "tests"):
@@ -372,11 +245,13 @@ def coverage_errors(data: dict[str, Any]) -> list[str]:
 
 def link_errors() -> list[str]:
     errors: list[str] = []
-    for source in sorted(MANUAL_DIR.rglob("*.md")):
+    for source in [*README_BY_LANGUAGE.values(), *sorted(MANUAL_DIR.rglob("*.md"))]:
+        if not source.is_file():
+            errors.append(f"missing document {source.relative_to(ROOT)}")
+            continue
         text = source.read_text(encoding="utf-8")
-        for raw in MARKDOWN_LINK_RE.findall(text):
-            target = _resolve_local_link(source, raw)
-            if target is not None and not target.exists():
+        for raw, target in _local_links(source, text).items():
+            if not target.exists():
                 errors.append(
                     f"{source.relative_to(ROOT)}: broken local link {_extract_link_target(raw)!r}"
                 )
@@ -427,14 +302,6 @@ def currentness_errors() -> list[str]:
     except (OSError, ValueError, yaml.YAMLError) as exc:
         return [f"cannot load coverage catalog: {exc}"]
     errors.extend(coverage_errors(data))
-    for path, kind in GENERATED_FILES.items():
-        expected = generated_content(kind)
-        if not path.exists():
-            errors.append(f"missing generated document {path.relative_to(ROOT)}")
-        elif path.read_text(encoding="utf-8") != expected:
-            errors.append(
-                f"stale generated document {path.relative_to(ROOT)}; run scripts/manual-docs.py generate"
-            )
     errors.extend(link_errors())
     errors.extend(stale_manual_errors())
     errors.extend(design_reference_errors())
@@ -469,11 +336,9 @@ def release_errors(release_notes: Path, surfaces: list[str]) -> list[str]:
         for label, pattern in RELEASE_LABELS.items():
             if not pattern.search(body):
                 errors.append(f"{surface}: missing non-empty {label} field")
-        manual_targets: set[Path] = set()
-        for raw in MARKDOWN_LINK_RE.findall(body):
-            target = _resolve_local_link(release_notes, raw)
-            if target is not None:
-                manual_targets.add(target.resolve())
+        manual_targets = {
+            path for path in _local_links(release_notes, body).values() if path.is_file()
+        }
         expected_manuals = {
             _repo_path(path).resolve()
             for paths in capability["manuals"].values()
@@ -496,10 +361,13 @@ def _print_result(errors: list[str], success: str) -> int:
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser("generate", help="regenerate CLI and capability reference pages")
+    generate = subparsers.add_parser(
+        "generate", help="print a coverage report with repository-relative links"
+    )
+    generate.add_argument("--language", choices=("en", "zh"), default="en")
     subparsers.add_parser(
         "check",
-        help="check generated docs, coverage, links, stale contracts, and CLI examples",
+        help="check public guides, coverage, links, stale contracts and CLI examples",
     )
     release = subparsers.add_parser(
         "release-check",
@@ -513,7 +381,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     if args.command == "generate":
-        generate()
+        print(render_coverage(args.language), end="")
         return 0
     if args.command == "check":
         return _print_result(currentness_errors(), "manual docs currentness: ok")

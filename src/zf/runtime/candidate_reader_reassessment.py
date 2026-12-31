@@ -54,7 +54,7 @@ def _candidate(events, p):
     return candidate
 
 
-def _scope(service, events, marker, operation_id, finding_ids):
+def _bound_reader(service, events, marker, operation_id, finding_ids):
     from zf.runtime.candidate_failure_checkpoint import aggregate_candidate_binding
 
     p = marker.payload
@@ -141,11 +141,47 @@ def _scope(service, events, marker, operation_id, finding_ids):
         )
     ):
         raise ValueError("Reader freeze receipt differs from its candidate")
+    return request, candidate, rows, operation, history
+
+
+def recover_reader_media(service, events, marker, operation_id, finding_ids):
+    """The Run Manager may request one already authorized container probe before freezing a review."""
+    if not _media_requested(marker, operation_id):
+        return
+    request, *_ = _bound_reader(service, events, marker, operation_id, finding_ids)
+    if request.get("candidate_host_evidence_ref"):
+        return
+    from zf.runtime.host_verification import reconcile_host_verification
+
+    reconcile_host_verification(service, workflow_run_id=request["workflow_run_id"], media_reader=operation_id)
+
+
+def _media_requested(marker, operation_id):
+    return any(row.get("operation_id") == operation_id
+               and row["disposition"].get("classification") == "execution_unknown"
+               and row["disposition"].get("next_action") == "reassess_host_evidence"
+               for row in marker.payload["rework_summary"]["candidate_obligations"])
+
+
+def _scope(service, events, marker, operation_id, finding_ids):
+    request, candidate, rows, operation, history = _bound_reader(service, events, marker, operation_id, finding_ids)
+    p = marker.payload
+    role = request["role_instance"]
+    kind = request.get("candidate_reassessment_flow_kind", "")
+    freeze_ref = candidate.payload["freeze_receipt_ref"]
     ref = request.get("candidate_host_evidence_ref")
+    supplemental_media = not ref and _media_requested(marker, operation_id)
+    if supplemental_media:
+        from zf.runtime.candidate_host_consumption import reassessment_host_evidence
+
+        ref = reassessment_host_evidence(service, events, marker, request, operation_id)
     lifecycle = _lifecycle_inputs(
         service.state_dir, request, operation_id, candidate.id
     )
     if not ref and not lifecycle:
+        if supplemental_media:
+            raise ValueError("Missing authorized host media receipt for this frozen Reader. Check the host "
+                             "verification policy, declared outputs, workspace and remaining execution budget.")
         raise ValueError("Reader has no frozen verification evidence")
     evidence = hydrate_sidecar_ref(service.state_dir, ref).payload if ref else {}
     consumer = evidence.get("consumer") or {}
@@ -163,6 +199,7 @@ def _scope(service, events, marker, operation_id, finding_ids):
     }
     if ref and (
         evidence.get("authorizes_execution") is not False
+        or (supplemental_media and consumer.get("reassessment_marker_id") != marker.id)
         or not evidence.get("receipts")
         or any(
             consumer.get(k) != v
@@ -216,6 +253,7 @@ def _scope(service, events, marker, operation_id, finding_ids):
         "source_request_ref": operation["request_ref"],
         "freeze_receipt_ref": freeze_ref,
         "candidate_host_evidence_ref": ref,
+        **({"host_evidence_recovery": "collected" if ref else "unavailable"} if supplemental_media else {}),
         "receipt_refs": receipts,
         "lifecycle": lifecycle,
         **({"native_reassessment": supplemental} if supplemental else {}),
@@ -561,6 +599,15 @@ def dispatch_pending_reassessments(runtime):
                 _candidate(events, scope)
                 if not enabled(runtime.config, scope["flow_kind"]):
                     raise ValueError("Reader reassessment authority revoked")
+                if scope.get("host_evidence_recovery") == "collected":
+                    from zf.runtime.host_verification_policy import policy_receipt_matches
+
+                    policy = getattr(runtime.config.runtime, "host_verification", None)
+                    if not policy or not policy.enabled or not all(
+                        policy_receipt_matches(runtime.state_dir, policy, hydrate_sidecar_ref(runtime.state_dir, ref).payload)
+                        for ref in scope["receipt_refs"].values()
+                    ):
+                        raise ValueError("Supplemental host evidence policy revoked")
                 if scope.get("native_reassessment") and not native_reassessment_enabled(runtime.config, scope["flow_kind"]):
                     raise ValueError("Native activity reassessment authority revoked")
                 run = build_run_admission_projection(events).runs.get(
@@ -605,6 +652,7 @@ def dispatch_pending_reassessments(runtime):
 def _dispatch(runtime, event, scope, role, events):
     from zf.runtime.call_result_runtime import prepare_call_operation
     from zf.runtime.fanout import FanoutContext
+    from zf.runtime.stage_execution_card import PRE_DELIVERY_REVIEW
 
     context = FanoutContext.create(
         stage_id=STAGE,
@@ -670,6 +718,14 @@ def _dispatch(runtime, event, scope, role, events):
             "allow_truncated": False,
         }
     ]
+    # Inherit the original Reader's sealed package. A newer Plan must still invalidate this result.
+    original = hydrate_sidecar_ref(runtime.state_dir, scope["source_request_ref"]).payload["request"]
+    identity = original.get("result_identity") or {}
+    package = {k: identity[k] for k in (
+        "plan_artifact_package_id", "plan_artifact_package_ref", "plan_artifact_package_digest",
+    ) if identity.get(k)}
+    if package and len(package) != 3:
+        raise ValueError("Incomplete frozen Reader plan package identity")
     child.payload.update(
         workflow_run_id=context.trace_id,
         flow_kind=scope["flow_kind"],
@@ -681,6 +737,7 @@ def _dispatch(runtime, event, scope, role, events):
         fanout_id=context.fanout_id,
         run_id=dispatch_id,
         task_map_generation=scope["task_map_generation"],
+        **package,
         target_commit=scope["source_commit"],
         input_refs=inputs,
         required_reads=required_reads,
@@ -689,6 +746,7 @@ def _dispatch(runtime, event, scope, role, events):
         canonical_failure_event="workflow.child.failed",
         skills=list(role.skills),
         instruction=(
+            f"{PRE_DELIVERY_REVIEW} "
             "Reassess only the frozen findings in reassessment.json using the bound host receipts. "
             "Do not execute host probes or change the product. Submit a workflow-read report with "
             "finding_results entries for each finding_id, outcome supported/refuted/unknown, "

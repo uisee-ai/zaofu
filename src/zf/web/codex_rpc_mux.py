@@ -39,16 +39,22 @@ class CodexSharedServerKey:
         permission_boundary: str = "workspace_writer",
     ) -> "CodexSharedServerKey":
         # Digest only non-secret identity/endpoint keys + hash of secret presence/value.
+        from zf.runtime.provider_credentials import credential_variable, selected_provider
+
+        account_keys = {"OPENAI_BASE_URL", "OPENAI_ORG_ID", "CODEX_HOME", "OPENAI_API_KEY", "ZF_CPA_CODEX_URL"}
+        home = (account_env or {}).get("CODEX_HOME")
+        selected = selected_provider(Path(home) if home else None)
+        account_keys.add(credential_variable(selected[1]))
         env_items = sorted(
             (str(k), hashlib.sha256(str(v).encode("utf-8")).hexdigest()[:16])
             for k, v in (account_env or {}).items()
-            if k in {"OPENAI_BASE_URL", "OPENAI_ORG_ID", "CODEX_HOME", "OPENAI_API_KEY", "ZF_CPA_CODEX_URL"}
+            if k in account_keys
         )
         args_digest = hashlib.sha256(
             json.dumps(list(launch_args), ensure_ascii=False).encode("utf-8")
         ).hexdigest()[:16]
         env_digest = hashlib.sha256(
-            json.dumps(env_items, ensure_ascii=False).encode("utf-8")
+            json.dumps([env_items, selected], ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()[:16]
         return cls(
             binary_path=str(binary_path or "").strip(),

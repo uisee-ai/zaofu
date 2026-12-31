@@ -20,11 +20,13 @@ def reader_request_error(state_dir: Path, events: list[ZfEvent], request: ZfEven
         return error
     if grant and (request.origin != "kernel" or request.actor not in {"run-manager", "operator", "operator:cli", "web"}):
         return "reader_recovery_requires_controlled_owner_or_run_manager"
-    return reader_rebuild_error(state_dir, events, request.payload,
+    web_id = request.causation_id if request.origin == "kernel" and request.actor == "web" else ""
+    return reader_rebuild_error(state_dir, events, request.payload, web_request_id=web_id,
                                 config=config if request.actor == "run-manager" else None)
 
 
-def reader_rebuild_error(state_dir: Path, events: list[ZfEvent], payload: dict[str, Any], *, config=None) -> str:
+def reader_rebuild_error(state_dir: Path, events: list[ZfEvent], payload: dict[str, Any], *,
+                         config=None, web_request_id: str = "") -> str:
     required = ("fanout_id", "fanout_child_id", "workflow_run_id",
                 "active_attempt_id", "source_event_id")
     if any(not payload.get(k) for k in required):
@@ -57,7 +59,7 @@ def reader_rebuild_error(state_dir: Path, events: list[ZfEvent], payload: dict[s
     operation = reduce_workflow_operations(events).get(payload["target_operation_id"], {})
     if (operation.get("operation_type") != "fanout_reader_child"
             or (operation.get("status") not in {"failed", "suspended", "requested"}
-                and not _settled_execution_failure(state_dir, events, operation, failed))
+                and not _settled_execution_failure(state_dir, events, operation, failed, web_request_id=web_request_id))
             or operation.get("workflow_run_id") != payload["workflow_run_id"]
             or (payload.get("task_id") and payload["task_id"] != operation.get("task_id"))
             or operation.get("active_attempt_id") != payload["active_attempt_id"]
@@ -138,7 +140,7 @@ def reader_rebuild_key(events: list[ZfEvent], payload: dict[str, Any]) -> str:
 
 
 def _settled_execution_failure(state_dir: Path, events: list[ZfEvent],
-                               operation: dict[str, Any], failed: ZfEvent) -> bool:
+                               operation: dict[str, Any], failed: ZfEvent, *, web_request_id: str = "") -> bool:
     """Retry an admitted inability to evaluate, never a product verdict."""
     ref = operation.get("admitted_control_result_ref") or {}
     if (operation.get("status") != "settled" or operation.get("semantic_verdict") != "abstained"
@@ -154,6 +156,10 @@ def _settled_execution_failure(state_dir: Path, events: list[ZfEvent],
         result = hydrate_sidecar_ref(state_dir, ref).payload
         schema = result.get("schema_version")
         if schema == "workflow-read-result.v1":
+            if web_request_id and result.get("failure_class") == "reader_abstained":
+                from zf.runtime.product_acceptance_recovery import blocked_product_retry
+
+                return blocked_product_retry(state_dir, events, operation, failed, web_request_id, result)
             if not _abstaining_plan_author(state_dir, operation, failed, result):
                 return False
         elif schema != "verification-result.v1":
@@ -163,7 +169,7 @@ def _settled_execution_failure(state_dir: Path, events: list[ZfEvent],
             and result.get("attempt_id") == operation.get("active_attempt_id")
             and all(result.get(k) == operation.get(k) == failed.payload.get(k)
                 for k in ("operation_id", "request_hash", "workflow_run_id", "task_id")))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, KeyError):
         return False
 
 

@@ -75,6 +75,30 @@ def test_reader_scoped_admission_rejects_wrong_scope_or_unverified_results(tmp_p
     assert detail in admission.issues[-1]["message"]
 
 
+@pytest.mark.parametrize("status,owner,pinned,allowed", [
+    ("not_applicable", "human", True, True),
+    ("not_applicable", "human", False, False),
+    ("not_applicable", "candidate_verify", True, False),
+    ("passed", "human", True, False),
+    ("waived", "human", True, False),
+    ("blocked", "human", True, False),
+])
+def test_only_frozen_human_rows_can_be_deferred(tmp_path, plan, status, owner, pinned, allowed):
+    result, op = _reader(plan, "boundary", "freeze")
+    scope = op["candidate_reader_scope"]
+    claim = {"human_acceptance_ids": scope["acceptance_ids"]}
+    if pinned:
+        scope.update(claim)
+    result.payload["candidate_reader_scope"] = {**scope, **claim}
+    result.payload["requirement_results"][0].update(status=status, verification_owner=owner, evidence_refs=[])
+    admission = bind_product_acceptance_report(result, state_dir=tmp_path, operation=op, source_event_id="test")
+    if allowed:
+        assert not admission.issues
+        assert admission.payload["requirement_results"][0]["status"] == "not_applicable"
+    else:
+        assert "passing evidence" in admission.issues[-1]["message"]
+
+
 @pytest.mark.parametrize("fault", ["", "missing_owner", "stale_freeze", "pending_input", "unadmitted",
                                     "wrong_role_verdict", "global_assertion_missing", "duplicate", "valid_redrive",
                                     "stall_after_verification", "new_freeze_after_stall", "seat_used_stall"])
@@ -205,3 +229,53 @@ def test_frozen_cross_task_check_requires_reader_assignment_and_own_receipt(tmp_
     assert bool(bound.issues) == (fault != "success")
     if fault == "success":
         assert bound.payload["candidate_reader_scope"] == scope
+
+
+@pytest.mark.parametrize("fault", ["", "wrong-freeze", "stale-target", "duplicate", "missing",
+                                    "nonpassing", "missing-journey", "wrong-plan", "other-flow", "providers"])
+@pytest.mark.parametrize("flow_kind", ["refactor", "prd", "issue"])
+def test_local_closure_unions_only_complete_frozen_reader_evidence(tmp_path, plan, fault, flow_kind):
+    from zf.runtime.candidate_reader_report import local_reader_report
+
+    spec, package, descriptor = plan
+    spec["flow_kind"] = flow_kind
+    expected = {k: v for k, v in product._report(descriptor).items() if k in (
+        "workflow_run_id", "task_map_generation", "target_commit", "candidate_ref",
+        "product_acceptance_spec_ref", "product_acceptance_spec_digest")}
+    refs = []
+    for role in ("behavior", "boundary"):
+        result, op = _reader(plan, role, "freeze")
+        result.payload["flow_kind"] = flow_kind
+        result.payload["output_profile_id"] = "candidate-verify"
+        if fault == "nonpassing" and role == "boundary":
+            result.payload["verdict"] = "rejected"
+        out = bind_product_acceptance_report(result, state_dir=tmp_path, operation=op, source_event_id=role)
+        assert not out.issues
+        refs.append(out.descriptor)
+    if fault == "duplicate":
+        refs.append(refs[0])
+    if fault == "missing":
+        refs.pop()
+    if fault == "missing-journey":
+        spec["user_journeys"].append(dict(spec["user_journeys"][0], journey_id="unseen"))
+    if fault == "stale-target":
+        expected["target_commit"] = "b" * 40
+    if fault == "other-flow":
+        spec["flow_kind"] = "prd" if flow_kind != "prd" else "refactor"
+    if fault == "providers":
+        spec["provider_qualification"]["required_for_goal"] = True
+    def assemble():
+        return local_reader_report(
+            tmp_path, refs, spec=spec, expected=expected, flow_kind=flow_kind, freeze_id="other" if fault == "wrong-freeze" else "freeze",
+            package_digest="x" if fault == "wrong-plan" else package["sha256"], fanout_id="readers",
+        )
+    if fault:
+        with pytest.raises(ValueError):
+            assemble()
+    else:
+        report = assemble()
+        assert report["verdict"] == "passed"
+        assert [r["journey_id"] for r in report["journey_results"]] == ["journey-create"]
+        assert {r["sha256"] for r in report["candidate_reader_result_refs"]} == {r["sha256"] for r in refs}
+        refs.reverse()
+        assert assemble() == report

@@ -801,9 +801,10 @@ def test_self_repair_dispatch_consumer_closes_loop(tmp_path: Path):
     worktree = Path(dispatched.payload["worktree"])
     assert worktree.exists()
     assert Path(dispatched.payload["briefing_path"]).exists()
-    assert _git(worktree, "rev-parse", "--abbrev-ref", "HEAD").startswith(
-        "self-repair/"
-    )
+    assert _git(worktree, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert dispatched.payload["branch"].startswith("self-repair/")
+    assert dispatched.payload["repair_ref"].startswith("refs/zaofu/repairs/")
+    assert dispatched.payload["workspace_mode"] in {"slot_pool", "detached"}
 
     # idempotent: a second sweep over the same window dispatches nothing
     assert dispatch_pending_self_repairs(

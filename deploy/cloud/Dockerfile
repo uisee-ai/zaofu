@@ -8,7 +8,7 @@ RUN npm run build
 
 FROM python:3.11.15-slim-bookworm@sha256:d29f48a31a8b408ed19272ca1e7b10ebae13b240a27e862d3d4217c528e2e0c3
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git tmux procps ripgrep tini \
+    ca-certificates curl git tmux procps ripgrep tini bash libseccomp2 \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir uv==0.9.10 \
     && groupadd --gid 1000 zaofu \
@@ -20,17 +20,17 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 WORKDIR /opt/zaofu
 COPY pyproject.toml uv.lock README.md ./
 COPY src/ ./src/
-COPY skills/ ./skills/
+COPY channel_roles/ ./channel_roles/
 COPY yoke/ ./yoke/
-COPY examples/prod/ ./examples/prod/
-COPY zf-prd-v5.yaml ./
-COPY deploy/cloud/check_runtime.py ./deploy/cloud/check_runtime.py
+COPY controllers/ ./controllers/
+COPY zf-*-v5.yaml zf-*-v5.2.yaml ./
+COPY deploy/cloud/check_runtime.py deploy/cloud/check_codex_efforts.py ./deploy/cloud/
 COPY tools/install_herdr.py ./tools/install_herdr.py
 COPY deploy/cloud/providers/ ./providers/
 COPY --chmod=755 deploy/cloud/provider-entry ./cloud-bin/codex
 RUN ln -s codex /opt/zaofu/cloud-bin/claude
 COPY --from=web /build/web/dist ./web/dist/
-RUN uv sync --frozen --no-dev --extra web --extra controller --extra stream-json \
+RUN uv sync --frozen --no-dev --extra web --extra controller --extra stream-json --extra cloud-checks \
     && uv cache clean
 RUN npm ci --omit=dev --prefix /opt/zaofu/providers \
     && HOME=/tmp/zf-herdr-build .venv/bin/python tools/install_herdr.py \
@@ -43,6 +43,10 @@ ENV PATH="/opt/zaofu/.venv/bin:/opt/zaofu/cloud-bin:/opt/zaofu/providers/node_mo
 WORKDIR /workspace
 USER 1000:1000
 RUN /opt/zaofu/.venv/bin/python /opt/zaofu/deploy/cloud/check_runtime.py
+RUN --network=none /opt/zaofu/.venv/bin/python /opt/zaofu/deploy/cloud/check_codex_efforts.py
+# The execution Pod overrides argv. Qualify the identical offline toolchain in both roles.
+RUN --network=none /opt/zaofu/.venv/bin/python -IB -c "from zf.web.sandbox_worker import _restrict; _restrict()" \
+    && node --version && npm --version && python -m pytest --version && git --version
 EXPOSE 8443
 ENTRYPOINT ["/usr/bin/tini", "--", "zf"]
 CMD ["controller", "serve", "--workspace-config", "/etc/zaofu/zf.yaml", "--host", "0.0.0.0", "--port", "8443", "--ssl-keyfile", "/etc/zaofu/tls/tls.key", "--ssl-certfile", "/etc/zaofu/tls/tls.crt"]

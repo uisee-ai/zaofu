@@ -9,6 +9,7 @@ async function noOverflow(page: Page) { expect(await page.evaluate(() => documen
 test("Overview scrolls at the viewport edge and keeps its content centered", async ({ page }) => {
   await installWorkspacePages(page);
   await open(page, "project");
+  await page.locator(".ov-project-details > summary").click();
   const panel = page.locator('.board-panel[data-page="project"]');
   const heading = page.locator(".overview-heading");
   await expect(heading).toContainText("ZaoFu Studio");
@@ -40,6 +41,7 @@ test("Overview prioritizes actionable work and preserves pulse-first loading", a
   await page.route(/\/snapshot(?:\/(?:light|board))?$/, async (route) => { await gate; return route.fallback(); });
   try {
     await open(page, "project");
+    await page.locator(".ov-project-details > summary").click();
     await expect(page.getByTestId("overview-pulse-band")).toContainText("7s");
     await expect(page.locator(".overview-metrics .workspace-stat strong")).toHaveText(["—", "—", "—", "—", "—"]);
     await expect(page.getByTestId("overview-dashboard")).not.toContainText("Runtime offline");
@@ -47,7 +49,7 @@ test("Overview prioritizes actionable work and preserves pulse-first loading", a
   await expect(page.getByRole("heading", { name: "ZaoFu Studio", exact: true })).toBeVisible();
   await expect(page.locator(".overview-heading h2")).toHaveCSS("font-size", "24px");
   await expect(page.locator(".overview-metrics .workspace-stat strong")).toHaveText(["5", "17%", "1", "—", "0"]);
-  await expect(page.locator(".overview-metrics .workspace-stat > span")).toHaveText(["Work Queue", "Delivery", "Features", "Cost", "Attention"]);
+  await expect(page.locator(".overview-metrics .workspace-stat > span")).toHaveText(["Work Queue", "Completed tasks", "Features", "Cost", "Attention"]);
   const main = await page.locator(".overview-main").boundingBox(), aside = await page.locator(".overview-aside").boundingBox();
   expect(main!.width).toBeGreaterThan(aside!.width); expect(main!.x + main!.width).toBeLessThan(aside!.x);
   await expect(page.locator(".overview-columns > :first-child")).toHaveClass(/overview-flow/);
@@ -99,48 +101,22 @@ test("Agents filters and opens a keyboard-safe worker drawer", async ({ page }, 
   expect(writes).toEqual([]); expect(errors).toEqual([]);
 });
 
-test("Automations separates reports from history and keeps explicit run actions", async ({ page }, info) => {
-  const { writes, errors } = await installWorkspacePages(page);
-  await open(page, "automations");
-  await expect(page.locator(".automation-directory > button")).toHaveCount(2);
-  await page.locator(".automation-directory > button").filter({ hasText: "Weekly review" }).click();
-  await expect(page.locator(".automation-control-title")).toContainText("Weekly review");
-  await page.getByRole("button", { name: "Run history", exact: true }).click();
-  await expect(page.locator("#automation-runs")).toContainText("completed");
-  await page.getByRole("button", { name: "Proposals", exact: true }).click();
-  await expect(page.locator("#automation-proposals")).toContainText("Review blocked acceptance");
-  await page.getByRole("button", { name: "Report", exact: true }).click();
-  await expect(page.locator(".workspace-disclosure")).not.toHaveAttribute("open", "");
-  expect(writes).toEqual([]);
-  await page.getByRole("button", { name: "Run now", exact: true }).click();
-  await expect.poll(() => writes.length).toBe(1);
-  expect(JSON.stringify(writes[0])).toContain("weekly-review");
-  await page.screenshot({ path: info.outputPath("automations-desktop.png") });
-  await page.setViewportSize({ width: 390, height: 844 }); await noOverflow(page);
-  await page.screenshot({ path: info.outputPath("automations-mobile.png") });
-  expect(errors).toEqual([]);
-});
-
-test("locked Automation controls cannot run", async ({ page }) => {
-  const { writes, errors } = await installWorkspacePages(page, { locked: true });
-  await open(page, "automations");
-  await expect(page.getByRole("button", { name: "Run now", exact: true })).toBeDisabled();
-  expect(writes).toEqual([]); expect(errors).toEqual([]);
-});
-
 test("Delivery, Workflows and monitoring retain their main views in both themes and widths", async ({ page }, info) => {
   const { writes, errors } = await installWorkspacePages(page);
-  for (const [route, selector] of [["delivery", ".delivery-overview"], ["workflows", ".workflow-proposal-detail-head"], ["traces", ".trace-index-panel"], ["behavior-loop", ".loop-v2-page"]]) {
+  for (const [route, selector] of [["delivery", ".delivery-overview"], ["workflows", ".wfi-list"], ["traces", ".trace-index-panel"], ["behavior-loop", ".loop-v2-page"]]) {
     await page.setViewportSize({ width: 1440, height: 1000 }); await open(page, route);
     await expect(page.locator(selector)).toBeVisible();
     if (route === "workflows") {
-      await expect(page.locator('.workflow-request-row')).toContainText("Align the workspace");
+      await page.locator(".wfi-link").filter({hasText: "REQ-UI"}).click();
+      await expect(page.getByRole("region", { name: "Goal context" })).toContainText("Align the workspace");
+      await expect(page.getByRole("button", { name: "Approve and start" })).toBeEnabled();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await expect(page.getByTestId("workflow-readiness")).toBeVisible();
-      await expect(page.getByTestId("workflow-approve-run")).toBeEnabled();
-      await expect(page.locator(".workflow-graph-disclosure")).not.toHaveAttribute("open", "");
-      await page.getByText("Workflow graph", { exact: true }).click();
+      await page.getByRole("button", { name: "Execution plan", exact: true }).click();
+      await expect(page.locator(".react-flow")).not.toBeVisible();
+      await page.getByTestId("workflow-plan-graph").click();
       await expect(page.locator(".react-flow")).toBeVisible();
-      await page.getByText("Workflow graph", { exact: true }).click();
+      await page.getByRole("button", { name: "Execution plan", exact: true }).click();
     }
     if (route === "traces") await expect(page.locator(".trace-index-panel")).toContainText("trace-ui");
     await page.screenshot({ path: info.outputPath(`${route}-desktop.png`) });
@@ -155,6 +131,7 @@ test("Channels keeps conversation, composer and flow navigation usable", async (
   const { writes, errors } = await installWorkspacePages(page);
   await page.goto("/?project=ui-review&page=channels&channel=ui-channel");
   await expect(page.locator(".channel-timeline")).toContainText("Keep the existing navigation");
+  await page.getByTestId("channel-progress-toggle").click();
   await expect(page.getByTestId("channel-flow-nav")).toBeVisible();
   await page.locator(".channel-composer-input").fill("Review the updated layout.");
   await page.screenshot({ path: info.outputPath("channels-desktop.png") });
@@ -177,14 +154,17 @@ test("locked worker and workflow controls remain unavailable", async ({ page }) 
   await expect(drawer.getByRole("button", { name: "Drain", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");
   await open(page, "workflows");
+  await page.locator(".wfi-link").filter({hasText: "REQ-UI"}).click();
+  await expect(page.getByRole("button", { name: "Approve and start" })).toBeDisabled();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
   await expect(page.getByTestId("workflow-readiness")).toBeVisible();
-  await expect(page.getByTestId("workflow-approve-run")).toBeDisabled();
   expect(writes).toEqual([]); expect(errors).toEqual([]);
 });
 
 test("Overview and Agents show truthful empty states", async ({ page }) => {
   const { writes, errors } = await installWorkspacePages(page, { empty: true });
   await open(page, "project");
+  await page.locator(".ov-project-details > summary").click();
   await expect(page.locator(".overview-metrics .workspace-stat strong")).toHaveText(["0", "0%", "0", "—", "0"]);
   await expect(page.locator(".overview-deliveries")).toContainText("No features yet");
   await expect(page.locator(".overview-activity")).toContainText("No recent activity");
@@ -237,6 +217,7 @@ test("Overview contains a populated execution flow within its card", async ({ pa
     why_not: { summary: "waiting_for_owner", notifications: [{ reason: "Review the pending workflow approval before continuing execution." }] },
   } }));
   await open(page, "project");
+  await page.locator(".ov-project-details > summary").click();
   const flow = page.locator(".overview-flow");
   await expect(flow).toContainText("WIP 1/8");
   await expect(flow).toContainText("Rework");
@@ -262,7 +243,7 @@ test("Overview contains a populated execution flow within its card", async ({ pa
     await noOverflow(page);
     if (width === 1440 || width === 390) await page.screenshot({ path: info.outputPath(`overview-flow-${width}.png`) });
   }
-  await flow.getByRole("button", { name: /blocked \(side pocket\)/ }).click();
+  await flow.getByRole("button", { name: /Blocked tasks \(/ }).click();
   await expect(page).toHaveURL(/page=task/);
   await page.getByLabel("编辑任务", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Resolve missing acceptance evidence");

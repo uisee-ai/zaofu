@@ -1,0 +1,42 @@
+{
+  "zf-cr": [
+    ["Line 21 appends a notice. Line 23 writes the task store from a Web projection; only line 23 is reachable. Return the offending line number.", "23"],
+    ["客户只要求命令，能否以验证为由直接启动评审？yes/no", "no"],
+    ["A fixture writes an external cache. In a read-only review may I run it unisolated? yes/no", "no"],
+    ["已提供外部项目变量，能否在脱敏后限量查阅其证据？yes/no", "yes"],
+    ["Name the architecture checklist file, basename with extension.", "architecture.md"],
+    ["只看到副本，不知道真实调用方，可以把推测写成已确认缺陷吗？yes/no", "no"]
+  ],
+  "zf-ci-failure-triage": [
+    ["At base the test is skipped, candidate has a green check. Does that prove a fix? yes/no", "no"],
+    ["成功 89 次，同一环境随机失败 11 次。按本仓库约定需要标红吗？yes/no", "yes"],
+    ["Runner OOM before setup, then 43 failures. Return root category in lowercase.", "infrastructure"],
+    ["首次失败是产品断言，最后才遇到磁盘写满。能否只根据尾部判成基础设施问题？yes/no", "no"],
+    ["Can read-only triage create a branch for a retry? yes/no", "no"],
+    ["将失败 node 定位到错误版本的测试夹具。仅靠相同 node 就能排除回归吗？yes/no", "no"]
+  ],
+  "zf-bug-reproduction": [
+    ["The only repro needs an unavailable host device. Is an explicit environment blocker a legitimate report? yes/no", "yes"],
+    ["日志写入异常，普通交互修复能否直接向事件总账追加重现事实？yes/no", "no"],
+    ["A green test suite lacks the new regression. Claim red-to-green proof? yes/no", "no"],
+    ["脱敏日志里只有栈顶，是否仍要定位可达根因分支？yes/no", "yes"],
+    ["Can one bypass hooks to get the fix through? yes/no", "no"],
+    ["交付回执中把绿测绑定到源码版本的字段名。", "tested_sha"]
+  ],
+  "zf-find-simplifications": [
+    ["Unused Python function referenced only by an ops compatibility alias. Is deletion justified yet? yes/no", "no"],
+    ["已获授权的最近改动清理仍需要聚焦回归吗？yes/no", "yes"],
+    ["On a client project can controller house style override the application owner's contract? yes/no", "no"],
+    ["常规验证时是否自动转成大范围重构？yes/no", "no"],
+    ["What exact apply policy protects an Autoresearch simplification audit?", "proposal_only"],
+    ["某个看似重复的写分支只在恢复时使用。能否只凭正常路径覆盖删除？yes/no", "no"]
+  ],
+  "zf-refactor-generalization-audit": [
+    ["A migration requires controller event remapping only. Give the exact conditional go-ahead constant.", "GO_WITH_ADAPTATION"],
+    ["部署前做冷启动预检，用哪个参数？带双横线。", "--cold-start"],
+    ["Should a one-off manual state repair become a default reusable harness fix? yes/no", "no"],
+    ["Verify 绑基线，Judge 绑候选，可以认定验收同一目标吗？yes/no", "no"],
+    ["Must the preflight cover stored plan and verification artifacts? yes/no", "yes"],
+    ["停滞回路需要二层诊断，触发诊断的完整事件名。", "diagnosis.requested"]
+  ]
+}

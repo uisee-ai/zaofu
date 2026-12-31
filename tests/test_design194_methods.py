@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize("suffix", ["", "-claude"])
 def test_document_review_uses_existing_generic_workflow(suffix):
-    config = load_config(ROOT / f"examples/prod/controller/general-workflow-v3{suffix}.yaml")
+    config = load_config(ROOT / f"tests/fixtures/legacy/prod/controller/general-workflow-v3{suffix}.yaml")
     stages = {s.id: s for s in config.workflow.stages}
     assert len(stages) == 5
     assert stages["scope"].trigger == "workflow.invoke.requested"
@@ -32,9 +32,9 @@ def test_document_review_uses_existing_generic_workflow(suffix):
 @pytest.mark.parametrize("name", ["zf-evidence-synthesis", "zf-yoke-orchestrator-role-context"])
 @pytest.mark.parametrize("backend", ["codex", "claude-code"])
 def test_required_method_survives_distribution_and_runtime_materialization(tmp_path, name, backend):
-    source = ROOT / "skills" / name
+    source = ROOT / "yoke" / name
     for dist in (".codex/skills", ".claude/skills"):
-        assert (ROOT / dist / name / "SKILL.md").read_bytes() == (source / "SKILL.md").read_bytes()
+        assert not (ROOT / dist / name).exists()
     shutil.copytree(source, tmp_path / "skills" / name)
     role = RoleConfig(name="method-worker", backend=backend, role_kind="reader", skills=[name])
     config = ZfConfig(project=ProjectConfig(state_dir="state-custom"), roles=[role])

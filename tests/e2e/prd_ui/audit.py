@@ -160,7 +160,7 @@ def audit(project: Path, *, journey: str, owner_checkpoint: bool = False, replan
     assert len(approvals) == (2 if replan else 1), "unexpected generated Plan count"
     approval = approvals[-1]
     assert run_id in {approval.correlation_id, approval.payload.get("trace_id"), approval.payload.get("workflow_run_id")}, "Plan has wrong Run"
-    assert config.version == "5.0.1" and config.workflow.plan_approval_enabled
+    assert config.version == "5.1.0" and config.workflow.plan_approval_enabled
     assert not any(e.type == "plan.approved" for e in events), "Plan approved beyond test scope"
     operations = reduce_workflow_operations(events)
     roles = {role.instance_id: role.role_kind for role in config.roles}
@@ -179,7 +179,7 @@ def audit(project: Path, *, journey: str, owner_checkpoint: bool = False, replan
     confirmations = [e for e in events if e.type == "channel.consensus.reached"]
     if journey == "kanban":
         assert not any(e.type == "channel.created" for e in events), "Kanban independence was replaced with Channel"
-        assert str(task.contract.source_ref).endswith("docs/prd/ui-requirement.md")
+        assert str(task.contract.source_ref).endswith("docs/design/ui-requirement.md")
     else:
         assert len(confirmations) == 1, "Channel has no unique owner-confirmed PRD"
         binding = task.contract.evidence_contract

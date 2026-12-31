@@ -12,6 +12,7 @@ from zf.runtime.kanban_plan_requests import (
     PLAN_DIRECT_APPLY_ACTIONS,
     PLAN_PROPOSAL_ACTIONS,
     PLAN_REQUEST_SCHEMA_VERSION,
+    option_guidance,
     plan_request_digest,
     plan_request_id,
 )
@@ -231,7 +232,20 @@ def normalize_plan_request(
         request_header = _default_plan_header(subject_type)
     if not question_header:
         question_header = request_header
-    discussion_seed = str(raw.get("discussion_seed") or "").strip()
+    seed = raw.get("discussion_seed")
+    if subject_type == "channel_setup" and isinstance(seed, dict):
+        # A provider may split the prompt into fields. Bind only the stated
+        # requirement and paths actually present in the selected user messages.
+        requirement = seed.get("business_requirement")
+        paths = seed.get("project_paths", [])
+        source = str(context.get("user_semantic_context") or "")
+        seed = ""
+        if isinstance(requirement, str) and requirement.strip() and isinstance(paths, list):
+            seed = "\n".join([requirement.strip(), *(
+                path for path in paths
+                if isinstance(path, str) and path and path in source and path not in requirement
+            )])
+    discussion_seed = seed.strip() if isinstance(seed, str) else ""
     if subject_type == "channel_setup" and not discussion_seed:
         validation_errors.append(
             "channel_setup requires a clean discussion_seed"
@@ -253,7 +267,7 @@ def normalize_plan_request(
                 label = str(item.get("label") or "").strip()
                 description = str(item.get("description") or "").strip()
                 explicit_id = str(item.get("id") or "").strip()
-                recommended = bool(item.get("recommended")) or (
+                recommended = (item.get("recommended") is True) or (
                     "(Recommended)" in label or "(推荐)" in label
                 )
             else:
@@ -272,6 +286,7 @@ def normalize_plan_request(
                 "label": label,
                 "description": description,
                 "recommended": recommended,
+                **option_guidance(item),
             }
             option_submit_action = submit_action
             option_submit_mode = submit_mode or "continue"
@@ -419,6 +434,8 @@ def normalize_plan_request(
                         option_submit_action,
                         raw_submit_payload,
                         config=config,
+                        main_backend=str(context.get("backend") or ""),
+                        main_model=str(context.get("main_model") or ""),
                         task_binding_digests=task_binding_digests,
                         workflow_route_eligibility=workflow_route_eligibility,
                     )
@@ -625,7 +642,7 @@ def _normalize_clarification_question(
                 label = str(item.get("label") or "").strip()
                 description = str(item.get("description") or "").strip()
                 explicit_id = str(item.get("id") or "").strip()
-                recommended = bool(item.get("recommended")) or (
+                recommended = (item.get("recommended") is True) or (
                     label_is_recommended(label)
                 )
                 has_effect = any(
@@ -662,6 +679,7 @@ def _normalize_clarification_question(
                 "label": label,
                 "description": description,
                 "recommended": recommended,
+                **option_guidance(item),
                 "submit_mode": "continue",
             })
     if not 2 <= len(options) <= 3:
@@ -701,7 +719,6 @@ def _normalize_recommended_options(
         if bool(option.get("recommended"))
     ]
     if not recommended:
-        options[0]["recommended"] = True
         return
     if len(recommended) > 1:
         validation_errors.append(
@@ -717,6 +734,8 @@ def _normalize_plan_submit_payload(
     raw_payload: object,
     *,
     config: Any | None = None,
+    main_backend: str = "",
+    main_model: str = "",
     task_binding_digests: dict[str, str] | None = None,
     workflow_route_eligibility: dict[str, dict[str, str]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
@@ -732,7 +751,9 @@ def _normalize_plan_submit_payload(
     if action == "create-task":
         return normalize_channel_task_submit_payload(raw_payload)
     if action == "channel-create-and-start":
-        return normalize_channel_setup_submit_payload(raw_payload, config=config)
+        return normalize_channel_setup_submit_payload(
+            raw_payload, config=config, main_backend=main_backend, main_model=main_model,
+        )
     return {}, {}, f"unsupported Plan submit action: {action}"
 
 

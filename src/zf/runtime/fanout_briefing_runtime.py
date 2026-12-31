@@ -73,7 +73,12 @@ class FanoutBriefingMixin:
 
         briefings_dir = self.state_dir / "briefings"
         briefings_dir.mkdir(parents=True, exist_ok=True)
-        path = briefings_dir / f"{role.instance_id}-{context.fanout_id}-{child_id}.md"
+        dispatch = f"{context.fanout_id}-{child_id}"
+        # Keep the first delivery intact and match the observer's exact dispatch key.
+        retry_prefix = f"run-{dispatch}-retry-"
+        if run_id.startswith(retry_prefix) and run_id.removeprefix(retry_prefix).isdecimal():
+            dispatch = run_id.removeprefix("run-")
+        path = briefings_dir / f"{role.instance_id}-{dispatch}.md"
         child_payload = child_payload if isinstance(child_payload, dict) else {}
         from zf.runtime.affinity_review_scope import (
             affinity_scope_briefing_lines,
@@ -148,6 +153,7 @@ class FanoutBriefingMixin:
             str(child_payload.get("output_profile_id") or "")
             == "artifact-delivery"
         )
+        post_delivery = {}
         if is_artifact_delivery:
             from zf.runtime.artifact_delivery_result import (
                 artifact_delivery_success_payload,
@@ -178,6 +184,10 @@ class FanoutBriefingMixin:
                 if isinstance(claim_set, dict) and isinstance(claim_set.get("claims"), list)
                 else []
             )
+            fact = hydrate_sidecar_ref(self.state_dir, {
+                "ref": child_payload["closure_fact_ref"], "sha256": child_payload["closure_fact_digest"],
+            }).payload
+            post_delivery = fact.get("post_delivery_claims") or {}
             result_refs = [
                 str(ref) for ref in child_payload.get("input_result_refs") or []
                 if str(ref or "").strip()
@@ -224,8 +234,9 @@ class FanoutBriefingMixin:
                 "goal_coverage": [
                     {
                         "goal_claim_id": str(claim.get("goal_claim_id") or ""),
-                        "status": "closed",
-                        "supporting_result_refs": result_refs,
+                        **({"status": "open", "evidence_stage": "post_delivery", "supporting_result_refs": []}
+                           if claim["goal_claim_id"] in post_delivery else
+                           {"status": "closed", "supporting_result_refs": result_refs}),
                     }
                     for claim in claims
                     if isinstance(claim, dict)
@@ -234,7 +245,8 @@ class FanoutBriefingMixin:
                 "input_result_refs": result_refs,
                 "open_gap_refs": [],
                 "recommended_action": "complete",
-                "summary": "All mandatory Goal claims are closed by admitted results.",
+                "summary": ("Candidate checks passed. Human delivery checks are pending." if post_delivery
+                            else "All mandatory Goal claims are closed by admitted results."),
             }
             goal_closure_result.update(product_identity)
             success_payload["goal_closure_result"] = goal_closure_result
@@ -412,6 +424,13 @@ class FanoutBriefingMixin:
             if stage is not None else []
         )
         stage_instruction_lines: list[str] = []
+        if is_goal_closure and post_delivery:
+            stage_instruction_lines.append(
+                "Pre-delivery review only. The kernel reserves these exact claim IDs for human verification "
+                "after delivery: " + ", ".join(sorted(post_delivery)) + ". Keep these open with evidence_stage post_delivery and "
+                "empty supporting_result_refs for them. They neither pass nor block this stage. "
+                "Judge all other claims normally, including candidate scope. Inspect the current "
+                "candidate_verification_result source for QA commands and receipts.")
         if is_goal_closure and trigger_payload.get("has_judge_mandate"):
             stage_instruction_lines.append("Read judge_mandate in the required closure-fact. Resolve its objectives, named questions and transferred coverage against the current evidence in your signed judgment.")
         if child_payload.get("judge_specialist_obligation"):
@@ -510,6 +529,7 @@ class FanoutBriefingMixin:
                         verification_result[key] = value
         is_refactor_review = success_event == "zaofu.refactor.review.ready"
         is_refactor_plan = success_event in {"zaofu.refactor.plan.ready", "refactor.plan.ready"}
+        inline_plan = False
         is_plan_artifact_stage = self._is_plan_artifact_stage(
             role=role,
             stage_id=str(context.stage_id),
@@ -691,14 +711,14 @@ class FanoutBriefingMixin:
         except Exception:
             waiver_section = []
         payload_section.extend(waiver_section)
-        # G4/U21(灰度 goal.enabled):goal 块 + 地面真值/完成自检条款,
-        # 文案在 sibling goal_briefing.py。
+        # The child run_id identifies an attempt, not the parent workflow.
         try:
             from zf.runtime.goal_briefing import goal_briefing_section
 
             payload_section.extend(goal_briefing_section(
                 self.event_log.read_all(),
                 config=self.config,
+                run_id=str(child_payload.get("workflow_run_id") or context.trace_id or ""),
                 role=role.instance_id,
                 stage=str(context.stage_id or ""),
                 output_profile=str(child_payload.get("output_profile_id") or ""),
@@ -747,6 +767,9 @@ class FanoutBriefingMixin:
                 has_contract_snapshot=bool(contract_snapshot),
             )
         )
+        if child_payload.get("output_profile_id") == "candidate-verify" and success_payload.get("verification_result"):
+            from zf.runtime.execution_preflight import reader_execution_route
+            result_guidance.extend(reader_execution_route(self.config, contract_snapshot, child_payload, candidate=True))
         if is_artifact_delivery:
             result_guidance.extend(ARTIFACT_DELIVERY_RESULT_GUIDANCE)
         if (
@@ -828,8 +851,9 @@ class FanoutBriefingMixin:
             # briefing 合同必须与 admission 合同一致:预填 JSON 路径 +
             # 明文 schema 要求。
             produces_task_map = success_event == "task_map.ready"
+            from zf.runtime.task_map_mechanical_gate import TASK_MAP_REF_PREFILL
             task_map_ref_prefill = (
-                "artifacts/plan/task_map.json"
+                TASK_MAP_REF_PREFILL
                 if produces_task_map else ""
             )
             success_payload.update({
@@ -852,20 +876,27 @@ class FanoutBriefingMixin:
                 "evidence_refs": [],
                 "plan_ports": [],
             })
-            from zf.runtime.plan_port_briefing import software_plan_options
+            from zf.runtime.plan_port_briefing import (
+                configure_inline_plan, inline_plan_contract_lines, software_plan_options,
+            )
 
-            result_guidance.extend(self._plan_artifact_contract_lines())
+            inline_plan = configure_inline_plan(self, child_payload, trigger_payload, success_event, success_payload)
+            result_guidance.extend(inline_plan_contract_lines() if inline_plan
+                                   else self._plan_artifact_contract_lines())
             result_guidance.extend(self._plan_port_contract_lines(
                 flow_kind=flow_kind,
                 **software_plan_options(self, child_payload.get("workflow_run_id") or context.trace_id),
             ))
-            if produces_task_map:
+            if produces_task_map and not inline_plan:
                 result_guidance.extend([
                     "THIS stage's success event is `task_map.ready`: write the JSON "
                     f"task map to the workdir-relative path `{task_map_ref_prefill}` "
                     "before emitting success. Report that same relative ref in the "
                     "payload; the kernel relocates it into runtime artifact storage. "
                     "Do not write the configured state dir directly.",
+                ])
+            if produces_task_map:
+                result_guidance.extend([
                     "The task map is JSON (not markdown): {\"tasks\": [{\"task_id\", "
                     "\"title\", \"description\", \"allowed_paths\", \"verification\", "
                     "\"acceptance_criteria\"}...]} — downstream writer-fanout admission "
@@ -1002,15 +1033,16 @@ class FanoutBriefingMixin:
             failure_payload_file = prepare_fanout_result_draft(
                 self.state_dir, run_id=run_id, label="failure", payload=failure_payload,
             )
+        confined_reader = not semantic_submit and bool(getattr(role.provider_session, "sandbox", ""))
         success_command = _emit_command(
             child_success_event,
             success_payload,
-            payload_file=success_payload_file,
+            payload_file="-" if confined_reader else success_payload_file,
         )
         failure_command = _emit_command(
             child_failure_event,
             failure_payload,
-            payload_file=failure_payload_file,
+            payload_file="-" if confined_reader else failure_payload_file,
         )
         output_contract_lines: list[str] = []
         if semantic_submit:
@@ -1033,7 +1065,18 @@ class FanoutBriefingMixin:
             child_payload=child_payload,
         )
         result_preview_lines: list[str] = []
-        if not semantic_submit:
+        if confined_reader:
+            result_preview_lines = [
+                "Read the selected current attempt template without editing any file:",
+                f"- Success: `{success_payload_file}`",
+                f"- Failure: `{failure_payload_file}`",
+                "Keep all prefilled identity fields. Replace report placeholders with your evidence. "
+                "Submit the complete JSON via stdin to exactly one command below. Append "
+                "` <<'ZF_CHILD'` to that command, then supply the JSON and a final line containing "
+                "only `ZF_CHILD`. Do not edit the drafts, use inline `--payload`, or change the target.",
+                "",
+            ]
+        elif not semantic_submit:
             # Non-semantic readers still benefit from the schema example.  The
             # actual command submits the editable draft; semantic submitters
             # use their scratch contract and omit this potentially large block.
@@ -1094,6 +1137,8 @@ class FanoutBriefingMixin:
                     target_commit=str(child_payload.get("target_commit") or ""),
                 ),
                 (
+                        "Planning reader. Submit the Plan inline and leave product files untouched."
+                        if inline_plan else
                         "This is a planning reader: do not modify product "
                         "implementation files, but write the plan/task-map artifacts "
                         "and inline plan_ports required by this briefing."

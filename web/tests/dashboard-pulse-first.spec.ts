@@ -12,6 +12,8 @@ test(`a scoped Project dashboard renders overview pulse before its snapshot and 
   let snapshotObserved = false;
   const pulseRequests: string[] = [];
 
+  await page.route("**/api/web-session", route => route.fulfill({ json: { mode: "read_only" } }));
+  await page.route("**/api/workspace/onboarding", route => route.fulfill({ json: { completed: true, skipped: true, backends: [] } }));
   await page.route("**/api/workspace/projects", async (route) => {
     workspaceObserved = true;
     await workspaceGate;
@@ -58,7 +60,7 @@ test(`a scoped Project dashboard renders overview pulse before its snapshot and 
     const band = page.getByTestId("overview-pulse-band");
     await expect(band).toContainText("sourceabcdef12");
     await expect(band).toContainText("last loaded123456ab");
-    await expect(band).toContainText(observed ? "task adoption1/2 CLI observed" : "task adoptionunverified");
+    await expect(band).toContainText(observed ? "task adoptionCLI observed 1/2" : "task adoptionUnverified");
     if (observed) await expect(band.locator('[title*="Authenticated CLI observations"] strong')).toHaveClass(/is-warn/);
     await expect(band.locator('[title*="Updating source does not reload"]')).toBeVisible();
     await expect(band.locator('[title*="Updating source does not reload"] strong')).toHaveClass(/is-warn/);

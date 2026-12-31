@@ -24,13 +24,14 @@ import hashlib
 import os
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
 from zf.core.state.atomic_io import atomic_write_text
-from zf.core.state.locks import locked_path
+from zf.core.state.locks import FileLock, locked_path
 
 
 # Codex session file root. Patchable in tests via monkeypatch.
@@ -116,6 +117,11 @@ class RoleSessionRegistry:
                 sort_keys=True,
             ),
         )
+
+    def writer_lock(self, instance_id: str) -> FileLock:
+        """Serialize Web grants and active native writers without blocking other roles."""
+        key = hashlib.sha256(instance_id.encode()).hexdigest()
+        return FileLock(self.path.parent / "role-writers" / f"{key}.lock", timeout_seconds=0)
 
     def _locked(self):
         return locked_path(self.path)
@@ -390,7 +396,12 @@ class RoleSessionRegistry:
                 }
             else:
                 if binding.get("status") == "archived":
-                    raise ValueError("task-stage session binding is archived")
+                    # A daemon stop retires the physical placement. A newer
+                    # dispatch may resume it after the usual identity checks.
+                    if (binding.get("archived_reason") != "graceful_stop"
+                            or not binding.get("placement_history")
+                            or placement_epoch <= int(binding.get("current_placement_epoch") or 0)):
+                        raise ValueError("task-stage session binding is archived")
                 existing_backend = str(binding.get("backend") or "")
                 if existing_backend and backend and existing_backend != str(backend):
                     raise ValueError("task-stage backend changed")
@@ -412,6 +423,9 @@ class RoleSessionRegistry:
                         raise ValueError("task-stage placement epoch is already bound")
                     self._task_stage_bindings[binding_key] = binding
                     return _copy_binding(binding)
+            if binding.get("status") == "archived":
+                history[-1]["archived_reason"] = binding.pop("archived_reason")
+                history[-1]["archived_at"] = binding.pop("archived_at", "")
             if not history or placement_epoch > int(
                 history[-1].get("placement_epoch") or 0
             ):
@@ -615,6 +629,7 @@ class RoleSessionRegistry:
         account_profile_id: str = "",
         transcript_sidecar_ref: str = "",
         require_uuid: bool = False,
+        observation_guard: Callable[[], bool] | None = None,
     ) -> bool:
         """Bind an observed native provider handle (UUID or opaque string)."""
         raw_sid = str(session_id or "").strip()
@@ -628,6 +643,10 @@ class RoleSessionRegistry:
         with self._locked():
             if self.path.exists():
                 self._load()
+            # Revalidate after reloading under the same lock as the bind. A
+            # different host process may have activated a peer during I/O.
+            if observation_guard is not None and not observation_guard():
+                return False
             if observed_from == "observer" and any(
                 existing_instance != instance_id and existing_sid == raw_sid
                 for existing_instance, existing_sid in self._entries.items()

@@ -731,3 +731,58 @@ def test_goal_coverage_graph_planned_summary_counts_only_mandatory_claims() -> N
 
     assert graph["summary"]["mandatory_claims"] == 2
     assert graph["summary"]["planned_claims"] == 1
+
+
+def test_admitted_task_sidecar_is_scoped_and_requirement_specific(tmp_path) -> None:
+    from zf.runtime.sidecar_refs import write_sidecar_json
+
+    source = _task_map()
+    source.pop("goal_claims")
+    source["tasks"][0].pop("goal_claim_ids")
+    source["tasks"][0]["acceptance_criteria"] = [{"acceptance_id": "AC-1"}, {"acceptance_id": "AC-2"}]
+    claims = build_goal_claim_set(
+        {}, workflow_run_id="RUN-1", goal_id="F-GOAL", task_map_generation="GEN-2",
+        objective={"acceptance": [{"acceptance_id": "AC-1", "text": "Check auth"},
+                                  {"acceptance_id": "AC-2", "text": "Sign off"}]},
+    )
+    event = ZfEvent(id="verify", type="task.pipeline.verify.completed", task_id="TASK-A")
+    admitted = _admission_event(event.id)
+    admitted.origin = "kernel"
+    admitted.payload["workflow_run_id"] = "RUN-1"
+
+    def bind(**kwargs):
+        ref = write_sidecar_json(
+            tmp_path, "artifacts/verify.json", _verification_result(**kwargs),
+            kind="call_control_result", schema_version="verification-result.v1",
+            created_by="test", source_event_id=event.id,
+        )
+        event.payload["control_result_ref"] = ref
+        admitted.payload["control_result_ref"] = dict(ref)
+
+    def project():
+        graph = build_goal_coverage_graph(
+            state_dir=tmp_path, task_map=source, tasks={"TASK-A": {"contract": {"contract_revision": "REV-2"}}},
+            events=[(1, admitted), (2, event)], project_id="P", feature_id="F-GOAL", goal_claim_set=claims,
+        )
+        return {row["goal_claim_id"]: row["task_verification"] for row in graph["nodes"]
+                if row["kind"] == "goal_claim"}
+
+    bind()
+    assert project() == {"AC-1": "passed", "AC-2": "unverified"}
+    admitted.origin = "worker"
+    assert project()["AC-1"] == "unverified"
+    admitted.origin = "kernel"
+    event.payload["control_result_ref"]["sha256"] = "0" * 64
+    assert project()["AC-1"] == "unverified"
+    bind()
+    (tmp_path / "artifacts/verify.json").write_text("{}")
+    assert project()["AC-1"] == "unverified"
+    (tmp_path / "artifacts/verify.json").unlink()
+    assert project()["AC-1"] == "unverified"
+    bind(contract_revision="REV-1")
+    assert project()["AC-1"] == "stale"
+    bind(task_id="TASK-B")
+    assert project()["AC-1"] == "unverified"
+    bind()
+    source["tasks"].append({"task_id": "TASK-B", "acceptance_criteria": [{"acceptance_id": "AC-1"}]})
+    assert project()["AC-1"] == "unverified"

@@ -12,7 +12,6 @@ import {
 } from "../components/channel/channelControlActions.js";
 import {
   defaultKanbanThreadKey,
-  kanbanAgentConversationId,
   kanbanAgentProjectId,
   kanbanThreadStorageKey,
 } from "../components/orchestrator/kanbanAgentHistoryPolicy.js";
@@ -25,7 +24,7 @@ type SubmitAction = (
 interface ChannelActionAdapterArgs {
   activeProjectId: string;
   channelDetail: ChannelDetail | null;
-  prepareTaskAgent: (taskId?: string) => void;
+  prepareTaskAgent: (taskId?: string, agentThread?: string, topic?: string) => void;
   readStoredBackend: () => string;
   refreshChannelDetail: () => Promise<void>;
   selectedChannelId: string;
@@ -83,6 +82,15 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
   async function cancelProviderRun(runId: string) {
     const run = args.channelDetail?.provider_runs?.find((item) => item.run_id === runId);
     const threadId = String(run?.provider_thread_id || "");
+    if (!threadId && run?.request_id && ["pending", "queued"].includes(String(run.status))) {
+      const result = await args.submitAction("channel-drain-replies", {
+        channel_id: channelId(), cancel_request_id: run.request_id,
+        run_id: runId, run_generation: run.run_generation,
+      });
+      if (!result.ok) throw new Error(result.reason || "Pending reply cancellation failed");
+      await args.refreshChannelDetail();
+      return;
+    }
     if (!threadId) throw new Error("Provider identity unavailable. Refresh and retry.");
     const result = await args.submitAction("agent-session-cancel", {
       run_id: runId, thread_id: threadId, conversation_id: channelId(),
@@ -208,7 +216,7 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
   ) {
     const consensus = args.channelDetail?.consensus?.[threadId] ?? {};
     const prdRevision = Number(consensus.prd_revision ?? 0);
-    await args.submitAction(
+    const result = await args.submitAction(
       decision === "confirm"
         ? "channel-consensus-confirm"
         : "channel-consensus-block",
@@ -224,6 +232,9 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
         source: "web-channel-consensus",
       },
     );
+    if (!result.ok) throw new Error(result.reason || "PRD 决策未生效，请刷新后重试。");
+    // A failed refresh must never turn an accepted decision into a retry.
+    await args.refreshChannelDetail().catch(() => {});
   }
 
   async function submitWorkflowRequest(
@@ -266,7 +277,7 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       ],
       storedBackend: args.readStoredBackend(),
     });
-    const permissionProfile = agentSurface?.permission_profile || "dangerous_full";
+    const permissionProfile = "read_only";
     const idempotencyKey = channelWorkflowHandoffIdempotencyKey({
       backend,
       channelId: channelId(),
@@ -278,16 +289,12 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       threadKey,
       workflowContext: planning.workflowContext,
     });
-    // The empty-Task primary path creates its Task inside the Agent plan, so
-    // it still needs to reveal and focus the Agent before a Task id exists.
-    args.prepareTaskAgent(taskId || undefined);
+    // The server resolves the thread's persisted conversation, including legacy threads.
     const result = await args.submitAction("chat-orchestrator", {
       backend,
       permission_profile: permissionProfile,
-      dangerous_ack: permissionProfile === "dangerous_full" || undefined,
       scope: "project",
       project_id: projectId,
-      conversation_id: kanbanAgentConversationId(projectId),
       thread_key: threadKey,
       task_id: taskId,
       message: planning.message,
@@ -296,6 +303,7 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       source: "web-channel-workflow-plan",
     });
     if (!result.ok) throw new Error(String(result.reason || "Planning request failed. Please retry."));
+    args.prepareTaskAgent(taskId || undefined, threadKey, threadId);
     try {
       await args.refreshChannelDetail();
     } catch {
@@ -308,10 +316,9 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
     const projectId = kanbanAgentProjectId(args.activeProjectId, args.snapshot?.project?.project_id || "");
     const threadKey = defaultKanbanThreadKey(args.activeProjectId, args.snapshot?.project?.project_id || "");
     const backend = resolveChannelWorkflowBackend({ storedBackend: args.readStoredBackend() });
-    args.prepareTaskAgent();
     const result = await args.submitAction("chat-orchestrator", {
       backend, permission_profile: "read_only", scope: "project", project_id: projectId,
-      conversation_id: kanbanAgentConversationId(projectId), thread_key: threadKey,
+      thread_key: threadKey,
       channel_id: channelId(), channel_thread_id: threadId,
       message: `请为当前项目生成或复用 Channel Profile。角色需求：${objective}\n`
         + `来源频道 ${channelId()}，讨论线程 ${threadId}。先检查项目目录；无合适配置时生成 channel-profile-register 提案，`
@@ -320,6 +327,7 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
       source: "web-channel-project-profile",
     });
     if (!result.ok) throw new Error(result.reason || "项目角色生成请求失败");
+    args.prepareTaskAgent(undefined, threadKey);
   }
 
   async function adoptResearchResult(payload: Record<string, unknown>) {
@@ -335,6 +343,11 @@ export function createChannelActionAdapter(args: ChannelActionAdapterArgs) {
     clearHistory,
     decideConsensus,
     decideMemberInvitation,
+    async setMemberModel(memberId: string, model: string) {
+      const result = await args.submitAction("channel.member.permission", { channel_id: channelId(), member_id: memberId, model });
+      if (!result.ok) throw new Error(result.reason || "Member model change failed");
+      await args.refreshChannelDetail();
+    },
     generateOwnerReport,
     evaluatePrd,
     requestSynthesis,

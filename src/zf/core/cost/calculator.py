@@ -25,6 +25,18 @@ class CostCalculation:
     resolution: RateResolution | None
 
 
+def _canonical_cost_provider(provider: str, *, backend: str, model: str) -> str:
+    raw = str(provider or "").strip().lower()
+    if raw:
+        from zf.core.config.provider_registry import get_provider_descriptor
+
+        desc = get_provider_descriptor(raw)
+        if desc is not None and desc.cost_provider:
+            return desc.cost_provider
+        return raw
+    return provider_for_backend(backend, model=model)
+
+
 def calculate_usage_cost(
     *,
     catalog_store: PricingCatalogStore,
@@ -43,9 +55,7 @@ def calculate_usage_cost(
     cache_read_tokens: int,
     provider_cost_usd: float | None,
 ) -> CostCalculation:
-    provider_name = str(provider or "").strip().lower() or (
-        provider_for_backend(backend, model=model)
-    )
+    provider_name = _canonical_cost_provider(provider, backend=backend, model=model)
     estimate: Decimal | None = None
     resolution = None
     if legacy_rates is not None and model in legacy_rates:

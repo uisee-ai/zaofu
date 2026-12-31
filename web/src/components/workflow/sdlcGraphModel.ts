@@ -3,13 +3,16 @@ export interface SdlcNode { id: string; kind: string; label: string; status: str
 export interface SdlcEdge { id: string; source: string; target: string; relation: string; views: GraphView[]; event?: string; collapsedVia?: string[]; presentation?: "goal" | "scope" | "outcome" }
 export interface SdlcGraph {
   generation?: string;
-  scope: { project_id?: string; request_id: string; revision: number; run_id: string; proposal_digest: string; source_seq: number; head_seq: number; historical: boolean; execution_started?: boolean };
+  scope: { project_id?: string; request_id: string; revision: number; run_id: string; proposal_digest: string; source_seq: number; head_seq: number; historical: boolean; execution_started?: boolean;
+    activity?: {phase: string; active_operation_ids: string[]; blocked_operation_ids: string[]; recovery_case_ids: string[]} };
   nodes: SdlcNode[]; edges: SdlcEdge[]; diagnostics: string[];
   capabilities: Record<string, { status: string; reason?: string }>;
   goal_coverage?: { identity?: { goal_id?: string; workflow_run_id?: string } };
   plans: import("../../api/types").PlanPreview[];
   versions: { ref: string; digest: string; seq: number; event_id: string; admitted: boolean }[];
-  timeline: { seq: number; id: string; ts: string; type: string; task_id?: string; actor?: string; origin: string; payload: Record<string, unknown> }[];
+  timeline: { seq: number; id: string; ts: string; type: string; task_id?: string; actor?: string; origin: string; payload: Record<string, unknown>;
+    attempt_start_id?: string; attempt_conflict?: boolean;
+    attempt_id?: string; workflow_run_id?: string; causation_id?: string | null; plan?: Record<string, unknown> }[];
   analysis: { intervals: { operation_id: string; task_id: string; role: string; status: string; start_ms: number | null; end_ms: number | null; duration_ms: number | null; queue_wait_ms: number | null }[]; critical_path: { status: string; node_ids: string[]; duration_ms: number | null; method: string } };
 }
 export interface SdlcStructure extends Pick<SdlcGraph, "scope" | "nodes" | "edges" | "diagnostics"> {
@@ -19,6 +22,7 @@ export interface SdlcStructure extends Pick<SdlcGraph, "scope" | "nodes" | "edge
   partial: true;
   generation: string;
 }
+export type StudioGraph = Pick<SdlcGraph, "scope" | "nodes" | "edges" | "timeline" | "versions">;
 export type WorkflowGraphResult = SdlcGraph | SdlcStructure;
 export const graphViews: [GraphView, string][] = [["workflow", "执行 Graph"], ["modules", "任务 Graph"], ["timeline", "Timeline"]];
 export const statusLabels: Record<string, string> = {
@@ -29,8 +33,24 @@ export const statusLabels: Record<string, string> = {
 };
 export const activeStatus = (status: string) => ["running", "in_progress", "dispatched"].includes(status);
 
+export function workflowActivitySummary(scope: Pick<SdlcGraph["scope"], "activity" | "historical">,
+  text: (zh: string, en: string) => string = zh => zh): string {
+  const { activity, historical } = scope;
+  if (!activity) return "";
+  const { phase, active_operation_ids, blocked_operation_ids, recovery_case_ids } = activity;
+  const label = phase === "running" ? text(`执行中 · ${active_operation_ids.length} 个操作`, `Running · ${active_operation_ids.length} active`)
+    : phase === "waiting_human" ? text("等待人工决策", "Waiting for your input")
+    : phase === "recovering" ? text("正在恢复", "Recovering") : phase === "paused" ? text("已暂停", "Paused")
+    : phase === "blocked" ? text("已阻塞", "Blocked") : phase === "waiting" ? text("等待执行", "Waiting for execution") : "";
+  if (!label) return "";
+  const parts = [label];
+  if (blocked_operation_ids.length) parts.push(text(`${blocked_operation_ids.length} 个操作待处理`, `${blocked_operation_ids.length} pending`));
+  if (recovery_case_ids.length && phase !== "waiting_human") parts.push(text(`${recovery_case_ids.length} 项恢复进行中`, `${recovery_case_ids.length} in recovery`));
+  return (historical ? text("回放时 ", "Replay · ") : "") + parts.join(" · ");
+}
+
 // These are presentation aliases for the built-in profiles, not stage inference.
-const stageLabels: Record<string, string> = {
+export const stageLabels: Record<string, string> = {
   "prd-scan": "需求扫描", "prd-plan": "规划", "prd-lanes-impl": "实施", "prd-lanes-verify": "验证", "prd-lanes-final": "最终验收",
   "issue-triage": "问题分析", "issue-lanes-impl": "修复", "issue-lanes-verify": "验证", "issue-lanes-final": "最终验收",
   "flow-scan": "扫描", "flow-plan": "规划", "flow-lanes-impl": "实施", "flow-lanes-verify": "验证", "flow-lanes-final": "最终验收",

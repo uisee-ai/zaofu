@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -369,3 +370,26 @@ def test_turn_store_does_not_create_delivery_state_files(tmp_path: Path) -> None
     assert not (tmp_path / "feature_list.json").exists()
     with connect(tmp_path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM webchat_turn").fetchone()[0] == 1
+
+
+def test_expired_board_turn_waits_for_operator_and_live_web_owner_keeps_its_lease(tmp_path):
+    store = AgentTurnStore(tmp_path)
+    payload = {"payload": {"source": "main-bot-team", "team_board": "board-1"}}
+    board = _submit(store, request=payload)
+    other = _submit(store, thread_id="t2", idempotency_key="other")
+    lost = store.claim(board["turn_id"], owner="web:99999999")
+    store.claim(other["turn_id"], owner="web:99999999")
+    future = "2099-01-01T00:00:00Z"
+    assert not store.reconcile_expired(board_turn_id=board["turn_id"])
+    assert not store.reconcile_expired(board_turn_id=other["turn_id"], now=future)
+    assert len(store.reconcile_expired(board_turn_id=board["turn_id"], now=future)) == 1
+    assert store.get(board["turn_id"])["state"] == "failed"
+    assert store.get(other["turn_id"])["state"] == "claimed"
+    with pytest.raises(AgentTurnConflict):
+        store.settle(lost, state="completed")
+    live = _submit(store, request=payload, thread_id="t3", idempotency_key="live")
+    store.claim(live["turn_id"], owner=f"web:{os.getpid()}")
+    if os.name == "posix":
+        assert len(store.reconcile_expired(now=future)) == 1
+        assert store.get(live["turn_id"])["state"] == "claimed"
+        assert store.get(other["turn_id"])["state"] == "resume_queued"
