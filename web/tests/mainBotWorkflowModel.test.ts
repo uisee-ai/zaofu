@@ -1,4 +1,5 @@
-import { simpleDelivery, belongsToChat, checkWorkflowReview, prepareWorkflowPayload } from "../src/components/main-bot/mainBotWorkflowModel.js";
+import { translate } from "../src/lib/uiMessages.js";
+import { preparationLabel, preparationRequestId, workflowWaitLabel, simpleDelivery, belongsToChat, checkWorkflowReview, prepareWorkflowPayload } from "../src/components/main-bot/mainBotWorkflowModel.js";
 import type { MainBotWorkflowPreviewResponse } from "../src/api/mainBotClient.js";
 import type { WorkflowRequestDetail } from "../src/api/types.js";
 
@@ -74,3 +75,32 @@ if (!simpleDelivery(issue as unknown as WorkflowRequestDetail, chat, "R", "")
   || simpleDelivery({...issue, result:{...issue.result, kind:"prd"}} as unknown as WorkflowRequestDetail, chat, "R", "")) {
   throw new Error("Only a confirmed unbound issue may use its request in place of a task");
 }
+
+// A request is visible even before a task document or a workflow run exists.
+for (const action of ["idea-to-product", "workflow-request"]) {
+  if (preparationRequestId(action, {request_id:"R", run_id:"chat-turn"}) !== "R"
+    || preparationRequestId(action, {run_id:"chat-turn"}) || preparationRequestId(action, {request_id:"  "})) {
+    throw new Error("Preparation must be linked to the actual workflow request");
+  }
+}
+if (preparationRequestId("create-task", {request_id:"R"}) || preparationRequestId("workflow-start", {request_id:"R"})) {
+  throw new Error("Starting or creating a task owns its existing receipt");
+}
+for (const [status, en, zh] of [
+  ["synthesis_running", "Preparing workflow plan", "正在准备执行方案"],
+  ["synthesis_queued", "Preparing workflow plan", "正在准备执行方案"],
+  ["clarifying", "Clarify requirements", "补充需求信息"],
+  ["preparation_failed", "Review preparation issue", "查看方案准备问题"],
+  ["preparation_blocked", "Review preparation issue", "查看方案准备问题"],
+]) {
+  const label = preparationLabel(status);
+  if (label !== en || translate(label, "zh-CN") !== zh) throw new Error("Missing preparation label " + status);
+}
+for (const status of ["proposed", "submitted", "completed", "unknown"]) {
+  if (preparationLabel(status)) throw new Error("Stale preparation receipt for " + status);
+}
+const waiting = workflowWaitLabel("waiting", true);
+if (waiting !== "Waiting for workspace" || translate(waiting, "zh-CN") !== "等待工作区释放"
+  || workflowWaitLabel("waiting_human", true) !== "Waiting for your input"
+  || workflowWaitLabel("running", true) || workflowWaitLabel("completed", true)
+  || workflowWaitLabel("waiting", false)) throw new Error("Misattributed stage handoff");

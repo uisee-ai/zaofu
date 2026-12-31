@@ -6,6 +6,7 @@ from typing import Any
 from zf.core.events.model import ZfEvent
 from zf.runtime.candidate_verification_authority import frozen_candidate_for_payload
 from zf.runtime.plan_candidate_owner_review import bound_candidate_diagnosis
+from zf.runtime.reader_replan_feedback import diagnosis_feedback
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_operation import operation_request_hash, reduce_workflow_operations
 
@@ -108,6 +109,10 @@ def admitted_unissued_planner(
         return None
     ref = admitted.payload["control_result_ref"]
     body = hydrate_sidecar_ref(state, ref).payload
+    try:
+        diagnosis_feedback(trigger.payload, pinned["trigger_payload"], body)
+    except ValueError:
+        return None
     if (
         body.get("candidate_kind") != "diagnosis_review"
         or body.get("execution_status") != "completed"
@@ -119,7 +124,7 @@ def admitted_unissued_planner(
         )
         or any(
             body.get(k) != trigger.payload.get(k)
-            for k in ("plan_artifact_package_digest", "task_map_generation", "operator_feedback")
+            for k in ("plan_artifact_package_digest", "task_map_generation")
         )
     ):
         return None

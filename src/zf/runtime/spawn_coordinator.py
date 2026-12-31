@@ -45,6 +45,7 @@ from zf.runtime.codex_session_ownership import codex_launch_observation_since
 from zf.runtime.launch_artifact import write_launch_artifact
 from zf.runtime.provider_session_config import ProviderSessionPreparationMixin
 from zf.runtime.session_tailer import attach_codex_session_tailer
+from zf.runtime.task_workspace_handoff import bind_task_browser_lifetime
 from zf.runtime.transport import TransportAdapter
 
 if TYPE_CHECKING:
@@ -257,6 +258,7 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
         env_prefix.extend(self.provider_session_environment(role) + reader_snapshot_env_assignments(self.state_dir, role.instance_id))
         from zf.runtime.reader_evidence_environment import bind_reader_environment
         bind_reader_environment(role, self.config, Path(self.project_root), spawn_cwd, env_prefix, argv)
+        bind_task_browser_lifetime(self.registry, role, spawn_cwd, env_prefix, argv)
         from zf.runtime.result_submit import provision_role_submit_credential
         submit_token_file = provision_role_submit_credential(
             self.state_dir,
@@ -301,9 +303,7 @@ class SpawnCoordinator(ProviderSessionPreparationMixin):
             if claude_home is not None:
                 env_prefix.append(f"CLAUDE_CONFIG_DIR={claude_home}")
         argv = [*env_prefix, *argv]
-        # Phase 1: if a hook settings file exists, wire it to the claude
-        # backend. Codex loads project `.codex/hooks.json`; its per-role
-        # CODEX_HOME receives hook trust state in `_prepare_codex_home`.
+        # Claude uses the hooks file directly. Codex trust is set in _prepare_codex_home.
         if role.backend == "claude-code":
             hooks_settings = self.state_dir / "hooks" / "settings.json"
             if hooks_settings.exists():

@@ -96,7 +96,7 @@ def extract_role_env_from_argv(argv: list[str]) -> dict[str, str]:
         if "=" not in token:
             break
         key, value = token.split("=", 1)
-        if key.startswith("ZF_"):
+        if key.startswith("ZF_") or key in {"AGENT_BROWSER_IDLE_TIMEOUT_MS", "AGENT_BROWSER_SOCKET_DIR"}:
             out[key] = value
         elif key in {"AGENT_BROWSER_BIN", "AGENT_BROWSER_OUT_DIR", "PATH"}:
             browser[key] = value

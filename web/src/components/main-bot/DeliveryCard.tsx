@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, ArrowUpRight, CheckCircle2, CircleAlert, FileCheck2, GitCommitHorizontal, ListPlus, MessageSquarePlus, Play, Users, X } from "lucide-react";
+import { Activity, ArrowUpRight, Clock3, CheckCircle2, CircleAlert, FileCheck2, GitCommitHorizontal, ListPlus, MessageSquarePlus, Play, Users, X } from "lucide-react";
 import { mbFetch } from "../../api/mainBotClient";
 import { useTeamText } from "./useAgentTeam";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { deliveryLabel, useDeliveries, type Delivery } from "./useThreadDelivery";
 import { relativeTimeShort } from "./types";
 import { DeliveryActions, DeliveryHistory, DeliveryTrail, Intervention } from "./DeliveryActions";
+import { duration } from "../workflow/workflowIndexModel";
 import { WorkflowWaits } from "../workflow/WorkflowWaits";
 import "./DeliveryCard.css";
 
@@ -43,6 +44,29 @@ function CandidatePreview({ bundle, onClose, onFeedback }: {
     <iframe ref={frame} srcDoc={bundle.html} title={t("Verified preview")} data-testid="mb-candidate-preview"
       sandbox={bundle.local_forms ? "allow-scripts allow-forms" : "allow-scripts"} referrerPolicy="no-referrer"/>
   </dialog>;
+}
+
+function WorkspaceWaits({ waits }: { waits: NonNullable<Delivery["workspace_waits"]> }) {
+  const l = useTeamText();
+  const stages: Record<string, string> = {
+    impl: l("开发", "Implementation"), verify: l("验证", "Verification"), acceptance_review: l("验收", "Acceptance review"),
+  };
+  return <div className="mb-retry-receipt" data-testid="mb-workspace-wait">
+    <Clock3 size={17} aria-hidden/>
+    <div>
+      {waits.map(wait => {
+        const started = Date.parse(wait.created_at);
+        return <div key={wait.event_id}>
+          <b>{stages[wait.stage] || wait.stage}</b> · {wait.task_id}
+          {Number.isFinite(started) && <> · {l("已等待", "Waiting")} <time dateTime={wait.created_at} title={wait.created_at}>
+            {duration(Math.max(0, Math.floor((Date.now() - started) / 1000)))}
+          </time></>}
+        </div>;
+      })}
+      <small>{l("上一阶段尚未释放工作区，系统会自动重试。如果持续等待，请检查残留的测试进程。",
+        "The previous worker has not released the workspace. ZaoFu retries automatically. If the wait persists, check for leftover test processes.")}</small>
+    </div>
+  </div>;
 }
 
 function WorkflowSteps({ item }: { item: Delivery }) {
@@ -89,9 +113,11 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
   const root = feed!.root;
   const worktree = checkout && (checkout.head !== root.head || checkout.branch !== root.branch);
   const different = root.head !== commit || root.dirty !== false || (worktree && checkout.head !== commit);
-  const live = item.activity?.phase !== "waiting_human" &&
+  const ownerWait = item.activity?.phase === "waiting_human";
+  const workspaceWait = item.activity?.phase === "waiting" && !!item.workspace_waits?.length;
+  const live = !ownerWait && !workspaceWait &&
     (item.status === "running" || item.activity?.phase === "running" || item.activity?.phase === "recovering");
-  const title = t(stale && live ? "Delivery status unavailable" : deliveryLabel(item));
+  const title = t(stale && (live || workspaceWait || ownerWait) ? "Delivery status unavailable" : deliveryLabel(item));
   const stage = item.operation_status === "running" && item.steps?.length
     ? t(item.stage === "fanout_writer_child" ? "Implementing" : item.stage === "fanout_reader_child" ? "Reviewing" : item.stage || "")
     : [item.role, t(item.stage || ""), t(item.operation_status || "")].filter(Boolean).join(" · ");
@@ -172,8 +198,8 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     setChanging(false);
   }
   const decision = !stale && item.status === "blocked";
-  const accent = stale ? "muted" : verified ? "ok" : decision ? "attention" : live ? "active" : "muted";
-  const Icon = verified && !stale ? CheckCircle2 : live && !stale ? Activity : CircleAlert;
+  const accent = stale ? "muted" : verified ? "ok" : decision || ownerWait ? "attention" : live ? "active" : "muted";
+  const Icon = verified && !stale ? CheckCircle2 : live && !stale ? Activity : workspaceWait ? Clock3 : CircleAlert;
   const retryPending = live && item.stage === "retry_requested";
   const heading = item.objective || (decision ? l("需要你的决定","Needs your decision") : "");
   const tasks = item.task_counts;
@@ -210,7 +236,8 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
       <div>
         <div className="mb-outcome-label">
           <strong>{title}</strong>
-          {!stale && (item.operation_status === "repair_requested" ?
+          {!stale && ownerWait && <span>{l("尚未交付", "Not delivered")}</span>}
+          {!stale && !ownerWait && !workspaceWait && (item.operation_status === "repair_requested" ?
             <span>{item.role} · {item.repair_round}/{item.repair_cap}</span> :
             !decision && item.stage && !["completed", "retry_requested", "accepted"].includes(item.stage) &&
             (live || item.operation_status !== "running") && <span>{stage}</span>)}
@@ -220,6 +247,7 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
       </div>
       <time dateTime={item.ts} title={item.ts}>{t(relativeTimeShort(item.ts))}</time>
     </header>
+    {!stale && !!item.workspace_waits?.length && <WorkspaceWaits waits={item.workspace_waits}/>}
     <DeliveryTrail item={item}/>
 
     {item.status === "blocked" && <Intervention key={JSON.stringify([item.operation_id,item.retry?.version,item.progress_event_id])}
@@ -272,10 +300,10 @@ export function DeliveryCard({ projectId, item, onDraft, onOperations }: Props) 
     {!stale && <WorkflowSteps item={item}/>}
     {!stale && <WorkflowWaits projectId={projectId} waits={item.activity?.owner_waits} />}
     <footer className="mb-outcome-footer">
-    {!stale && !item.activity?.owner_waits?.length && item.activity?.phase === "waiting_human" && item.request_id && run_id &&
+    {!stale && !item.activity?.owner_waits?.length && item.request_id && run_id &&
       <a className="mb-run-link" href={`/?${new URLSearchParams({project: projectId, page: "workflows",
         request: item.request_id, expected_run: run_id})}`}>
-        {l("查看待决工作流", "Review pending workflow")} <ArrowUpRight size={14}/></a>}
+        {ownerWait ? l("查看待决工作流", "Review pending workflow") : l("查看工作流", "View workflow")} <ArrowUpRight size={14}/></a>}
     {!verified && <button type="button" className="mb-run-link" onClick={onOperations}>
       {t("View run status")} <ArrowUpRight size={14}/></button>}
     {verified && <details data-testid="mb-delivery-verification">

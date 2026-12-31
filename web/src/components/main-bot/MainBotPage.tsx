@@ -163,8 +163,6 @@ function MainBotConversation({
     useChatSnapshots(projectId, effectiveThreadId, checkoutId);
   const [submitted, setSubmitted] = useState("");
   const workflowEvent = events.find(event => event.type?.startsWith("workflow."));
-  const history = useThreadWorkflows({ projectId: backgroundProject, conversationId, threadId: effectiveThreadId },
-    JSON.stringify([workflowEvent?.id, submitted, workflowPreviewTarget?.requestId, rightOpen && rightTab === "workflow"]));
   const finished = runtime?.turns?.find(turn => turn.state === "completed")?.turn_id;
   const prd = useThreadPrd(backgroundProject, effectiveThreadId, events, finished, loadOverview);
   const chips = pendingChips.filter((chip) => (!chip.attachmentScope || chip.attachmentScope === workflowScope)
@@ -278,6 +276,9 @@ function MainBotConversation({
     onPreviewWorkflow: openWorkflow,
   });
 
+  const history = useThreadWorkflows({ projectId: backgroundProject, conversationId, threadId: effectiveThreadId },
+    JSON.stringify([workflowEvent?.id, submitted, workflowPreviewTarget?.requestId,
+      interactionController.lastReceipt?.requestId, rightOpen && rightTab === "workflow"]));
   const { attachReview, requestRevision } = reviewComposer({
     scope: workflowScope, currentScope, list: prd.list, setChips, label: t("Revise PRD"),
     close: () => {

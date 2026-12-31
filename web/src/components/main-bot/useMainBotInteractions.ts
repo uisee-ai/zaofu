@@ -1,5 +1,6 @@
 import { useUiPreferences } from "../../app/UiPreferences";
 import { matchesDelivery, type Delivery } from "./useThreadDelivery";
+import { preparationRequestId } from "./mainBotWorkflowModel";
 import { decisionChange } from "./mainBotRecovery";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -516,6 +517,14 @@ export function useMainBotInteractions({
           throw new Error(res.reason || res.status || `Action ${item.action} failed`);
         }
 
+        const preparationId = preparationRequestId(item.action, res);
+        if (preparationId) {
+          setLastReceipt({
+            id: item.proposalEventId || preparationId, action: item.action,
+            summary: t("Workflow requested. Review the plan before starting."),
+            requestId: preparationId, targetPage: "workflows", ts: new Date().toISOString(),
+          });
+        }
         if (item.linkedInteraction) {
           await answerWebChatInteraction(projectId, item.linkedInteraction.interaction_id, {
             request_digest: item.linkedInteraction.request_digest,
@@ -585,7 +594,7 @@ export function useMainBotInteractions({
             ts: new Date().toISOString(),
           });
           onFlashStatus(channelId ? `Channel ready · ${channelId}` : `Applied ${item.action}`);
-        } else {
+        } else if (!preparationId) {
           onFlashStatus(`Executed ${item.action}`);
         }
 

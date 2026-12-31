@@ -236,10 +236,21 @@ _PERMISSION_GUIDANCE = {
 }
 
 
-def _permission_guidance(profile: str, reviewed: bool = False) -> str:
+def _permission_guidance(profile: str, reviewed: bool = False, *, reviewed_edits: bool = False) -> str:
     if reviewed:
         from zf.web.managed_project_tools import GUIDANCE
         return GUIDANCE
+    if reviewed_edits and profile == "project_writer":
+        paths = permission_profile_write_policy(profile)["allowed_write_paths"]
+        return (
+            "Local Ask. Inspect with read-only project_shell. For a requested, bounded source change, "
+            "call project_edit(path, old_text, new_text) with one unique literal fragment in one small "
+            "existing file. The call opens the exact change for one-time approval. After success, "
+            "check the saved file and run focused tests. Report what changed, checks and gaps. "
+            "On denial or failure, stop editing and report the blocker and remaining work. "
+            "Never bypass review or claim success for a blocked change. "
+            f"Use project_write only for these paths with approval: {json.dumps(paths)}."
+        )
     guidance = _PERMISSION_GUIDANCE[profile]
     if profile in {"artifact_writer", "project_writer"}:
         paths = permission_profile_write_policy(profile)["allowed_write_paths"]
@@ -1194,16 +1205,31 @@ class KanbanHeadlessAgent:
                 return _backend_failure(backend, "", str(exc))
             resolved_cwd = TaskHandoffCwd(selected, "chat_checkout", selected != self.project_root.resolve())
         effective_cwd = resolved_cwd.path
-        from zf.web.managed_project_tools import MODE, ProjectTools, eligible
+        from zf.web.managed_project_tools import MODE, ProjectTools, eligible, reviewed_mode
 
         reviewed = (interactive and not team and scope == "project" and not task_id
                     and permission_profile == "project_writer"
                     and backend in {"codex-headless", "claude-headless"}
                     and eligible(context, effective_cwd, self.project_root))
         from zf.web.main_agent_skills import for_turn, skill_chat
-        from zf.web.project_command_tools import MODE as LOCAL_MODE, SKILL_MODE, ProjectCommandTools, local_scope
+        from zf.integrations.controller.binding import managed_config
+        from zf.web.project_command_tools import (
+            EDIT_MODE, MODE as LOCAL_MODE, SKILL_MODE, ProjectCommandTools, local_scope,
+        )
 
         isolated = not reviewed and local_scope(context, backend)
+        # Legacy chat reuses the turn ID in place of a durable approval attempt.
+        reviewed_edits = (
+            isolated and interactive and scope == "project" and not task_id
+            and context.get("main_agent") is True and not context.get("project_advice")
+            and context.get("operation_kind", "kanban_turn") == "kanban_turn"
+            and context.get("requested_action", "chat-orchestrator") == "chat-orchestrator"
+            and permission_profile == "project_writer"
+            and str(context["process_run_id"]).strip() not in {"", durable_turn_id}
+            and bool(str(context.get("project_id") or "").strip())
+            and not os.environ.get("ZF_PROJECT_SANDBOX") and not reviewed_mode()
+            and managed_config() is None
+        )
         active_workdir_hint = str(effective_cwd) if resolved_cwd.is_worktree else ""
         if (
             permission_profile == "isolated_writer"
@@ -1268,7 +1294,8 @@ class KanbanHeadlessAgent:
                 base_snapshot["main_agent_tools"] = MODE
                 base_snapshot["write_policy"] = {"mode": MODE, "approval": "once", "root": str(effective_cwd)}
             elif isolated:
-                base_snapshot["main_agent_tools"] = SKILL_MODE if skill_chat(context, scope, task_id) else LOCAL_MODE
+                mode = SKILL_MODE if skill_chat(context, scope, task_id) else LOCAL_MODE
+                base_snapshot["main_agent_tools"] = EDIT_MODE if reviewed_edits else mode
                 base_snapshot["directory_policy"] = "checkout-only; external reads require approval"
             if checkout_id:
                 base_snapshot["chat_checkout_id"] = checkout_id
@@ -1363,7 +1390,7 @@ class KanbanHeadlessAgent:
             prompts = TurnPrompt(
                 thread, backend, context, self._build_prompt, message=message,
                 task_id=task_id, reviewed=reviewed, isolated=isolated, active_workdir=active_workdir_hint,
-                permission_profile=permission_profile, skills=skills,
+                permission_profile=permission_profile, skills=skills, reviewed_edits=reviewed_edits,
             )
             prompt = prompts.build(fresh=not provider_session_id)
             telemetry_launch = self._prepare_telemetry(
@@ -1421,7 +1448,7 @@ class KanbanHeadlessAgent:
                 extra_turn_kwargs["image_inputs"] = image_inputs
             if team and backend == "antigravity-headless":
                 extra_turn_kwargs["team_member"] = True
-            system_prompt = self._system_prompt(permission_profile, reviewed)
+            system_prompt = self._system_prompt(permission_profile, reviewed, reviewed_edits=reviewed_edits)
             if isolated or codex_review or (
                 durable_turn_id and not report_id and not strict_read_only
                 and permission_profile not in {"workspace_writer", "dangerous_full"}
@@ -1443,6 +1470,7 @@ class KanbanHeadlessAgent:
                     tools = ProjectCommandTools(
                         effective_cwd, self.state_dir, approvals, thread_key or "main",
                         project_id=str(context.get("project_id") or ""), project_root=self.project_root,
+                        reviewed_edits=reviewed_edits,
                     )
                     tools.skills = skills
                     approvals.project_tools = tools
@@ -1687,15 +1715,25 @@ class KanbanHeadlessAgent:
             labels=labels,
         )
 
-    def _system_prompt(self, permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE, reviewed: bool = False) -> str:
+    def _system_prompt(
+        self, permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE, reviewed: bool = False,
+        *, reviewed_edits: bool = False,
+    ) -> str:
         profile = normalize_kanban_permission_profile(permission_profile)
         cli_command = _headless_zf_cli_cmd()
+        review_request = (
+            'For an explicit request for a reviewable Workflow proposal '
+            'on a new idea without task creation, return a pending idea-to-product action_proposal. '
+            'Preserve the requested route and approval gates in payload.objective. Never apply it. '
+            'If the owner asks for prose only or forbids proposals, omit the action. '
+            if reviewed_edits else ""
+        )
         return (
             "Your name is zaofu agent. Use this exact lowercase name when referring to yourself in any language. "
             "You explain runtime projections and "
             "can perform normal project development when the active permission "
             f"profile allows it. Active permission profile: {profile}. "
-            f"{_permission_guidance(profile, reviewed)} "
+            f"{_permission_guidance(profile, reviewed, reviewed_edits=reviewed_edits)} "
             "Never mutate .zf truth, events.jsonl, kanban.json, feature_list.json, "
             "session state, or other Kernel-owned canonical state directly; request "
             "a sanctioned CLI or controlled action for those effects. "
@@ -1703,10 +1741,8 @@ class KanbanHeadlessAgent:
             f"`{cli_command}` followed by its arguments. Do not use a bare `zf` "
             "unless that exact command is literally `zf`; examples in skills that "
             "show bare `zf` are abbreviations, not executable authority. "
-            "Read-only requests such as introduce yourself, explain, analyze, debug, "
-            "diagnose, inspect, review a task, or ask why something happened must be "
-            "answered without action_proposal or plan_request JSON. Do not include example "
-            "action_proposal JSON in ordinary explanations; plain text is safer. "
+            "Answer lookups, reviews and analysis-only requests directly without edits and "
+            "without action_proposal or plan_request JSON. Keep examples in plain text. "
             "For 1–3 unresolved owner choices that materially change routes or parameters, end with one compact "
             "fenced JSON plan_request: {header,id,question,options,allow_other,reason}. For multiple clarifications "
             "use questions (1–3 entries). Set subject_type to exactly one of channel_setup, clarification, task_create, or task_workflow. "
@@ -1725,17 +1761,20 @@ class KanbanHeadlessAgent:
             "For plan_discussion answer against the pending Plan, repeating JSON only to revise it. "
             "An Other plan_response is a custom answer. Revise the same question for confirmation. "
             "If a Profile is missing, propose registration and resume setup only after confirmation. "
-            "Main Agent handles a bounded, reversible, testable low-risk feat or reproduced issue when authorized. "
-            "Reproduce defects before fixing. Clarify uncertainties. For permissions, tenant boundaries, "
-            "migrations or dependent changes, stop direct writes and recommend reviewed Workflow. "
-            "Propose create-task only for explicit creation, tracking or scheduling intent in any language. "
+            "Handle an authorized, bounded, reversible low-risk feat or reproduced issue directly. "
+            "Reproduce defects before fixing and retest. For access policy, tenant boundaries, migrations "
+            "or dependent changes, stop direct writes and recommend a reviewed Workflow in prose. "
+            "Explain the risk. Missing access alone never warrants a Workflow. "
+            "Honor explicit Workflow requests before editing. Propose create-task only for explicit "
+            "creation, tracking, scheduling or Workflow delivery intent. "
             "Decide that intent semantically and do not rely on English or Chinese keyword spelling. Exclude negations, examples and explanations. Clarify ambiguity. "
             'When proposing an action, end the reply with exactly one compact fenced JSON object with '
             'action_proposal: {action, intent, payload, reason}; do not place action proposal JSON earlier in '
             'prose. For every action proposal, including workflow-config-propose, intent must be {"decision": '
             '"propose_action", "source_quote": "<exact verbatim substring from the user semantic context that '
             'supports this proposal>"}. Never leave source_quote empty or use a paraphrase. If the user\'s intent '
-            'is unclear, ask a clarification instead of proposing an action. For product ideas, prefer '
+            'is unclear, ask a clarification. '
+            f'{review_request}For product delivery prefer '
             'action=idea-to-product with payload.objective. Owner confirmation prepares a visible Workflow '
             'Request for semantic selection, questions and YAML Preview; it does not start execution. Describe '
             'this as preparation and require separate approval of the assembled Preview before starting. For '
@@ -1748,7 +1787,7 @@ class KanbanHeadlessAgent:
             "Before proposing, read the relevant action guide sections for this turn. "
             "Use only active workflow_route_catalog routes. Allowed workflow parameters are "
             f"{TASK_WORKFLOW_PARAMETER_KEYS_TEXT}. "
-            "For delivery, prepare_workflow=true and execution_mode=workflow prepare a Preview. "
+            "Only for requested Workflow delivery, prepare_workflow=true and execution_mode=workflow prepare a Preview. "
             "Tracking only: omit prepare_workflow. For explicit local items set contract.work_item_kind=feat or issue. "
             "Explicit link: contract.parent_task_id=verified TASK ID. Preserve executable root-relative verification, "
             "verification_tiers, behavior and acceptance. Bind exact source refs, revisions and digests. "
@@ -1767,6 +1806,7 @@ class KanbanHeadlessAgent:
         context_prelude: str = "",
         skills=None,
         reviewed: bool = False,
+        reviewed_edits: bool = False,
         isolated: bool = False,
         active_workdir: str = "",
         permission_profile: str = KANBAN_AGENT_DEFAULT_PERMISSION_PROFILE,
@@ -1807,7 +1847,7 @@ class KanbanHeadlessAgent:
             *prd_turn_guidance(context, profile),
             f"project_root: {self.project_root}",
             *workdir_lines,
-            f"active_permission_profile: {profile} — {_permission_guidance(profile, reviewed)}",
+            f"active_permission_profile: {profile} — {_permission_guidance(profile, reviewed, reviewed_edits=reviewed_edits)}",
             f"state_dir: {self.state_dir}",
             f"task_id: {task_id or ''}",
             f"thread_key: {thread_key}",

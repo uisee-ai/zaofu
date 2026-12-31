@@ -210,3 +210,31 @@ def test_unbound_nonidle_evidence_reader_stays_alive(launch, state):
     )
     assert not ready and "worker_state:" + state in reason["defer_reason"]
     assert transport.is_alive(role.instance_id) and not transport.terminated
+
+
+@pytest.mark.parametrize("name, opted_in, expected", [
+    ("dev-lane-0", True, True), ("dev-lane-0", False, False),
+    ("research_root", True, False), ("judge-prd", True, False),
+])
+def test_impl_browser_preflight_is_opt_in_and_not_candidate_evidence(launch, name, opted_in, expected):
+    from zf.core.config.browser_recovery import parse_reader_browser
+
+    runtime, transport, runner = launch
+    runtime.config.runtime.reader_browser = parse_reader_browser({
+        "enabled": True, "approval_ref": "test", "runner_sha256": "1" * 64, "impl_preflight": opted_in,
+    })
+    role = runtime._find_role_by_instance(name)
+    runtime._ensure_role_active(role, task_id="TASK-1", spawn_cwd=runtime.project_root)
+    _, argv, _ = transport.spawned[-1]
+    browser = [arg for arg in argv if arg.startswith("AGENT_BROWSER_BIN=")]
+    assert browser == ([f"AGENT_BROWSER_BIN={runner}"] if expected else [])
+    if expected:
+        root = Path(next(arg.split("=", 1)[1] for arg in argv if arg.startswith("ZF_EVIDENCE_DIR=")))
+        assert root.name.startswith("zf-impl-")
+        assert not list(root.iterdir())
+        assert not root.is_relative_to(runtime.project_root)
+        assert dispatch(runtime, runtime._find_role_by_instance("verify-lane-0"), "candidate")
+        other = dict(a.split("=", 1) for a in transport.spawned[-1][1] if "=" in a)
+        assert other["AGENT_BROWSER_BIN"] == str(runner)
+        assert Path(other["ZF_EVIDENCE_DIR"]) != root
+        assert other["AGENT_BROWSER_OUT_DIR"] != str(runner.parent / root.name)

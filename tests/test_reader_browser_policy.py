@@ -81,3 +81,35 @@ def test_probe_precedes_first_dispatch_and_rechecks_identity(tmp_path, monkeypat
     monkeypatch.setattr(runner, "runner_matches", lambda digest: False)
     with pytest.raises(ValueError, match="sandbox"):
         runner.reader_browser_environment("verify", tmp_path / "bad", config())
+
+
+def test_impl_preflight_requires_an_enabled_policy_and_changes_the_grant():
+    from zf.core.config.schema import RuntimeRecoveryAuthorization, ZfConfig
+
+    for invalid in ({"enabled": False, "impl_preflight": True}, {"impl_preflight": 1}):
+        with pytest.raises(ConfigError, match="reader_browser"):
+            config(**invalid)
+    zf = ZfConfig()
+    zf.runtime.run_manager.recovery_authorization = RuntimeRecoveryAuthorization(approval_ref="test")
+    zf.runtime.reader_browser = config().runtime.reader_browser
+    assert not zf.runtime.reader_browser.impl_preflight
+    prior = run_grant_fields(zf)
+    zf.runtime.reader_browser = config(impl_preflight=True).runtime.reader_browser
+    assert run_grant_fields(zf) != prior
+
+
+def test_browser_plan_and_retry_use_the_actual_isolated_cli_dialect():
+    from zf.runtime.writer_fanout_data import WriterFanoutDataMixin
+
+    def plan(cfg):
+        runtime = WriterFanoutDataMixin()
+        runtime.config = cfg
+        return " ".join(runtime._plan_port_contract_lines(flow_kind="prd"))
+
+    assert "AGENT_BROWSER_BIN" not in plan(config(enabled=False))
+    assert "AGENT_BROWSER_BIN" in plan(config())
+    assert "impl_self_check" not in plan(config())
+    pinned = plan(config(impl_preflight=True))
+    assert "exact start and health commands" in pinned
+    assert "impl_self_check" in pinned
+    assert "--init-script" in pinned and "--no-auto-connect" in pinned

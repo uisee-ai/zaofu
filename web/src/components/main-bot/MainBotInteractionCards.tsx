@@ -4,8 +4,7 @@ import { prepareChatPlan, previewChatPlan } from "./prepareChatPlan";
 import type { ChatWorkflowScope } from "./mainBotWorkflowModel";
 import { useTeamText } from "./useAgentTeam";
 import "./ChatDecisions.css";
-import { ToolApprovalCard } from "./ToolApprovalCard";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import {
   AlertTriangle,
@@ -40,8 +39,9 @@ import type {
   MainBotInteractionController,
 } from "./useMainBotInteractions";
 import type { MainBotWorkflowPreviewTarget } from "./types";
-import { ProjectWriteApproval, projectWriteInput } from "./ProjectWriteApproval";
 import { openChatWorkflow } from "./mainBotWorkflowModel";
+
+const ToolApprovalCard = lazy(() => import("./ToolApprovalCard"));
 
 function asRecord(val: unknown): Record<string, unknown> {
   return val && typeof val === "object" && !Array.isArray(val)
@@ -646,27 +646,14 @@ export function MainBotInteractionCards({
       })}
 
       {toolApprovalItems.map((inter) => {
-        const req = asRecord(inter.request);
         const key = `tool:${inter.interaction_id}:${inter.revision}`;
         const cardKey = JSON.stringify([projectId, key, inter.request_digest]);
-        const busy = busyKey === key;
-        const error = errorsByKey[key];
-        const file = projectWriteInput(req);
-        if (file && projectId) {
-          return (
-            <div key={cardKey} className="mb-approval-card" role="region" aria-label={t("Approval required")}
-              data-recovery-id={inter.interaction_id} data-recovery-revision={inter.revision}
-              data-recovery-digest={inter.request_digest || ""} data-testid={`mb-approval-card-${inter.interaction_id}`}>
-              <ProjectWriteApproval
-                input={file} projectId={projectId} workspace={text(req.workspace) || projectId}
-                backend={text(req.backend)} busy={busy} error={error || ""}
-                onDecision={(decision, words) => onAnswerToolApproval(inter, decision, words)}
-              />
-            </div>
-          );
-        }
-        return <ToolApprovalCard key={cardKey} interaction={inter}
-          busy={busy} error={error} answer={onAnswerToolApproval} />;
+        return (
+          <Suspense key={cardKey} fallback={<span role="status">{t("Loading…")}</span>}>
+            <ToolApprovalCard interaction={inter} projectId={projectId} busy={busyKey === key}
+              error={errorsByKey[key]} answer={onAnswerToolApproval} />
+          </Suspense>
+        );
       })}
     </>
   );
