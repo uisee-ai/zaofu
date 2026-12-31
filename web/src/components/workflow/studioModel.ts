@@ -1,5 +1,7 @@
 import type { EventRecord, LoopViewProjection, TraceLifecycleSpan } from "../../api/types";
-import type { SdlcGraph, SdlcNode } from "./sdlcGraphModel";
+import type { StudioGraph, SdlcNode } from "./sdlcGraphModel";
+import { COLUMN_STEP, ROW_STEP } from "./studioLayout.js";
+
 type Observations = { operationTokens: Record<string, unknown> };
 
 export type Row = Record<string, unknown>;
@@ -12,7 +14,7 @@ export const bad = (s: string) => ["failed", "blocked", "rejected", "error"].inc
 export const done = (s: string) => ["passed", "completed", "done", "succeeded", "settled", "closed", "approved"].includes(s);
 export const unique = <T>(values: T[]) => Array.from(new Set(values));
 export type Translator = (zh: string, en: string) => string;
-export type StudioEvent = Pick<SdlcGraph["timeline"][number], "id" | "seq" | "ts" | "type" | "task_id">;
+export type StudioEvent = Pick<StudioGraph["timeline"][number], "id" | "seq" | "ts" | "type" | "task_id">;
 export function stageName(stage: string, t: Translator) {
   const labels: Record<string, string> = {
     impl: t("实施", "Implementation"),
@@ -54,7 +56,7 @@ export type AttemptRef = Pick<
   TraceLifecycleSpan,
   "trace_id" | "span_id" | "task_id" | "kind" | "source_event_ids" | "status" | "ended_at"
 > & { loopId?: string };
-export function loopAttempts(graph: SdlcGraph, loop: LoopViewProjection): AttemptRef[] {
+export function loopAttempts(graph: StudioGraph, loop: LoopViewProjection): AttemptRef[] {
   if (loop?.project_id !== graph.scope.project_id || loop.run?.run_id !== graph.scope.run_id) return [];
   const rows: AttemptRef[] = [];
   const starts = new Map<string, StudioEvent[]>(),
@@ -122,7 +124,7 @@ export interface StudioTask {
   supersedes: string[];
 }
 export function buildStudio(
-  graph: SdlcGraph,
+  graph: StudioGraph,
   root: string,
   observations: Observations,
   spans: AttemptRef[],
@@ -145,14 +147,28 @@ export function buildStudio(
   const tasks = new Map<string, StudioTask>();
   const nodes = graph.nodes.filter((n) => n.kind === "task");
   const ids = new Map(nodes.map((n) => [n.id, text(n.data.task_id) || n.id.replace(/^task:/, "")]));
+  const inputs = new Map<string, string[]>();
+  const operations = new Map<string, Operation[]>();
+  function append<T>(index: Map<string, T[]>, key: string, value: T) {
+    const group = index.get(key);
+    if (group) group.push(value);
+    else index.set(key, [value]);
+  }
+  // Preserve operation order and explicit empty dependency lists. Only
+  // tasks without a declared list use the incoming graph edges.
+  for (const op of ops) append(operations, op.task, op);
+  if (nodes.some(n => !Array.isArray(n.data.blocked_by))) {
+    for (const edge of graph.edges) {
+      if (edge.relation !== "depends_on") continue;
+      const source = ids.get(edge.source);
+      if (source) append(inputs, edge.target, source);
+    }
+  }
   for (const n of nodes) {
     const id = ids.get(n.id)!;
     if (!id || (id === root && nodes.length > 1)) continue;
     const actual = record(n.data.actual);
-    const edges = graph.edges
-      .filter((e) => e.target === n.id && e.relation === "depends_on")
-      .map((e) => ids.get(e.source) || "");
-    const up = Array.isArray(n.data.blocked_by) ? strings(n.data.blocked_by) : edges.filter(Boolean);
+    const up = Array.isArray(n.data.blocked_by) ? strings(n.data.blocked_by) : inputs.get(n.id) || [];
     const plan = record(n.data.planned);
     // Revisions are declared by the plan, never inferred from a task suffix.
     const supersedes = unique([
@@ -164,7 +180,7 @@ export function buildStudio(
       name: text(actual.title) || n.label || id,
       status: text(actual.status) || n.status,
       up: unique(up),
-      ops: ops.filter((o) => o.task === id),
+      ops: operations.get(id) || [],
       tries: [],
       events: [],
       start: stamp(actual.started_at),
@@ -251,7 +267,7 @@ export function contractOf(value: unknown, version: number): Contract | undefine
     ? { version, behavior: text(c.behavior), scope: strings(c.scope), verification: text(c.verification) }
     : undefined;
 }
-export function extraAdmission(e: EventRecord, graph: SdlcGraph, root: string) {
+export function extraAdmission(e: EventRecord, graph: StudioGraph, root: string) {
   const p = e.payload;
   return (
     !!root &&
@@ -263,7 +279,7 @@ export function extraAdmission(e: EventRecord, graph: SdlcGraph, root: string) {
     graph.versions.some((v) => v.admitted && v.ref === p.task_map_ref && !!v.digest && v.seq >= e.seq!)
   );
 }
-export function planHistory(graph: SdlcGraph, root: string, records: EventRecord[]): PlanHistory {
+export function planHistory(graph: StudioGraph, root: string, records: EventRecord[]): PlanHistory {
   const created = new Map<string, PlanTask>(),
     tasks = new Map<string, PlanTask>();
   const versions: PlanVersion[] = [],
@@ -415,21 +431,46 @@ export function placeTasks(tasks: StudioTask[], links: Dependencies, selected: s
     if (!columns.has(x)) columns.set(x, []);
     columns.get(x)!.push(t);
   }
-  return [...columns.entries()].flatMap(([x, column]) =>
-    column.map((task, i) => {
-      let y = (i - (column.length - 1) / 2) * (column.length === 2 ? 190 : 88);
-      const prior = columns.get(x - 1);
-      if (column.length === 1 && prior?.length === 2) {
-        const source = prior.findIndex((t) => up.get(task.id)?.includes(t.id));
-        if (source >= 0) y = (source - 0.5) * 190;
-      }
-      return { task, position: { x: x * 238, y } };
-    }),
-  );
+  const rows = new Map<string, number>();
+  return [...columns.entries()].sort(([a], [b]) => a - b).flatMap(([x, column]) => {
+    // Order parallel lanes by their immediate parents. A common ancestor
+    // several columns away should not pull separate branches together.
+    const center = Math.floor(column.length / 2);
+    const order = new Map<string, { rank: number; index: number }>();
+    for (const [i, task] of column.entries()) {
+      const parents = (up.get(task.id) || []).filter(id => rows.has(id) && (depth.get(id) ?? 0) === x - 1);
+      const rank = parents.length ? parents.reduce((n, id) => n + rows.get(id)!, 0) / parents.length : i - center;
+      order.set(task.id, { rank, index: i });
+    }
+    // Revisions at the same depth reuse the predecessor's sort key.
+    for (const task of column) {
+      const prior = task.supersedes.find(id => order.has(id));
+      if (prior) order.set(task.id, order.get(prior)!);
+    }
+    column.sort((a, b) => {
+      const left = order.get(a.id)!, right = order.get(b.id)!;
+      return left.rank - right.rank || left.index - right.index;
+    });
+    return column.map((task, i) => {
+      const row = column.length === 1 ? Math.round(order.get(task.id)!.rank) : i - center;
+      rows.set(task.id, row);
+      return { task, position: { x: x * COLUMN_STEP, y: row * ROW_STEP } };
+    });
+  });
 }
 
 export function statusText(status: string, t: Translator) {
   const zh: Record<string, string> = {
+    backlog: "待办",
+    queued: "已排队",
+    dispatched: "已派发",
+    review: "评审中",
+    testing: "测试中",
+    succeeded: "成功",
+    error: "错误",
+    approved: "已批准",
+    closed: "已关闭",
+    archived: "已归档",
     passed: "通过",
     failed: "失败",
     cancelled: "已取消",

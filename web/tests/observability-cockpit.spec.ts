@@ -84,6 +84,11 @@ test("core cockpit pages render on desktop and mobile", async ({ page }) => {
         if (pageId === "automations") {
           await expect(page.locator(".sc-center nav button")).toHaveCount(5);
         }
+      } else if (pageId === "channels") {
+        // A read-only workspace can have no visible channels. Only accept a
+        // resolved empty state, never a loading or failed projection.
+        const empty = page.getByTestId("channel-empty").getByRole("heading", { name: /^No channels (visible|yet)$/ });
+        await expect(page.locator(route.selector).or(empty)).toBeVisible();
       } else {
         await expect(page.locator(route.selector)).toBeVisible();
       }

@@ -5,7 +5,7 @@ from collections import Counter
 from typing import Any
 
 from zf.core.events import ZfEvent
-from zf.runtime.run_scope import event_run_id, run_aliases
+from zf.runtime.run_scope import event_run_id
 from zf.web.projections.trace_identity import event_trace_id, wire_trace_id
 
 
@@ -18,13 +18,14 @@ def _task(event: ZfEvent) -> str:
     return str(event.task_id or event.payload.get("task_id") or "")
 
 
-def attach_loop_evidence(view: dict[str, Any], rows: list[tuple[int, ZfEvent]]) -> None:
+def attach_loop_evidence(
+    view: dict[str, Any], rows: list[tuple[int, ZfEvent]], *, aliases: dict[str, str],
+) -> None:
     """Resolve identities before emitting hyperlinks. Never infer revisions from names."""
     timeline = view.get("timeline")
     run = view.get("run", {}).get("run_id")
     if not timeline or not run:
         return
-    aliases = run_aliases(event for _, event in rows)
     scoped = {seq: event for seq, event in rows if event_run_id(event, aliases=aliases) == run}
     occurrences = Counter(event.id for event in scoped.values())
     ids = {e.id: (seq, e) for seq, e in scoped.items() if e.id and occurrences[e.id] == 1}

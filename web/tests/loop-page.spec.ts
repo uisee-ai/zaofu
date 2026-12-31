@@ -155,6 +155,9 @@ async function installLoopStreamHarness(page: Page): Promise<void> {
 }
 
 async function mockLoopBootstrap(page: Page): Promise<void> {
+  await page.route("**/api/web-session", route => route.fulfill({
+    json: { mode: "read_only", unlocked: false, actions_enabled: false },
+  }));
   const project = (projectId: string) => ({
     project_id: projectId,
     name: projectId,
@@ -472,4 +475,20 @@ test("identity-bound attempts, unpaired events and admitted plan remain distinct
   await expect(page.getByRole("link", { name: "Back to workflow" })).toHaveAttribute("href", /request=req-1&expected_run=run-loop-browser-test/);
   await timeline.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("identity-timeline.png") });
+});
+
+test("a failed first Loop read can be retried without navigating away", async ({page}) => {
+  await mockLoopBootstrap(page);
+  await installLoopStreamHarness(page);
+  let attempts = 0;
+  await page.route("**/api/projects/*/loop-view", route => {
+    if (++attempts === 1) return route.fulfill({status: 500, json: {detail: "internal failure"}});
+    return route.fulfill({json: loopViewWithAttempts(2)});
+  });
+  await page.goto("/?page=behavior-loop&project=loop-browser-test");
+  const alert = page.getByRole("alert").filter({hasText: "Loop data is temporarily unavailable."});
+  await expect(alert).not.toContainText("/api/");
+  await alert.getByRole("button", {name: "Retry"}).click();
+  await expect(page.getByTestId("loop-page-v2")).toBeVisible();
+  expect(attempts).toBe(2);
 });

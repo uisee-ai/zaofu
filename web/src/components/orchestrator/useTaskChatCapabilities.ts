@@ -21,11 +21,15 @@ export function useTaskChatCapabilities(projectId: string, accessKey: string, sn
       controller.abort();
       setResult({ key, data: null });
     }, 6000);
-    void getKanbanCapabilities(projectId, controller.signal).then(data => {
-      if (!controller.signal.aborted) setResult({ key, data });
-    }).catch(() => {
-      if (!controller.signal.aborted) setResult({ key, data: null });
-    }).finally(() => window.clearTimeout(timer));
+    // A probe mount or session change can retire the read before it is sent.
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void getKanbanCapabilities(projectId, controller.signal).then(data => {
+        if (!controller.signal.aborted) setResult({ key, data });
+      }).catch(() => {
+        if (!controller.signal.aborted) setResult({ key, data: null });
+      }).finally(() => window.clearTimeout(timer));
+    });
     return () => {
       controller.abort();
       window.clearTimeout(timer);

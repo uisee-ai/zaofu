@@ -1,4 +1,5 @@
 import type { Feature, Task } from "../../api/types";
+import { matchingWorkflow } from "../kanban/taskWorkflow.js";
 import { taskColumn } from "../kanban/board.js";
 import { taskIsEffectivelyTerminal, taskTerminalOutcome } from "../../lib/task-display.js";
 import { providers, type RemoteItem } from "./workItemTypes.js";
@@ -6,6 +7,7 @@ import { providers, type RemoteItem } from "./workItemTypes.js";
 export const stages = ["triage", "ready", "design", "building", "review", "closed"] as const;
 export type Stage = (typeof stages)[number];
 type Signal =
+  | "workflow"
   | "classify"
   | "unplanned"
   | "approve"
@@ -25,7 +27,7 @@ type Signal =
   | "accept"
   | "planning"
   | "unknown";
-export type Delivery = { stage: Stage; signal: Signal; actor?: string; reason?: string; attention?: boolean };
+export type Delivery = { stage: Stage; signal: Signal; workflow?: ReturnType<typeof matchingWorkflow>; actor?: string; reason?: string; attention?: boolean };
 export type WorkRow = {
   key: string;
   id: string;
@@ -94,7 +96,8 @@ export function taskDelivery(task: Task): Delivery {
   }
   if (waiting) return { stage, signal: "waiting", actor, reason: waiting };
   if (worker || exec?.state === "running" || task.status === "in_progress") return { stage, signal: "active", actor };
-  return { stage, signal: review ? "review" : actor ? "assigned" : "unplanned", actor };
+  if (!review && !actor) return { stage: "ready", signal: "unplanned" };
+  return { stage, signal: review ? "review" : "assigned", actor };
 }
 
 // A dispatch receipt alone says nothing about execution or completion.
@@ -323,9 +326,20 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
     const parent = task.parent_task_id || task.contract?.parent_task_id;
     if (linked.has(task.id) || (parent && localKind !== "issue") || (!localKind && task.fanout?.child_id)) continue;
     const execution = task.task_card?.execution;
-    const runId = execution?.workflow_run_id;
+    let runId = execution?.workflow_run_id;
     let requestId = execution?.request_id;
     let delivery = taskDelivery(task);
+    if ((runId || requestId) && !parent && active.has(task.id)
+      && task.status === "backlog" && ["assigned", "unplanned"].includes(delivery.signal)) {
+      const workflow = matchingWorkflow(task, byTask.get(task.id));
+      runId = workflow?.runId || runId;
+      requestId = workflow?.requestId || requestId;
+      const status = workflow?.status;
+      const review = status === "completed" || status === "done";
+      const attention = review || status === "failed" || status === "blocked" || status === "waiting_human";
+      const started = ["running", "recovering", "paused", "blocked", "failed", "waiting_human", "waiting"].includes(status || "");
+      delivery = { stage: started ? "building" : review ? "review" : "ready", signal: "workflow", workflow, attention };
+    }
     if (!runId && !requestId && active.has(task.id) && delivery.stage !== "closed") {
       const pending = byTask.get(task.id)?.[0];
       const status = String(pending?.status);
@@ -358,10 +372,16 @@ export function workModel(items: RemoteItem[], goals: Feature[], tasks: Task[], 
 export const initialFilters = { query: "", source: "", kind: "", owner: "", tag: "", status: "", stage: "", quick: "" };
 export type Filters = typeof initialFilters;
 export function matchesWork(row: WorkRow, f: Filters) {
-  const { stage, attention } = row.delivery;
+  const { stage, attention, signal, workflow } = row.delivery;
   if (f.quick === "attention" && !attention) return false;
-  if (f.quick === "ready" && !["ready", "triage"].includes(stage)) return false;
-  if (f.quick === "active" && !["design", "building"].includes(stage)) return false;
+  // A paused run retains its stage. Unknown activity cannot establish either quick filter.
+  if (signal === "workflow") {
+    if (f.quick === "ready" && !["queued", "requested", "submitted", "approved", "ready"].includes(workflow?.status || "")) return false;
+    if (f.quick === "active" && !["running", "recovering"].includes(workflow?.status || "")) return false;
+  } else {
+    if (f.quick === "ready" && !["ready", "triage"].includes(stage)) return false;
+    if (f.quick === "active" && !["design", "building"].includes(stage)) return false;
+  }
   if (f.quick === "review" && stage !== "review") return false;
   if (f.quick === "closed" && stage !== "closed") return false;
   if (f.stage && stage !== f.stage) return false;

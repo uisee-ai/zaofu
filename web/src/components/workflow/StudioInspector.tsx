@@ -9,7 +9,7 @@ import {
   Copy,
   Focus,
   GitBranch,
-  ListTodo,
+  History,
   Repeat2,
   X,
 } from "lucide-react";
@@ -19,6 +19,7 @@ import { Mark } from "./StudioCanvas";
 import {
   bad,
   difference,
+  done,
   short,
   stageName,
   statusText,
@@ -31,6 +32,7 @@ import {
   type Translator,
   type Operation,
 } from "./studioModel";
+import "./studioInspector.css";
 
 export type Tab = "detail" | "log" | "source";
 interface Props {
@@ -83,8 +85,10 @@ export function StudioInspector(props: Props) {
     (v, i) => v.tasks.has(id) && v.tasks.get(id)?.seq === versions[versions.length - 1].tasks.get(id)?.seq,
   );
   const created = history?.created.get(id);
-  const latestFailure = [...tries].reverse().find((x) => bad(x.status));
+  const failedAttempts = tries.filter((x) => bad(x.status));
+  const latestFailure = failedAttempts.at(-1);
   const revisions = links.revisions.get(id) || [];
+  const active = ["in_progress", "running"].includes(task.status);
   const [review, reviewTask] = useState("");
   const drawer = useRef<HTMLDialogElement>(null);
   const prior = model.tasks.get(review);
@@ -127,16 +131,31 @@ export function StudioInspector(props: Props) {
     const e = task.events.find((x) => x.seq === seq);
     return e && ref(e.id);
   }
-  function relation(key: string, side: string) {
-    const other = model.tasks.get(key)!;
+  function relations(ids: string[], direction: string) {
+    if (!ids.length) return null;
     return (
-      <button className="ws-rel" key={side + key} title={other.name} onClick={() => choose({ task: key })}>
-        {side}
-        <Mark status={other.status} />
-        <code>{short(key)}</code>
-        <span>{other.name}</span>
-        <ChevronRight />
-      </button>
+      <div className="ws-related" role="group" aria-label={direction}>
+        <div className="ws-direction">{direction} · {ids.length}</div>
+        {ids.map((key) => {
+          const other = model.tasks.get(key)!;
+          const status = statusText(other.status, t);
+          return (
+            <button
+              className="ws-rel"
+              key={key}
+              title={other.name}
+              aria-label={`${direction} · ${short(key)} · ${status} · ${other.name}`}
+              onClick={() => choose({ task: key })}
+            >
+              <Mark status={other.status} />
+              <code>{short(key)}</code>
+              <small>{status}</small>
+              <ChevronRight />
+              <span>{other.name}</span>
+            </button>
+          );
+        })}
+      </div>
     );
   }
   function environment(rows: Operation[]) {
@@ -215,9 +234,10 @@ export function StudioInspector(props: Props) {
         }}
       />
       <header>
-        <div className="ws-between">
+        <div className="ws-between ws-identity">
           <button
             title={id}
+            aria-label={t("复制任务编号", "Copy task ID") + " " + id}
             onClick={() =>
               void navigator.clipboard
                 ?.writeText(id)
@@ -228,10 +248,13 @@ export function StudioInspector(props: Props) {
                 .catch(() => copy(""))
             }
           >
-            <ListTodo />
             <code>{copied === id ? t("已复制", "Copied") : short(id)}</code>
             <Copy />
           </button>
+          <span className="ws-state" data-active={active}>
+            <Mark status={task.status} />
+            {statusText(task.status, t)}
+          </span>
           <span>
             <button title={t("上一任务", "Previous task")} onClick={() => props.step(-1)}>
               <ChevronUp />
@@ -244,13 +267,7 @@ export function StudioInspector(props: Props) {
             </button>
           </span>
         </div>
-        <div className="ws-between">
-          <h3 title={task.name}>{task.name}</h3>
-          <span className="ws-state">
-            <Mark status={task.status} />
-            {statusText(task.status, t)}
-          </span>
-        </div>
+        <h3 key={id} title={task.name}>{task.name}</h3>
         <nav>
           {(["detail", "log", "source"] as const).map((k, i) => (
             <button key={k} data-testid={"studio-" + k} aria-pressed={tab === k} onClick={() => switchTab(k)}>
@@ -299,9 +316,10 @@ export function StudioInspector(props: Props) {
               </section>
             )}
             {latestFailure && (
-              <div className="ws-alert">
-                {tries.filter((a) => bad(a.status)).length} {t("次尝试失败", "failed attempts")}{" "}
-                {latestFailure.last && ref(latestFailure.last.id, t("最近", "Last"))}
+              <div className="ws-failure-history">
+                <History />
+                {t(`历史失败 · ${failedAttempts.length} 次`, `Past failures · ${failedAttempts.length}`)}
+                {latestFailure.last && ref(latestFailure.last.id, t("最近", "Latest"))}
               </div>
             )}
             {revisions.map((key) => {
@@ -345,7 +363,7 @@ export function StudioInspector(props: Props) {
                     {count}
                     <span className="ws-dots">
                       {tries.map((x) => (
-                        <i key={x.id} data-bad={bad(x.status)} />
+                        <i key={x.id} data-bad={bad(x.status)} data-done={done(x.status)} title={statusText(x.status, t)} />
                       ))}
                     </span>
                     <ChevronRight />
@@ -397,8 +415,8 @@ export function StudioInspector(props: Props) {
                   {receipt(created.created)} <small>{t("创建记录 → 当前快照", "Creation → current snapshot")}</small>
                 </div>
               )}
-              {up.map((key) => relation(key, t("上游", "From")))}
-              {down.map((key) => relation(key, t("下游", "To")))}
+              {relations(up, t("上游", "Upstream"))}
+              {relations(down, t("下游", "Downstream"))}
             </section>
             {operations}
           </>

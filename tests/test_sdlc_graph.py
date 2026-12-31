@@ -731,3 +731,66 @@ def test_module_graph_updates_on_workflow_parent_evidence_and_respects_as_of(set
     assert current["data"]["accepted_event_ids"] == ["terminal", "proof"]
     past = parent_node(client.get(url(binding), params={"as_of": cursor}))
     assert past["status"] != "done" and past["data"]["accepted_event_ids"] == []
+
+
+def test_studio_timeline_exposes_only_scoped_attempt_and_plan_facts():
+    identity = {"attempt_id": "attempt-1", "workflow_run_id": "run-a", "lease_id": "private"}
+    contract = {"scope": ["src"], "behavior": "save", "verification": "check", "notes": "private"}
+    rows = [
+        ZfEvent(type="task.created", task_id="C", payload={
+            "task": {"contract": contract, "blocked_by": ["P"], "title": "private"}}),
+        ZfEvent(type="task.updated", task_id="C", payload={"updates": {"blocked_by": [], "notes": "private"}}),
+        ZfEvent(type="task.contract.update", task_id="C", payload={
+            "contract": contract, "contract_authority_sequence": 2, "reopened_from_terminal": True}),
+        ZfEvent(type="task_map.admitted", payload={
+            "task_ids": ["C"], "task_map_digest": "digest", "task_map": "private"}),
+        ZfEvent(type="task.attempt.started", task_id="C", origin="kernel", payload=identity),
+        ZfEvent(type="task.attempt.succeeded", task_id="C", origin="kernel", payload=identity, causation_id="op-end"),
+        ZfEvent(type="task.attempt.started", task_id="C", origin="worker", payload=identity),
+        ZfEvent(type="task.attempt.failed", task_id="C", payload={**identity, "workflow_run_id": "other"}),
+        ZfEvent(type="task.attempt.failed", task_id="C", payload={**identity, "task_id": "other"}),
+        ZfEvent(type="task.attempt.heartbeat", task_id="C", payload=identity),
+    ]
+    inputs = sources(events=list(enumerate(rows, 1)))
+    headers = build_sdlc_graph(inputs)["timeline"]
+    assert all(set(e) == {"seq", "id", "ts", "type", "task_id", "actor", "origin"} for e in headers)
+    timeline = build_sdlc_graph(inputs, studio=True)["timeline"]
+    assert "private" not in repr(timeline)
+    assert all("payload" not in e for e in timeline)
+    assert timeline[0]["plan"]["task"] == {
+        "blocked_by": ["P"], "contract": {"scope": ["src"], "behavior": "save", "verification": "check"}}
+    assert timeline[1]["plan"] == {"updates": {"blocked_by": []}}
+    assert timeline[2]["plan"] == {"contract": timeline[0]["plan"]["task"]["contract"],
+                                   "contract_authority_sequence": 2, "reopened_from_terminal": True}
+    assert timeline[3]["plan"] == {"task_ids": ["C"], "task_map_digest": "digest"}
+    assert timeline[4]["attempt_id"] == timeline[5]["attempt_id"] == "attempt-1"
+    assert timeline[5]["workflow_run_id"] == "run-a"
+    assert timeline[5]["causation_id"] == "op-end"
+    assert all("attempt_id" not in e for e in timeline[6:])
+    assert "notes" in contract
+
+
+@pytest.mark.parametrize("key", ["operation_id", "lease_id", "dispatch_id", "workflow_run_id", "task_id"])
+def test_studio_rejects_conflicting_late_terminal_and_keeps_redispatch(key):
+    identity = {key: "private-old", "attempt_id": "A", "workflow_run_id": "run-a", "task_id": "T"}
+    retry = {**identity, "attempt_id": "B", "lease_id": "private-retry"}
+    events = [
+        ("started", identity), ("started", retry), ("succeeded", {k: v for k, v in retry.items() if k != "lease_id"}),
+        ("failed", {**identity, key: "private-new"}),
+    ]
+    rows = [ZfEvent(id=f"e{i}", type=f"task.attempt.{kind}", task_id="T", origin="kernel", payload=p)
+            for i, (kind, p) in enumerate(events, 1)]
+    timeline = build_sdlc_graph(sources(events=list(enumerate(rows, 1))), studio=True)["timeline"]
+    assert timeline[0]["attempt_conflict"] and timeline[3]["attempt_conflict"]
+    assert timeline[2]["attempt_start_id"] == "e2"
+    assert "private-" not in repr(timeline)
+
+
+@pytest.mark.parametrize("kinds", [("started", "started", "succeeded"), ("started", "failed", "succeeded"),
+                                   ("started", "superseded", "failed"), ("started", "deadlettered", "succeeded"),
+                                   ("failed", "started")])
+def test_studio_ambiguous_attempts_are_never_paired(kinds):
+    rows = [ZfEvent(type=f"task.attempt.{kind}", task_id="T", origin="kernel",
+                    payload={"attempt_id": "A", "workflow_run_id": "run-a"}) for kind in kinds]
+    timeline = build_sdlc_graph(sources(events=list(enumerate(rows, 1))), studio=True)["timeline"]
+    assert all(row.get("attempt_conflict") and "attempt_start_id" not in row for row in timeline)

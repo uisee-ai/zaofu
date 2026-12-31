@@ -1,6 +1,7 @@
 import type { EventRecord, Task, TaskDetail } from "../../api/types";
 import { asRecord, textValue } from "../../app/shared";
 import { taskIsEffectivelyTerminal } from "../../lib/task-display";
+import { taskWorkflow } from "./taskWorkflow";
 import { taskStatus } from "./taskViewModel";
 
 const stageNames: Record<string, string> = {
@@ -53,10 +54,10 @@ export function taskExecution(task: Task, detail: TaskDetail | null): { label: s
     return { label: "执行中", worker: textValue(op.instance_id), attemptId: textValue(op.attempt_id) };
   }
   if (status === "backlog") {
-    const binding = asRecord(detail.task.execution_binding);
-    if (binding.request_id && !binding.workflow_run_id) return { label: "等待流程启动" };
-    const run = binding.workflow_run_id || task.fanout?.workflow_run_id;
-    const hasExecution = run || dispatch || handoff?.receipt?.delivery_status || op?.operation_id || detail.runs?.length;
+    const { requestId, runId, conflict } = taskWorkflow(task, detail);
+    if (conflict) return { label: stateNames.unknown };
+    if (runId || requestId) return { label: "任务待办" };
+    const hasExecution = dispatch || handoff?.receipt?.delivery_status || op?.operation_id || detail.runs?.length;
     return { label: hasExecution ? "等待流程推进" : "未进入流程" };
   }
   return { label: stateNames[status] || status };

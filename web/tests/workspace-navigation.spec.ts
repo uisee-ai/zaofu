@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installUiFixture } from "./ui-alignment.fixture";
+import { installWorkspacePages } from "./workspace-pages.fixture";
 
 const rail = (page: Page, name: RegExp) => page.locator(".project-rail").getByRole("button", { name });
 const schedules = /\/schedules(?:\?.*)?$/;
@@ -148,4 +149,75 @@ test("Work items and Inbox share in-flight reads and restore only unexpired resu
   await expect(results).not.toContainText("No issues yet");
   expired.release();
   await expect(results).toContainText("No issues yet");
+});
+
+test("Workflows opens the list after task navigation and still resolves explicit task links", async ({ page }) => {
+  const { writes, errors } = await installUiFixture(page);
+  const workflow = { request_id: "REQ-101", task_id: "UI-101", kind: "prd",
+    objective: "Review workspace access", status: "proposed", revision: 1 };
+  await page.route("**/workflow-requests?observations=true", route =>
+    route.fulfill({ json: { items: [workflow] } }));
+  await page.route("**/workflow-preview-review", route => {
+    expect(route.request().postDataJSON().operation).toBe("context");
+    return route.fulfill({ json: { ok: true, fields: {} } });
+  });
+  let detailCalls = 0;
+  await page.route("**/workflow-requests/REQ-101", route => {
+    detailCalls++;
+    return route.fulfill({ json: {
+      result: workflow, requirement: { objective: workflow.objective },
+      proposal: {}, operation: {}, artifacts: {}, links: {}, lifecycle: { submitted: false },
+    } });
+  });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto("/?project=ui-review&page=board&view=list");
+  await page.locator('button[data-task-id="UI-101"]').click();
+  await expect(page).toHaveURL(url => url.searchParams.get("task") === "UI-101");
+  await rail(page, /^Work items/).click();
+  await expect(page).toHaveURL(url => url.searchParams.get("page") === "issues" && !url.searchParams.has("task"));
+  const tabs = page.locator(".wi-tabs");
+  await tabs.getByRole("button", { name: /^Features/ }).click();
+  await expect(page).toHaveURL(url => url.searchParams.get("page") === "features" && !url.searchParams.has("task"));
+  await rail(page, /^Work items/).click();
+  await tabs.getByRole("button", { name: /^Workflows/ }).click();
+  await expect(page).toHaveURL(url => url.searchParams.get("page") === "workflows" && !url.searchParams.has("task"));
+  await expect(page.getByTestId("workflow-index").locator(".wfi-row")).toContainText(workflow.objective);
+  expect(detailCalls).toBe(0);
+  await page.goBack();
+  await expect(page).toHaveURL(url => url.searchParams.get("page") === "board" && !url.searchParams.has("task"));
+  await expect(page.locator('button[data-task-id="UI-101"]')).toBeVisible();
+  await page.goto("/?project=ui-review&page=workflows&task=UI-101");
+  await expect(page.getByTestId("workflow-proposal-page")).toContainText(workflow.objective);
+  await expect(page).toHaveURL(url => url.searchParams.get("task") === "UI-101");
+  expect(detailCalls).toBeGreaterThan(0);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("Loop rail leaves task scope while explicit Loop links retain it", async ({ page }) => {
+  await installWorkspacePages(page);
+  await page.goto("/?project=ui-review&page=board&task=UI-101");
+  await expect(page.locator(".reader-toolbar")).toBeVisible();
+  await rail(page, /^Loop$/).click();
+  await expect(page).toHaveURL(url => url.searchParams.get("page") === "behavior-loop");
+  expect(new URL(page.url()).searchParams.has("task")).toBe(false);
+  await page.goto("/?project=ui-review&page=behavior-loop&task=UI-101&request=REQ-101&expected_run=R1");
+  await expect(page.locator(".loop-v2-page")).toBeVisible();
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({
+    task: "UI-101", request: "REQ-101", expected_run: "R1",
+  });
+});
+
+test("an explicit Events task remains shareable across monitoring tabs and reloads", async ({ page }) => {
+  await installUiFixture(page);
+  await page.goto("/?project=ui-review&page=events&task=UI-101");
+  const tabs = page.locator(".observability-tabs");
+  await tabs.getByRole("button", { name: /^Runs/ }).click();
+  await expect(page).toHaveURL(url => url.searchParams.get("page") === "observability");
+  await tabs.getByRole("button", { name: /^Events/ }).click();
+  await expect(page.locator(".events-workbench")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("task")).toBe("UI-101");
+  await page.reload();
+  await expect(page.locator(".events-workbench")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("task")).toBe("UI-101");
 });

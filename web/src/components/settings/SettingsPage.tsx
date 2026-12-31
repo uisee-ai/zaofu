@@ -3,7 +3,7 @@ import { ProviderSettings } from "./ProviderSettings";
 import { Plug, Bot, Building2, MessageSquare, LockKeyhole, KeyRound, Check, Globe2, Palette, Clock3, Sun, Moon, Monitor } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode, CSSProperties } from "react";
-import type { Snapshot } from "../../api/types";
+import type { Snapshot, WorkspaceProject } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 import { ACCENTS, formatDateTime, validTimeZone } from "../../lib/uiPreferences";
 import { CredentialSettings } from "./CredentialSettings";
@@ -36,10 +36,13 @@ function ThemePreview({ mode }: { mode: "light" | "dark" | "system" }) {
     </>}
   </span>;
 }
-export function SettingsPage({ snapshot, localAccount, canChangePassword, projectId, writable }: {
+export function SettingsPage({ workspaceProject, snapshot, localAccount, canChangePassword, projectId, writable }: {
+  workspaceProject?: WorkspaceProject | null;
   snapshot: Snapshot | null; localAccount: boolean; canChangePassword: boolean; projectId: string; writable: boolean;
 }) {
   const { preferences: p, updatePreferences: update, t, text, storageError } = useUiPreferences();
+  const listed = workspaceProject?.project_id === projectId ? workspaceProject : null;
+  const current = snapshot?.project.project_id === projectId ? snapshot : null;
   const [selected, setSection] = useState<typeof SECTIONS[number]["id"] | "password" | "credentials">(() => {
     const fromUrl = new URLSearchParams(window.location.search).get("settings");
     if (fromUrl === "password" || fromUrl === "credentials") return fromUrl;
@@ -87,9 +90,11 @@ export function SettingsPage({ snapshot, localAccount, canChangePassword, projec
         {section === "password" && <PasswordSettings writable={canChangePassword} />}
         {section === "workspace" && <>
           <p className="settings-description">{t("Managed by the project configuration.")}</p>
-          {[["Project name", snapshot?.project.name], ["Project root", snapshot?.project.root], ["State directory", snapshot?.project.state_dir], ["Configuration", "zf.yaml"]].map(([label, value]) =>
-            <SettingRow key={label} title={t(label || "")}><span className="settings-readonly">{value || "—"}</span></SettingRow>)}
-          <details className="settings-runtime"><summary>{t("Runtime boundary")}</summary><dl><dt>{t("Control plane")}</dt><dd>zf.yaml</dd><dt>{t("Runtime truth")}</dt><dd>TaskStore / EventWriter</dd><dt>{t("Web actions")}</dt><dd>{t(snapshot?.runtime.actions?.mutation_enabled ? "Token / session gated" : "Read-only")}</dd></dl></details>
+          {[["Project name", current?.project.name || listed?.name],
+            ["Project root", current?.project.root || listed?.root],
+            ["State directory", current?.project.state_dir || listed?.state_dir_resolved || listed?.lifecycle?.state_dir_resolved], ["Configuration", "zf.yaml"]].map(([label, value]) =>
+            <SettingRow key={label} title={t(label || "")}><span className="settings-readonly">{value || t(listed || current ? "Unavailable" : "Loading…")}</span></SettingRow>)}
+          <details className="settings-runtime"><summary>{t("Runtime boundary")}</summary><dl><dt>{t("Control plane")}</dt><dd>zf.yaml</dd><dt>{t("Runtime truth")}</dt><dd>TaskStore / EventWriter</dd><dt>{t("Web actions")}</dt><dd>{t(!current ? "Loading…" : current.runtime.actions?.mutation_enabled ? "Token / session gated" : "Read-only")}</dd></dl></details>
         </>}
         {section === "chat" && <>
           <SettingRow title={t("Enter while the agent is responding")}

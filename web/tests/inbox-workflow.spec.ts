@@ -113,7 +113,11 @@ test("slow preparation polls do not overlap or create an extra ordinary poll", a
   await expect.poll(() => calls).toBe(initial + 1);
   await page.clock.runFor(16_000);
   expect(calls).toBe(initial + 1);
+  await expect(page.getByRole("alert")).toContainText("Refresh timed out");
+  await page.clock.runFor(15_000);
+  await expect.poll(() => calls).toBe(initial + 2);
   release();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("Inbox read state stays separate from decisions and retains current unread selection", async ({ page }) => {

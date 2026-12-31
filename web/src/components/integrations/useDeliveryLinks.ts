@@ -44,22 +44,11 @@ export function useDeliveryLinks(project: string, tasks: Task[] | undefined, seq
     });
     return () => controller.abort();
   }, [project, needLinks, signature]);
-  // A proposed workflow has an approved source task before the board has a run binding.
-  const [proposals, setProposals] = useState<{ project: string; items: Record<string, unknown>[]; partial: boolean }>();
-  const needsRequests = enabled && tasks.some(t => !t.task_card?.execution?.request_id && !t.task_card?.execution?.workflow_run_id);
-  useEffect(() => {
-    if (!needsRequests) return;
-    const controller = new AbortController();
-    void getWorkflowRequests(project, controller.signal).then(({ items }) => {
-      if (!controller.signal.aborted) setProposals({ project, items: items ?? [], partial: false });
-    }).catch(() => {
-      if (!controller.signal.aborted) setProposals({ project, items: [], partial: true });
-    });
-    return () => controller.abort();
-  }, [project, needsRequests, seq]);
-
+  const needsRequests = enabled && tasks.some(t =>
+    (!t.task_card?.execution?.request_id && !t.task_card?.execution?.workflow_run_id) ||
+    (t.status === "backlog" && !t.parent_task_id && !t.contract?.parent_task_id));
+  const requests = useTaskRequests(project, needsRequests, seq);
   const visible = needLinks && result?.project === project ? result : undefined;
-  const requests = needsRequests && proposals?.project === project ? proposals : undefined;
   return {
     partial: visible?.partial || requests?.partial,
     requests: requests?.items,
@@ -72,4 +61,20 @@ export function useDeliveryLinks(project: string, tasks: Task[] | undefined, seq
       [visible, tasks],
     ),
   };
+}
+
+export function useTaskRequests(project: string, needsRequests: boolean, seq?: number) {
+  const [proposals, setProposals] = useState<{ project: string; items: Record<string, unknown>[]; partial: boolean }>();
+  useEffect(() => {
+    if (!needsRequests) return;
+    const controller = new AbortController();
+    void getWorkflowRequests(project, controller.signal).then(({ items }) => {
+      if (!controller.signal.aborted) setProposals({ project, items: items ?? [], partial: false });
+    }).catch(() => {
+      if (!controller.signal.aborted) setProposals({ project, items: [], partial: true });
+    });
+    return () => controller.abort();
+  }, [project, needsRequests, seq]);
+
+  return needsRequests && proposals?.project === project ? proposals : undefined;
 }

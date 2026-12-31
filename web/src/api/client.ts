@@ -1528,13 +1528,41 @@ export function getOperatorOutput(cursor = 0, limit = 200, projectId?: string): 
   );
 }
 
-export async function getInboxCount(projectId: string, signal: AbortSignal): Promise<number> {
+// Scoped to one project and credential revision. A denied private read must
+// never suppress the public inbox or keep retrying on every focus and poll.
+export class ChatReadAccess {
+  // React keys may identify a read scope, but must never contain the credential.
+  private static nextRevision = 0;
+  readonly revision = ++ChatReadAccess.nextRevision;
+  private denied = new Set<string>();
+
+  constructor(readonly ready: boolean) {}
+
+  allows(resource: string) {
+    return this.ready && !this.denied.has(resource);
+  }
+
+  reject(resource: string, response: unknown) {
+    if (response && typeof response === "object" && "status" in response
+      && (response.status === 401 || response.status === 403)) this.denied.add(resource);
+  }
+}
+
+async function readDecisionLinks(prefix: string, access: ChatReadAccess, signal?: AbortSignal, headers?: Record<string, string>) {
+  if (!access.allows("decision-links")) return null;
+  return fetch(prefix + "/main-bot/decision-links", { signal, cache: "no-store", headers: { ...headers, ...webActionAuthHeaders() } })
+    .then(response => {
+      if (!signal?.aborted) access.reject("decision-links", response);
+      return response.ok ? response.json() : null;
+    }).catch(() => null);
+}
+
+export async function getInboxCount(projectId: string, signal: AbortSignal, access = new ChatReadAccess(true)): Promise<number> {
   const prefix = projectPrefix(projectId);
   const headers = { "X-ZF-View": "count", Accept: "application/json" };
   const [response, personal] = await Promise.all([
     fetch(prefix + "/operator/inbox", { signal, headers, cache: "no-store" }),
-    fetch(prefix + "/main-bot/decision-links", { signal, cache: "no-store", headers: { ...headers, ...webActionAuthHeaders() } })
-      .then(r => r.ok ? r.json() : null).catch(() => null),
+    readDecisionLinks(prefix, access, signal, headers),
   ]);
   if (!response.ok) throw new Error("Inbox count unavailable");
   const data = await response.json();
@@ -1543,12 +1571,11 @@ export async function getInboxCount(projectId: string, signal: AbortSignal): Pro
   return (data.summary.action_required_pending ?? data.summary.pending) + (data.summary.workflow_waits ?? 0) + extra;
 }
 
-export async function getOperatorInbox(projectId?: string, signal?: AbortSignal): Promise<OperatorInboxProjection> {
+export async function getOperatorInbox(projectId?: string, signal?: AbortSignal, access = new ChatReadAccess(true)): Promise<OperatorInboxProjection> {
   const prefix = projectPrefix(projectId);
   const base = requestJson<OperatorInboxProjection>(prefix + "/operator/inbox", { signal, bypassCache: true });
   if (!projectId) return base;
-  const links = fetch(prefix + "/main-bot/decision-links", { headers: webActionAuthHeaders(), signal, cache: "no-store" })
-    .then(res => res.ok ? res.json() : null).catch(() => null);
+  const links = readDecisionLinks(prefix, access, signal);
   const [inbox, personal] = await Promise.all([base, links]);
   if (!Array.isArray(personal?.pending)) return inbox;
   const existing = new Set(inbox.items.map(item=>item.id));

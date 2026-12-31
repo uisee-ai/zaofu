@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+from zf.core.events import ZfEvent
+
 
 def _time(value):
     try:
@@ -51,3 +53,98 @@ def build_timeline(operations, nodes, edges):
     return {"intervals": intervals, "critical_path": {"status": "observed" if complete else "incomplete",
             "node_ids": path if complete else [], "duration_ms": duration if complete else None,
             "method": "DAG longest path; per-task union of observed operation intervals; excludes unmeasured waiting"}}
+
+
+def _plan_contract(value: object) -> dict:
+    if not isinstance(value, dict) or not value:
+        return {}
+    return {
+        "scope": _ids(value.get("scope")),
+        "behavior": value.get("behavior") if isinstance(value.get("behavior"), str) else "",
+        "verification": value.get("verification") if isinstance(value.get("verification"), str) else "",
+    }
+
+
+def _ids(value: object) -> list[str]:
+    return [key for key in value if isinstance(key, str)] if isinstance(value, list) else []
+
+
+_ATTEMPT_EVENTS = {
+    "task.attempt.started", "task.attempt.failed", "task.attempt.succeeded",
+    "task.attempt.completed", "task.attempt.cancelled",
+}
+
+
+def attempt_bindings_match(start: dict, end: dict) -> bool:
+    """Trace and Studio must reject conflicting declarations, even on a reused attempt ID."""
+    for field in ("workflow_run_id", "operation_id", "lease_id", "dispatch_id"):
+        first = str(start.get(field) or "").strip()
+        last = str(end.get(field) or "").strip()
+        if first and last and first != last:
+            return False
+    return True
+
+
+def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]]) -> None:
+    """Publish event references only. Group first so late duplicates invalidate earlier pairs."""
+    groups: dict[str, list[tuple[dict, ZfEvent]]] = {}
+    for row, (_, event) in zip(timeline, events, strict=True):
+        # Trace also closes attempts on supersession or dead-lettering. A
+        # later success must not take the place of either terminal event.
+        if event.type not in _ATTEMPT_EVENTS and event.type not in {"task.attempt.superseded", "task.attempt.deadlettered"}:
+            continue
+        attempt = str(event.payload.get("attempt_id") or "").strip()
+        if not attempt or event.origin not in {"", "kernel"}:
+            row["attempt_conflict"] = True
+            continue
+        groups.setdefault(attempt, []).append((row, event))
+
+    for group in groups.values():
+        first, start = group[0]
+        last, terminal = group[-1]
+        if first.get("attempt_id") and start.type == "task.attempt.started":
+            if len(group) == 1:
+                continue
+            if (len(group) == 2 and terminal.type != start.type and first["seq"] < last["seq"]
+                    and first["id"] != last["id"] and first["task_id"] == last["task_id"]
+                    and first["attempt_id"] == last.get("attempt_id")
+                    and attempt_bindings_match(start.payload, terminal.payload)):
+                last["attempt_start_id"] = first["id"]
+                continue
+        for row, _ in group:
+            row["attempt_conflict"] = True
+
+
+def studio_header(event: ZfEvent, run_id: str) -> dict:
+    """Expose only the facts needed to pair attempts and reconstruct plan changes."""
+    p = event.payload
+    if event.type in _ATTEMPT_EVENTS:
+        attempt = p.get("attempt_id")
+        if (event.origin in {"", "kernel"} and run_id and p.get("workflow_run_id") == run_id
+                and event.task_id and p.get("task_id", event.task_id) == event.task_id
+                and isinstance(attempt, str) and attempt):
+            return {"attempt_id": attempt, "workflow_run_id": run_id, "causation_id": event.causation_id}
+    elif event.type == "task_map.admitted":
+        digest = p.get("task_map_digest")
+        return {"plan": {"task_ids": _ids(p.get("task_ids")),
+                         "task_map_digest": digest if isinstance(digest, str) else ""}}
+    elif event.type == "task.created":
+        task = p.get("task")
+        if isinstance(task, dict) and task:
+            return {"plan": {"task": {"blocked_by": _ids(task.get("blocked_by")),
+                                       "contract": _plan_contract(task.get("contract"))}}}
+    elif event.type == "task.contract.update":
+        revision = p.get("contract_authority_sequence")
+        return {"plan": {
+            "contract_authority_sequence": revision if isinstance(revision, (str, int)) else None,
+            "reopened_from_terminal": p.get("reopened_from_terminal") is True,
+            "contract": _plan_contract(p.get("contract")),
+        }}
+    elif event.type == "task.updated":
+        updates = p.get("updates")
+        if isinstance(updates, dict) and isinstance(updates.get("blocked_by"), list):
+            return {"plan": {"updates": {"blocked_by": _ids(updates["blocked_by"])}}}
+        return {"plan": {}}
+    elif event.type == "task.superseded":
+        return {"plan": {}}
+    return {}

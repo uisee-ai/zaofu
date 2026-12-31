@@ -398,3 +398,20 @@ def test_loop_node_stats_per_shape_node(tmp_path: Path) -> None:
     assert ns["escalate"] == {"in": 2}
     assert ns["inbox"] == {"pending": 2}
     assert ns["re-inject"] == {"back": 0}
+
+
+def test_subscriber_chains_stop_at_the_first_unmatched_suffix() -> None:
+    from zf.runtime.stage_loop_projection import _subscriber_chains
+
+    class Rows(list):
+        suffix_reads = 0
+
+        def __getitem__(self, key):
+            if isinstance(key, slice):
+                self.suffix_reads += 1
+            return super().__getitem__(key)
+
+    events = Rows([(1, ZfEvent(type="task_map.ready")), (2, ZfEvent(type="ship.done"))])
+    events.extend((seq, ZfEvent(type="verify.failed")) for seq in range(3, 103))
+    assert [chain["result_seq"] for chain in _subscriber_chains(events)] == [2]
+    assert events.suffix_reads <= 2

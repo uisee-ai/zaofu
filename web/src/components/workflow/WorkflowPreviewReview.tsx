@@ -15,10 +15,10 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
   stageQuote?: StageQuote | null;
   anchor: HTMLElement | null;
   open: boolean; onOpen: () => void; onClose: () => void;
-  detail: WorkflowRequestDetail; projectId: string; disabled: boolean;
+  detail: WorkflowRequestDetail | null; projectId: string; disabled: boolean;
   onBusy: (busy: boolean) => void; onRefresh: () => Promise<void>; children: ReactNode;
 }) {
-  const binding = reviewBinding(detail);
+  const binding = detail && reviewBinding(detail);
   const identity = JSON.stringify(binding);
   const [fields, setFields] = useState<Record<string, Field>>({});
   const [field, setField] = useState("requirement.objective");
@@ -36,14 +36,14 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
   const [quoteAction, setQuoteAction] = useState<{ left: number; top: number } | null>(null);
   const epoch = useRef(0);
   const t = usePlanText();
-  const pending = reviewablePreview(detail);
+  const pending = !!detail && reviewablePreview(detail);
   const delivery = Object.entries(fields).find(([key, spec]) =>
     /^config\.\d+\.(deliveryPolicy|delivery_policy)$/.test(key) && spec.editable)?.[1].replacement;
   const canSwitch = pending && (delivery === "ship_candidate" || delivery === "report_only");
   const deliveryLabel = delivery === "ship_candidate" ? t("改为交付候选版本", "Switch to candidate delivery")
     : t("改为仅报告", "Switch to report only");
-  const canDiscuss = discussablePreview(detail);
-  const unavailableReason = previewUnavailableReason(detail, !disabled);
+  const canDiscuss = !!detail && discussablePreview(detail);
+  const unavailableReason = detail ? previewUnavailableReason(detail, !disabled) : "";
   useEffect(() => {
     const element = conversation.current;
     if (element) element.scrollTop = element.scrollHeight;
@@ -63,7 +63,7 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
     return () => { epoch.current += 1; };
   }, [identity, projectId, pending, canDiscuss, disabled]);
   useEffect(() => {
-    if (stageQuote && binding.request_id === stageQuote.requestId && String(binding.revision) === stageQuote.revision
+    if (stageQuote && binding && binding.request_id === stageQuote.requestId && String(binding.revision) === stageQuote.revision
         && binding.proposal_digest === stageQuote.digest) {
       setField("stage"); setQuote(stageQuote.text); setQuoteRange(null);
     }
@@ -121,6 +121,7 @@ export function WorkflowPreviewReview({ detail, projectId, disabled, onBusy, onR
     } catch (reason) { if (generation === epoch.current) setError(String(reason)); }
     finally { if (generation === epoch.current) setWorking(false); }
   }
+  if (!detail) return <div ref={root} className="workflow-review-root">{children}</div>;
   return <div ref={root} className="workflow-review-root" onMouseUp={captureQuote} onKeyUp={captureQuote}>
     {children}
     {canDiscuss && !disabled && quoteAction && !working && !draft ? <button type="button" className="workflow-quote-action" style={{ position: "fixed", ...quoteAction }} onMouseDown={(event) => event.preventDefault()} onClick={() => { setQuoteAction(null); window.getSelection()?.removeAllRanges(); onOpen(); }}>{pending ? "引用讨论 / 修改" : "引用讨论"}</button> : null}

@@ -1,3 +1,5 @@
+import { WorkspaceState } from "../workspace/WorkspaceState";
+import { useChatAccess } from "../../app/navigationReads";
 import { FileWorkspacePane } from "./FileWorkspacePane";
 import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 import { ChatToolsMenu } from "./ChatToolsMenu";
@@ -149,7 +151,13 @@ export function MainBotRightSurface({
   onWorkflowSubmitted,
   onOpenPage,
 }: MainBotRightSurfaceProps) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
+  const access = useChatAccess();
+  const locked = <WorkspaceState motif="locked" compact testId="chat-access-required"
+    title={language === "zh-CN" ? "需要授权" : "Authorization required"}>
+    <p>{language === "zh-CN" ? "请解锁会话或联系项目管理员。授权后自动显示内容。"
+      : "Unlock this session or ask an administrator for access. This panel updates automatically."}</p>
+  </WorkspaceState>;
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const bar = tabs.current;
@@ -352,9 +360,9 @@ export function MainBotRightSurface({
       </header>
 
       <div className="mb-surface-body">
-        {activeTab === "team" && teamPanel}
-        {activeTab === "operations" && (
-          <OperationsPanel {...operations} projectId={projectId} threadId={threadId} checkoutId={checkoutId}
+        {activeTab === "team" && (access.allows("team") ? teamPanel : locked)}
+        {activeTab === "operations" && (!access.ready ? locked :
+          <OperationsPanel key={access.revision} {...operations} projectId={projectId} threadId={threadId} checkoutId={checkoutId}
             head={review.diff?.head} onRefresh={review.loadDiff} />
         )}
         {/* 1. DIFF TAB (Zero-unmount preserved via hidden) */}
@@ -363,7 +371,7 @@ export function MainBotRightSurface({
           hidden={activeTab !== "diff"}
           data-testid="mb-pane-diff"
         >
-          <MainBotReviewPane
+          {!access.allows("review") ? activeTab === "diff" && locked : <MainBotReviewPane
             key={review.scope}
             review={review}
             notes={reviewNotes}
@@ -371,7 +379,7 @@ export function MainBotRightSurface({
             onRemove={onRemoveReviewNote}
             onAttach={onSendReviewNotesToComposer}
             onAttachFile={onAttachFileToComposer}
-          />
+          />}
         </section>
 
         {activeTab === "files" && (

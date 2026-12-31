@@ -590,7 +590,7 @@ function InboxRow({
   onRepair: () => void;
   onAction: (action: string) => void;
 }) {
-  const { t } = useUiPreferences();
+  const { t, language } = useUiPreferences();
   const Icon = kindIcon(item.kind);
   const disabled = Boolean(busy);
   if (!detail) return <InboxQueueItem item={item} selected={selected} kind={t(kindLabel(item.kind))} primaryRef={item.source_role==="agent" || item.source_role==="channel" ? "" : inboxItemPrimaryRef(item)} onSelect={onSelect} onRead={onRead} disabled={disabled} />;
@@ -619,7 +619,9 @@ function InboxRow({
           ) : null}
           {item.reject_reason && <p><strong>{t("Rejection reason")}</strong>　{item.reject_reason}</p>}
           {item.resolution ? <p>{t("Decision result")}: {item.resolution}</p> : null}
-          {item.execution_status ? <p>{t("Launch record")}{item.execution_status === "running" ? t("started") : t("Submitted")}。授权通过不代表任务完成，最新结果请查看 Workflow。</p> : null}
+          {item.execution_status ? <p>{language === "zh-CN"
+            ? `${item.execution_status === "running" ? "执行已启动。" : "启动请求已提交。"}授权通过不代表任务完成，请在工作流中查看最新结果。`
+            : `${item.execution_status === "running" ? "Execution started." : "Launch request submitted."} Approval authorizes execution. Check Workflow for the latest result.`}</p> : null}
           <details className="operator-inbox-source"><summary>{t("Source and records")}</summary><div className="operator-inbox-meta-line">
             {inboxItemPrimaryRef(item) ? <span className="mono">{inboxItemPrimaryRef(item)}</span> : null}
             {item.stage_id ? <span>{t("stage")} {item.stage_id}</span> : null}

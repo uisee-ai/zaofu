@@ -1,3 +1,4 @@
+import { useChatAccess } from "../../app/navigationReads";
 import { useChatSnapshots } from "./useChatSnapshots";
 import { TurnDiffContext } from "./TurnDiffSummary";
 import { useThreadUnread } from "./useThreadUnread";
@@ -243,6 +244,7 @@ function MainBotConversation({
 
   const canSteer = !!activeTurn?.current_attempt_id && activeTurn.state === "running"
     && runtime?.capabilities?.native_steer === true;
+  const access = useChatAccess();
   const teamText = useTeamText();
   const team = useAgentTeam(projectId, effectiveThreadId,
     !!activeThread?.has_team || !!swarmTarget || (rightOpen && rightTab === "team"), loadOverview);
@@ -725,7 +727,7 @@ function MainBotConversation({
 
       {/* CENTER: Thread Header + Semantic Timeline + Dock/Composer */}
       <section className="mb-center-column" aria-label={t("Chat")}>
-        <DecisionFocus project={projectId} thread={effectiveThreadId}/>
+        {access.ready && <DecisionFocus key={access.revision} project={projectId} thread={effectiveThreadId}/>}
         <MainBotHeader
           workspaceTools={workspaceTools}
           hasUnread={unread.size > 0}

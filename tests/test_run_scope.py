@@ -178,3 +178,26 @@ def test_correlation_without_explicit_identity_requires_anchor_or_existing_alias
                 payload={"run_id": "  "}),
     ]
     assert run_aliases(events) == {"run-a": "run-a", "trace-a": "run-a"}
+
+
+def test_late_trace_merges_flatten_every_alias_and_preserve_conflicting_runs() -> None:
+    rows = [
+        ZfEvent(type="worker.active", correlation_id=f"worker-{i}", payload={"trace_id": f"trace-{i}"})
+        for i in range(256)
+    ]
+    # Each join picks the first known identity. The oldest worker's trace is
+    # several links from the final root until the map is flattened.
+    rows.extend(
+        ZfEvent(type="task.dispatched", correlation_id=f"trace-{i - 1}", payload={"trace_id": f"trace-{i}"})
+        for i in range(1, 256)
+    )
+    rows.extend([
+        ZfEvent(type="run.started", correlation_id="trace-255", payload={"run_id": "A"}),
+        ZfEvent(type="run.started", correlation_id="other", payload={"run_id": "B"}),
+        ZfEvent(type="worker.active", correlation_id="worker-0", payload={"trace_id": "other"}),
+    ])
+    aliases = run_aliases(iter(rows))
+    assert aliases == {
+        "A": "A", "B": "B", "other": "B",
+        **{f"{prefix}-{i}": "A" for prefix in ("trace", "worker") for i in range(256)},
+    }

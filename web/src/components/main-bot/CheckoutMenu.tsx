@@ -1,3 +1,4 @@
+import { useChatAccess } from "../../app/navigationReads";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, FileDiff, FolderGit2, GitBranch, GitBranchPlus, Play, Search } from "lucide-react";
 import { useUiPreferences } from "../../app/UiPreferences";
@@ -13,11 +14,14 @@ export function CheckoutMenu({ state, disabled, onOpenDiff }: {
   state: ChatCheckoutState; disabled: boolean; onOpenDiff: () => void;
 }) {
   const { t } = useUiPreferences();
+  const access = useChatAccess();
   const { selected, catalog, project, thread } = state;
-  const [view, show] = useState<View | null>(null);
+  const [opened, setOpened] = useState<{ access: typeof access; view: View } | null>(null);
+  const view = opened?.access === access ? opened.view : null;
+  const show = (next: View | null) => setOpened(next ? { access, view: next } : null);
   const [query, setQuery] = useState("");
   const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (disabled) show(null); }, [disabled]);
+  useEffect(() => { if (disabled) setOpened(null); }, [disabled]);
   if (!catalog || !selected) return null;
   const branch = selected.branch || `HEAD · ${selected.head.slice(0, 8)}`;
   const close = (focus = true) => {
@@ -33,7 +37,7 @@ export function CheckoutMenu({ state, disabled, onOpenDiff }: {
   return <>
     <button ref={trigger} className="mb-checkout-select mb-branch-trigger" type="button"
       aria-label={`${t("Branch")} · ${branch}`} title={branch} aria-haspopup="menu" aria-expanded={menu}
-      disabled={disabled} onClick={() => show(view ? null : "menu")}
+      disabled={disabled || !access.ready} onClick={() => show(view ? null : "menu")}
       onKeyDown={e => { if (e.key === "ArrowDown") { e.preventDefault(); show("menu"); } }}>
       <GitBranch size={14} /><span>{branch}</span><ChevronDown size={12} />
     </button>
@@ -99,8 +103,8 @@ export function CheckoutMenu({ state, disabled, onOpenDiff }: {
     )}
     {(view === "pull" || view === "push") && !disabled &&
       <GitDialog direction={view} project={project} checkout={selected.id} close={() => close()} updated={() => void state.refresh()} />}
-    <CheckoutService project={project} thread={thread} checkout={selected} branch={branch} disabled={disabled}
+    {access.ready && <CheckoutService key={access.revision} project={project} thread={thread} checkout={selected} branch={branch} disabled={disabled}
       onOpen={state.setOpenedService} expanded={view === "service"} setExpanded={open => show(open ? "service" : null)}
-      fallback={trigger} />
+      fallback={trigger} />}
   </>;
 }
