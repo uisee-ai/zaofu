@@ -80,6 +80,7 @@ def test_failed_or_slow_start_does_not_report_running(tmp_path, monkeypatch, exi
     result = ensure_project_runtime(project_root=root, state_dir=state, writer=writer, timeout_seconds=0)
     assert result["ok"] is False
     assert result["status"] == expected_status
+    assert writer.event_log.read_all()[-1].payload.get("exit_code") == exit_code
     assert writer.event_log.read_all()[-1].type == (
         "runtime.start.failed" if exit_code is not None else "runtime.start.requested"
     )
@@ -172,12 +173,14 @@ def test_web_start_exits_after_202_and_retries_only_original_approval(tmp_path, 
         assert failure.causation_id == start.causation_id
         assert failure.payload["start_event_id"] == start.id
         assert "exit_code=1" in failure.payload["reason"]
+        assert failure.payload["exit_code"] == 1
         recovery_id = failure.id
     before = events.read_all()
     lifecycle = client.get(path).json()["lifecycle"]
     assert lifecycle["runtime_start_failed"] and lifecycle["submitted"] and not lifecycle["run_started"]
     assert lifecycle["runtime_start_failure_event_id"] == ("" if web_restart else recovery_id)
     assert lifecycle["runtime_start_recovery_event_id"] == (recovery_id if web_restart else "")
+    assert lifecycle["runtime_start_exit_code"] == (None if web_restart else 1)
     assert before == events.read_all()
     retry = Mock(return_value=Mock(pid=777, poll=Mock(return_value=None)))
     monkeypatch.setattr(runtime.subprocess, "Popen", retry)

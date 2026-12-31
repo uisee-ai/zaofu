@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from zf.core.config.host_verification import HostVerificationConfig, canonical_host_policy
 from zf.core.config.schema import ZfConfig
 from zf.web.projections.read_model import db_path, _connect
 from zf.web.projections.sqlite_reader import connect_readonly
@@ -74,10 +75,19 @@ def quick_fingerprint(state_dir: Path, project_root: Path, config: ZfConfig | No
     return digest.hexdigest()
 
 
-def scope_identity(state_dir: Path, project_root: Path, config: ZfConfig | None) -> str:
+def _scope_json_default(value: Any) -> Any:
+    fields = _config_json_default(value)
+    if isinstance(value, HostVerificationConfig):
+        return canonical_host_policy(fields)
+    return fields
+
+
+def scope_identity(state_dir: Path, project_root: Path, config: ZfConfig | None, *,
+                   include_empty_browser_commands: bool = False) -> str:
     data = f"{VERSION}\0{state_dir.resolve()}\0{project_root.resolve()}"
     if config is not None:
-        data += json.dumps(config, sort_keys=True, default=_config_json_default)
+        encoder = _config_json_default if include_empty_browser_commands else _scope_json_default
+        data += json.dumps(config, sort_keys=True, default=encoder)
     return hashlib.sha256(data.encode()).hexdigest()
 
 

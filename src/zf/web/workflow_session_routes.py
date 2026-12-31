@@ -8,7 +8,7 @@ from zf.web.projections.workflow_workbench_cache import (WorkbenchSourceChanged,
     read_workbench_projection)
 
 
-def member_session_router(resolve, detail, auth_response, read_only):
+def member_session_router(resolve, detail, auth_response, read_only, *, default_project_id: str):
     router = APIRouter()
     path = "/api/projects/{project_id}/workflow-requests/{request_id}/member-session"
 
@@ -34,12 +34,13 @@ def member_session_router(resolve, detail, auth_response, read_only):
         if not isinstance(stage, str) or not stage or not isinstance(generation, str) or not generation:
             return reply(404)
         try:
-            snapshot = load_structure_snapshot(context, project_id, request_id, 0, generation)
+            snapshot = load_structure_snapshot(context, project_id, request_id, 0, generation,
+                                               default_project_id=default_project_id)
             if not snapshot or snapshot["head_seq"] != scope.get("source_seq"):
                 return reply(404)
             selected = read_workbench_projection(context, project_id, request_id, 0,
                 lambda pid, rid, **kwargs: detail(pid, rid, context=context, as_mapping=True, **kwargs),
-                structure_only=True, structure_node_id="workflow:stage:" + stage)
+                default_project_id=default_project_id, structure_only=True, structure_node_id="workflow:stage:" + stage)
             if isinstance(selected, JSONResponse):
                 return reply(404)
             live, _ = selected

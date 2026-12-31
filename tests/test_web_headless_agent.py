@@ -15,6 +15,7 @@ pytest.importorskip("httpx")
 import zf.web.headless_agent as headless_agent
 from fastapi.testclient import TestClient
 
+from tests.headless_provider_fixtures import install_fake_claude_cli
 from zf.core.config.schema import WorkflowConfig, WorkflowStageConfig, ZfConfig
 from zf.core.events import EventWriter
 from zf.core.events.log import EventLog
@@ -293,10 +294,7 @@ def test_chat_orchestrator_injects_canonical_channel_prd_context(
 ) -> None:
     capture = tmp_path / "stdin.jsonl"
     script = _fake_claude_script(tmp_path, capture)
-    monkeypatch.setenv(
-        "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
-        f"{sys.executable} {script}",
-    )
+    install_fake_claude_cli(monkeypatch, script)
     monkeypatch.setattr(
         "zf.web.server.canonical_channel_prd_context",
         lambda _state_dir: {
@@ -1623,7 +1621,7 @@ def test_chat_orchestrator_can_use_claude_headless_backend(
 ):
     script = _fake_claude_script(tmp_path)
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
 
     response = client.post(
@@ -1830,7 +1828,7 @@ def test_chat_orchestrator_streams_first_text_delta_before_final_reply(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     monkeypatch.setenv("ZF_KANBAN_AGENT_STREAM_FLUSH_INTERVAL_S", "0.2")
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
 
@@ -1890,7 +1888,7 @@ def test_chat_orchestrator_batches_fast_text_and_thinking_deltas(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
 
     response = client.post(
@@ -1930,7 +1928,7 @@ def test_chat_orchestrator_spills_large_delta_and_reply_to_sidecar(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     monkeypatch.setenv("ZF_KANBAN_AGENT_SIDECAR_THRESHOLD_BYTES", "16")
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
 
@@ -1976,10 +1974,7 @@ def test_workspace_writer_runs_real_headless_executor_and_records_profile(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv(
-        "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
-        f"{sys.executable} {script}",
-    )
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
 
     response = client.post(
@@ -2025,10 +2020,7 @@ def test_provider_dev_chat_start_uses_headless_executor(
 ):
     script = _fake_claude_script(tmp_path)
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv(
-        "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
-        f"{sys.executable} {script}",
-    )
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
 
     response = client.post(
@@ -2124,7 +2116,7 @@ def test_chat_orchestrator_extracts_headless_action_proposal(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
 
     response = client.post(
@@ -2201,10 +2193,7 @@ def test_chat_orchestrator_extracts_and_resumes_durable_plan_request(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv(
-        "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
-        f"{sys.executable} {script}",
-    )
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
     route = "/api/actions/chat-orchestrator"
     headers = {"x-zf-web-token": "test-token"}
@@ -2336,10 +2325,7 @@ def test_chat_orchestrator_discusses_exact_pending_plan_without_answering(
 ) -> None:
     capture = tmp_path / "plan-discussion-stdin.jsonl"
     script = _fake_claude_script(tmp_path, capture)
-    monkeypatch.setenv(
-        "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
-        f"{sys.executable} {script}",
-    )
+    install_fake_claude_cli(monkeypatch, script)
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
     request = extract_plan_request(
         json.dumps({
@@ -2537,10 +2523,7 @@ def test_chat_orchestrator_rejects_combined_plan_and_approve_output(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv(
-        "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
-        f"{sys.executable} {script}",
-    )
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
 
     response = client.post(
@@ -2602,10 +2585,7 @@ def test_chat_orchestrator_validates_workflow_proposal_against_project_config(
         ]),
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv(
-        "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
-        f"{sys.executable} {script}",
-    )
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(
         create_app(
             state_dir,
@@ -2662,7 +2642,7 @@ def test_chat_orchestrator_extracts_create_task_proposal(
         encoding="utf-8",
     )
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     client = TestClient(create_app(state_dir, project_root=state_dir.parent))
 
     response = client.post(
@@ -3069,7 +3049,7 @@ def test_channel_handoff_preserves_the_bound_project_conversation(
 
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
     monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {_fake_claude_script(tmp_path)}")
+    install_fake_claude_cli(monkeypatch, _fake_claude_script(tmp_path))
     project = "default"
     conversation = f"{prefix}:{project}"
     thread = f"kanban:{project}"

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -774,14 +775,27 @@ def build_workflow_request_router(
     from zf.web.workflow_preview_review_routes import build_preview_review_router
     router.include_router(build_preview_review_router(resolve=resolve, auth_response=auth_response))
     from zf.web.workflow_workbench_routes import build_workbench_router
-    router.include_router(build_workbench_router(resolve=resolve, detail=read_workflow_request_detail))
+    router.include_router(build_workbench_router(resolve=resolve, detail=read_workflow_request_detail,
+                                                 default_project_id=default_project_id))
     from zf.web.workflow_session_routes import member_session_router
-    router.include_router(member_session_router(resolve, read_workflow_request_detail, auth_response, read_only))
+    router.include_router(member_session_router(resolve, read_workflow_request_detail, auth_response, read_only,
+                                                default_project_id=default_project_id))
     from zf.web.delivery_review_routes import delivery_review_router
     router.include_router(delivery_review_router(resolve, auth_response, read_only))
     from zf.web.plan_artifact_review_routes import build_plan_artifact_review_router
     router.include_router(build_plan_artifact_review_router(resolve=resolve, auth_response=auth_response))
     return router
+
+
+def _runtime_exit_code(failure: dict) -> int | None:
+    """Expose only the process status, never the kernel's reason or absolute log path."""
+    code = failure.get("exit_code")
+    if "exit_code" in failure:
+        return code if type(code) is int else None
+    # Before the structured field, the launcher used this exact prefix.
+    match = re.match(r"project runtime exited before readiness \(exit_code=(-?[0-9]{1,10})\); inspect ",
+                     str(failure.get("reason") or ""))
+    return int(match[1]) if match else None
 
 
 def _workflow_request_lifecycle(
@@ -873,6 +887,7 @@ def _workflow_request_lifecycle(
         "runtime_start_failed": start_failure is not None or bool(recovery_id),
         "runtime_start_recovery_event_id": recovery_id,
         "runtime_start_failure_event_id": start_failure.id if start_failure else "",
+        "runtime_start_exit_code": _runtime_exit_code(failure),
         "runtime_start_resources": [p for p in paths if isinstance(p, str)][:8] if isinstance(paths, list) else [],
         "runtime_start_holder_pids": [p for p in pids if type(p) is int and p > 0][:16] if isinstance(pids, list) else [],
         "terminal": terminal.type if terminal is not None else "",

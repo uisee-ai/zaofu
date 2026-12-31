@@ -1,5 +1,7 @@
 """Read-only, Request-scoped Workflow workbench endpoint."""
 
+from functools import partial
+
 from fastapi import APIRouter, Header, Query
 from fastapi.responses import JSONResponse, Response
 
@@ -8,8 +10,10 @@ from zf.web.projections.workflow_workbench_cache import (
 )
 
 
-def build_workbench_router(*, resolve, detail):
+def build_workbench_router(*, resolve, detail, default_project_id: str):
     router = APIRouter()
+    snapshot_for = partial(load_structure_snapshot, default_project_id=default_project_id)
+    projection_for = partial(read_workbench_projection, default_project_id=default_project_id)
 
     @router.get("/api/projects/{project_id}/workflow-requests/{request_id}/graph/tasks")
     def task_canvas(project_id: str, request_id: str):
@@ -17,7 +21,7 @@ def build_workbench_router(*, resolve, detail):
 
         headers = {"Cache-Control": "no-store"}
         try:
-            canvas = read_task_canvas(resolve(project_id), project_id, request_id)
+            canvas = read_task_canvas(resolve(project_id), project_id, request_id, default_project_id=default_project_id)
         except (OSError, ValueError):
             canvas = None
         return JSONResponse(canvas, headers=headers) if canvas else Response(status_code=204, headers=headers)
@@ -28,12 +32,12 @@ def build_workbench_router(*, resolve, detail):
               structure_version: str | None = Header(default=None, alias="X-ZF-Structure-Generation")):
         try:
             context = resolve(project_id)
-            snapshot = load_structure_snapshot(context, project_id, request_id, as_of, structure_version) if structure_version else None
+            snapshot = snapshot_for(context, project_id, request_id, as_of, structure_version) if structure_version else None
             if structure_version and snapshot is None:
                 return JSONResponse({"ok": False, "status": "structure_changed"}, status_code=409,
                                     headers={"Cache-Control": "no-store"})
             studio = view == "studio" and not as_of and not structure_version
-            result = read_workbench_projection(context, project_id, request_id, as_of,
+            result = projection_for(context, project_id, request_id, as_of,
                 lambda pid, rid, **kwargs: detail(pid, rid, context=context, as_mapping=True,
                                                  **({"studio": True} if studio else {}), **kwargs),
                 if_none_match=if_none_match, event_snapshot=snapshot, studio=studio)
@@ -60,11 +64,11 @@ def build_workbench_router(*, resolve, detail):
             return JSONResponse({"ok": False, "status": "structure_generation_required"}, status_code=400)
         try:
             context = resolve(project_id)
-            snapshot = load_structure_snapshot(context, project_id, request_id, as_of, structure_version) if structure_version else None
+            snapshot = snapshot_for(context, project_id, request_id, as_of, structure_version) if structure_version else None
             if structure_version and snapshot is None:
                 return JSONResponse({"ok": False, "status": "structure_changed"}, status_code=409,
                                     headers={"Cache-Control": "no-store"})
-            result = read_workbench_projection(context, project_id, request_id, as_of,
+            result = projection_for(context, project_id, request_id, as_of,
                 lambda pid, rid, **kwargs: detail(pid, rid, context=context, as_mapping=True, **kwargs),
                 if_none_match=if_none_match, execution_only=True, event_snapshot=snapshot)
             if snapshot is not None and not structure_snapshot_is_current(context, request_id, snapshot):
@@ -89,11 +93,11 @@ def build_workbench_router(*, resolve, detail):
             context = resolve(project_id)
             if not structure_version:
                 return JSONResponse({"ok": False, "status": "structure_generation_required"}, status_code=400)
-            snapshot = load_structure_snapshot(context, project_id, request_id, as_of, structure_version) if structure_version else None
+            snapshot = snapshot_for(context, project_id, request_id, as_of, structure_version) if structure_version else None
             if structure_version and snapshot is None:
                 return JSONResponse({"ok": False, "status": "structure_changed"}, status_code=409,
                                     headers={"Cache-Control": "no-store"})
-            result = read_workbench_projection(context, project_id, request_id, as_of,
+            result = projection_for(context, project_id, request_id, as_of,
                 lambda pid, rid, **kwargs: detail(pid, rid, context=context, as_mapping=True, **kwargs),
                 structure_only=True, structure_node_id=node_id, event_snapshot=snapshot)
             if snapshot is not None and not structure_snapshot_is_current(context, request_id, snapshot):
@@ -112,7 +116,7 @@ def build_workbench_router(*, resolve, detail):
                         if_none_match: str | None = Header(default=None)):
         try:
             context = resolve(project_id)
-            result = read_workbench_projection(context, project_id, request_id, as_of,
+            result = projection_for(context, project_id, request_id, as_of,
                 lambda pid, rid, **kwargs: detail(pid, rid, context=context, as_mapping=True, **kwargs),
                 if_none_match=if_none_match, structure_only=True)
         except (WorkbenchSourceChanged, OSError, ValueError):

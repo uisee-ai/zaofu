@@ -65,7 +65,9 @@ def _decode_goal(raw: str) -> tuple[dict[str, Any], str, int]:
 
 
 def _ensure_main_bot_tables(conn: sqlite3.Connection) -> None:
-    conn.executescript(
+    # executescript implicitly commits the caller's BEGIN IMMEDIATE, allowing
+    # concurrent first visits to both observe an absent thread.
+    conn.execute(
         """
         CREATE TABLE IF NOT EXISTS main_bot_thread_meta (
           thread_id TEXT PRIMARY KEY,
@@ -83,9 +85,16 @@ def _ensure_main_bot_tables(conn: sqlite3.Connection) -> None:
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+        """
+    )
+    conn.execute(
+        """
         CREATE INDEX IF NOT EXISTS idx_main_bot_thread_meta_proj
           ON main_bot_thread_meta(project_id, archived, pinned, updated_at);
-
+        """
+    )
+    conn.execute(
+        """
         CREATE VIRTUAL TABLE IF NOT EXISTS main_bot_message_fts USING fts5(
           message_id UNINDEXED,
           project_id UNINDEXED,
@@ -172,8 +181,6 @@ class MainBotThreadMetaStore:
         self.ensure_thread(project_id=project_id, conversation_id=conversation_id, thread_id=thread_id)
         now = utc_now()
         with transaction(self.state_dir) as conn:
-            # ensure_thread created the table already. A second executescript here
-            # would implicitly commit the transaction before reading the revision.
             row = conn.execute(
                 "SELECT * FROM main_bot_thread_meta WHERE thread_id = ?", (thread_id,),
             ).fetchone()

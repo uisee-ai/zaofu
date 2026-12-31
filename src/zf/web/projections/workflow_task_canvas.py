@@ -146,7 +146,8 @@ def _bound_tasks(state: Path, request: dict) -> tuple[str, dict[str, Task]]:
     return root, tasks
 
 
-def read_task_canvas(context: ProjectContext, project_id: str, request_id: str) -> dict | None:
+def read_task_canvas(context: ProjectContext, project_id: str, request_id: str, *,
+                     default_project_id: str = "") -> dict | None:
     """Return only current task state. A missing or unstable binding requires the full graph."""
     state = context.state_dir
     try:
@@ -155,8 +156,11 @@ def read_task_canvas(context: ProjectContext, project_id: str, request_id: str) 
         run = request.get("run_id")
         revision = request.get("revision")
         digest = request.get("proposal_digest")
+        bound = request.get("project_id")
+        if bound != project_id and not (bound == "default" and project_id == default_project_id):
+            return None
         if (not project_id or not request_id or not isinstance(run, str) or not run.strip() or not digest
-                or request.get("project_id") != project_id or request.get("request_id") != request_id
+                or request.get("request_id") != request_id
                 or request.get("status") not in {"submitted", "running"} or request.get("confirmed") is not True
                 or type(revision) is not int or revision < 1 or request.get("proposal_revision") != revision):
             return None

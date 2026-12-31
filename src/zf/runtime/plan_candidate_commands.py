@@ -37,8 +37,22 @@ def review_candidate_container_coverage(
     warnings: list[dict[str, str]],
 ) -> list[dict[str, str]]:
     """Check the exact command set of each Reader requiring a container handoff."""
-    host = policy.get("host_verification_commands")
-    if not host or not policy.get("frozen_candidate_reader"):
+    if not policy.get("frozen_candidate_reader"):
+        return []
+    host = policy.get("host_verification_commands") or []
+    checks = spec.get("independent_checks")
+    # A URL describes an acceptance journey, not permission to run a browser.
+    # Local verification can still be valid, so request confirmation rather than
+    # inventing a container requirement or dispatching an unapproved command.
+    if (isinstance(checks, Mapping) and checks.get("browser_url")
+            and not (policy.get("execution") or {}).get("reader_browser_enabled")
+            and not any(row.get("command") in host for task in tasks for row in _command_rows(task)
+                        if row.get("tier") == "e2e" and row.get("owner") == "candidate_verify")):
+        _error(warnings, "browser_execution_unconfirmed", "plan_ports.product_acceptance_spec.independent_checks",
+               "Confirm a sandboxed browser and preview owner before approval. No Reader browser or "
+               "host-authorized Candidate e2e command was identified. For a protected container check, "
+               "run zf doctor execution --require-browser and bind the exact approved command.")
+    if not host:
         return []
     from zf.runtime.candidate_reader_assignments import candidate_acceptance_id
     from zf.runtime.candidate_verification_authority import candidate_verification_rows

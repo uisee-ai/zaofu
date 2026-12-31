@@ -93,6 +93,30 @@ with the recorded events to check source freshness and delivery readiness.
 Keep any recorded inconsistency in the live result even if a later projection
 successfully replays the same evidence.
 
+## Check the execution environment before a live run
+
+Run as the Web and workflow service user in the trusted test project.
+The combined check is for Main and Codex scenarios. Use the second command
+when the scenario requires a protected container browser checker.
+
+```sh
+zf doctor execution --path ./zf.yaml --json
+zf doctor execution --path ./zf.yaml --require-browser --json
+```
+
+Record each component and the exit code. A missing project shell blocks
+project commands even when Codex is installed. A failed Codex workspace
+probe blocks provider tasks even if the project shell can start. Check both
+without relaxing isolation. A failed browser requirement blocks that
+acceptance run. Check the owner approval, image, checker digest and budget
+before starting again. The diagnostic runs bounded probes without invoking
+the model or running a project command. It supplies no delivery evidence.
+
+Review any `browser_execution_unconfirmed` warning alongside the Plan.
+Confirm the preview owner and the execution path. A local Reader browser
+and an authorized container command have separate permissions. Include
+every required command for each Reader using the container-only route.
+
 ## Preflight a custom Chromium checker
 
 For a browser-specific host command, configure the project's `zf.yaml` before

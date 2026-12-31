@@ -78,6 +78,8 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Stopped": "已停止",
   "Thinking": "思考中",
   "Inspect diagnostics": "查看诊断",
+  "Channel role mismatch. Choose a matching profile and preview again. (invalid_pending_interaction)":
+    "成员档案与频道模板角色不匹配。请选用角色一致的档案，重新生成预览。（invalid_pending_interaction）",
   "Retry": "重试",
   "Edit from here": "从这里重新编辑",
   "Copy message": "复制消息",
