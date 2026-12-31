@@ -175,8 +175,8 @@
   justify-self:start;display:flex;gap:8px;align-items:center;max-width:100%;background:none;border:0;
   color:var(--text-secondary);padding:3px 0;font-size:var(--text-13)
 }
-.zs-team-link>span,.zs-roster>span {display:flex;padding-left:5px}
-:is(.zs-team-link,.zs-roster) .zs-avatar {
+.zs-team-link>span {display:flex;padding-left:5px}
+.zs-team-link .zs-avatar {
   margin-left:-6px;width:28px;height:28px;border:2px solid var(--surface-1);border-radius:50%;
   font-size:var(--text-12);display:grid;place-items:center
 }
@@ -210,10 +210,6 @@
 }
 .zt-panel .zs-modes label input {position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;width:100%;height:100%}
 .zs-modes label:focus-within {outline:2px solid var(--brand)}
-.zs-roster,.zs-roster label {display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:var(--text-13)}
-.zs-roster>b {font-weight:550}
-.zt-team .zs-roster label {display:flex}
-.zt-team .zs-roster label select {min-height:26px;width:auto;padding:2px 6px;margin:0}
 .zs-scopes details {border-bottom:1px solid var(--border);padding:11px 0;min-width:0}
 .zs-scopes details[open] {padding-bottom:16px}
 .zs-scopes summary {font-size:var(--text-13);cursor:pointer;overflow-wrap:anywhere}
@@ -222,7 +218,6 @@
 .zs-launch [role=alert] {color:var(--destructive)}
 .zs-launch .zs-advanced summary {cursor:pointer}
 @container (max-width:365px) {
-  .zs-roster>span {display:none}
   .zs-workspace .zs-modes :is(button,label) {font-size:var(--text-12)}
 }
 .zs-digest .zs-check .zs-version {padding:0;margin:0;border:0;font-size:var(--text-12);color:var(--text-secondary)}
@@ -234,3 +229,28 @@
 }
 .zs-options {display:flex;gap:7px;flex-wrap:wrap}
 .zs-options button[aria-pressed=true] {background:var(--zs-wash);border-color:var(--brand);color:var(--brand)}
+.zs-usage {display:block;font-variant-numeric:tabular-nums;color:var(--text-secondary);line-height:1.65;overflow-wrap:anywhere}
+.zs-consent {padding:12px;display:grid;gap:10px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2);line-height:1.65;font-size:var(--text-12);overflow-wrap:anywhere}
+.zs-consent code {display:block;white-space:pre-wrap}
+.zs-consent details {color:var(--text-secondary)}
+.zs-quote {display:flex;gap:8px;align-items:center;justify-content:space-between;color:var(--text-secondary);padding:6px 10px;font-size:var(--text-12);overflow-wrap:anywhere}
+.zs-quote button {flex:none;color:var(--brand);border:none;background:none;cursor:pointer}
+
+.zt-panel .zs-crumb .zs-change-type {margin-left:auto;font-size:var(--text-12);white-space:nowrap}
+.zt-panel .zs-goal-line,.zt-panel .zs-options-panel>summary {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.zt-panel .zs-goal-line>label:first-child {font-weight:600}
+.zt-panel .zs-goal-line .zs-count {display:flex;align-items:center;gap:7px;color:var(--text-secondary);font-size:var(--text-12)}
+.zt-team .zs-goal-line .zs-count select {width:auto;min-height:28px;padding:2px 6px;margin:0}
+.zt-panel .zs-goal-field textarea {margin-top:8px;field-sizing:content;min-height:106px;max-height:230px;resize:vertical}
+.zs-workspace .zs-modes :is([aria-pressed=true],label.is-selected) {color:var(--zt-accent)}
+.zs-method,.zs-budget {display:block;color:var(--text-secondary);line-height:1.65;margin-top:8px}
+.zt-panel .zs-options-panel {background:transparent;padding:0;border-radius:0;border-block:1px solid var(--border)}
+.zt-panel .zs-options-panel>summary {padding:12px 0;cursor:pointer;list-style:none}
+.zs-options-panel>summary span {display:flex;align-items:center;gap:7px;flex:none}
+.zs-options-panel>summary small {color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:auto}
+.zs-options-panel>summary svg {margin:0}
+.zs-options-panel>summary::after {content:"";height:6px;width:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 4px 3px 0;flex:none}
+.zs-options-panel[open]>summary::after {transform:rotate(225deg);margin-top:6px}
+.zt-panel .zs-options-panel[open] {padding-bottom:12px}
+.zt-panel .zs-options-panel>.zs-names {margin-top:12px;padding:9px 12px;border-radius:8px;background:var(--zt-soft)}
+.zs-names summary {cursor:pointer}

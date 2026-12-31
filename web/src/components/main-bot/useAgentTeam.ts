@@ -5,6 +5,7 @@ import type { WebChatInteraction } from "../../api/types";
 import { useUiPreferences } from "../../app/UiPreferences";
 
 export type SwarmLink = {
+  names?:string[]; armed?:boolean; attention?:boolean; board_id?:string;
   id:string; label:string; topic:string; channel:string; parent:string; roster:string[]; archived:string; phase?:string;
 };
 export type SwarmTarget = {project:string; parent:string; member:string; turn:string; approval?:string};
@@ -20,6 +21,7 @@ export type RepairGoal = {
   id:string; source:string; checkout_id:string; brief:string; member:string; turn:string; phase:string;
   reason?:string; paused:boolean; expires:number; replay?:string; report_digest?:string;
 };
+type Receipt = {at:string;source:string;label:string;version:string;checkout_id:string;head:string};
 type Group = {id: string; winner: string; created: string};
 export type TeamTurn = {
   purpose?:string; changed_files?: number | null; turn_id: string; current_attempt_id: string; created: string; updated_at: string; state: string;
@@ -44,8 +46,8 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const scope = JSON.stringify([project, parent]);
   const current = useRef(scope);
   current.current = scope;
-  const [feed, setFeed] = useState<{scope: string; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
-  const [proposal, propose] = useState<{scope:string; text:string; nonce:string; intent:"review"|"launch"|"update"|"single"}>();
+  const [feed, setFeed] = useState<{scope: string; accepted?:Receipt; members: Member[]; swarms:SwarmLink[]; groups: Group[]; goals: RepairGoal[]; agenda:Schedule[]}>();
+  const [proposal, propose] = useState<{scope:string; text:string; lite?:boolean; nonce:string; intent:"review"|"launch"|"update"|"single"}>();
   const [opened, openSwarm] = useState<{scope:string; id:string}>();
   const [modal, show] = useState<{scope: string; value: Comparison}>();
   const [page, navigate] = useState<{scope:string; section:TeamSection}>({scope,section:"members"});
@@ -90,9 +92,9 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     if (current.current !== scope) return;
     const id = ++seq.current;
     try {
-      const data = await mbFetch<{members: Member[]; swarms?:SwarmLink[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path);
+      const data = await mbFetch<{accepted?:Receipt;members: Member[]; swarms?:SwarmLink[]; groups?: Group[]; goals?: RepairGoal[]; agenda?:Schedule[]}>(project, path);
       if (id === seq.current && Array.isArray(data.members)) {
-        setFeed({ scope, members: data.members, swarms:data.swarms || [], groups: data.groups || [], goals:data.goals || [], agenda:data.agenda || [] });
+        setFeed({ scope, accepted:data.accepted, members: data.members, swarms:data.swarms || [], groups: data.groups || [], goals:data.goals || [], agenda:data.agenda || [] });
         setFetchError({ scope, message: "" });
       }
     } catch (e) {
@@ -160,10 +162,10 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     const key = JSON.stringify([scope, body]);
     if (request.current?.key !== key) request.current = { key, id: teamRequestId() };
     const reply = await mbFetch<{ok: boolean; reason?: string; member?:string; link?:{swarm:string}}>(project, path, {
-      method: "POST", body: { ...body, request_id: request.current.id },
+      method: "POST", body: { request_id: request.current.id, ...body },
     });
     request.current = undefined;
-    if (!reply.ok) throw new Error(reply.reason || "Team action failed.");
+    if (!reply.ok) throw new Error(reply.reason || "Collaboration action failed.");
     if (body.action==="swarm_launch" && reply.link && current.current===scope) {
       openSwarm({scope,id:reply.link.swarm});
       propose(undefined);
@@ -177,7 +179,7 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
   const stop = (turn: TeamTurn) => perform(() => controlWebChatTurn(project, turn.turn_id, {
     operation: "cancel", idempotency_key: "team-stop-" + turn.turn_id, expected_attempt_id: turn.current_attempt_id,
   }));
-  return { members, swarms, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
+  return { members, swarms, accepted:feed?.scope===scope ? feed.accepted : undefined, goals, agenda, approvals, act, refresh, stop, running, path, project, parent,
     address, recipient: recipient?.scope===scope ? recipient.id : "",
     draftFor: (id:string) => drafts[draftKey(id)] || "",
     writeDraft: (id:string, text:string) => setDrafts(prev=>({...prev,[draftKey(id)]:text})),
@@ -186,7 +188,9 @@ export function useAgentTeam(project: string, parent: string, enabled: boolean, 
     suggestSwarm: (text:string, intent:"review"|"launch"|"update"|"single"="review") => {
       if (current.current !== scope) return;
       openSwarm(undefined);
-      propose({scope, intent, text:text.trim().replace(/^[@/]swarm\s+/i,""), nonce:teamRequestId()});
+      const goal=text.trim().replace(/^[@/]swarm\s+/i,"");
+      const lite=intent==="launch" && /^lite(\s|$)/i.test(goal);
+      propose({scope,intent,lite,text:lite ? goal.slice(4).trim() : goal,nonce:teamRequestId()});
       visit("members");
     },
     viewSwarm: (id:string,keepDraft=false) => {

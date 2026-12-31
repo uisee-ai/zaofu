@@ -34,9 +34,9 @@ import {
   type MainBotMemoryResponse,
   type MainBotThreadSummary,
 } from "../../api/mainBotClient";
-import type { RecentEvent, Snapshot, WebChatInteraction } from "../../api/types";
+import type { WebChatInteraction } from "../../api/types";
 import { allBoardTasks } from "../../app/shared";
-import type { TerminalHandoffRequest } from "../terminal/TerminalDrawer";
+import type { MainBotPageProps } from "./mainBotPageProps";
 import { rememberForkSettings, useAgentModelPicker, useThreadPermission } from "./useAgentModelPicker";
 import { canMessage, MemberComposer } from "./MemberComposer";
 import { HandoffNotice, MainBotComposer } from "./MainBotComposer";
@@ -44,7 +44,8 @@ import { CompareCandidates } from "./CompareCandidates";
 import { TeamPanel, TeamSummary } from "./TeamPanel";
 import { DecisionFocus } from "./DecisionFocus";
 import { SwarmSession } from "./SwarmSession";
-import { latest, swarmCommand, useAgentTeam, useSwarmReturn, useTeamText, type SwarmTarget } from "./useAgentTeam";
+import { useAgentComposer } from "./useAgentComposer";
+import { useAgentTeam, useSwarmReturn, useTeamText } from "./useAgentTeam";
 import { MainBotHeader } from "./MainBotHeader";
 import { MainBotRewindModal } from "./MainBotRewindModal";
 import { MainBotRightSurface } from "./MainBotRightSurface";
@@ -63,25 +64,7 @@ import {
   type SideChatMessage,
 } from "./types";
 
-export interface MainBotPageProps {
-  workspaceTools?: React.ReactNode;
-  projectId: string;
-  projectName: string;
-  defaultBackend?: string;
-  snapshot: Snapshot | null;
-  events: RecentEvent[];
-  onOpenTerminal: (handoff?: TerminalHandoffRequest) => void;
-  consumeWorkItem?: () => string;
-  consumeTerminalQuote?: (project: string, target: string) => string;
-  onOpenPage?: (page: string) => void;
-  onOpenTask?: (taskId: string) => void;
-  swarmTarget?: SwarmTarget & { consumed: () => void };
-  externalThreadId?: string;
-  externalThreadNonce?: number;
-  externalNewChatNonce?: number;
-  openStash: boolean;
-  onStashOpened: () => void;
-}
+export type { MainBotPageProps } from "./mainBotPageProps";
 
 export function MainBotPage({
   workspaceTools,
@@ -241,6 +224,11 @@ export function MainBotPage({
   const teamText = useTeamText();
   const team = useAgentTeam(projectId, effectiveThreadId,
     !!activeThread?.has_team || !!swarmTarget || (rightOpen && rightTab === "team"), loadOverview);
+  const {agents,openAgents,hasTeamSummary,quoteToMain,accepted,delegate,withReceipt}=useAgentComposer({
+    team, checkout:checkout.selected, draft, setDraft, shell, textOnly, attachments:!!chips.length,
+    active:!!activeTurn, scratch:activeThread?.scope_kind==="scratch", setSending, flashStatus,
+    openPanel:()=>openRightTabByUser("team"),closeCompact:()=>{if(compact)setRightOpen(false);},
+  });
   useSwarmReturn(team, activeThread ? swarmTarget : undefined, shell,
     () => setRightOpen(false), () => openRightTabByUser("team"));
   const pendingInteractions = useMemo<WebChatInteraction[]>(
@@ -481,26 +469,7 @@ export function MainBotPage({
     const blocked = runInput.textRestriction(textOnly, picker.supportsText, mode, activeTurn, rawText, chips.length);
     if (blocked) return flashStatus(blocked);
 
-    const addressed = team.members.filter(m=>rawText==="@"+m.name || rawText.startsWith("@"+m.name+" "));
-    if (addressed.length && !followup && !chips.length) {
-      if (addressed.length!==1 || !canMessage(team,addressed[0]) || mode!=="send" || textOnly)
-        return flashStatus(teamText("请选择可私聊的助手。","Choose an available agent."));
-      const target=addressed[0];
-      team.address(target.id, rawText.slice(target.name.length+1).trim());
-      setDraft("");
-      return;
-    }
-    const swarm = !followup && swarmCommand(team, rawText);
-    if (swarm) {
-      if (chips.length || mode!=="send" || textOnly) return flashStatus(teamText(
-        "请使用不含附件的普通消息，并在派工前核对目标。",
-        "Use a plain message without attachments and review the goal before dispatch."));
-      if (activeThread?.scope_kind === "scratch") return flashStatus(teamText(
-        "请先将临时聊天转为项目聊天。", "Promote this scratch chat before delegating."));
-      team.suggestSwarm(swarm.text, swarm.intent);
-      setDraft("");
-      return openRightTabByUser("team");
-    }
+    if (!followup && delegate(rawText, mode)) return;
 
     // Built-in slash commands
     if (rawText === "/compact" || rawText.startsWith("/compact ")) {
@@ -559,7 +528,10 @@ export function MainBotPage({
         setSending(false);
       }
     }
-    const { composedMessage, imageInputs, attachmentsPayload } = serializeComposerChips(rawText, chips);
+    const input = serializeComposerChips(rawText, chips);
+    const {imageInputs,attachmentsPayload}=input;
+    const composedMessage=accepted && mode==="send" && !followup ? await withReceipt(input.composedMessage) : input.composedMessage;
+    if (composedMessage===undefined || currentScope.current!==workflowScope) return;
     const tierMeta = PERMISSION_TIERS.find((t) => t.id === permissionTier) ?? PERMISSION_TIERS[1];
 
     if (receipts.items.some((item) => item.kind === mode)
@@ -704,30 +676,6 @@ export function MainBotPage({
   };
 
   const newChat = <NewChatActions key={effectiveThreadId} onCreate={scope => { closeMobileList(); void handleCreateThread(scope); }} />;
-  const quoteToMain=(text:string)=>{
-    team.address("");
-    setDraft(prev=>[prev,text].filter(Boolean).join("\n\n"));
-    if(compact) setRightOpen(false);
-    requestAnimationFrame(()=>shell.current?.querySelector<HTMLTextAreaElement>(".mb-composer-input")?.focus());
-  };
-  const activeAgents = team.members.filter(m=>latest(m).active);
-  const boards = team.swarms.filter(s=>!s.archived && s.phase==="pending");
-  const openAgents = () => {
-    team.focus("");
-    openRightTabByUser("team");
-  };
-  const agents = activeAgents.length || boards.length || team.approvals.length ? {
-    count: activeAgents.length, pending: team.approvals.length,
-    open: () => {
-      const board = boards[0];
-      if (boards.length===1 && !team.approvals.length && activeAgents.every(m=>board.roster.includes(m.id))) {
-        team.viewSwarm(board.id);
-        openRightTabByUser("team");
-      } else openAgents();
-    },
-  } : undefined;
-  const hasTeamSummary = team.members.length > 0 || team.swarms.some(s => !s.archived)
-    || team.groups.length > 0 || team.agenda.some(j => j.phase === "pending");
   const hasTimeline = renderedTurns.length > 0 || delivery.items.length > 0 || !!reviews.cards || hasTeamSummary;
   const showStart = runtime && !hasTimeline && !activeTurn && !reviews.hasDock && !receipts.items.length
     && !runtime.queue?.some(item => item.conversation_id === conversationId);
@@ -799,6 +747,7 @@ export function MainBotPage({
             ? () => picker.setEntry("permissions") : undefined}
           reviewCards={reviews.cards}
           teamSummary={hasTeamSummary ? <TeamSummary key={workflowScope} team={team} quote={quoteToMain}
+            lastPrompt={renderedTurns.filter(t=>t.role==="user").at(-1)?.ts}
             open={() => openRightTabByUser("team")} /> : undefined}
           onDeliveryDraft={(text, marker) => {
             setDraft(prev => prev.includes(marker) ? prev : [prev, text].filter(Boolean).join("\n\n"));
@@ -834,6 +783,7 @@ export function MainBotPage({
 
         {handoffTask ? <HandoffNotice projectId={projectId} taskId={handoffTask} /> : team.recipient ?
           <MemberComposer key={workflowScope+team.recipient} team={team}/> : <MainBotComposer
+          acceptedNotice={accepted?.notice}
           recipients={!textOnly && !activeTurn ? team.members.filter(member=>canMessage(team,member)) : undefined}
           onAddress={team.address}
           onBrowserCheck={overview?.browser_enabled ? () => { team.visit("browser"); openRightTabByUser("team"); } : undefined}

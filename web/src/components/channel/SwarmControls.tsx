@@ -61,10 +61,10 @@ export function SwarmControls({board,swarm,project,refresh,updateGoal,done,chat=
       )}</div>}
       {quick ? <>
         <textarea data-testid="swarm-goal-change" rows={answer.length>50 ? 3 : 1}
-          aria-label={l("追加到团队目标","Append to the team goal")} placeholder={l("输入或补充规则","Add a rule")}
+          aria-label={l("追加到协作目标","Append to the shared goal")} placeholder={l("输入或补充规则","Add a rule")}
           value={answer} onChange={e=>reply(e.target.value)}/>
         <div className="zs-line">
-          <small>{l("追加到团队目标","Append to the team goal")} · {resolved.length}/600</small>
+          <small>{l("追加到协作目标","Append to the shared goal")} · {resolved.length}/600</small>
           <button type="button" className="zt-quiet" onClick={()=>{edit(resolved);editFull(true);}}>
             {l("编辑完整目标","Edit full goal")}</button>
         </div>

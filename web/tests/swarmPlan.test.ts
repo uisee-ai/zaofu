@@ -34,3 +34,6 @@ assert(mixed.choices.join("/")==="整批阻止/只发有效项" && mixed.prompt.
 assert(!decisionPrompt("请选择 A 开启，还是 B 开启？").choices.length,"Reject duplicates");
 assert(!decisionPrompt("选 A 保留，还是 B 删除或 C 隐藏？").choices.length,"Do not hide a third alternative");
 assert(!decisionPrompt("请选择是否发送有效邮箱？").choices.length,"Do not invent policy");
+
+const lastAvailable=suggestPlan(goal,2,[trees[0],{...trees[1],branch:"isolated"}],paths,[]);
+assert(lastAvailable.assignments[0].tree==="rows","Fill the sole unassigned worktree after explicit matches");

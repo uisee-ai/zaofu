@@ -9,7 +9,7 @@ from typing import Any
 
 from zf.core.security.redaction import redact_text
 from zf.core.state.locks import FileLock
-from zf.runtime.swarm_board import MAX_AUTHORS, MAX_POSTS, rework_author, transition
+from zf.runtime.swarm_board import MAX_AUTHORS, progress, rework_author, transition
 from zf.web.agent_runtime_db import digest_json, utc_now
 from zf.web.chat_checkout import checkout_catalog, resolve_checkout
 from zf.web.main_bot_checkpoint_git import capture_workspace_tree
@@ -17,7 +17,7 @@ from zf.web.main_bot_providers import require_provider
 from zf.web.main_bot_swarm import bind
 from zf.web.main_bot_swarm_board import _save, _start, boards, public_board
 
-CONTROLS = {"swarm_board_change", "swarm_board_recover", "swarm_board_model"}
+CONTROLS = {"swarm_board_change", "swarm_board_recover", "swarm_board_model", "swarm_board_revoke"}
 
 
 def _request(body: dict) -> str:
@@ -38,6 +38,8 @@ def _name(value: object, taken: set[str]) -> str:
 def launch(ctx: Any, project: str, parent: str, subject: str, body: dict, dispatch: Callable) -> dict:
     """Reserve named slots and validate the complete checkout plan before publishing the board."""
     from zf.web.main_bot_team import _field, team_view
+
+    from zf.web.main_bot_swarm_consent import authorize, offer
 
     rid = _request(body)
     state = ctx.state_dir
@@ -69,7 +71,16 @@ def launch(ctx: Any, project: str, parent: str, subject: str, body: dict, dispat
         taken = {m["name"].casefold() for m in existing}
         trees = {r["id"]: r for r in checkout_catalog(ctx.project_root)["worktrees"]}
         members, scopes = {}, {}
-        for i, spec in enumerate([{"name": body.get("lead", "PM")}, {"name": body.get("qa", "QA")}, *workers]):
+        lite = body.get("lite", False)
+        if not isinstance(lite, bool) or lite and (
+            body.get("mode") != "ask" or any(body.get(k) for k in ("quality", "design", "integration_test"))
+            or any(isinstance(w, dict) and "files" in w for w in workers)
+        ):
+            raise ValueError("Lite is read-only and cannot skip requested verification.")
+        roles = [{"name": body.get("lead", "PM")}]
+        if not lite:
+            roles.append({"name": body.get("qa", "QA")})
+        for i, spec in enumerate([*roles, *workers]):
             if not isinstance(spec, dict):
                 raise ValueError("Choose a name for each worker.")
             name = _name(spec.get("name"), taken)
@@ -84,8 +95,12 @@ def launch(ctx: Any, project: str, parent: str, subject: str, body: dict, dispat
             members[mid] = dict(id=mid, name=name, role="develop" if writer else "review",
                                 backend=backend, checkout_id=tree["id"], head=tree["head"])
         roster = list(members)
-        plan = dict(body, coordinator=roster[0], verifier=roster[1], scopes=scopes)
+        plan = dict(body, coordinator=roster[0], verifier="" if lite else roster[1], scopes=scopes)
         run = _start(ctx, project, parent, {"id": sid}, plan, ident, fresh=members)
+        if body["action"] == "swarm_scope":
+            return {"ok": True, "scope": offer(project, parent, subject, body, run, int(time.time()) + 900)}
+        if "test_scope" in body:
+            authorize(project, parent, subject, body, run)
         run["digest"] = digest_json(body)
         label = _field(body, "label", 64)
         receipt = bind(ctx, project, parent, subject, dict(
@@ -108,7 +123,7 @@ def _replan(run: dict, goal: str, selected: list[str]) -> None:
         raise ValueError("Select the affected authors.")
     redo = [a for a in run["authors"] if a in selected or a not in run["verified"]]
     reserve = 2 + int(bool(run.get("design") or run.get("quality"))) + int(bool(run.get("integration")))
-    if len(run["posts"]) + 2 * len(redo) + reserve > MAX_POSTS:
+    if 2 * len(redo) + reserve > progress(run)["turns_left"]:
         raise ValueError("Not enough turns left for a fresh plan and verification.")
     run.setdefault("changes", []).append(dict(
         goal=run["goal"], at=utc_now(), affected=redo, invalidated={a: run["verified"][a] for a in redo
@@ -156,7 +171,7 @@ def interruption(last: dict) -> dict:
 
 
 def pause_turn(ctx: Any, run: dict, post: dict, last: dict) -> None:
-    """A failed provider never authorizes another model call or replays a tool approval."""
+    """Retry only an explicitly budgeted expired read. Never replay tool approvals."""
     member = post["target"]
     b = run["binding"][member]
     _unchanged(ctx, b)
@@ -165,6 +180,17 @@ def pause_turn(ctx: Any, run: dict, post: dict, last: dict) -> None:
     b.update(last=last["turn_id"], attempt=last["current_attempt_id"], retry=last["turn_id"])
     if post.get("superseded"):
         transition(run, post, "superseded")
+        return
+    # One explicitly budgeted retry for a lost read-only turn. Failures,
+    # cancellations, quota errors, approvals and writes always require a decision.
+    if (run.get("retry_read") and not post.get("attempts") and progress(run)["turns_left"] > 0 and post.get("mode") == "ask"
+            and not last["interactions"] and last["state"] in ("failed", "interrupted")
+            and last.get("lost_lease")
+            and interruption(last)["kind"] == "interrupted"):
+        post["attempts"] = [dict(turn=last["turn_id"], at=int(time.time()), kind="lost_lease")]
+        for key in ("action_id", "turn_id", "quiet_since", "check_lease"):
+            post.pop(key, None)
+        transition(run, post, "queued")
         return
     run["pause"] = dict(member=member, number=post["number"], turn=last["turn_id"],
                         at=int(time.time()), **interruption(last))
@@ -205,7 +231,10 @@ def change(ctx: Any, project: str, parent: str, link: dict, run: dict, body: dic
         raise ValueError("Refresh the current board before changing it.")
     action = body["action"]
     roster = None
-    if action == "swarm_board_change":
+    if action == "swarm_board_revoke":
+        if not run.get("test_grant") or body.get("version") != run["test_grant"]["version"]:
+            raise ValueError("Refresh the current test scope before revoking.")
+    elif action == "swarm_board_change":
         if run.get("pause"):
             raise ValueError("Resolve the paused turn first.")
         goal = redact_text(_field(body, "goal", 600))
@@ -258,7 +287,7 @@ def change(ctx: Any, project: str, parent: str, link: dict, run: dict, body: dic
                 member = new
             else:
                 attempts = post.setdefault("attempts", [])
-                if len(attempts) >= 2:
+                if len(attempts) >= 2 or progress(run)["turns_left"] <= 0:
                     raise ValueError("Retry budget exhausted. Replace the author or inspect the board.")
                 attempts.append(dict(paused))
                 for key in ("model", "action_id", "turn_id", "quiet_since", "check_lease"):
@@ -267,5 +296,7 @@ def change(ctx: Any, project: str, parent: str, link: dict, run: dict, body: dic
             if body.get("model"):
                 _model(run, member, body["model"])
             run.pop("pause")
+    if run.get("test_grant"):
+        run["test_grant"]["closed"] = True
     receipts[rid] = digest_json(body)
     return roster, False

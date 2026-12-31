@@ -36,16 +36,26 @@ def links(state: Path, project: str, subject: str, *, parent: str = "", channel:
         result = [dict(row, roster=loads(row["roster"], [])) for row in rows]
         if include_phase and result and db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='main_bot_swarm_board'").fetchone():
-            phases = dict(db.execute("""
+            phases = db.execute("""
                 SELECT b.swarm, CASE WHEN json_extract(b.detail, '$.acceptance.at') IS NOT NULL
-                       THEN 'accepted' ELSE json_extract(b.detail, '$.phase') END FROM main_bot_swarm_board b
+                       THEN 'accepted' ELSE json_extract(b.detail, '$.phase') END,
+                       json_extract(b.detail,'$.names'), json_extract(b.detail,'$.id'),
+                       json_extract(b.detail,'$.pause') IS NOT NULL OR json_extract(b.detail,'$.clarification') IS NOT NULL,
+                       CASE WHEN json_extract(b.detail,'$.acceptance.at') IS NOT NULL THEN json_object(
+                           'at',json_extract(b.detail,'$.acceptance.at'),
+                           'version',json_extract(b.detail,'$.acceptance.version'),
+                           'checkout_id',json_extract(b.detail,'$.binding.' || json_extract(b.detail,'$.coordinator') || '.checkout'),
+                           'head',json_extract(b.detail,'$.binding.' || json_extract(b.detail,'$.coordinator') || '.head')) END
+                    FROM main_bot_swarm_board b
                 JOIN (SELECT MAX(b.rowid) AS latest FROM main_bot_swarm_board b
                       JOIN main_bot_swarm s ON s.id=b.swarm WHERE s.project=? AND s.subject=?
                       AND s.parent=? AND s.archived='' GROUP BY b.swarm) r ON b.rowid=r.latest
-            """, (project, subject, parent)))
+            """, (project, subject, parent))
+            by_id = {sid: dict(phase=phase, names=list(loads(names, {}).values()), board_id=bid, attention=bool(decision),
+                               **({"receipt": loads(receipt, {})} if receipt else {}))
+                     for sid, phase, names, bid, decision, receipt in phases}
             for link in result:
-                if link["id"] in phases:
-                    link["phase"] = phases[link["id"]]
+                link.update(by_id.get(link["id"], {}))
         return result
 
 

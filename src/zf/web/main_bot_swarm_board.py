@@ -77,7 +77,7 @@ def public_board(run: dict) -> dict:
     if decision := final_review(run):
         view["final_review"] = decision
 
-    if run["phase"] == "reviewed" and run["summary"] and run.get("binding"):
+    if run["phase"] in ("reviewed", "summarized") and run["summary"] and run.get("binding"):
         view["version"] = _version(run)
     view["progress"] = progress(run)
     view["review_history"] = review_history(run)
@@ -100,9 +100,12 @@ def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: s
     from zf.web.main_bot_team import _field
 
     members = fresh or _members(ctx, project, parent, link)
-    coordinator, verifier = _field(body, "coordinator"), _field(body, "verifier")
-    if (coordinator == verifier or not 3 <= len(members) <= MAX_AUTHORS + 2 or
-            any(members.get(key, {}).get("role") != "review" for key in (coordinator, verifier))):
+    lite = fresh is not None and body.get("lite") is True
+    coordinator = _field(body, "coordinator")
+    verifier = "" if lite else _field(body, "verifier")
+    leaders = (coordinator,) if lite else (coordinator, verifier)
+    if (coordinator == verifier or not 1 <= len(members) - len(leaders) <= MAX_AUTHORS or
+            any(members.get(key, {}).get("role") != "review" for key in leaders)):
         raise ValueError("Select distinct read-only coordinator and verifier, and one to six authors.")
     mode = _field(body, "mode")
     if mode not in {"ask", "execute"}:
@@ -142,6 +145,10 @@ def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: s
                coordinator=coordinator, verifier=verifier, names={k: m["name"] for k, m in members.items()},
                authors=[mid for mid in members if mid not in (coordinator, verifier)], verified={},
                binding=binding, phase="pending", posts=[], reason="", summary="")
+    if not isinstance(body.get("retry_read", False), bool):
+        raise ValueError("Choose whether to retry an interrupted read.")
+    if body.get("retry_read"):
+        run["retry_read"] = True
     if not isinstance(body.get("quality", False), bool):
         raise ValueError("Choose whether to require boundary and policy checks.")
     if body.get("quality"):
@@ -153,9 +160,26 @@ def _start(ctx: Any, project: str, parent: str, link: dict, body: dict, ident: s
     with closing(connect(ctx.state_dir)) as db:
         count = 0
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='main_bot_swarm_board'").fetchone():
+            # A writer must not invalidate another board's still-live snapshot.
+            for saved, in db.execute("SELECT detail FROM main_bot_swarm_board "
+                                     "WHERE json_extract(detail,'$.phase')='pending'"):
+                other = loads(saved, {})
+                if any(prev["checkout"] == cur["checkout"] and (prev["write"] or cur["write"])
+                       for prev in other.get("binding", {}).values() for cur in binding.values()):
+                    raise ValueError("The checkout is already in use by another board.")
+                if {n.casefold() for n in other.get("names", {}).values()} & {n.casefold() for n in run["names"].values()}:
+                    match = db.execute("SELECT 1 FROM main_bot_swarm WHERE id=? AND project=? AND parent=?",
+                                       (other["swarm"], project, parent)).fetchone()
+                    if match:
+                        raise ValueError("Choose distinct member names for concurrent boards.")
             count = db.execute("SELECT count(*) FROM main_bot_swarm_board WHERE swarm=?", (link["id"],)).fetchone()[0]
         run["round"] = count + 1
-    enqueue(run, "plan", "", coordinator, run["goal"])
+    if lite:
+        from zf.runtime.swarm_board import lite_assign
+        run["lite"] = True
+        lite_assign(run)
+    else:
+        enqueue(run, "plan", "", coordinator, run["goal"])
     return run
 
 
@@ -246,7 +270,7 @@ def _check_trees(ctx: Any, run: dict, busy: set[str]) -> None:
 
 def _accept(ctx: Any, project: str, parent: str, link: dict, run: dict, body: dict) -> dict:
     """Record a receipt under both locks. Never advance a board or apply changes."""
-    if (run["phase"] != "reviewed" or not run["summary"] or not run.get("binding") or body.get("confirmed") is not True
+    if (run["phase"] != ("summarized" if run.get("lite") else "reviewed") or not run["summary"] or not run.get("binding") or body.get("confirmed") is not True
             or body.get("version") != _version(run)
             or boards(ctx.state_dir, link["id"])[0]["id"] != run["id"]):
         raise ValueError("Confirm the latest reviewed delivery first.")
@@ -293,7 +317,7 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                 raise ValueError("The member turn changed outside the board.")
             if last["active"]:
                 # A quick Web restart can precede lease expiry. Reconcile only this exact turn.
-                if pending.get("check_lease"):
+                if pending.get("check_lease") or run.get("retry_read"):
                     from zf.web.agent_turn_store import AgentTurnStore
 
                     AgentTurnStore(ctx.state_dir).reconcile_expired(board_turn_id=last["turn_id"])
@@ -305,6 +329,7 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
                 changed = True
                 continue
             _freeze(ctx, project, run, pending, last)
+            pending["window"] = [last["created"], last["updated_at"]]
             if pending.get("superseded"):
                 transition(run, pending, "superseded")
             else:
@@ -325,6 +350,11 @@ def _step(ctx: Any, project: str, parent: str, subject: str, link: dict, run: di
     _check_trees(ctx, run, busy)
     if run["phase"] == "reviewed" or len(run["verified"]) == len(run["authors"]):
         _validate_proofs(ctx, project, run)
+    if run["phase"] in ("reviewed", "summarized"):
+        from zf.web.main_bot_swarm_usage import record_usage
+
+        record_usage(ctx, project, run)
+        return True
     advance(run)
     for post in run["posts"]:
         mid = post["target"]
@@ -440,6 +470,20 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
                 if not replay:
                     _save(state, run, roster=roster)
                 return {"ok": True, "board": public_board(run), "replayed": replay}
+            if action == "swarm_board_tick" and run.get("test_grant"):
+                from zf.web.main_bot_swarm_consent import reserve
+
+                already_closed = run["test_grant"].get("closed")
+                if authorized := reserve(run):
+                    _check_trees(ctx, run, {p["target"] for p in run["posts"] if p["state"] == "running"})
+                    post = authorized
+                    if post["stage"] == "team_verify":
+                        action = "swarm_board_check"
+                        body = dict(check=post["check"], confirmed=True)
+                    else:
+                        action = "authorized_regression"
+                elif not already_closed and run["test_grant"].get("closed"):
+                    _save(state, run)
             if action == "swarm_board_check":
                 check = body.get("check")
                 if not isinstance(check, dict) or body.get("confirmed") is not True:
@@ -460,8 +504,10 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
             elif run["phase"] != "pending":
                 return {"ok": True, "board": public_board(run)}
             elif action == "swarm_board_stop":
-                run.update(phase="stopped", reason="Further dispatch stopped. Active turns remain in Team.")
+                run.update(phase="stopped", reason="Further dispatch stopped. Active turns remain in Subagents.")
             elif action == "swarm_board_resume":
+                if run.get("test_grant"):
+                    run["test_grant"]["closed"] = True
                 for post in run["posts"]:
                     if post["state"] in ("reserved", "running"):
                         post["check_lease"] = True
@@ -477,10 +523,17 @@ def board_action(ctx: Any, project: str, parent: str, subject: str, body: dict,
                 if post["state"] != "answered":
                     transition(run, post, "detached" if post.get("turn_id") else "cancelled")
         _save(state, run)
-        if action != "swarm_board_check":
+        if action not in ("swarm_board_check", "authorized_regression"):
             return {"ok": True, "board": public_board(run)}
 
     # Never hold the global dispatch or board lock while running user code.
+    if action == "authorized_regression":
+        from zf.web.main_bot_review_checks import run_review_check
+
+        run_review_check(state, ctx.project_root, project_id=project, thread_id=post["sender"],
+                         body=dict(post["check"], confirmed=True))
+        return {"ok": True, "board": public_board(run)}
+
     try:
         result = run_combined_check(ctx, project, run, post)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):

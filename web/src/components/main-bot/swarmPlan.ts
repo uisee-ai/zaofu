@@ -37,6 +37,11 @@ export function suggestPlan(goal:string, count:number, trees:ChatWorktree[], pat
     const label=/^[a-z][a-z0-9_-]{0,30}$/.test(key) ? key[0].toUpperCase()+key.slice(1) : "Worker-"+(i+1);
     return {name:unique(label),tree:tree?.id || "",files:file,test:only(tests.filter(p=>stem(p)===key)) || ""};
   });
+  // Only prefill the last remaining match when every author has an explicit file.
+  const missing=only(assignments.filter(a=>!a.tree));
+  const remaining=only(trees.filter(t=>!assignments.some(a=>a.tree===t.id)));
+  if(missing && remaining && assignments.every(a=>a.files) && trees.length===count)
+    missing.tree=remaining.id;
   const combined=only(tests.filter(p=>/^(combined|integration|e2e)$/.test(stem(p)))) || "";
   return {lead,qa,assignments,combined};
 }

@@ -59,7 +59,7 @@ function History({member, members, open, focus}: {focus:string; member: Member; 
     </article>)}</div>;
 }
 
-export function TeamSummary({team, open,quote}: {quote:(text:string)=>void;team: AgentTeam; open: () => void}) {
+export function TeamSummary({team, open,quote,lastPrompt}: {quote:(text:string)=>void;team: AgentTeam; open: () => void;lastPrompt?:string}) {
   const l = useTeamText();
   const [delivery, setDelivery] = useState("");
   const [expanded, expand] = useState(false);
@@ -75,7 +75,14 @@ export function TeamSummary({team, open,quote}: {quote:(text:string)=>void;team:
   const scheduled=team.agenda.filter(j=>j.phase==="pending");
   const running=rows.filter(m=>latest(m).active).length;
   const limit=Math.max(rows.length===4 ? 4 : 3, rows.filter(m=>pending(latest(m)) || readyForReview(team,latest(m))).length);
-  return <section className="zt-team zt-summary" data-testid="team-summary">
+  // Keep decisions visible. Only fold finished boards once the user has moved on.
+  const lastEvent=session?.board?.timeline?.at(-1)?.at;
+  const promptTime=Date.parse(lastPrompt || "");
+  const foldable=current && lastEvent && promptTime>lastEvent*1000 && !rows.length && !scheduled.length && !team.groups.length
+    && active.every(s=>!s.attention && ["reviewed","summarized","accepted"].includes(s.phase || ""))
+    && team.members.every(m=>!latest(m).active && Date.parse(latest(m).updated_at)<promptTime);
+  const awaiting=active.filter(s=>s.phase!=="accepted").length;
+  const content=<>
     <SwarmDigest team={team} open={open} quote={quote}/>
     {(!current || rows.length>0) && <div className="zt-row">
       <strong className="zt-title"><Users size={16}/>Subagents <span>{rows.length}</span></strong>
@@ -117,6 +124,13 @@ export function TeamSummary({team, open,quote}: {quote:(text:string)=>void;team:
         <CalendarClock size={14}/>{scheduled.length} {scheduled.some(j=>!j.armed) ? l("项计划 · 需授权","scheduled · renew") : l("项计划","scheduled")}</button>}
     </div>}
     {selected && <Walkthrough team={team} member={selected} initial={delivery} close={() => setDelivery("")}/>}
+  </>;
+  return <section className="zt-team zt-summary" data-testid="team-summary">
+    {foldable ? <details className="zt-finished" key={lastPrompt}>
+      <summary>Swarm · {active.length} {l("个看板",active.length===1?"board":"boards")} · {awaiting
+        ? awaiting+" "+l("待验收","awaiting acceptance") : l("已验收","Accepted")}</summary>
+      {content}
+    </details> : content}
   </section>;
 }
 

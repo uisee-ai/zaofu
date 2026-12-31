@@ -5,9 +5,14 @@ import { SwarmControls } from "./SwarmControls";
 import type { Swarm } from "./ChannelSwarm";
 import type { Board, Post } from "./SwarmBoard";
 
+function manual(board:Board) {
+  const grant=board.test_grant;
+  return !grant || grant.closed || grant.until*1000<=Date.now();
+}
+
 export function needsDecision(board:Board) {
   return board.phase==="pending" && board.armed && !!(board.clarification || board.pause
-    || board.posts.some(p=>!p.superseded && p.state==="awaiting_check" && p.check));
+    || board.posts.some(p=>!p.superseded && p.state==="awaiting_check" && p.check && manual(board)));
 }
 
 export function SwarmDecision({board,swarm,enabled,project,refresh,chat=false}:{
@@ -40,7 +45,7 @@ export function SwarmDecision({board,swarm,enabled,project,refresh,chat=false}:{
   };
   return <>
     {error && <p role="alert">{error}</p>}
-        {board.posts.map(p=>!p.superseded && p.state==="awaiting_check" && p.check &&
+        {board.posts.map(p=>!p.superseded && p.state==="awaiting_check" && p.check && manual(board) &&
           <section key={p.number} className="zs-check">
             <b>{p.stage==="team_verify" ? l("在临时副本测试已复核的组合版本","Test the reviewed combination in a temporary copy")
               : "@"+board.names[p.sender]+" · "+l("在成员工作树运行测试","Run in the member checkout")}</b>

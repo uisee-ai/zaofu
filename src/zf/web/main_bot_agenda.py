@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
 from contextvars import Context
 from pathlib import Path
@@ -25,7 +26,7 @@ class AgendaRunner:
 
     def __init__(self):
         self._lock = Lock()
-        self._jobs: dict[str, Callable] = {}
+        self._jobs: dict[str, tuple[Callable, bool]] = {}
         self._stop = Event()
         self._thread = None
 
@@ -41,22 +42,37 @@ class AgendaRunner:
             self._jobs.clear()
             self._thread = None
 
+    def _tick(self, key: str, tick: Callable) -> None:
+        with self._lock:
+            if self._stop.is_set() or self._jobs.get(key, (None,))[0] is not tick:
+                return
+        try:
+            if tick():
+                return
+        except Exception:
+            # Drop this grant on any unexpected failure. GET exposes the need to resume.
+            pass
+        with self._lock:
+            if self._jobs.get(key, (None,))[0] is tick:
+                del self._jobs[key]
+
     def _run(self):
-        while not self._stop.wait(2):
-            with self._lock:
-                jobs = list(self._jobs.items())
-            for key, tick in jobs:
-                if self._stop.is_set():
-                    return
-                try:
-                    if tick():
-                        continue
-                except Exception:
-                    # Drop this grant on any unexpected failure. GET exposes the need to resume.
-                    pass
+        # A long host test on one board must not stop other boards or timers.
+        # Never queue two ticks for the same key, including after a rebind.
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="swarm") as pool:
+            active = {}
+            while not self._stop.wait(2):
+                active = {k: f for k, f in active.items() if not f.done()}
                 with self._lock:
-                    if self._jobs.get(key) is tick:
-                        del self._jobs[key]
+                    jobs = list(self._jobs.items())
+                for key, (tick, board) in jobs:
+                    if self._stop.is_set():
+                        return
+                    if board:
+                        if key not in active:
+                            active[key] = pool.submit(self._tick, key, tick)
+                    else:
+                        self._tick(key, tick)
 
     def observe(self, scope, result):
         with self._lock:
@@ -79,7 +95,7 @@ class AgendaRunner:
             if row["phase"] not in (*ACTIVE, "pending"):
                 self._jobs.pop(key, None)
             elif not self._stop.is_set():
-                self._jobs[key] = tick
+                self._jobs[key] = (tick, "board" in result)
                 if self._thread is None:
                     self._thread = Thread(target=Context().run, args=(self._run,), daemon=True, name="team-agenda")
                     self._thread.start()

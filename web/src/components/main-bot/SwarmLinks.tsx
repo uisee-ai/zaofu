@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Archive, ArrowLeft, ArrowUpRight, ChevronRight, Hash, Link2, Orbit, X } from "lucide-react";
 import { useChannelChoices } from "./useChannelChoices";
 import { type AgentTeam, type SwarmLink, useTeamText } from "./useAgentTeam";
 import { useSwarmSession } from "./SwarmSession";
 import { SwarmBoard } from "../channel/SwarmBoard";
 import type { MainBotWorkflowPreviewTarget } from "./types";
-import TeamDispatch from "./TeamDispatch";
 import type { LaunchOptions } from "./SwarmLaunch";
 import "./Swarm.css";
+
+const TeamDispatch=lazy(()=>import("./TeamDispatch"));
 
 export type OpenWorkflow = (target:MainBotWorkflowPreviewTarget)=>void;
 
@@ -28,7 +29,7 @@ function LinkedBoard({team, link, onWorkflow, keepOpen}: {
 
 export function SwarmShortcut({link,open,summary=false}:{link:SwarmLink;open:()=>void;summary?:boolean}) {
   const l=useTeamText();
-  const status=link.phase==="accepted" ? l("已验收","Accepted") : link.phase==="reviewed" ? l("待验收","Awaiting acceptance") : link.phase==="pending" ? l("进行中","In progress")
+  const status=link.phase==="accepted" ? l("已验收","Accepted") : link.phase==="pending" && link.armed===false ? l("待重新授权","Reauthorize") : link.attention ? l("待处理","Needs attention") : (link.phase==="summarized" || link.phase==="reviewed") ? l("待验收","Awaiting acceptance") : link.phase==="pending" ? l("进行中","In progress")
     : link.phase==="blocked" ? l("已阻塞","Blocked") : link.phase==="stopped" ? l("已停止","Stopped") : l("已关联","Linked");
   return <button className="zs-shortcut" data-testid={summary?"summary-swarm-open":"main-swarm-open"} onClick={open}>
     <span className="zs-emblem"><Orbit size={20}/></span>
@@ -57,9 +58,14 @@ export function SwarmWorkspace({team,onWorkflow,closePanel,...options}:LaunchOpt
     <div className="zs-crumb">
       <button className="zt-quiet" onClick={back} data-testid="swarm-back"><ArrowLeft size={15}/>{l("助手","Agents")}</button>
       <span>/</span><strong>{launch ? draft?.intent==="single" ? l("委托助手","Delegate") : l("新建协作","New swarm"):link?.label}</strong>
+      {launch && draft && <button className="zt-quiet zs-change-type" disabled={team.busy}
+        data-testid={draft.intent==="single" ? "team-new-swarm" : "team-new-single"}
+        onClick={()=>team.editAssignment(draft.text,draft.intent==="single" ? "launch" : "single")}>
+        {draft.intent==="single" ? l("改用 Swarm","Use Swarm") : l("改为单人委托","Use a subagent")}
+      </button>}
       {!launch && link && <ChannelLink project={team.project} link={link}/>}
     </div>
-    {launch && draft ? <TeamDispatch onDone={closePanel} key={draft.nonce} team={team} {...options} /> :
+    {launch && draft ? <Suspense fallback={null}><TeamDispatch onDone={closePanel} key={draft.nonce} team={team} {...options} /></Suspense> :
       link ? <>
         <LinkedBoard key={link.id+":"+draft?.nonce} team={team} link={link} onWorkflow={onWorkflow}
           keepOpen={()=>team.viewSwarm(link.id)}/>
@@ -123,7 +129,7 @@ export function SwarmLinks({team}: {team: AgentTeam}) {
         onClick={()=>check(roster.includes(m.id) ? roster.filter(id=>id!==m.id) : [...roster,m.id])}>@{m.name}</button>)}</div>
       <small>{l("仅关联选中成员。原聊天正文不共享，审批仍回父聊天。","Link selected members only. Earlier messages and approvals stay in the parent chat.")}</small>
       <button className="zt-primary" data-testid="swarm-bind" disabled={team.busy || !selected.length || !label.trim()}>
-        <Link2 size={14}/>{channel ? l("确认关联","Link team") : l("新建并关联","Create and link")}</button>
+        <Link2 size={14}/>{channel ? l("确认关联","Link agents") : l("新建并关联","Create and link")}</button>
     </form>}
     {active.length<team.swarms.length && <details><summary>{l("已归档的关联","Archived links")}</summary>
       {team.swarms.filter(s=>s.archived).map(s=>s.channel ? <ChannelLink key={s.id} link={s} project={team.project}/> :

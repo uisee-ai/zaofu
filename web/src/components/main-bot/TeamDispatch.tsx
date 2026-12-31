@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { GitBranch, Send, Settings2, ShieldCheck, User, Users } from "lucide-react";
+import { GitBranch, Send, Settings2, ShieldCheck } from "lucide-react";
 import type { ChatWorktree } from "../../api/mainBotClient";
 import { latest, useTeamText, type AgentTeam, type Member } from "./useAgentTeam";
 import { optionsFor, ProviderOptions, type Backend } from "./ProviderOptions";
@@ -22,7 +22,9 @@ function SingleDispatch({team, trees, checkout, onDone, providers}: {
   const choices = team.members.filter(m => !m.turns[0].area?.startsWith("helper:") && (latest(m).active || latest(m).acceptance));
   const [role, setRole] = useState("review");
   const [chosen, setTree] = useState<string>();
-  const treeId = chosen ?? checkout ?? trees.find(t=>!t.linked)?.id ?? "";
+  const linked=trees.filter(t=>t.linked);
+  const treeId = parent?.acceptance ? related?.checkout_id : role==="review" ? checkout
+    : chosen ?? linked.find(t=>t.id===checkout)?.id ?? (linked.length===1 ? linked[0].id : "");
   const goal=team.swarmDraft!.text;
   const [backend,select]=useState("");
   const provider=options.find(p=>p.id===backend) || options.find(p=>!p.reason);
@@ -34,6 +36,7 @@ function SingleDispatch({team, trees, checkout, onDone, providers}: {
   const duplicate=team.members.some(m=>m.name.toLowerCase()===target.toLowerCase());
   const tree = trees.find(t => t.id === treeId);
   const linkedRequired = role !== "review" && !tree?.linked;
+  const chooseWriter = role !== "review" && !parent?.acceptance && (linked.length>1 || (linked.length===1 && !tree?.linked));
   return <form className="zt-form zs-launch" data-testid="single-launch" onSubmit={async e => {
     e.preventDefault();
     if (!goal.trim() || !target || duplicate || !provider || provider.reason || !tree?.head || linkedRequired) return;
@@ -66,8 +69,6 @@ function SingleDispatch({team, trees, checkout, onDone, providers}: {
     {(choices.length > 0 || link) && <label>{l("成员关系","Relationship")}
       <select value={link} data-testid="team-relation" onChange={e=>{
         setLink(e.target.value);
-        const dependency = choices.find(r => linkKey(r) === e.target.value);
-        if (dependency && latest(dependency).acceptance) setTree(dependency.checkout_id);
       }}>
         <option value="">{l("独立成员","Independent")}</option>
         {choices.map(row => <option key={row.id} value={linkKey(row)}>
@@ -76,33 +77,26 @@ function SingleDispatch({team, trees, checkout, onDone, providers}: {
       </select>
       {link && !choices.some(r => linkKey(r) === link) && <small role="alert">{l("关联回合已变化，请重新选择。","Choose the updated turn.")}</small>}
     </label>}
-    <label>{l("工作树", "Worktree")}<select name="checkout" disabled={!!related && !!parent?.acceptance} value={treeId} required onChange={e => setTree(e.target.value)}>
+    {chooseWriter && <label>{l("写入位置", "Writer checkout")}<select name="checkout" value={tree?.linked ? tree.id : ""} required onChange={e => setTree(e.target.value)}>
       <option value="">{l("选择工作树", "Choose worktree")}</option>
-      {trees.map(t => <option key={t.id} value={t.id}>{t.branch || t.name} · {t.head.slice(0,7)}
-        {!t.linked && l(" · 主目录"," · primary")}</option>)}
-    </select></label>
-    {tree && <small title={tree.path}><GitBranch size={12}/> {tree.branch || tree.name} · {tree.head.slice(0,8)}</small>}
+      {linked.map(t => <option key={t.id} value={t.id}>{t.branch || t.name} · {t.head.slice(0,7)}</option>)}
+    </select></label>}
+    {role!=="review" && tree && <small title={tree.path}><GitBranch size={12}/> {tree.branch || tree.name} · {tree.head.slice(0,8)}</small>}
     </details>
     <small className="zs-sharing"><ShieldCheck size={16}/>{role==="review"
       ? l("只读评审。仅发送本次任务，不共享主对话。","Read only. Share this task only. Main chat stays private.")
       : l("独立工作树，修改需审批。仅发送本次任务。","Isolated worktree. Approve changes separately. Only this task is sent.")}</small>
     {!provider && providers && <small role="alert">{l("没有可用的执行工具。","No available provider.")}</small>}
-    {linkedRequired && <small>{l("请在更多设置中选择独立工作树。","Select a linked worktree in Settings.")}</small>}
+    {linkedRequired && <small role="alert">{parent?.acceptance
+      ? l("已验收版本没有可写的独立工作树。请切换为只读评审或改为独立成员。","This accepted version has no linked worktree. Choose read-only review or an independent assignment.")
+      : chooseWriter ? l("请在更多设置中选择独立工作树。","Select a linked worktree in Settings.")
+      : l("请在主对话的分支菜单中添加独立工作树，或切换为只读评审。","Add a linked worktree from the chat branch menu or choose read-only review.")}</small>}
     <button className="zt-primary" data-testid="single-confirm" disabled={!goal.trim() || !target || duplicate || !!provider?.reason || !tree?.head || !!link && !choices.some(r => linkKey(r) === link) || !options.some(p => !p.reason) || !tree || linkedRequired || team.busy}><Send size={14}/>{l("派给成员", "Dispatch")}</button>
   </form>;
 }
 
 export default function TeamDispatch({team,onDone,...options}:LaunchOptions & {team:AgentTeam;onDone:()=>void}) {
-  const l=useTeamText();
-  const draft=team.swarmDraft!;
-  const single=draft.intent==="single";
-  return <>
-    <div className="zt-switch" role="group" aria-label={l("派工方式","Assignment type")}>
-      <button disabled={team.busy} aria-pressed={single} onClick={()=>team.editAssignment(draft.text,"single")}>
-        <User size={15}/>{l("单人委托","Subagent")}</button>
-      <button disabled={team.busy} data-testid="team-new-swarm" aria-pressed={!single} onClick={()=>team.editAssignment(draft.text,"launch")}>
-        <Users size={15}/>Swarm</button>
-    </div>
-    {single ? <SingleDispatch team={team} {...options} onDone={onDone}/> : <SwarmLaunch team={team} {...options}/>}
-  </>;
+  return team.swarmDraft?.intent==="single"
+    ? <SingleDispatch team={team} {...options} onDone={onDone}/>
+    : <SwarmLaunch team={team} {...options}/>;
 }

@@ -121,7 +121,8 @@ def team_view(state: Path, project: str, parent: str, root: Path | None = None) 
             payload = loads(row["request_json"], {}).get("payload", {})
             turn = {k: row[k] for k in ("turn_id", "state", "action", "previous", "area", "created",
                                         "current_attempt_id", "updated_at", "action_id")}
-            turn.update(head=payload.get("checkout_head", ""), purpose=payload.get("team_purpose", ""),
+            turn.update(lost_lease=row["terminal_reason"] == "lost_owner_lease_expired",
+                        head=payload.get("checkout_head", ""), purpose=payload.get("team_purpose", ""),
                         message=redact_text(str(payload.get("team_message", "")))[:4000],
                         answer=redact_text(row["answer"] or row["terminal_reason"] or "")[:2500],
                         active=row["state"] not in TURN_TERMINAL_STATES, interactions=[])
@@ -240,7 +241,7 @@ def team_action(ctx: Any, project: str, parent: str, body: dict, dispatch: Calla
                for m in meta.list_threads(project_id=project, conversation_id=conversation, include_archived=False)):
         raise HTTPException(409, "Open the parent conversation before dispatching.")
     action = _field(body, "action")
-    if action == "swarm_launch":
+    if action in ("swarm_launch", "swarm_scope"):
         from zf.web.main_bot_swarm_control import launch
         return launch(ctx, project, parent, subject, body, dispatch)
     if action.startswith("swarm_board_"):
@@ -455,7 +456,8 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
 
     @router.get(path)
     @router.post(path)
-    async def team(project_id: str, thread_id: str, request: Request, turn_id: str = "", group_id: str = ""):
+    async def team(project_id: str, thread_id: str, request: Request, turn_id: str = "", group_id: str = "",
+                   accepted: str = ""):
         from zf.web.main_bot_compare import compare_view, groups
         credentials = dict(authorization=request.headers.get("authorization"),
                            x_zf_web_token=request.headers.get("x-zf-web-token"),
@@ -523,6 +525,16 @@ def build_team_router(*, resolve_ctx: Callable, mutation_auth_error: Callable,
                 result = await run_in_threadpool(team_view, ctx.state_dir, project_id, thread_id, ctx.project_root)
                 result["swarms"] = await run_in_threadpool(
                     links, ctx.state_dir, project_id, subject, parent=thread_id, include_phase=True)
+                from zf.web.main_bot_accepted_delivery import accepted_delivery
+
+                receipt = await run_in_threadpool(accepted_delivery, ctx, project_id, thread_id, subject, result, accepted)
+                if accepted:
+                    return JSONResponse({"accepted": receipt}, headers={"Cache-Control": "no-store"})
+                if receipt:
+                    result["accepted"] = receipt
+                for item in result["swarms"]:
+                    if item.get("phase") == "pending":
+                        item["armed"] = runner.armed(scope, item["board_id"])
                 result["goals"] = await run_in_threadpool(goals, ctx.state_dir, project_id, thread_id, subject)
                 result["agenda"] = await run_in_threadpool(agenda, ctx.state_dir, project_id, thread_id, subject)
                 runner.observe(scope, result)

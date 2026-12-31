@@ -374,6 +374,9 @@ def test_accepted_handoff_and_explicit_learning(lab):
     assert client.post(TEAM, json=learn).status_code == 409
     result = client.post(TEAM, json={**target, "action": "accept", "request_id": "approve"})
     assert result.is_success
+    receipt = client.get(TEAM).json()["accepted"]
+    quote = client.get(TEAM, params={"accepted": receipt["version"]}).json()["accepted"]
+    assert quote["summary"] == turn["answer"] and "message" not in quote
     learn["acceptance"] = result.json()["action_id"]
     store = MainBotMemoryStore(root.parent / "state")
     assert not store.read()["content"]

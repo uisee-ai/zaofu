@@ -5,14 +5,19 @@ import type { Board, Post } from "./SwarmBoard";
 
 type Props={board:Board;posts:Post[];current?:number;onMember?:(id:string)=>void;all:()=>void;labels:Record<string,string>};
 
+export function senders(board:Board, p:Post) {
+  if (!board.lite || p.stage!=="summary") return [p.sender];
+  const list=board.posts.filter(work=>work.number<p.number && work.stage==="work" && work.revision===p.revision);
+  return list.length ? list.map(work=>work.target) : [p.sender];
+}
+
 export function SwarmGraph({board,posts,current,onMember,all,labels}:Props) {
   const l=useTeamText();
   const arrow=useId().replaceAll(":","");
   const [pinned,pin]=useState("");
   const edges=new Map<string,{from:string;to:string;count:number;active:boolean}>();
   const nodes=new Set<string>();
-  for(const p of posts) {
-    const from=p.sender || "";
+  for(const p of posts) for(const from of senders(board,p)) {
     const to=p.target;
     nodes.add(from);nodes.add(to);
     const key=JSON.stringify([from,to]);
@@ -29,11 +34,11 @@ export function SwarmGraph({board,posts,current,onMember,all,labels}:Props) {
   // Live rosters may include waiting workers. A replay may only show participants seen so far.
   if(!current) for(const id of Object.keys(board.names)) if(!board.retired?.includes(id)) nodes.add(id);
   // Keep the initiating request in the handoff list. Center the lead while workers collaborate.
-  const showOrigin=!!current || !!active || !nodes.has(coordinator);
+  const showOrigin=board.lite || !!current || !!active || !nodes.has(coordinator);
   const workers=[...nodes].filter(id=>id && id!==coordinator && id!==verifier);
   const lanes=[(showOrigin ? ["",coordinator] : [coordinator]).filter(id=>nodes.has(id))];
   for(let i=0;i<workers.length;i+=2) lanes.push(workers.slice(i,i+2));
-  if(nodes.has(verifier)) lanes.push([verifier]);
+  if(verifier && nodes.has(verifier)) lanes.push([verifier]);
   const pos=new Map<string,{x:number;y:number}>();
   const spacing=workers.length>2 ? 96 : 122;
   const bands=lanes.filter(lane=>lane.length);
@@ -80,11 +85,11 @@ export function SwarmGraph({board,posts,current,onMember,all,labels}:Props) {
     <div className="zs-line"><b>{l("最近动态","Recent activity")}</b>
       <button onClick={all}>{l("查看全部","All posts")}<ArrowRight size={14}/></button></div>
     {recent.slice(0,3).map(p=><div className="zs-recent" key={p.number}>
-      <b>#{p.number} · {name(p.sender)} → {name(p.target)}</b>
+      <b>#{p.number} · {senders(board,p).map(name).join(" + ")} → {name(p.target)}</b>
       <small>{labels[p.stage]} · {labels[p.state]}</small>
       <p>{[p.answer,p.body].find(text=>text && !/^\s*(?:[{[]|Version:|sha256:)/.test(text))?.slice(0,180)}</p>
     </div>)}
-    <div className="zs-line"><b>{l("交接路径","Handoffs")} · {posts.length}</b>
+    <div className="zs-line"><b>{l("交接路径","Handoffs")} · {entries.reduce((n,[,edge])=>n+edge.count,0)}</b>
       <small>{current ? l("高亮当前交接","Current handoff highlighted") : l("选择路径高亮显示","Select a path to highlight it")}</small></div>
     {entries.map(([key,edge])=><button key={key} className="zs-route" aria-pressed={edge===active} disabled={!!current}
       onClick={()=>pin(selection===key?"":key)}>

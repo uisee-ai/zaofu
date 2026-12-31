@@ -4,6 +4,7 @@ import { useSwarmTopic } from "../channel/ChannelSwarm";
 import { SwarmDecision, needsDecision } from "../channel/SwarmDecision";
 import { type AgentTeam, useTeamText } from "./useAgentTeam";
 import { SwarmEvidenceSummary } from "../channel/SwarmEvidenceSummary";
+import { SwarmUsage } from "../channel/SwarmBoard";
 import { SwarmAvatar } from "./TeamIdentity";
 
 function useLinkedBoard(team:AgentTeam) {
@@ -11,7 +12,7 @@ function useLinkedBoard(team:AgentTeam) {
   const draft=team.swarmDraft;
   const candidates=draft?.intent==="update" ? active.filter(s=>s.phase==="pending") : active;
   // Linking a subagent to a topic must not displace the most recent actual board.
-  const defaultBoard=active.find(s=>s.phase==="pending") ?? active.find(s=>s.phase) ?? active[0];
+  const defaultBoard=active.find(s=>s.phase==="pending" && (s.attention || s.armed===false)) ?? active.find(s=>s.phase==="pending") ?? active.find(s=>s.phase) ?? active[0];
   const link=(draft ? candidates : team.swarms).find(s=>s.id===team.openedSwarm)
     ?? (draft && (draft.intent==="update" || draft.intent==="review")
       ? (candidates.length===1 ? candidates[0] : undefined) : defaultBoard);
@@ -55,7 +56,7 @@ export function SwarmDigest({team,open,quote}:{quote:(text:string)=>void;team:Ag
   const note=review?.answer && !review.answer.trim().startsWith("{") && !board.summary?.includes(review.answer) ? preview(review.answer) : "";
   const version=board.version;
   const expanded=!!version && opened===version;
-  const status=board.acceptance ? l("已验收","Accepted") : board.phase==="reviewed" ? l("复核完成，待验收","Reviewed · Awaiting acceptance")
+  const status=board.acceptance ? l("已验收","Accepted") : board.phase==="summarized" ? l("已汇总，待验收","Summarized · Awaiting acceptance") : board.phase==="reviewed" ? l("复核完成，待验收","Reviewed · Awaiting acceptance")
     : board.phase==="blocked" ? l("已阻塞","Blocked") : board.phase==="stopped" ? l("已停止","Stopped")
     : !board.armed ? l("等待重新授权","Awaiting authorization")
     : board.pause ? l("派工暂停","Paused") : needsDecision(board) ? l("待你确认","Decision needed") : l("协作中","In progress");
@@ -67,6 +68,18 @@ export function SwarmDigest({team,open,quote}:{quote:(text:string)=>void;team:Ag
       <span>{members.map(([id,name])=><SwarmAvatar key={id} name={name}/>)}</span>
       {members.length} {l("位成员","members")} · {board.round && "v"+board.round+" · "}{status}<ArrowUpRight size={15}/>
     </button>
+    {board.lite && <small>Lite · {l("只读汇总，未独立复核","Read-only summary, no independent review")}</small>}
+    <SwarmUsage board={board}/>
+    {board.phase==="pending" && board.armed && board.posts.some(p=>p.check_lease && p.state==="running") &&
+      <small role="status">{l("正在核对重启前的回合状态，期间不会重复派发。","Checking interrupted turns before dispatching again.")}</small>}
+    {board.phase==="pending" && !board.armed && <div className="zt-signoff">
+      <small>{l("保留已完成回合","Completed turns retained")} · {replies.length} · {board.mode==="ask" ? l("只读","Read only") : l("隔离开发，测试另行确认","Isolated development, approve tests separately")}</small>
+      <button className="zt-primary" disabled={team.busy} onClick={async()=>{
+        if(await team.act({action:"swarm_board_resume",id:board.id,swarm:swarm.id,channel:swarm.channel,
+          topic:swarm.topic,confirmed:true})) await refresh();
+      }}>{l("重新授权并继续","Reauthorize and resume")}</button>
+      {team.error && <small role="alert">{team.error}</small>}
+    </div>}
     {needsDecision(board) ? <div className="zs-drawer zs-board" tabIndex={-1} id="zs-chat-decision">
       <SwarmDecision key={[board.id,board.revision,board.pause?.turn,board.clarification?.version].join("/")}
         {...{swarm,board,project:team.project,refresh}} enabled chat/>
@@ -84,7 +97,7 @@ export function SwarmDigest({team,open,quote}:{quote:(text:string)=>void;team:Ag
           aria-expanded={expanded} onClick={()=>setReview(expanded ? "" : version)}>
           {expanded ? l("收起交付","Collapse") : board.acceptance ? l("查看交付","View delivery") : l("查看并验收","Review delivery")} · v{board.round || 1}
         </button>
-        <button className="zt-quiet" onClick={()=>quote(l("团队交付","Team delivery")+" · v"+(board.round||1)+"\n> "+board.summary.replaceAll("\n","\n> "))}>
+        <button className="zt-quiet" onClick={()=>quote(l("Swarm 交付","Swarm delivery")+" · v"+(board.round||1)+"\n> "+board.summary.replaceAll("\n","\n> "))}>
           {l("引用到主对话","Quote in main chat")}</button>
         {expanded && <section>
           <SwarmEvidenceSummary board={board}/>
@@ -100,7 +113,9 @@ export function SwarmDigest({team,open,quote}:{quote:(text:string)=>void;team:Ag
                 topic:swarm.topic,version,confirmed:true})) await refresh();
             }}>{l("验收","Accept")} v{board.round || 1}</button>
             <button className="zt-quiet" onClick={()=>{
-              team.suggestSwarm(board.goal,"review");team.viewSwarm(swarm.id,true);open();
+              if(board.lite) team.suggestSwarm("lite "+board.goal,"launch");
+              else { team.suggestSwarm(board.goal,"review");team.viewSwarm(swarm.id,true); }
+              open();
             }}>{l("修改目标再派一轮","Revise in a new round")}</button>
           </>}
         </section>}

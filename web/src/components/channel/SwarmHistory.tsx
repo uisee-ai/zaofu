@@ -5,7 +5,7 @@ import { SwarmAvatar } from "../main-bot/TeamIdentity";
 import { MarkdownText } from "../agent-session/MarkdownText";
 import { useTeamText } from "../main-bot/useAgentTeam";
 import type { Board, Post } from "./SwarmBoard";
-import { SwarmGraph } from "./SwarmGraph";
+import { SwarmGraph, senders } from "./SwarmGraph";
 import "./SwarmHistory.css";
 
 export function useLabels() {
@@ -19,7 +19,7 @@ export function useLabels() {
     invalid_plan:l("格式错误，已请求重新规划","Invalid JSON, requested a fresh plan"),
     draft:l("候选稿","Candidate"), design_review:l("终稿复核","Final review"), clarify:l("待确认","Decision needed"),
     summary:l("汇总","Summary"), queued:l("待唤醒","Queued"), reserved:l("待投递","Reserved"),
-    team_verify:l("团队集成复核","Team verification"), testing:l("正在运行集成测试","Testing combined version"),
+    team_verify:l("组合复核","Combined review"), testing:l("正在运行集成测试","Testing combined version"),
     paused:l("已暂停","Paused"), superseded:l("已作废","Superseded"),
     awaiting_check:l("等待批准测试","Awaiting test approval"),
     cancelled:l("已取消","Cancelled"), detached:l("已脱离看板，查看成员记录","Detached · See member history"),
@@ -56,7 +56,7 @@ function Posts({board,posts,replay,dates,firstNew}:{
       {p.number===firstNew && <div className="zs-unread">{l("新动态","New")}</div>}
       <div className="zs-byline">
         <SwarmAvatar name={board.names[p.target] || "?"}/>
-        <div><b>{name(p.sender)}</b> <ArrowRight size={12}/> <b>{name(p.target)}</b>
+        <div><b>{senders(board,p).map(name).join(" + ")}</b> <ArrowRight size={12}/> <b>{name(p.target)}</b>
           <small>{labels[p.stage] || p.stage} · <span data-status={status}>{labels[status] || status}</span></small>
         </div>
         <small>#{p.number}{time && <time dateTime={time} title={formatDateTime(time)}>{formatDateTime(time,undefined,true)}</time>}</small>
@@ -129,7 +129,7 @@ function Members({board,visit}:{board:Board;visit?:Visit}) {
     const paused=board.pause?.member===id;
     const active=board.phase==="pending" && task && ["running","reserved","queued","testing","awaiting_check"].includes(task.state);
     const status=retired ? l("已退出","Retired") : paused ? l("暂停","Paused")
-      : active ? labels[task.state] : board.progress?.authors[name]?.verified ? labels.pass : l("待命","Standing by");
+      : active ? labels[task.state] : board.lite && task?.state==="answered" ? l("已提交","Submitted") : board.progress?.authors[name]?.verified ? labels.pass : l("待命","Standing by");
     const rank=retired ? 3 : id===board.coordinator ? 0 : active || paused ? 1 : 2;
     return {id,name,role,model,last,task,status,rank};
   }).filter(row=>[row.name,row.role,row.model].join(" ").toLowerCase().includes(term.trim().toLowerCase()))
@@ -187,7 +187,7 @@ function useReplay(board:Board) {
       return p;
     }
     // A replay frame must not show the future decision or evidence.
-    return {number:p.number, stage:p.stage, target:p.target, sender:p.sender, ref:p.ref, state,
+    return {number:p.number, stage:p.stage, target:p.target, sender:p.sender, revision:p.revision, ref:p.ref, state,
       body:["verify","team_verify","design_review"].includes(p.stage) ? "" : p.body};
   }) : board.posts;
   const dates=new Map((frame ? events.slice(0,step) : events).map(e=>[e.number,e.at]));
@@ -247,8 +247,8 @@ export function History({board,onMember,main=false}:{board:Board;onMember?:Visit
   const filtered=!!(from || to || query);
   const live=tab==="posts" && !frame && !filtered;
   const displayName=(id:string)=>id ? "@"+board.names[id] : l("你","You");
-  const results=visible.filter(p=>(!from || (p.sender || "main")===from) && (!to || to===p.target) &&
-    (!query || [p.body,p.answer,p.model,displayName(p.target),displayName(p.sender),labels[p.stage],"#"+p.number]
+  const results=visible.filter(p=>(!from || senders(board,p).some(id=>(id||"main")===from)) && (!to || to===p.target) &&
+    (!query || [p.body,p.answer,p.model,displayName(p.target),...senders(board,p).map(displayName),labels[p.stage],"#"+p.number]
       .join(" ").toLowerCase().includes(query)));
   function showLatest() {
     history.current?.querySelector(".zs-posts > li:last-child")?.scrollIntoView({block:"end"});

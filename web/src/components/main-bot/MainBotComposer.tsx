@@ -1,3 +1,4 @@
+import { BriefForm } from "./BriefForm";
 import { usePermissionChange } from "./PermissionChange";
 import { CheckoutBar, type ChatCheckoutState } from "./CheckoutBar";
 import {
@@ -83,6 +84,7 @@ interface MainBotComposerProps {
   goalText: string;
   deliveryCheck?: boolean;
   receipts?: React.ReactNode;
+  acceptedNotice?: React.ReactNode;
   onClearGoal: () => Promise<void>;
   childActivities: Array<Record<string, unknown>>;
   interactionController: MainBotInteractionController;
@@ -196,7 +198,7 @@ export function MainBotComposer({
   onStashOpened,
   goalText,
   deliveryCheck,
-  receipts,
+  receipts, acceptedNotice,
   onClearGoal,
   childActivities,
   interactionController,
@@ -348,6 +350,7 @@ export function MainBotComposer({
       if (!chips.length && !activeTurn && permissionTier !== "text" && draft.trimStart() === activeTrigger.rawMatch.trimStart()) {
         for (const [label, description] of [
           ["/swarm", language==="zh-CN" ? "并行协作与独立复核" : "Coordinate parallel work and verification"],
+          ["/swarm lite", language==="zh-CN" ? "只读并行，直接汇总" : "Parallel read-only work and summary"],
           ["/assign", language==="zh-CN" ? "委托一位独立助手" : "Delegate to a single subagent"],
         ]) {
           if (label.startsWith("/"+query)) local.push({id:"agent:"+label, trigger:"/", label, insertText:label+" ", description});
@@ -683,6 +686,7 @@ export function MainBotComposer({
       />
 
       {receipts}
+      {acceptedNotice}
       {startProject && (
         <div className="mb-start-project" data-testid="mb-start-project">
           <img src="/assets/zaofu-steed-48.png" width={26} height={26} alt="" />
@@ -987,24 +991,4 @@ export function MainBotComposer({
       )}
     </div>
   );
-}
-
-function BriefForm({zh,apply}: {zh:boolean; apply:(text:string)=>void}) {
-  const fields = zh ? ["使用者", "改动范围与限制", "验收标准"] : ["Users", "Scope and constraints", "Acceptance criteria"];
-  return <form className="mb-mini-popover mb-brief-form" data-testid="brief-form" onSubmit={event=>{
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const lines = fields.flatMap((field,index)=>{
-      const value = String(data.get(String(index)) || "").trim();
-      return value ? [`- ${field} · ${value}`] : [];
-    });
-    if (lines.length) apply(lines.join("\n"));
-  }}>
-    <strong>{zh ? "补齐需求" : "Clarify requirements"}</strong>
-    {fields.map((field,index)=><label key={field} className="mb-field">{field}
-      <input className="mb-inline-input" name={String(index)} maxLength={800} autoFocus={!index} autoComplete="off"/>
-    </label>)}
-    <small className="mb-muted">{zh ? "已有信息可跳过，加入草稿后再发送。" : "Skip known details. Review the draft before sending."}</small>
-    <button type="submit" className="mb-btn-primary mb-btn-sm">{zh ? "加入草稿" : "Add to draft"}</button>
-  </form>;
 }

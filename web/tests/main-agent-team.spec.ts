@@ -3,6 +3,30 @@ import { installUiFixture } from "./ui-alignment.fixture";
 
 test.use({viewport: {width: 1440, height: 960}, locale: "en-US"});
 
+test("a single reviewer inherits the primary checkout and a writer needs a linked worktree", async ({page})=>{
+  const {errors}=await installUiFixture(page);
+  await page.route("**/main-bot/checkouts*",r=>r.fulfill({json:{host:"local",default_id:"primary",branches:["main"],
+    worktrees:[{id:"primary",name:"main",branch:"main",path:"/sample",linked:false,head:"1234567"}]}}));
+  await page.route("**/main-bot/providers",r=>r.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{team:""}},
+  ]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await page.getByTestId("mb-composer-textarea").fill("/assign Check undo");
+  await page.getByTestId("mb-send-btn").click();
+  const form=page.getByTestId("single-launch");
+  const send=page.getByTestId("single-confirm");
+  await expect(send).toBeEnabled();
+  await expect(form.locator("summary")).toContainText("main");
+  await form.getByLabel("Role").selectOption("develop");
+  await expect(send).toBeDisabled();
+  await expect(form.locator('[name="checkout"]')).toHaveCount(0);
+  await expect(form.getByRole("alert")).toContainText("chat branch menu");
+  await form.getByLabel("Role").selectOption("review");
+  await expect(send).toBeEnabled();
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("team approvals survive refresh and only the current delivery can be accepted", async ({page}) => {
   const {errors} = await installUiFixture(page);
   const address = "/?project=ui-review&page=chat";
@@ -265,12 +289,16 @@ test("agent commands are discoverable without permanent controls and never submi
   await expect(page.getByRole("option",{name:/^\/assign/})).toBeVisible();
   await expect(id("team-open")).toHaveCount(0);
   await expect(id("active-agents")).toHaveCount(0);
-  await page.getByRole("option",{name:/^\/swarm/}).click();
+  await expect(page.getByRole("option",{name:/^\/swarm lite /})).toBeVisible();
+  await page.getByRole("option",{name:/^\/swarm Coordinate/}).click();
   await expect(input).toHaveValue("/swarm ");
   await input.fill("/swarm");
   await input.press("Enter");
   await expect(id("mb-surface-tab-team")).toHaveText("Swarm");
   await expect(id("launch-destination")).toHaveValue("chat");
+  await expect(id("launch-destination")).toBeHidden();
+  await id("launch-settings").locator("summary").first().click();
+  await expect(id("swarm-launch").getByLabel("Review checkout")).toHaveCount(0);
   await id("launch-destination").selectOption("existing");
   await expect(id("launch-channel")).toBeVisible();
   await expect(id("launch-confirm")).toBeDisabled();
