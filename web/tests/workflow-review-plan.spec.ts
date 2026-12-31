@@ -81,6 +81,31 @@ test("inspect a parallel proposal, follow a dependency and compare only trusted 
   expect(errors).toEqual([]);
 });
 
+test("a redacted empty config comparison differs from missing or unreadable data", async ({ page }) => {
+  const { detail, errors, writes } = await setupReview(page);
+  const delta = page.locator(".wf-plan-delta");
+  await expect(delta.locator("pre")).toContainText("+  lanes: 2");
+  detail.proposal.config_diff = "";
+  const refresh = async (artifact: object) => {
+    Object.assign(detail.artifacts, { config_diff: artifact });
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+  };
+  await refresh({ changed: true, unified_diff: "" });
+  await expect(delta).toContainText("文件摘要已变化");
+  await expect(delta).toContainText("脱敏后的生效配置没有可显示的差异");
+  await expect(delta).not.toContainText("配置差异不可用");
+  await expect(page.getByTestId("workflow-start")).toContainText("批准配置变更并启动");
+  await refresh({ status: "unreadable" });
+  await expect(delta).toContainText("配置差异不可用");
+  await refresh({ changed: false, unified_diff: "" });
+  await expect(delta).toContainText("脱敏后的生效配置没有可显示的差异");
+  await expect(delta).not.toContainText("文件摘要已变化");
+  await refresh({ changed: true });
+  await expect(delta).toContainText("配置差异不可用");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("PRD review follows candidate verification and displays only a settled shipment", async ({ page }, info) => {
   const { detail, writes, errors } = await setupReview(page);
   detail.result.kind = "prd";
@@ -211,6 +236,7 @@ test("recover the exact accepted request after refresh without reapplying its co
   await expect(failure).toContainText("REQ-UI");
   await expect(failure).toContainText("/work/checkout/web/node_modules");
   await expect(failure).toContainText("541, 542");
+  await expect(failure).toContainText("项目负责人");
   await expect(page.getByTestId("workflow-start")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("recover.png"), animations: "disabled" });
   await failure.getByRole("button", { name: "重试原请求" }).click();
@@ -342,3 +368,93 @@ for (const changed of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("startup failure names the owner and keeps missing recovery evidence non-actionable", async ({ page }, info) => {
+  const { detail, errors } = await setupReview(page);
+  detail.result.status = "requested";
+  detail.links = { intake_ref: "artifacts/intake/REQ-UI.json", run_id: "REQ-UI" };
+  detail.lifecycle = { submitted: true, runtime_start_failed: true, runtime_start_failure_event_id: "fault-2" };
+  await page.reload();
+  const failure = page.getByTestId("workflow-runtime-start-failure");
+  await expect(failure).toContainText("项目负责人");
+  await expect(failure).toContainText("启动日志");
+  await expect(failure.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("runtime-owner.png"), animations: "disabled" });
+  detail.lifecycle = { submitted: true, runtime_start_failed: true };
+  await page.reload();
+  await expect(failure).toContainText("项目负责人");
+  await expect(failure).toContainText("刷新");
+  await expect(failure.getByRole("button")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("revise a rejected PRD on the same request without launching or approving its replacement", async ({ page }, info) => {
+  const { detail, errors, writes } = await setupReview(page);
+  Object.assign(detail.result, { kind: "prd", requirement_spec_digest: "spec-3" });
+  Object.assign(detail.links, { intake_ref: "artifacts/intake/REQ-UI.json" });
+  Object.assign(detail.requirement, { revision: 3, constraints: ["仅本地"],
+    acceptance: ["AC-01\n原文必须保留", "AC-02"], clarification_answers: [{ question: "限时", answer: "1000" }] });
+  const calls: Record<string, unknown>[] = [];
+  await page.route("**/actions/workflow-reject", route => {
+    calls.push(route.request().postDataJSON().payload);
+    detail.result.status = "rejected";
+    return route.fulfill({ json: { ok: true, action: "workflow-reject", status: "rejected" } });
+  });
+  await page.route("**/api/projects/ui-review/workflow-clarify", route => {
+    calls.push(route.request().postDataJSON());
+    if (calls.length === 2) return route.fulfill({ status: 409, json: { ok: false, reason: "stale_revision" } });
+    return route.fulfill({ json: { ok: true, status: "ready",
+      result: { revision: 4, requirement_spec_digest: "spec-4" } } });
+  });
+  await page.route("**/api/projects/ui-review/workflow-submit", route => {
+    calls.push(route.request().postDataJSON());
+    Object.assign(detail.result, { status: "proposed", revision: 4, requirement_spec_digest: "spec-4",
+      proposal_digest: "replacement", proposal_ref: { ref: "proposal-4" } });
+    Object.assign(detail.requirement, { revision: 4, constraints: ["仅本地", "指定七项检查"] });
+    return route.fulfill({ json: { ok: true, status: "proposed" } });
+  });
+  await page.getByRole("button", { name: "详情", exact: true }).click();
+  await page.locator('summary[title="More actions"]').click();
+  await page.getByRole("button", { name: "Reject proposal" }).click();
+  const revise = page.getByRole("button", { name: "修订原请求" });
+  await expect(revise).toBeVisible();
+  await expect(page.getByTestId("workflow-start")).toHaveCount(0);
+  expect(calls).toEqual([expect.objectContaining({ request_id: "REQ-UI", proposal_digest: "current" })]);
+  await page.reload();
+  await revise.click();
+  const panel = page.getByTestId("workflow-clarification");
+  await expect(page.getByTestId("workflow-readiness")).toContainText("Proposal rejected");
+  await expect(panel).toContainText("已记录 1 项决定");
+  await panel.getByLabel("约束条件").fill("仅本地\n指定七项检查");
+  await page.screenshot({ path: info.outputPath("revise-request.png") });
+  const save = panel.getByTestId("workflow-save-prepare-proposal");
+  await save.click();
+  await expect(page.getByTestId("workflow-proposal-feedback")).toContainText("stale_revision");
+  expect(calls).toHaveLength(2);
+  await save.click();
+  await expect(page.getByTestId("workflow-start")).toBeEnabled();
+  expect(calls).toHaveLength(4);
+  expect(calls[2]).toMatchObject({ request_id: "REQ-UI", kind: "prd", intake_ref: "artifacts/intake/REQ-UI.json",
+    expected_revision: 3, expected_requirement_digest: "spec-3", confirm: true, constraints: ["仅本地", "指定七项检查"] });
+  expect(calls[2]).not.toHaveProperty("acceptance");
+  expect(calls[2]).not.toHaveProperty("clarification_answers");
+  expect(calls[3]).toMatchObject({ request_id: "REQ-UI", expected_revision: 4, expected_requirement_digest: "spec-4", apply: false });
+  expect(calls[3]).not.toHaveProperty("prd_review_event_id");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("an unbound or already submitted rejected preview never allows revision", async ({ page }) => {
+  const { detail } = await setupReview(page);
+  Object.assign(detail.result, { status: "rejected", kind: "prd", requirement_spec_digest: "spec-3" });
+  Object.assign(detail.requirement, { revision: 3 });
+  await page.reload();
+  await expect(page.locator(".workflow-goal-context")).toContainText("已拒绝");
+  const revise = page.getByRole("button", { name: "修订原请求" });
+  await expect(revise).toHaveCount(0);
+  Object.assign(detail.links, { intake_ref: "intake" });
+  detail.lifecycle.submitted = true;
+  await page.reload();
+  await expect(page.locator(".workflow-goal-context")).toBeVisible();
+  await expect(revise).toHaveCount(0);
+});

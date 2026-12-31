@@ -69,6 +69,10 @@ class CodexUsageTurn:
         self.started = 0.0
         self.turn = self.context = self.sample = ""
         self.seen: set[str] = set()
+        self.prompt: str | None = None
+        self.prompt_at = 0.0
+        self.sample_had_input = False
+        self.sample_prompt = ""
 
     def consume(self, row: dict) -> None:
         p = row.get("payload") or {}
@@ -77,10 +81,23 @@ class CodexUsageTurn:
             self.valid_header = self.first_row and p.get("id") == self.session
         elif kind == "turn_context":
             self.context = p.get("turn_id") if p.get("turn_id") == self.turn else ""
+        elif (kind == "response_item" and isinstance(p, dict) and p.get("type") == "message"
+              and p.get("role") == "user" and self.context and self.context == self.turn):
+            # Codex places environment messages before the native turn context.
+            # Only a single text input inside that context can identify a send.
+            items = p.get("content")
+            item = items[0] if isinstance(items, list) and len(items) == 1 else None
+            text = item.get("text") if isinstance(item, dict) and item.get("type") == "input_text" else None
+            unique = self.prompt is None and p.get("turn_id", self.turn) == self.turn
+            self.prompt_at = timestamp(row.get("timestamp"))
+            self.prompt = (hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+                           if unique and isinstance(text, str) else "")
         elif kind == "event_msg":
             event = p.get("type")
             if event == "task_started":
                 self.start_count += 1
+                self.prompt = None
+                self.sample_prompt = ""
                 turn = p.get("turn_id")
                 self.turn = turn if native_uuid(turn) and turn not in self.seen else ""
                 if self.turn:
@@ -92,12 +109,22 @@ class CodexUsageTurn:
             elif event == "token_count" and isinstance(p.get("info"), dict):
                 if not self.start_count:
                     self.prior_usage = True
+                # A new turn alone does not replace the preceding token sample.
+                self.sample_had_input = self.prompt is not None
+                on_time = self.started <= self.prompt_at <= timestamp(row.get("timestamp"))
+                self.sample_prompt = self.prompt if on_time and self.prompt else ""
                 self.sample = self.turn if (
                     self.valid_header and self.context == self.turn
                     and p.get("turn_id", self.turn) == self.turn
                     and 0 < self.started <= timestamp(row.get("timestamp"))
                 ) else ""
         self.first_row = False
+
+    def prompt_sample(self) -> tuple[str, float, str] | None:
+        if (self.valid_header and self.sample and self.sample == self.context == self.turn
+                and self.sample_prompt and self.prompt == self.sample_prompt):
+            return self.sample, self.started, self.sample_prompt
+        return None
 
     def first_sample(self) -> tuple[str, float] | None:
         if self.valid_header and self.start_count == 1 and not self.prior_usage and self.sample and self.turn == self.sample:

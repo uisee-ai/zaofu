@@ -24,7 +24,7 @@ from zf.core.security.redaction import redact_obj
 from zf.runtime.run_scope import event_run_id, run_aliases
 
 SCHEMA_VERSION = "loop-view.v1"
-LOOP_VIEW_CACHE_REVISION = "6"
+LOOP_VIEW_CACHE_REVISION = "7"
 
 PUMP_TYPES = frozenset({
     "orchestrator.round.complete",
@@ -627,7 +627,7 @@ def build_loop_view(
                            if event_run_id(event, aliases=aliases) == run_id]
     else:
         timeline_events = events
-    timeline = build_loop_timeline(timeline_events)
+    timeline = build_loop_timeline(timeline_events, run_id=run_id)
     ctx = {
         "counts": counts,
         "tasks": tasks,

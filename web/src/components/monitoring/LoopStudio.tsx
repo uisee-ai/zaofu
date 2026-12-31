@@ -60,11 +60,13 @@ export function LoopStudio({
   const linked = initial.get("task");
   const replay = initial.get("replay");
   const fallback = frames.filter((i) => !i.point && i.failed).at(-1) || frames.at(-1);
-  const start = replay
-    ? restoreFrame(frames, replay, linked)
-    : linked
-      ? all.filter((a) => a.task === linked).at(-1)
-      : fallback;
+  const unbound = replay && initial.get("expected_run") !== run;
+  const start = useMemo(() => {
+    if (!replay) return linked ? all.filter((a) => a.task === linked).at(-1) : fallback;
+    const restored = restoreFrame(frames, replay, linked);
+    // A stage name identifies a summary only within its original run.
+    return unbound && restored?.point?.kind === "stage" ? undefined : restored;
+  }, [replay, linked, frames, all, fallback, unbound]);
   const [compressed, compress] = useState(initial.get("loop_gaps") === "1");
   const [rail, openRail] = useState(initial.get("loop_stages") !== "0");
   const [actual, showActual] = useState(initial.get("loop_plan_mode") === "actual");
@@ -139,6 +141,8 @@ export function LoopStudio({
   } else {
     if (linked) params.set("task", linked);
     if (replay) params.set("replay", replay);
+    // Do not silently bind an unresolved bookmark to this run on reload.
+    if (unbound) params.delete("expected_run");
   }
   const url = "?" + params;
   useEffect(() => {

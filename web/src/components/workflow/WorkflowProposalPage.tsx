@@ -231,6 +231,7 @@ function WorkflowProposalWorkbench({
         url.searchParams.delete("section");
         history.replaceState(null, "", url);
       }
+      if (revisionAllowed && action === "workflow-clarify" && result.ok) changeView("plan");
       setFeedback(workflowRequestFeedback(action, result, t));
       await loadRequests();
       await loadDetail();
@@ -260,6 +261,9 @@ function WorkflowProposalWorkbench({
   const holders = asStringArray(detail?.lifecycle.runtime_start_holder_pids);
   const submitted = Boolean(detail?.lifecycle.submitted || detail?.links.run_id || current?.run_id
     || ["submitted", "running", "recovering", "waiting_human", "waiting", "paused", "completed", "failed", "cancelled"].includes(phase));
+  const revisionAllowed = current?.status === "rejected" && !submitted && !detail?.prd_blocker
+    && !!detail?.links.intake_ref && !!current.requirement_spec_digest && Number(current.revision) > 0
+    && current.revision === detail.requirement.revision;
   const repairScope = preparationFailed && !!detail && reviewablePreview(detail);
   const ready = repairScope || current?.status === "proposed" || (current?.status === "ready" && !!detail?.proposal.approval_status);
   const completedGraph = detail?.links.run_id && asRecordArray(asRecord(detail.proposal.stage_graph).nodes).length;
@@ -364,7 +368,7 @@ function WorkflowProposalWorkbench({
   const showIntake = intake && section !== "activity" && section !== "artifacts";
   const clarification = detail && <WorkflowClarificationPanel
     key={JSON.stringify([selectedId, detail.requirement.revision, current?.requirement_spec_digest])}
-    detail={detail} focused={intake} actionReady={actionReady} actionState={actionState} busyAction={busyAction}
+    detail={detail} focused={intake} actionReady={actionReady && !(revisionAllowed && error)} actionState={actionState} busyAction={busyAction}
     onClarify={payload => void executeRequestTransition("workflow-clarify", payload)}
     onPrepare={payload => void executeRequestTransition("workflow-prepare", payload)} />;
   const sections = [
@@ -491,11 +495,19 @@ function WorkflowProposalWorkbench({
         <strong>{t("运行环境启动失败", "Runtime failed to start")}</strong>
         <span>{t("审批已保留", "Approval saved")} · {selectedId}</span>
         {resources.length > 0 ? <span>{t("资源被占用", "Resource in use")} · {resources.join(", ")}
-          {holders.length > 0 && " · PID " + holders.join(", ")} · {t("请等占用结束后重试。", "Retry after the resource is released.")}</span>
-          : <span>{t("请先检查项目的启动日志，修复环境后再恢复运行。", "Check the project startup log and resolve the failure before resuming.")}</span>}
+          {holders.length > 0 && " · PID " + holders.join(", ")} · {t("请项目负责人确认资源已释放。", "Project owner should confirm the resource is free.")}</span>
+          : <span>{t("请项目负责人检查启动日志并修复运行环境。", "Project owner should check the startup log and repair the environment.")}</span>}
+        <span>{recovery
+          ? t("恢复后重试原请求，无需重新审批配置。", "Once ready, retry the original request with the saved approval.")
+          : t("暂时无法重试，请刷新并核对原请求。", "Retry unavailable. Refresh and review the original request.")}</span>
         {recovery && <button type="button" className="icon-button" disabled={!actionReady || !!busyAction || !!error}
           onClick={() => void execute("workflow-submit", recovery)}>{t("重试原请求", "Retry original request")}</button>}
       </div>}
+    {revisionAllowed && <div className="workflow-proposal-notice">
+      <button type="button" className="icon-button" disabled={!actionReady || !!error || !!busyAction}
+        onClick={() => setPanel("review")}>{t("修订原请求", "Revise request")}</button>
+      <span>{t("新方案仍需单独审批，保存不会启动工作流。", "Saving prepares a new preview for approval. It does not start a run.")}</span>
+    </div>}
     {preparationFailed && <div className="workflow-proposal-notice tone-error" role="alert" data-testid="workflow-preparation-failure">
       <strong>{current?.status === "preparation_blocked" ? uiText("Workflow preparation blocked") : uiText("Workflow preparation failed")}</strong>
       <span>{repairScope
@@ -546,6 +558,7 @@ function WorkflowProposalWorkbench({
               project={projectId} request={selectedId} run={runId} revision={revision} digest={digest}
               taskCanvas={snapshotGraph?.graph} previewExpired={snapshotGraph?.expired} awaitingDetail={preview}
               count={setTaskCount} root={boundTask} observed={observed} recent={recentEvents} live={liveState} plan={section==="plan"}
+              phase={phase} reloadDetail={loadDetail}
               switchPlan={enabled=>changeView(enabled?"plan":"graph")} legacy={()=>switchGraph(true)}>
               {executionPlan}
             </WorkflowStudio>
@@ -577,7 +590,7 @@ function WorkflowProposalWorkbench({
               <button type="button" data-workflow-agent-trigger aria-expanded={agentOpen} onClick={() => setAgentOpen(!agentOpen)}>{uiText("Agent")}</button>
               {(needsAnswers || submitted || !yaml) && <button type="button" disabled={Boolean(busyAction)} onClick={() => intake ? changeView("graph") : setPanel("review")}>{needsAnswers ? uiText("Answer Questions") : submitted ? uiText("Run Controls") : t("准备工作流", "Prepare Workflow")}</button>}
             </section> : <WorkflowProposalDetail actionReady={actionReady} actionState={actionState} busyAction={busyAction} detail={detail}
-              clarification={intake ? null : clarification} onCancel={payload => void execute("workflow-cancel", payload)}
+              clarification={intake || (current?.status === "rejected" && !revisionAllowed) ? null : clarification} onCancel={payload => void execute("workflow-cancel", payload)}
               onOpenRuns={runId => onOpenProjection("run", runId)}
               onReject={payload => void execute("workflow-reject", payload)} onRunCancel={payload => void execute("run-cancel", payload)}
               onRunPause={payload => void execute("run-pause", payload)} onRunResume={payload => void execute("run-resume", payload)} />}

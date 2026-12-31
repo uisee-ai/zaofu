@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from zf.core.config.schema import RoleConfig
-from zf.runtime.candidate_reader_assignments import candidate_obligation_lines
+from zf.runtime.candidate_reader_assignments import candidate_obligation_lines, candidate_preview_lines
 from zf.runtime.cli_command import zf_cli_cmd
 from zf.runtime.reader_submission_guidance import submission_authority
 from zf.runtime.reader_workspace_sync import fanout_reader_workdir_briefing_lines
@@ -129,6 +129,7 @@ class FanoutBriefingMixin:
         from zf.runtime.injection import _render_recursion_guard
 
         recursion_guard_lines = _render_recursion_guard(role).splitlines()
+        preview_lines: list[str] = []
         success_payload = {
             "fanout_id": context.fanout_id,
             "stage_id": context.stage_id,
@@ -340,6 +341,7 @@ class FanoutBriefingMixin:
                         if scope:
                             from zf.runtime.candidate_reader_report import scoped_journey_spec
 
+                            preview_lines = candidate_preview_lines(spec, scope["journey_ids"])
                             spec = scoped_journey_spec(spec, scope)
                         verification_template["product_acceptance_report"] = (
                             product_acceptance_report_template(
@@ -1162,6 +1164,7 @@ class FanoutBriefingMixin:
                     "Acceptance: " + ", ".join(child_payload["candidate_reader_scope"]["acceptance_ids"]),
                     "Product journeys: " + (", ".join(child_payload["candidate_reader_scope"]["journey_ids"]) or "none assigned"),
                     *candidate_obligation_lines(child_payload["candidate_reader_scope"]),
+                    *preview_lines,
                     "Submit evidence for the assigned checks. Product completeness is owned by post-verify discovery.",
                     "",
                 ] if child_payload.get("candidate_reader_scope") else []),

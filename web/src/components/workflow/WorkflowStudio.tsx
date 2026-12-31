@@ -37,6 +37,8 @@ interface Props {
   recent: RecentEvent[];
   live: string;
   plan: boolean;
+  phase: string;
+  reloadDetail: (force: boolean) => Promise<void>;
   switchPlan: (value: boolean) => void;
   legacy: () => void;
   children: ReactNode;
@@ -50,8 +52,15 @@ export default function WorkflowStudio(props: Props) {
   const { project, request, revision, run, digest, recent, live } = props;
   const { graph, error, refresh } = useWorkflowGraph(project, request, revision + ":" + digest, 0, recent, live, true);
   const verified = !props.awaitingDetail && graph && "timeline" in graph && Array.isArray(graph.timeline) && Array.isArray(graph.versions)
-    && graph.scope.project_id === project && graph.scope.run_id === run && !graph.scope.historical
+    && graph.scope.project_id === project && graph.scope.request_id === request && graph.scope.run_id === run && !graph.scope.historical
     && graph.scope.revision === revision && graph.scope.proposal_digest === digest ? graph : null;
+  // A graph can arrive after the header read during a handoff. Recheck the
+  // request rather than inferring the run phase from a task or worker.
+  const { phase, reloadDetail } = props;
+  const executing = verified?.scope.activity?.phase === "running";
+  useEffect(() => {
+    if (phase === "waiting" && executing) void reloadDetail(false);
+  }, [phase, executing, reloadDetail]);
   const [planTab, planView] = useState<PlanTab>(props.plan ? "proposal" : "diff");
   useEffect(() => {
     if (props.plan && !verified) planView("proposal");

@@ -623,6 +623,10 @@ def normalize_proposed_task_contract(
             payload.pop(key, None)
             contract["work_item_kind"] = "issue" if kind == "issue" else "feat"
             break
+    if not partial_update and contract.get("work_item_kind") == "issue" and isinstance(contract.get("change_surface"), str):
+        evidence = contract.get("evidence_contract", {})
+        if isinstance(evidence, dict) and "change_surface" not in evidence:
+            contract["evidence_contract"] = {**evidence, "change_surface": contract.pop("change_surface")}
     known = _task_contract_field_names()
     for key in [k for k in contract if k not in known]:
         text = _contract_text(contract.pop(key))

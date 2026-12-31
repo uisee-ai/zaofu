@@ -146,6 +146,8 @@ You can also find the prepared plan under **Work items → Workflows**. Developm
 
 - Match the task ID `PRD-UNDO` and check that only `src/notes.py` and `tests/test_notes.py` are in scope.
 - Look for independent verification and final review. Read **Launch impact** for configuration changes and delivery policy.
+  A changed file digest can accompany an empty comparison of the redacted effective configuration.
+  Check **View this version** and the stated local Git impact. If the comparison is unavailable, refresh before approval.
   If the scope or policy is wrong, select **Ask Agent to revise** and review the new version.
 - This route delivers a code candidate and may merge it into local `main` automatically. If you agree, click **Approve and start**.
   If Codex asks you to trust a folder, check that it belongs to this example first.

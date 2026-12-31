@@ -240,6 +240,7 @@ test("a failed runtime start keeps the approval and retries only the displayed f
   await expect(page.locator(".wi-quick button").nth(1)).toHaveText("Needs attention1");
   await expect(detail).toContainText("Environment resource in use");
   await expect(detail).not.toContainText("runtime_start_failed");
+  await expect(detail.getByRole("alert")).toContainText("Project owner");
   await page.reload();
   await row.click();
   await expect(detail).toContainText("Environment resource in use");

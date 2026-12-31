@@ -34,6 +34,12 @@ export default function PlanApprovalOverview({ model, excerpts, decisions, decis
     <p>{decisionSummary}</p>
     <DecisionList decisions={decisions} preview={preview} projectId={projectId} />
     {excerpts.decisions.length > 0 && <button type="button" className="delivery-action-button" onClick={onDecisions}>核对同版决定原文</button>}
+    <section aria-label="候选版本验证顺序">
+      <h3>候选版本验证顺序</h3>
+      {preview.command_order?.length ? <ol>{preview.command_order.map(({ id, command }) =>
+        <li key={id}><strong>{id}</strong><pre className="plan-task-command" tabIndex={0}><code>{command}</code></pre></li>
+      )}</ol> : <p>本版未列出固定的验证顺序。如需固定顺序，请先在新版本中明确命令顺序，再提交审批。</p>}
+    </section>
     <h3>交付顺序与完成条件</h3>
     {model.modules.map(module => <article className="plan-review-card" key={module.id}>
       <button type="button" className="delivery-action-button" onClick={() => selectTask(module.id)}>{module.id} · {module.title}</button>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from zf.runtime.channel_discussion_contribution import retire_rejected_reviews
 from zf.runtime.channel_fact_replies import fact_reply_refs
 from zf.runtime.channel_member_proposals import apply_member_proposal_event
 from zf.runtime.channel_synthesis_lock import mark_exhausted_synthesis, retire_reconciled_synthesis
@@ -1819,12 +1820,11 @@ def _question_activity(channel: dict[str, Any], event: ZfEvent, thread_id: str) 
 def _apply_discussion_started(channel: dict[str, Any], event: ZfEvent, payload: dict[str, Any]) -> None:
     thread_id = _payload_str(payload, "thread_id") or "main"
     state = _payload_str(payload, "state") or "phase1_blind"
+    if state == "phase1_blind":
+        retire_rejected_reviews(channel, thread_id, event.id)
     channel["discussions"][thread_id] = {
         "thread_id": thread_id,
-        "discussion_id": (
-            _payload_str(payload, "discussion_id")
-            or f"discussion-{event.id.removeprefix('evt-')}"
-        ),
+        "discussion_id": _payload_str(payload, "discussion_id") or f"discussion-{event.id.removeprefix('evt-')}",
         "revision": int(payload.get("revision") or 1),
         "context_digest": _payload_str(payload, "context_digest"),
         "product_mode": normalize_product_discussion_mode(
@@ -2292,6 +2292,9 @@ def _apply_consensus(channel: dict[str, Any], event: ZfEvent, payload: dict[str,
     thread_id = _payload_str(payload, "thread_id") or "main"
     item = channel["consensus"].setdefault(thread_id, {"signed": {}, "blocked": []})
     if event.type == "channel.consensus.proposed":
+        for key in ("human_confirmed_by", "risk_accepted", "confirmed_revision",
+                    "confirmed_readiness_ref", "confirmed_readiness_digest", "revision_pending_since_event_id"):
+            item.pop(key, None)
         item.update({
             "artifact_ref": _payload_str(payload, "artifact_ref"),
             "artifact_digest": _payload_str(payload, "artifact_digest"),

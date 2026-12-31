@@ -279,3 +279,153 @@ def test_local_closure_unions_only_complete_frozen_reader_evidence(tmp_path, pla
         assert {r["sha256"] for r in report["candidate_reader_result_refs"]} == {r["sha256"] for r in refs}
         refs.reverse()
         assert assemble() == report
+
+
+def _staged_plan(tmp_path, monkeypatch, *, separate=False):
+    from tests.test_product_acceptance_agent import current_spec
+
+    spec = current_spec()
+    spec["entrypoints"][0].update(stage="product-acceptance", start_owner="external_qa",
+                                  browser_url=spec["independent_checks"]["browser_url"])
+    journey = spec["user_journeys"][0]
+    journey.update(entrypoint_id="web", verification_owner="candidate_verify")
+    if separate:
+        later = {**journey, "journey_id": "live", "stage": "product-acceptance",
+                 "assertions": [{**journey["assertions"][0], "assertion_id": "live-dom"}]}
+        spec["user_journeys"].append(later)
+        spec["independent_checks"]["journey_id"] = "live"
+    else:
+        for row in journey["assertions"]:
+            row["stage"] = "candidate_verify"
+        journey["assertions"].append({**journey["assertions"][0], "assertion_id": "live-dom",
+                                      "stage": "product-acceptance"})
+    spec["candidate_reader_assignments"] = [
+        {"role_instance": "behavior", "acceptance": [{"task_id": "T1", "acceptance_id": "AC-1"}],
+         "journey_ids": [j["journey_id"] for j in spec["user_journeys"]]},
+    ]
+    monkeypatch.setattr(product, "_spec", lambda **_: spec)
+    return (spec, *product._package(tmp_path))
+
+
+@pytest.mark.parametrize("separate", [True, False])
+def test_only_the_candidate_partition_can_pass_before_live_qa(tmp_path, monkeypatch, separate):
+    from copy import deepcopy
+    from zf.runtime.candidate_reader_report import local_reader_report, scoped_journey_spec
+    from zf.runtime.product_acceptance import validate_product_acceptance_report
+
+    plan = _staged_plan(tmp_path, monkeypatch, separate=separate)
+    spec, _, descriptor = plan
+    original = deepcopy(spec)
+    result, op = _reader(plan, "behavior", "freeze")
+    result.payload.update(output_profile_id="candidate-verify", flow_kind="prd")
+    admitted = bind_product_acceptance_report(result, state_dir=tmp_path, operation=op, source_event_id="check")
+    assert not admitted.issues
+    report = admitted.payload["candidate_reader_journeys"]
+    assert report == product._report(descriptor)
+    expected = {key: report[key] for key in ("workflow_run_id", "task_map_generation", "candidate_ref",
+                                              "target_commit", "product_acceptance_spec_ref",
+                                              "product_acceptance_spec_digest")}
+    with pytest.raises(ValueError, match="misses mandatory"):
+        validate_product_acceptance_report(report, spec=spec, expected=expected)
+    with pytest.raises(ValueError, match="misses mandatory"):
+        local_reader_report(tmp_path, [admitted.descriptor], spec=spec, expected=expected,
+                            package_digest=plan[1]["sha256"], freeze_id="freeze", fanout_id="readers",
+                            flow_kind="prd")
+    for change in ("omit-current", "claim-later"):
+        result, op = _reader(plan, "behavior", "freeze")
+        assertions = result.payload["product_acceptance_report"]["journey_results"][0]["assertion_results"]
+        if change == "omit-current":
+            assertions.pop()
+        else:
+            assertions.append({**assertions[0], "assertion_id": "live-dom"})
+        rejected = bind_product_acceptance_report(result, state_dir=tmp_path, operation=op, source_event_id="bad")
+        assert "assertions" in rejected.issues[-1]["message"]
+    assert spec == original
+    assert [j["journey_id"] for j in scoped_journey_spec(spec, op["candidate_reader_scope"])["user_journeys"]] == [
+        "journey-create"]
+
+
+@pytest.mark.parametrize("fault", ["legacy", "wrong-url", "wrong-entry", "not-external", "no-browser",
+                                    "no-checks", "no-candidate", "no-marker", "conflict"])
+def test_ambiguous_live_stage_retains_every_assertion(tmp_path, monkeypatch, fault):
+    from zf.runtime.candidate_reader_report import scoped_journey_spec
+
+    spec, *_ = _staged_plan(tmp_path, monkeypatch)
+    row = spec["user_journeys"][0]
+    if fault == "legacy":
+        spec["entrypoints"][0].pop("stage")
+    elif fault == "wrong-url":
+        spec["entrypoints"][0]["url"] = "http://other.test/"
+    elif fault == "wrong-entry":
+        row["entrypoint_id"] = "other"
+    elif fault == "not-external":
+        spec["entrypoints"][0]["start_owner"] = "worker"
+    elif fault == "no-browser":
+        for item in row["assertions"][:-1]:
+            item["observation_kind"] = "state"
+    elif fault == "no-checks":
+        spec.pop("independent_checks")
+    elif fault == "no-candidate":
+        for item in row["assertions"][:-1]:
+            item["mandatory"] = False
+    elif fault == "no-marker":
+        row["assertions"][-1].pop("stage")
+        row["assertions"][-1]["statement"] = "Defer this to product-acceptance"
+    elif fault == "conflict":
+        row["stage"] = "product-acceptance"
+    scoped = scoped_journey_spec(spec, {"journey_ids": ["journey-create"]})
+    assert scoped["user_journeys"] == spec["user_journeys"]
+
+
+@pytest.mark.parametrize("fault", ["other-seat", "other-entry", "no-coverage", "conflicting-stage"])
+def test_whole_live_journey_needs_a_frozen_browser_observation_on_the_same_seat(tmp_path, monkeypatch, fault):
+    from zf.runtime.candidate_reader_report import scoped_journey_spec
+
+    spec, *_ = _staged_plan(tmp_path, monkeypatch, separate=True)
+    current, live = spec["user_journeys"]
+    assigned = ["journey-create", "live"]
+    if fault == "other-seat":
+        assigned.remove("journey-create")
+    elif fault == "other-entry":
+        current["entrypoint_id"] = "other"
+    elif fault == "no-coverage":
+        for row in current["assertions"]:
+            row["mandatory"] = False
+    else:
+        live["assertions"][0]["stage"] = "candidate_verify"
+    scoped = scoped_journey_spec(spec, {"journey_ids": assigned})
+    assert live in scoped["user_journeys"]
+
+
+@pytest.mark.parametrize("separate", [True, False])
+@pytest.mark.parametrize("waive", ["journey", "assertion"])
+def test_deferring_live_qa_requires_passing_frozen_observations(tmp_path, monkeypatch, separate, waive):
+    approved = _staged_plan(tmp_path, monkeypatch, separate=separate)
+    result, operation = _reader(approved, "behavior", "freeze")
+    result.payload.update(output_profile_id="candidate-verify", flow_kind="prd")
+    journey = result.payload["product_acceptance_report"]["journey_results"][0]
+    row = journey if waive == "journey" else journey["assertion_results"][0]
+    row["status"] = "waived"
+    rejected = bind_product_acceptance_report(
+        result, state_dir=tmp_path, operation=operation, source_event_id="waived",
+    )
+    assert rejected.issues and "frozen" in rejected.issues[-1]["message"]
+
+
+def test_preflight_rejects_live_journey_without_same_reader_frozen_check(tmp_path, monkeypatch):
+    from zf.runtime.plan_candidate_preflight import _product_acceptance_spec_errors
+
+    spec, *_ = _staged_plan(tmp_path, monkeypatch, separate=True)
+
+    def preflight():
+        return _product_acceptance_spec_errors(
+            spec, task_map={"tasks": [{"task_id": "T1", "acceptance": [{"id": "AC-1"}]}]},
+            manifest={}, flow_kind="prd", state_dir=tmp_path, port_bodies={},
+        )
+
+    assert preflight() == []
+    first, = spec["candidate_reader_assignments"]
+    first["journey_ids"].remove("live")
+    spec["candidate_reader_assignments"].append({**first, "role_instance": "preview", "journey_ids": ["live"]})
+    failures = preflight()
+    assert "same Reader" in str(failures) and "preview" in str(failures)

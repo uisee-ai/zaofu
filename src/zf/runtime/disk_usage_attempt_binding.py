@@ -6,6 +6,7 @@ from zf.core.config.schema import RoleConfig
 from zf.core.state.role_sessions import RoleSessionRegistry
 from zf.core.state.task_attempts import TaskAttemptStore
 from zf.runtime.backend_session_reader import UsageReport
+from zf.runtime.codex_usage_delivery import matches_registered_delivery
 from zf.runtime.task_attempt_liveness import iso_epoch
 from zf.runtime.task_pipeline_attempt_recovery import is_task_pipeline_attempt, task_attempt_identity
 from zf.runtime.workflow_operation import reduce_workflow_operations
@@ -21,6 +22,8 @@ def disk_usage_attempt_binding(runtime, role: RoleConfig, usage: UsageReport | N
     active = [row for row in rows if row.get("status") in {"prepared", "delivering", "sent"}]
     if usage is None:  # A cost capture probe only asks whether the lane has work.
         return (task_attempt_identity(active[0]), True) if len(active) == 1 else ({}, not active)
+    if getattr(usage, "registered_input_unverified", False):
+        return {}, False
     session = getattr(usage, "provider_session_id", "")
     dispatch_scoped = role.role_kind == "reader" and role.lifecycle.reader_context_scope == "dispatch"
     if not session and (dispatch_scoped or getattr(usage, "usage_series_id", "") or getattr(usage, "source_request_id", "")):
@@ -48,7 +51,8 @@ def disk_usage_attempt_binding(runtime, role: RoleConfig, usage: UsageReport | N
     keys = {(row.get("operation_id"), row.get("dispatch_id")) for row in sent}
     dispatches = {}
     hook = None
-    if role.backend == "codex" and role.role_kind == "reader":
+    writer = role.role_kind == "writer" and bool(getattr(usage, "registered_prompt", None))
+    if role.backend == "codex" and (role.role_kind == "reader" or writer):
         for event in events:
             p = event.payload
             if event.type == "codex.hook.user_prompt_submit" and event.actor == role.instance_id:
@@ -61,12 +65,22 @@ def disk_usage_attempt_binding(runtime, role: RoleConfig, usage: UsageReport | N
     for row in sent:
         op = ops.get(row.get("operation_id"), {})
         dispatch = dispatches.get((row.get("operation_id"), row.get("dispatch_id")))
-        if dispatch:
-            owned = (_fanout_owns_physical_send(events, dispatch, row, op, meta, role.instance_id)
-                     and _fanout_owns_usage(
-                         usage, dispatch, hook, row, op, meta, ops, rows,
-                         exclusive_candidate=dispatch_scoped and len(active) == 1,
-                     ))
+        if dispatch and (not writer or op.get("operation_type") == "fanout_writer_child"):
+            if writer and (not hook or hook.causation_id != dispatch.id
+                           or hook.payload.get("session_id") != session
+                           or hook.payload.get("turn_id") != usage.provider_usage_turn_id
+                           or usage.provider_usage_turn_id != usage.registered_prompt[0]
+                           or hook.payload.get("submitted_prompt_sha256") != usage.registered_prompt[2]):
+                continue
+            if not _fanout_owns_physical_send(events, dispatch, row, op, meta, role.instance_id, writer=writer):
+                continue
+            if usage.registered_prompt:
+                owned = len(active) == 1 and matches_registered_delivery(events, usage, dispatch, hook, row, ops)
+            else:
+                owned = _fanout_owns_usage(
+                    usage, dispatch, hook, row, op, meta, ops, rows,
+                    exclusive_candidate=dispatch_scoped and len(active) == 1,
+                )
         elif dispatch_scoped and role.backend == "codex" and is_task_pipeline_attempt(row):
             owned = _pipeline_owns_reader_turn(events, hook, usage, row, op, stage, role.instance_id)
         elif dispatch_scoped:
@@ -144,7 +158,7 @@ def _fanout_owns_usage(usage, dispatch, hook, row, op, meta, ops, rows, *, exclu
                    for other in rows)
 
 
-def _fanout_owns_physical_send(events, dispatch, row: dict, op: dict, meta: dict, role: str) -> bool:
+def _fanout_owns_physical_send(events, dispatch, row: dict, op: dict, meta: dict, role: str, *, writer=False) -> bool:
     """Join the registered WRC and hook to the physical delivery receipt.
 
     Fresh synth occurrences carry the logical attempt, while redrives may
@@ -153,12 +167,15 @@ def _fanout_owns_physical_send(events, dispatch, row: dict, op: dict, meta: dict
     p = dispatch.payload
     key = row.get("dispatch_id")
     task = row.get("task_id")
+    # Writers have a lane-local turn and a linked hook in place of reader context.
+    context_key = meta.get("fanout_context_dispatch_id")
+    context_run = meta.get("fanout_context_trace_id")
     if (not task or not key or not _running_role_operation(op, row, role)
             or op.get("task_id") != task or p.get("operation_id") != row.get("operation_id")
             or p.get("workflow_run_id") != row.get("run_id")
             or (p.get("dispatch_id") or p.get("run_id")) != key
-            or meta.get("fanout_context_dispatch_id") != key
-            or meta.get("fanout_context_trace_id") != row.get("run_id")
+            or ((not writer or context_key) and context_key != key)
+            or ((not writer or context_run) and context_run != row.get("run_id"))
             or any(value and value != task for value in (
                 dispatch.task_id, p.get("task_id"), meta.get("fanout_context_task_id")))
             or (p.get("attempt_id") and p["attempt_id"] not in {row.get("attempt_id"), op.get("active_attempt_id")})

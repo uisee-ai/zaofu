@@ -39,6 +39,7 @@ export function readinessPresentation({
   runStatus: string;
   terminal: string;
 }): { title: string; tone: "error" | "info" | "ok" } {
+  if (requestStatus === "rejected") return { title: "Proposal rejected", tone: "info" };
   if (requestStatus === "preparation_failed") return { title: "Workflow preparation failed", tone: "error" };
   if (requestStatus === "preparation_blocked") return { title: "Project setup required before preparation", tone: "error" };
   if (["synthesis_queued", "synthesis_running"].includes(requestStatus)) return { title: "Preparing workflow configuration", tone: "info" };

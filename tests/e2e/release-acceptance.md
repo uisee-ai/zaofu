@@ -190,3 +190,84 @@ fixtures and real-model delivery separately. Keep the original blocked runs.
    dead-letter escalation should display one failure. Preserve the
    incomplete-data warning on conflicting
    leases, reused terminals or an unproven pending root.
+
+## Verify the 5.2 approval and evidence boundaries
+
+- Submit an edit containing U+3000 for review. Verify the exact text survives
+  confirmation. Exercise an unchanged proposal and an unavailable diff separately.
+- Hold a Plan with one approved browser command and six uncovered checks. Inspect
+  the same Reader and check IDs in both Inbox and Studio. Use the last authorized
+  preflight for the failed attempt. Older records without structured coverage
+  should retain their generic owner wait.
+- Assign a browser journey to a Candidate Reader with an external QA service
+  reserved for product acceptance. Check that the Reader still verifies the
+  candidate and the independent reviewer performs the later browser interaction.
+- In product discovery, compare the admitted Candidate result and envelope with
+  the original fanout. Verify module results against the frozen child authorities.
+  Compare consumed host receipts, output, media index and files by digest. Repeat
+  on an authenticated retry. Change the run, attempt, source digest and role scope
+  independently in isolated fixtures and check that no extra access is granted.
+- On the same entrypoint, separate mandatory frozen observations from a later
+  live interaction using explicit assertion stages or a dedicated later journey.
+  Require the frozen DOM, visual or interaction check in the Candidate report
+  and both phases in the independent report. A prose-only stage description,
+  mismatched preview or missing mandatory frozen check cannot defer an assertion.
+- Review U+3000 on the edited line and on an adjacent line in separate projects.
+  Turn on whitespace visualization. Reject the first edit and verify an empty Git
+  diff, then approve a new request once and compare the exact changed line.
+- For a binary host attachment in the independent Reader manifest, concatenate
+  every required page, decode the data URL and compare all bytes and the source
+  digest against the frozen attachment. Denied scopes, partial reads and image
+  navigation alone must never satisfy the required read.
+- Split a staged live journey and its frozen observation across two Readers.
+  Plan preflight must reject the split. On a corrected assignment, waiving a
+  mandatory frozen journey or assertion must not permit a passing Reader result.
+- Replan with a reviewed, retained module. Check that the current frozen
+  candidate still carries its original Verify report, and that the same
+  report is excluded without the exact retained completion proof.
+
+## 5.2 approval, accounting and collaboration regression checks
+
+- Start Issue Light from Main with a local target and approval before delivery.
+  Confirm Main and Inbox each show one decision for the same run and candidate.
+  Disconnect and reconnect before approving. Check the count clears on both
+  after approval and that an unrelated thread cannot sign for the run.
+- Force a retryable start failure and a final refusal separately. Check the
+  owner, reason and recovery destination on the proposal and work item. Only
+  the retryable case should offer another start.
+- Inspect usage while Writer, Verify and Judge are active. Compare the native
+  turn with the registered session, kernel dispatch and physical send. Include
+  a reader rotation, a conflicting hook and simultaneous attempts. Ambiguous
+  usage must remain unattributed. Replay the blackout watchdog without writing
+  to the source log, including a control with a real usage gap.
+- Open a saved Loop stage after another observation changes its status. Check
+  the stage follows the same run and a fixed Trace link keeps its original
+  sequence. Compare proven recovery, missing admission and a real failure
+  on both cold and cached reads.
+- In Multi Lens, exercise a complete round with no open questions. Reject a
+  stale signature and a cross-review with missing sources. Verify that an
+  explicit restart retires only that thread's rejected review and that a
+  current, complete consensus does not start implementation.
+- In Swarm, open relative, absolute and inline line references in Files. Check
+  the project, line and checkout. Exercise a denied path and stale running
+  history. Fenced examples should stay inert.
+
+## Frozen 5.2 release candidate
+
+- Pin the integrated Git tree, production Web assets and fixture revision.
+  Separate real provider results from synthetic errors, host checks and
+  automated test coverage. Track elapsed time for the eight-hour soak.
+- Reject an incomplete proposal and revise it on the same request. Check the
+  new proposal requires fresh approval. For an explicitly ordered probe set,
+  check real invocation order and deny a stale or contradictory receipt.
+- Follow a delivered change with a linked Issue. Compare the evidence contract
+  and live graph on the same request, revision, digest and run.
+- Reject string-valued risk acceptance. Confirm a document, revise it, replay
+  the old approval, and check that execution needs its own authorization.
+- Interrupt planning, development, review and integration separately. Compare
+  attempt IDs, candidate trees, delivery receipts and branch heads before and
+  after recovery. Observe the terminal run for another 600 seconds.
+- Compare settled-turn usage with raw cost deltas. Count a late sample only
+  with a matching registered native turn, dispatch, anchor and settlement.
+  Keep its event unbound and verify the attempt did not become live again.
+  Check ambiguous histories and absent provider billing separately.

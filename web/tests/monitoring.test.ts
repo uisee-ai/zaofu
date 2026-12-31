@@ -75,6 +75,20 @@ check(traceIndex(rows, defaults, "duration", true).visible.map(r => r.trace_id).
   "Ascending keeps unknown durations last");
 const from = new URLSearchParams({ expected_run: "run-1", request: "req&2", workflow_node: "operation:42", workflow_graph: "modules",
   task: "origin", return_url: "https://invalid.example" });
+const stage = frames[1], refreshed = { ...stage, time: stage.time + 1, status: "verified" };
+const legacyStage = JSON.stringify(["stage", "build", null, stage.time, stage.status]);
+for (const bookmark of [replayIdentity(stage), legacyStage]) {
+  check(savedFrameIndex([frames[0], refreshed], bookmark) === 1, "Restore the unique stage as its latest observation advances");
+  check(savedFrameIndex([stage, refreshed], bookmark) === null, "Never pick one of two stages with the same identity");
+  check(savedFrameIndex([{ ...stage, stage: "other" }], bookmark) === null, "Do not substitute another stage");
+}
+for (const invalid of [
+  ["stage", "build", 1, stage.time, stage.status], ["stage", "build", null, "invalid", stage.status],
+  ["stage", "build", null, stage.time], ["stage", "build", null, stage.time, null],
+  ["condition", "build", null, stage.time, stage.status],
+]) check(savedFrameIndex([refreshed], JSON.stringify(invalid)) === null, "Malformed or unrelated markers must not select a stage");
+check(savedFrameIndex([{ ...frames[0], time: frames[0].time + 1 }], replayIdentity(frames[0])) === null,
+  "Condition bookmarks remain bound to an exact observation");
 const replay = replayIdentity(frames[2]);
 check(replay !== replayIdentity({ ...frames[2], attemptId: "a2" }), "Attempt identity distinguishes retries");
 check(!replay.includes("events") && savedFrameIndex(frames, replay) === 2, "Restore a unique attempt without source paths");

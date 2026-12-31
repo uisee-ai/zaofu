@@ -21,13 +21,69 @@ def reader_fanout_trigger(
     return by_id.get(start.payload.get("trigger_event_id")) if start else None
 
 
-def scoped_journey_spec(spec: Mapping[str, Any], scope: Mapping[str, Any]) -> dict:
+def _candidate_observations(spec: Mapping[str, Any], journeys: list[dict]) -> list[dict]:
+    """Reserve only explicitly staged live QA checks. Full-product admission still uses the full spec."""
+    from zf.runtime.candidate_reader_assignments import external_preview_journey
+    from zf.runtime.product_acceptance_agent import check_policy
+
+    preview = external_preview_journey(spec)
+    live = next((row for row in journeys if row["journey_id"] == preview), None)
+    if not live:
+        return journeys
+    try:
+        entry = check_policy(spec)["entrypoint_id"]
+    except ValueError:
+        return journeys
+    if live.get("entrypoint_id") != entry or live.get("stage") not in (None, "product-acceptance"):
+        return journeys
+    separate = live.get("stage") == "product-acceptance"
+    if separate and any(a.get("stage") not in (None, "product-acceptance") for a in live["assertions"]):
+        return journeys
+    # A live preview cannot replace this Reader's mandatory frozen browser observation.
+    if not any(
+        row.get("entrypoint_id") == entry and row.get("verification_owner") == "candidate_verify"
+        and row.get("stage") in (None, "candidate_verify") and (row is not live if separate else row is live)
+        and assertion.get("mandatory", True) and assertion["observation_kind"] in ("dom", "interaction", "visual")
+        and assertion.get("stage", "candidate_verify" if separate else None) == "candidate_verify"
+        for row in journeys for assertion in row["assertions"]
+    ):
+        return journeys
+    if separate:
+        return [row for row in journeys if row is not live]
+    current = [row for row in live["assertions"] if row.get("stage") != "product-acceptance"]
+    return [{**row, "assertions": current} if row is live else row for row in journeys]
+
+
+def partition_candidate_journeys(spec: Mapping[str, Any], scope: Mapping[str, Any]) -> tuple[dict, bool]:
     """Derive a report view; an explicitly assigned journey is required for this Reader."""
     ids = set(scope["journey_ids"])
     journeys = [{**row, "mandatory": True} for row in spec["user_journeys"] if row["journey_id"] in ids]
     if len(journeys) != len(ids):
         raise ValueError("Candidate Reader scope references an unknown journey")
-    return {**spec, "user_journeys": journeys}
+    projected = _candidate_observations(spec, journeys)
+    return {**spec, "user_journeys": projected}, projected != journeys
+
+
+def scoped_journey_spec(spec: Mapping[str, Any], scope: Mapping[str, Any]) -> dict:
+    return partition_candidate_journeys(spec, scope)[0]
+
+
+def _validate_observations(report: Mapping, spec: Mapping, scope: Mapping, expected: Mapping) -> None:
+    from zf.runtime.product_acceptance import validate_product_acceptance_report
+
+    scoped, deferred = partition_candidate_journeys(spec, scope)
+    validate_product_acceptance_report(report, spec=scoped, expected=expected)
+    if not deferred or report["verdict"] != "passed":
+        return
+    # A waiver cannot stand in for mandatory evidence when live QA is deferred.
+    required = {
+        journey["journey_id"]: {a["assertion_id"] for a in journey["assertions"] if a.get("mandatory", True)}
+        for journey in scoped["user_journeys"]
+    }
+    for row in report["journey_results"]:
+        passed = {a["assertion_id"] for a in row["assertion_results"] if a["status"] == "passed"}
+        if row["status"] != "passed" or not required[row["journey_id"]] <= passed:
+            raise ValueError("deferring live QA requires passing mandatory frozen observations")
 
 
 def _verify_assignment(
@@ -60,8 +116,6 @@ def bind_scoped_report(
     spec: Mapping[str, Any], expected: Mapping[str, str], scope: Mapping[str, Any],
     *, source_event_id: str, persist: bool,
 ) -> Any:
-    from zf.runtime.product_acceptance import validate_product_acceptance_report
-
     role = operation.get("role_instance") or (operation.get("result_identity") or {}).get("role_instance")
     assigned = _verify_assignment(spec, scope, role, expected["target_commit"],
                                   result.get("plan_artifact_package_digest"))
@@ -95,7 +149,7 @@ def bind_scoped_report(
     if scope["journey_ids"] or report is not None:
         if not isinstance(report, Mapping):
             raise ValueError("Candidate Reader must submit its assigned journey observations")
-        validate_product_acceptance_report(report, spec=scoped_journey_spec(spec, scope), expected=expected)
+        _validate_observations(report, spec, scope, expected)
         if result.get("verdict") == "passed" and report["verdict"] != "passed":
             raise ValueError("passed Candidate Reader has a nonpassing journey report")
     for field in ("product_acceptance_required", "product_acceptance_verdict",
@@ -217,7 +271,7 @@ def local_reader_report(
         part = body.get("candidate_reader_journeys") or {}
         if not part and not scope["journey_ids"]:
             continue
-        validate_product_acceptance_report(part, spec=scoped_journey_spec(spec, scope), expected=expected)
+        _validate_observations(part, spec, scope, expected)
         if part["verdict"] != body["verdict"] or part.get("provider_qualification_receipts"):
             raise ValueError("Candidate Reader journey verdict or provider scope differs")
         verdicts.add(part["verdict"])

@@ -30,6 +30,8 @@ def bind_owner_limits(contract: dict[str, Any], message: str) -> str:
             continue
         paths = []
         for part in re.split(r"\s*(?:[,、]\s*(?:and\s+)?|与|和|及|\s+and\s+)\s*", clause, flags=re.I):
+            if paths:
+                part = re.sub(r"^(?:新增|修改|add|edit|modify)\s+", "", part.strip(), flags=re.I)
             path = part.strip().strip("`'\"").removeprefix("./")
             if not _PATH.fullmatch(path) or set(path.split("/")) & {".", "..", ".git"}:
                 return "Specify the complete contract.scope as project-relative files before approval."
@@ -41,6 +43,21 @@ def bind_owner_limits(contract: dict[str, Any], message: str) -> str:
                 or any(set(paths) != set(scope) for paths in lists)):
             return "The proposed contract.scope differs from the owner's file list. Confirm the exact files."
         contract["scope"] = scope
+
+    if contract.get("work_item_kind") == "issue":
+        # A literal scope hint is part of the reviewed evidence, never an IssueFlow setting.
+        surfaces = set(re.findall(
+            r"(?:^|[。；;，,\n]|\.\s+)\s*`?change_surface\s*=\s*(auto|library|backend_library|api|ui|fullstack)"
+            r"`?(?=\s*(?:[。；;，,\n]|\.(?:\s|$)|$))", message,
+        ))
+        if surfaces:
+            evidence = contract.get("evidence_contract", {})
+            if not isinstance(evidence, dict):
+                return "contract.evidence_contract must be an object."
+            surface = next(iter(surfaces))
+            if len(surfaces) > 1 or evidence.get("change_surface", surface) != surface:
+                return "Confirm one change_surface matching the requested Issue."
+            contract["evidence_contract"] = {**evidence, "change_surface": surface}
 
     limits = list(_COMMAND_LIMIT.finditer(message))
     if not limits and TASK_CHECKS_ONLY in (contract.get("constraints") or []):

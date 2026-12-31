@@ -248,6 +248,23 @@ test("local edits show exact changed lines and bind a one-time approval without 
   })]);
 });
 
+test("an ideographic space on an edited line is reviewable and can be made visible", async ({ page }) => {
+  const before = "<p>状态\u3000已批准</p>";
+  const after = "<p>状态\u3000待审批</p>";
+  const input = { path: "public/index.html", start_line: 5, before, after,
+    before_sha256: digest(before), sha256: digest(after) };
+  const { card, allow, answers, reads } = await setup(page, input, undefined, "project_edit");
+  await expect(allow).toBeEnabled();
+  expect(await card.locator("code").allTextContents()).toEqual([before, after]);
+  const whitespace = card.getByRole("checkbox", { name: "显示空白字符" });
+  await whitespace.check();
+  expect(await card.locator("code").allTextContents()).toEqual(["<p>状态⟦U+3000⟧已批准</p>", "<p>状态⟦U+3000⟧待审批</p>"]);
+  await whitespace.uncheck();
+  expect(await card.locator("code").allTextContents()).toEqual([before, after]);
+  expect(answers).toEqual([]);
+  expect(reads).toEqual([]);
+});
+
 test("unknown project_edit input can only be declined", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({ language: "en" })));
   const { card, allow, decline, words, answers, release } = await setup(page, {

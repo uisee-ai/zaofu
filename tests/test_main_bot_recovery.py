@@ -112,6 +112,37 @@ def bind(writer, thread="orders", origin="kernel"):
     }))
 
 
+def test_recovery_shares_current_delivery_review_with_inbox_and_limits_it_to_the_bound_thread(tmp_path):
+    from zf.runtime.operator_inbox import build_operator_inbox
+
+    state = tmp_path / "runtime"
+    state.mkdir()
+    TaskStore(state / "kanban.json").add(Task(id="T1", title="Deliver order"))
+    log = EventLog(state / "events.jsonl")
+    writer = EventWriter(log)
+    bind(writer)
+    web = app(state)
+    payload = {"workflow_run_id": "run", "target_commit": "a" * 40, "branch": "dev"}
+    claim = ZfEvent(type="run.goal.completion.claimed", origin="kernel", payload=payload)
+    writer.append(claim)
+    hold = ZfEvent(type="run.goal.completion.blocked", origin="kernel", causation_id=claim.id,
+                   payload={**payload, "blockers": ["pre_delivery_human_approval"]})
+    writer.append(hold)
+    item, = build_operator_inbox(state, log.read_all())["pending"]
+    recovery = view(web)
+    assert not recovery["pending"]
+    run, = recovery["runs"]
+    assert run["delivery_review"] == {
+        "event_id": item["created_event_id"], "summary": item["summary"], "action": "approve_delivery",
+    }
+    assert run["request_id"] == item["request_id"]
+    assert web.get(URL.replace("orders", "cart"), headers=AUTH).json()["runs"] == []
+    assert log.read_all()[-1].id == hold.id
+    writer.append(ZfEvent(type="run.delivery.approved", origin="kernel", payload=payload))
+    assert not build_operator_inbox(state, log.read_all())["pending"]
+    assert "delivery_review" not in view(web)["runs"][0]
+
+
 def confirm(retry):
     return {**{k: retry[k] for k in ("operation_id", "version", "next_stage", "run_id")},
             "reason": "Repaired timeout", "confirmed": True}

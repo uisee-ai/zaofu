@@ -12,7 +12,7 @@ async function openPanel(page: Page) {
   await expect(page.getByTestId("mb-recovery-worker")).toHaveCount(2);
 }
 
-async function setup(page: Page) {
+async function setup(page: Page, delivery?: { action: string }) {
   const { errors } = await installUiFixture(page);
   const scope = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review" };
   const answers: Record<string, unknown>[] = [];
@@ -22,6 +22,12 @@ async function setup(page: Page) {
     kind: "tool_approval", question: "Edit " + thread_id + ".ts", scope: "workspace-" + thread_id,
     created_at: "2026-12-01T00:0" + i + ":00Z",
   }));
+  if (delivery) {
+    pending.length = 0;
+    await page.route("**/operator/inbox", route => route.fulfill({ json: {
+      summary: { action_required_pending: delivery.action ? 1 : 0 },
+    } }));
+  }
   await page.route("**/main-bot/overview*", route => route.fulfill({ json: {
     ...scope, default_thread_id: "cart", counts: {}, child_activities: [], git_hooks: {},
     threads: ["cart", "orders"].map(thread_id => ({ thread_id, title: thread_id, bucket: "needs_you" })),
@@ -45,7 +51,8 @@ async function setup(page: Page) {
     const thread_id = route.request().url().split("/").at(-2);
     const event_id = retries.length ? "evt-retry" : "";
     return route.fulfill({ json: {
-      ...scope, thread_id, pending, runs: [{ run_id: "run-orders", status: "running", request_id: "req-1", request_revision: 2 }],
+      ...scope, thread_id, pending, runs: [{ run_id: "run-orders", status: "running", request_id: "req-1", request_revision: 2,
+        delivery_review: delivery?.action ? { event_id: "evt-review", summary: "dev · a12345678901", action: delivery.action } : undefined }],
       workers: [
         { operation_id: "impl", task_id: "T1", role: "builder", stage: "impl", status: "settled",
           verdict: "passed", cost_usd: 0.23, commit: "aabbcc", event_id: "evt-built" },
@@ -122,4 +129,38 @@ test("execution, retry confirmation and evidence review remain separate", async 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("results/timeout.json");
   await page.screenshot({ path: info.outputPath("delivery-review.png") });
   expect(errors).toEqual([]);
+});
+
+test("run status links the single current delivery review and clears it on reconnect", async ({ page }, info) => {
+  const review = { action: "approve_delivery" };
+  const { answers, retries, errors } = await setup(page, review);
+  const panel = page.getByTestId("mb-recovery");
+  const link = panel.getByRole("link", { name: /Approve local merge/ });
+  const badge = page.getByRole("button", { name: "Inbox", exact: true }).locator(".rail-nav-badge");
+  await expect(badge).toHaveText("1");
+  await expect(panel).toContainText("Needs your decision · 1");
+  await expect(panel).not.toContainText("No pending decisions");
+  await expect(link).toContainText("dev · a12345678901");
+  await expect(link).toHaveAttribute("href", "/?project=ui-review&page=workflows&request=req-1&expected_run=run-orders");
+  await page.screenshot({ path: info.outputPath("pending-delivery.png") });
+  review.action = "confirm_delivery";
+  await panel.getByRole("button", { name: "Refresh" }).click();
+  await expect(panel.getByRole("link", { name: /Verify delivery/ })).toHaveCount(1);
+  await expect(link).toHaveCount(0);
+  const reads: string[] = [];
+  page.on("request", req => {
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/operator/inbox") || path.endsWith("/recovery")) reads.push(path);
+  });
+  review.action = "";
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(badge).toHaveCount(0, { timeout: 2500 });
+  await expect(panel).toContainText("Needs your decision · 0");
+  await expect(panel).toContainText("No pending decisions");
+  await expect(panel.getByRole("link")).toHaveCount(0);
+  expect(reads).toContain("/api/projects/ui-review/operator/inbox");
+  expect(reads).toContain("/api/projects/ui-review/main-bot/threads/cart/recovery");
+  expect(reads.every(path => path.startsWith("/api/projects/ui-review/"))).toBe(true);
+  await page.screenshot({ path: info.outputPath("cleared-delivery.png") });
+  expect([...answers, ...retries, ...errors]).toEqual([]);
 });

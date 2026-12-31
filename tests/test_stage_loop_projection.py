@@ -415,3 +415,49 @@ def test_subscriber_chains_stop_at_the_first_unmatched_suffix() -> None:
     events.extend((seq, ZfEvent(type="verify.failed")) for seq in range(3, 103))
     assert [chain["result_seq"] for chain in _subscriber_chains(events)] == [2]
     assert events.suffix_reads <= 2
+
+
+@pytest.mark.parametrize("variant,terminal,failures", [
+    ("admitted", 40792, 0), ("semantic-failure", 40792, 1), ("no-receipt", 40295, 1),
+    ("no-admission", 40295, 1), ("dispatch-conflict", 40295, 1), ("extra-terminal", 40295, 1),
+    ("untrusted", 40295, 1), ("wrong-source", 40295, 1), ("same-attempt-other-task", 40295, 1),
+    ("duplicate-admission", 40295, 1),
+])
+def test_loop_reports_only_proven_shadow_expiry_reconciliation(tmp_path, variant, terminal, failures):
+    from tests.test_sdlc_graph import shadow_expiry_rows
+
+    rows = shadow_expiry_rows()
+    receipt = rows[-1][1]
+    if variant == "semantic-failure":
+        receipt.type = "task.attempt.failed"
+        receipt.payload.update(status="failed", source_event_type="flow.discovery.child.failed",
+                               failure_class="semantic_result_failed")
+    elif variant == "no-receipt":
+        rows.pop()
+    elif variant == "no-admission":
+        rows.pop(2)
+    elif variant == "dispatch-conflict":
+        receipt.payload["dispatch_id"] = "other"
+    elif variant == "extra-terminal":
+        rows.append((40793, receipt))
+    elif variant == "untrusted":
+        receipt.origin = "worker"
+    elif variant == "wrong-source":
+        receipt.payload["source_event_id"] = "other"
+    elif variant == "same-attempt-other-task":
+        receipt.payload["task_id"] = "other"
+    elif variant == "duplicate-admission":
+        rows.insert(3, (40751, rows[2][1]))
+
+    view = build_loop_view(tmp_path, events=rows)
+    timeline = view["timeline"]
+    task = timeline["tasks"][0]
+    attempt, = task["attempts"]
+    assert timeline["failed_attempt_count"] == task["fails"] == failures
+    assert task["counted"] == 1 and not attempt["open"]
+    assert attempt["terminal"]["seq"] == terminal
+    if terminal == 40792:
+        signal, = task["signals"]
+        assert signal["seq"] == 40295 and signal["type"] == "task.attempt.failed"
+        assert "40792" in signal["reason"]
+    assert "private-" not in repr(timeline)

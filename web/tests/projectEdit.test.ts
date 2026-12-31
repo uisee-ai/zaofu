@@ -15,6 +15,7 @@ deepStrictEqual(changedLines(input.before, 12), [
 deepStrictEqual(changedLines(input.after, 12), [{ number: 12, content: "\treturn 2;", ending: "" }]);
 deepStrictEqual(changedLines("", 12), []);
 for (const delta of [
+  { before: "待\u3000审批", after: "已\u3000批准" },
   { before: "" }, { after: "" }, { before: "\n".repeat(79), after: "\n" },
   { before: "", after: "🙂".repeat(2048) },
 ]) deepStrictEqual(parse(delta), { ...input, ...delta });
@@ -25,6 +26,7 @@ for (const delta of [
 ]) strictEqual(projectEditInput({ ...request, ...delta }), null);
 
 for (const delta of [
+  { before: "a\u2028b" }, { after: "x\u2067" }, { path: "a\u3000b.js" },
   { path: "../server.mjs" }, { path: "/absolute.js" }, { path: ".hidden/app.js" }, { path: "bad\\app.js" },
   { path: "中".repeat(171) + ".py" }, { after: "\u200b" },
   { path: "settings.yaml" }, { before_sha256: "new" }, { sha256: "abc" }, { sha256: input.before_sha256 },

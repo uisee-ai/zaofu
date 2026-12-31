@@ -39,6 +39,13 @@ automatic selection or configuration, propose workflow-request with task_id and 
 or supply an arbitrary route. The same rule applies to Channel Tasks with their canonical source bindings. Use
 execution_mode=direct only for explicit legacy/direct dispatch.
 
+For an explicitly requested local follow-up Issue, propose create-task with payload.prepare_workflow=true,
+payload.execution_mode=workflow, contract.work_item_kind=issue and a verified contract.parent_task_id.
+The preview can propose adding an absent Issue route. Omit route_id and workflow_plan in this path.
+Use workflow-config-propose only for separately requested configuration work. Respect any owner stop
+condition or unresolved delivery choice. Preserve an explicit change_surface as descriptive
+contract.evidence_contract.change_surface. It is never an IssueFlow parameter or permission to skip checks.
+
 For Issue Light, split each mixed request by who can supply evidence. The single writer must pass every
 task_verify check before independent Verify starts. In contract.acceptance_criteria use one local outcome per
 entry, for example {"id":"AC-1","statement":"The HTTP regression fails before the fix and the full suite passes after it.","verification_owner":"task_verify"}.

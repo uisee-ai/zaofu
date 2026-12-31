@@ -132,6 +132,18 @@ def build_plan_preview(
     artifacts, artifacts_error = preview_package_artifacts(
         payload, state_dir=state_dir, project_root=project_root,
     )
+    command_order = []
+    matrix_port = next((item for item in artifacts if item["name"] == "test_matrix"), None)
+    if matrix_port:
+        from zf.runtime.candidate_probe_order import matrix_order
+
+        try:
+            matrix = json.loads(read_preview_artifact(
+                matrix_port["ref"], state_dir=state_dir, project_root=project_root, digest=matrix_port["sha256"],
+            ))
+            command_order = matrix_order(matrix)
+        except (OSError, TypeError, ValueError) as exc:
+            artifacts_error = artifacts_error or str(exc)
     preview_bundle, preview_bundle_error = read_plan_preview_bundle(
         payload,
         state_dir=state_dir,
@@ -310,6 +322,7 @@ def build_plan_preview(
         "source_event_id": _event_id(bound_source) or _event_id(source_event),
         "artifacts": artifacts,
         "artifacts_error": artifacts_error,
+        **({"command_order": command_order} if command_order else {}),
         "content_profile": preview_author_profile(
             state_dir, events, bound_source, plan_ref=markdown_ref, markdown=markdown,
             fallback=str(preview_bundle.get("content_profile")

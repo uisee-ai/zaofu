@@ -72,7 +72,7 @@ export function ChannelConsensusControl({ selection, artifactRef, consensus, act
           {readiness.gaps.length ? <><p>未解决项</p><ul>{readiness.gaps.map((item, index) => <li key={index}>{describe(item)}</li>)}</ul></> : null}
           {readiness.risks.length ? <><p>风险</p><ul>{readiness.risks.map((item, index) => <li key={index}>{describe(item)}</li>)}</ul></> : null}
           {!reviewBlocked ? <label><input type="checkbox" checked={accepted} disabled={disabled || !!sent}
-            onChange={event => setAccepted(event.target.checked)} />{planningOnly ? "我允许在分别批准 Task 和 Workflow 后执行，并接受本版本列明的风险。" : "我接受本版本上列未解决项和风险；Task 创建及 Workflow 启动仍需分别批准。"}</label> : null}
+            onChange={event => setAccepted(event.target.checked)} />{planningOnly ? "我允许在分别批准 Task 和 Workflow 后执行，并接受本版本列明的风险。" : "我接受本版本上列未解决项和风险，并允许在分别批准 Task 和 Workflow 后执行。"}</label> : null}
         </>}
     </section> : null}
     {errorMessage && <p role="alert">{errorMessage}</p>}
@@ -96,7 +96,10 @@ export function ChannelConsensusControl({ selection, artifactRef, consensus, act
           <button className="icon-button primary" type="submit" disabled={disabled || !blocker.trim()}>提交修改意见</button>
         </div>
       </form> : <div className="prd-decision-bar">
-        <span>{!actionReady ? "当前为只读会话" : unassessed ? "尚未评估就绪度，暂不能批准" : `仅确认 v${selection.revision} 的需求范围，不会创建任务或开始执行`}</span>
+        <span>{!actionReady ? "当前为只读会话" : unassessed ? "尚未评估就绪度，暂不能批准"
+          : accepted ? "接受风险后仍须分别批准 Task 和 Workflow，本次不会创建任务或开始执行"
+          : needsRisk ? "确认此版本需明确接受风险。如不接受，请要求修改"
+          : `仅确认 v${selection.revision} 的需求范围，不会创建任务或开始执行`}</span>
         <button className="icon-button" type="button" disabled={disabled} onClick={() => { setEditing(true); setErrorMessage(""); }}>要求修改</button>
         <button className="icon-button primary" type="button" data-testid="channel-approve-prd"
           disabled={disabled || unassessed || (needsRisk && (!readiness || !accepted || Boolean(error))) || (planningOnly && accepted && (!readiness || Boolean(error)))}

@@ -432,10 +432,20 @@ def read_attempt_artifact(
     except (OSError, ValueError, KeyError) as exc:
         raise ArtifactReadError(str(exc)) from exc
     digest = hashlib.sha256(raw).hexdigest()
+    from zf.runtime.artifact_input_index import binary_input
     from zf.runtime.artifact_text_codec import decode_artifact_text
 
     try:
-        decoded = decode_artifact_text(raw, json_path)
+        if (json_path == "$" and source_id.startswith("verified-host-file-")
+                and source.get("kind") == "container_media_projection" and binary_input(source)):
+            # Deliver every byte through the normal paged read path. Indexing the
+            # image or inspecting a thumbnail alone never satisfies the read.
+            import base64
+
+            media = "image/png" if raw.startswith(b"\x89PNG\r\n\x1a\n") else "application/octet-stream"
+            decoded = f"data:{media};base64," + base64.b64encode(raw).decode("ascii")
+        else:
+            decoded = decode_artifact_text(raw, json_path)
     except ValueError as exc:
         raise ArtifactReadError(str(exc)) from exc
     selected = _select_json_path(decoded, json_path)

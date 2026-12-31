@@ -3,6 +3,7 @@ import { ArrowUpRight, ClipboardCopy, RefreshCw, RotateCcw } from "lucide-react"
 import { WorkflowWaits } from "../workflow/WorkflowWaits";
 import { mbFetch } from "../../api/mainBotClient";
 import { useUiPreferences } from "../../app/UiPreferences";
+import { onPageChange } from "../../app/pageChanges";
 import { decisionChange, deliverySummary, type Decision, type Recovery, type Retry, type Worker } from "./mainBotRecovery";
 import "./RecoveryPanel.css";
 
@@ -158,34 +159,48 @@ export function RecoveryPanel({ projectId, threadId, checkoutId, onThread, onDra
   const [response, setResponse] = useState<Recovery>();
   const [refresh, reload] = useState(0);
   const [loading, setLoading] = useState(false);
+  const reading = useRef(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const path = "/threads/" + encodeURIComponent(threadId) + "/recovery";
   const query = checkoutId ? "?checkout_id=" + encodeURIComponent(checkoutId) : "";
   const activeRetry = useRef<AbortController>();
   const view = response?.project_id === projectId && response.thread_id === threadId ? response : undefined;
   const { choose, notice } = useOriginalCard(projectId, threadId, view);
+  const deliveries = view?.runs.flatMap(run => run.delivery_review ? [{
+    ...run.delivery_review, run: run.run_id, request: run.request_id,
+  }] : []) ?? [];
+  const decisionCount = view ? view.pending.length + deliveries.length : undefined;
 
   useEffect(() => {
     const update = () => reload(n => n + 1);
+    const unsubscribe = onPageChange(projectId, "inbox", async () => update(), () => reading.current);
     window.addEventListener(decisionChange, update);
-    return () => window.removeEventListener(decisionChange, update);
-  }, []);
+    return () => {
+      unsubscribe();
+      window.removeEventListener(decisionChange, update);
+    };
+  }, [projectId, threadId, checkoutId]);
   useEffect(() => {
     setMessage("");
     setError("");
+    setReadError("");
     setResponse(undefined);
     return () => activeRetry.current?.abort();
   }, [projectId, threadId, checkoutId]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    reading.current = true;
     setLoading(true);
     mbFetch<Recovery>(projectId, path + query, { signal }).then(data => {
-      if (!signal.aborted) setResponse(data);
+      if (!signal.aborted) { setReadError(""); setResponse(data); }
     }).catch(err => {
-      if (!signal.aborted) { setError(String(err)); setResponse(undefined); }
-    }).finally(() => { if (!signal.aborted) setLoading(false); });
+      if (!signal.aborted) { setReadError(String(err)); setResponse(undefined); }
+    }).finally(() => {
+      if (!signal.aborted) { reading.current = false; setLoading(false); }
+    });
     return () => controller.abort();
   }, [projectId, path, query, refresh]);
 
@@ -206,12 +221,13 @@ export function RecoveryPanel({ projectId, threadId, checkoutId, onThread, onDra
 
   return <div className="mb-recovery" data-testid="mb-recovery">
     <header>
-      <strong>{t("Needs your decision")} · {view?.pending.length ?? "…"}</strong>
+      <strong>{t("Needs your decision")} · {decisionCount ?? "…"}</strong>
       <button type="button" className="mb-btn-ghost mb-btn-sm" disabled={loading}
         onClick={() => { setError(""); setMessage(""); reload(n => n + 1); }}>
         <RefreshCw size={13} />{t("Refresh")}
       </button>
     </header>
+    {readError && <p role="alert">{readError}</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {message && <p role="status">{message}</p>}
@@ -226,8 +242,15 @@ export function RecoveryPanel({ projectId, threadId, checkoutId, onThread, onDra
         {item.scope && <div>{item.scope}</div>}
         <small>{item.created_at} · {item.digest?.slice(0, 12) || item.id}</small>
       </button>)}
+      {deliveries.map(item => <a key={item.event_id} className="mb-decision"
+        href={`/?${new URLSearchParams({ project: projectId, page: "workflows", request: item.request, expected_run: item.run })}`}>
+        <header><strong>{t(item.action === "approve_delivery" ? "Approve local merge" : "Verify delivery")}</strong>
+          <ArrowUpRight size={15} /></header>
+        <div>{item.summary}</div>
+        <small>{item.request}</small>
+      </a>)}
       <WorkflowWaits projectId={projectId} waits={view.runs.flatMap(run => run.activity?.owner_waits || [])} />
-      {!view.pending.length && !view.runs.some(run => run.activity?.owner_waits?.length) && <small>{t("No pending decisions")}</small>}
+      {!decisionCount && !view.runs.some(run => run.activity?.owner_waits?.length) && <small>{t("No pending decisions")}</small>}
       <Delivery view={view} key={threadId} />
       <strong>{t("Execution in this thread")} · {view.workers.length}</strong>
       {view.runs.map(run => <small key={run.run_id}>

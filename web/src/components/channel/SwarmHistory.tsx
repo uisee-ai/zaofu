@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, ChevronRight, Filter, List, Network, Pause, Play, Search, SkipBack, SkipForward, Users, X } from "lucide-react";
 import { formatDateTime } from "../../lib/uiPreferences";
 import { SwarmAvatar } from "../main-bot/TeamIdentity";
-import { MarkdownText } from "../agent-session/MarkdownText";
+import { SwarmMarkdown } from "./SwarmEvidenceSummary";
 import { useTeamText } from "../main-bot/useAgentTeam";
 import type { Board, Post } from "./SwarmBoard";
 import { SwarmGraph, senders } from "./SwarmGraph";
@@ -23,6 +23,7 @@ export function useLabels() {
     paused:l("已暂停","Paused"), superseded:l("已作废","Superseded"),
     awaiting_check:l("等待批准测试","Awaiting test approval"),
     cancelled:l("已取消","Cancelled"), detached:l("已脱离看板，查看成员记录","Detached · See member history"),
+    awaiting_resume:l("回合已完成，等待决策","Completed · Awaiting decision"),
     running:l("运行中","Running"), answered:l("已回答","Answered"), pass:l("复核通过","Passed"),
   };
   return labels;
@@ -31,10 +32,10 @@ export function useLabels() {
 function Reply({text}:{text:string}) {
   const l=useTeamText();
   const [expanded,show]=useState(false);
-  if (text.length<120 && !text.includes("\n")) return <MarkdownText content={text}/>;
+  if (text.length<120 && !text.includes("\n")) return <SwarmMarkdown content={text}/>;
   const preview=text.replace(/`{3}\w*\n/g,"").replace(/[*`#]+/g,"").trim();
   return <>
-    {expanded ? <MarkdownText content={text}/> : <div className="zs-excerpt">{preview.slice(0,160)}</div>}
+    {expanded ? <SwarmMarkdown content={text}/> : <div className="zs-excerpt">{preview.slice(0,160)}</div>}
     <button className="zs-more" aria-expanded={expanded} onClick={()=>show(!expanded)}>
       {expanded ? l("收起回复","Show less") : l("展开回复","Read more")}
     </button>
@@ -82,7 +83,7 @@ function Posts({board,posts,replay,dates,firstNew}:{
         "Still running after two minutes. Inspect the member. No duplicate dispatch.")}</p>}
       {!p.answer && p.body && <p className="zs-brief">{p.body}</p>}
       {p.answer && p.stage==="draft" ? <details><summary>{l("查看候选稿","View candidate")}</summary>
-        <MarkdownText content={p.answer}/></details>
+        <SwarmMarkdown content={p.answer}/></details>
         : p.answer && (replay || p.stage!=="summary") && <Reply text={p.answer}/>}
       <details className="zs-evidence">
         <summary>{p.ref ? l("回复","Reply to")+" #"+p.ref+" · " : ""}{l("任务与依据","Brief and evidence")}</summary>
@@ -129,7 +130,7 @@ function Members({board,visit}:{board:Board;visit?:Visit}) {
     const paused=board.pause?.member===id;
     const active=board.phase==="pending" && task && ["running","reserved","queued","testing","awaiting_check"].includes(task.state);
     const status=retired ? l("已退出","Retired") : paused ? l("暂停","Paused")
-      : active ? labels[task.state] : board.lite && task?.state==="answered" ? l("已提交","Submitted") : board.progress?.authors[name]?.verified ? labels.pass : l("待命","Standing by");
+      : active || task?.state==="awaiting_resume" ? labels[task.state] : board.lite && task?.state==="answered" ? l("已提交","Submitted") : board.progress?.authors[name]?.verified ? labels.pass : l("待命","Standing by");
     const rank=retired ? 3 : id===board.coordinator ? 0 : active || paused ? 1 : 2;
     return {id,name,role,model,last,task,status,rank};
   }).filter(row=>[row.name,row.role,row.model].join(" ").toLowerCase().includes(term.trim().toLowerCase()))
