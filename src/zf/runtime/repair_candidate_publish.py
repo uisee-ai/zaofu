@@ -19,8 +19,10 @@ def _changed_paths(root: Path, base: str) -> list[str]:
 
 
 def publish_repair_candidate(*, writer, state_dir: Path, harness: Path, root: Path,
-                             payload: dict, contract: dict, policy) -> str:
-    if not (policy.enabled and policy.publish_candidate and policy.apply_policy == 'verified_checkpoint_apply'):
+                             payload: dict, contract: dict, policy, supervised: bool = False) -> str:
+    if not (policy.enabled and policy.publish_candidate and (
+            policy.apply_policy == 'verified_checkpoint_apply'
+            or (supervised and policy.apply_policy == 'proposal_only'))):
         return ''
     with locked_path(state_dir / 'locks' / 'repair-candidate-publish'):
         if (root.is_symlink() or root.resolve() != root or Path(git(root, 'rev-parse', '--show-toplevel')) != root
@@ -29,9 +31,13 @@ def publish_repair_candidate(*, writer, state_dir: Path, harness: Path, root: Pa
                     harness, 'rev-parse', '--path-format=absolute', '--git-common-dir')):
             raise ValueError('repair candidate is not the dispatched harness worktree')
         base = payload['base_commit']
+        branch = str(payload.get('branch') or '')
+        workspace_mode = str(payload.get('workspace_mode') or '')
+        head_branch = git_read(root, 'symbolic-ref', '--short', 'HEAD').stdout.strip()
+        detached_allowed = workspace_mode in {'detached', 'slot_pool'} and not head_branch
         if (contract['base_commit'] != base or git(root, 'rev-parse', 'HEAD') != base
-                or git(root, 'symbolic-ref', '--short', 'HEAD') != payload['branch']
-                or not payload['branch'].startswith('self-repair/')):
+                or not branch.startswith('self-repair/')
+                or (not detached_allowed and head_branch != branch)):
             raise ValueError('repair candidate branch/base binding changed')
         hooks = Path(git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'))
         if (git_read(root, 'config', '--get', 'core.hooksPath').stdout.strip()
@@ -67,7 +73,11 @@ def publish_repair_candidate(*, writer, state_dir: Path, harness: Path, root: Pa
             'repair_contract_digest': payload['repair_contract_digest'], 'base_commit': base,
             'branch': payload['branch'], 'paths': names})
         result = _commit(root, {**body, 'manifest_digest': key}, source_snapshot=snapshot)
+        from zf.runtime.rsi_worktree_lifecycle import materialize_private_ref, repair_private_ref_name
+
+        repair_ref = str(payload.get('repair_ref') or repair_private_ref_name(branch))
+        materialize_private_ref(harness, ref_name=repair_ref, commit=result['source_commit'])
         writer.emit('runtime.action.attempt.completed', actor='zf-self-repair', causation_id=start.id,
             payload={'action': 'repair-candidate-publish', 'repair_publish_digest': key,
-                     **result, 'product_verdict': 'not_evaluated'})
+                     'repair_ref': repair_ref, **result, 'product_verdict': 'not_evaluated'})
         return result['source_commit']

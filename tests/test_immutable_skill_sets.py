@@ -150,3 +150,15 @@ def test_project_shared_mode_avoids_copying_project_skills_and_isolates_external
     manifest = json.loads((state_dir / "workdirs" / "verify-lane-1" / "runtime" / "skills-manifest.json").read_text())
     assert manifest["project_shared_skills"] == ["proj-guide"]
     assert manifest["external_immutable_skills"] == ["zf-verify-rules"]
+
+def test_sync_excludes_unpublished_and_role_only_entries(tmp_path: Path) -> None:
+    for name in ("auto", "explicit", "role", "other"):
+        _write_skill(tmp_path, name, "method")
+    (tmp_path / "skills/publication.json").write_text(json.dumps({
+        "schema_version": "zf-skill-publication.v1",
+        "developer_mirrors": ["auto"], "explicit_only": ["explicit"], "role_or_on_demand": ["role"],
+    }))
+    result = sync_project_skill_entrypoints(tmp_path)
+    for directory in (".agents/skills", ".claude/skills"):
+        assert {p.name for p in (tmp_path / directory).iterdir()} == {"auto", "explicit"}
+    assert result["agents"] == result["claude"] == result["source"]

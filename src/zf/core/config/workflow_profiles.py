@@ -163,7 +163,7 @@ _TASK_MAP_CONTRACT_INSTRUCTIONS = [
     "Plan handoff hard contract: preserve explicit Appendix/task acceptance mappings exactly; never round-robin ids or emit shared placeholder trace statements. Every trace row needs its source id, meaningful requirement statement, owning task(s), and evidence status; missing mapping is rework and cannot claim derived_plan_full.",
     "Plan handoff hard contract: carry named UI/UX boundaries into the integration task, preserving the exact screens and interaction requirements named in the authority.",
     "Plan review contract: the human approval entry must bind PRD user outcomes, SDD boundaries and input/output or data/event contracts, TDD expected results and evidence paths, and a stable Decision Register with affected-task and blocker impact; a task title, source excerpt, or command name alone is insufficient.",
-    "Plan review contract: `owner_decision_items` must agree with the bound Decision Register; if the payload omits them, preserve the register through an explicit artifact/ref and let Critic request rework when the register cannot be reconstructed.",
+    "Plan review contract: `owner_decision_items` must agree with the bound Decision Register. If the payload omits them, preserve the register through an explicit artifact/ref. Flag any unresolved decisions before submission.",
     "Plan handoff hard contract: produce source-index.v1 and expose source_index_ref or a source_index plan port; every task needs source_key, source_ref, and source_excerpt.",
     "Goal handoff hard contract: explicit mandatory goal_claims must be mapped through task goal_claim_ids to structured acceptance criteria and verification command ids; every command and acceptance criterion needs an owner and tier.",
     "Product planning contract: slice normal tasks by runnable user journey across the layers it needs, not by backend/frontend/test-only horizontal ownership; each slice owns its focused implementation and evidence.",
@@ -177,17 +177,14 @@ _PRD_TASK_MAP_ONLY_INSTRUCTIONS = [
     "Every task must reference the frozen PRD's numbered acceptance IDs directly (`covers_ac` / `acceptance_criteria` / `validation.commands[].acceptance_ids`), declare non-overlapping `allowed_paths` across parallel tasks, and include executable verification commands.",
     "Only include a brief `shared_contracts` section when multiple tasks share a new interface; for a single-task PRD, emit one focused task without artificial splitting.",
     "Include top-level `change_surface` (`library` | `api` | `ui` | `fullstack`) so downstream verification skips unnecessary UI flow-discovery on library-only changes.",
-    "Do not write files into `docs/plans/` inside the read-only repo; submit `task_map` inline via `plan_ports` (`logical_name: task_map`, `schema_version: task-map.v1`, `body: {...}`) and a concise `plan_md` inside your result submission—the Kernel materializes `task_map_ref` and `plan_artifact_ref` automatically.",
+    "Do not write files into `docs/plans/` inside the read-only repo; submit `task_map` inline via `plan_ports` (`logical_name: task_map`, `schema_version: task-map.v1`, `body: {...}`) and a concise `plan_md` inside your result submission. The Kernel materializes `task_map_ref` and `plan_artifact_ref` automatically.",
     "Task-map hard contract: write valid JSON with top-level `schema_version` exactly `task-map.v1`, non-empty `tasks`, acyclic `blocked_by`, exclusive `allowed_paths`, and executable `validation.commands` (or `verification`).",
 ]
 
 
 _PRD_PLAN_INSTRUCTIONS = [
-    "Convert the completed PRD scan into a machine-readable task_map and a human-readable plan.",
     "The task_map must be JSON and must contain implementable tasks with stable ids, owned paths, acceptance criteria, and verification.",
     "Do not treat unimplemented product requirements as plan failure; they belong in the task_map.",
-    "Read artifact_package.task_input_policy in the effective flow metadata. When task-scoped-v1 is selected, every Task must declare evidence_contract.plan_input_selection; produce execution_spec and task_execution_input plus the full acceptance/test/real-E2E matrices. Follow zf-yoke-planner-role-context for complete shared and task-specific obligations; do not leave this policy implicit.",
-    *_TASK_MAP_CONTRACT_INSTRUCTIONS,
 ]
 
 _ISSUE_TRIAGE_INSTRUCTIONS = [
@@ -210,7 +207,7 @@ _FINAL_JUDGE_INSTRUCTIONS = [
     "This is a read-only Thin Judge. Synthesize only the admitted planning, candidate verification, residual-gap, waiver, and closure-fact refs supplied in the briefing.",
     "Do not edit the product tree, rerun tests/builds, create gap tasks, or mutate workflow truth. Missing or unreadable admitted refs are a blocked result, not permission to inspect the product from scratch.",
     "Return one machine-readable top-level `goal_closure_result` with schema_version `goal-closure-result.v1`; bind workflow_run_id, goal_id, flow_kind, task_map_generation, target_commit, objective_ref, goal_claim_set ref/digest, planning/candidate refs, closure fact ref/digest, and every canonical goal claim.",
-    "Use verdict passed only when every mandatory claim is closed or explicitly waived with admitted supporting refs. Use rejected for semantic gaps and blocked for external/human or unavailable-input blockers.",
+    "Pass pre-delivery review only when every mandatory claim is closed or explicitly waived with admitted evidence, except the exact post_delivery_claims pinned by the kernel in the closure fact. Keep only those claims open with evidence_stage post_delivery and empty supporting_result_refs. They require separate human confirmation after delivery. Use rejected for semantic gaps and blocked for external/human or unavailable-input blockers.",
     "A semantic rejected/blocked verdict is still a successfully executed Judge call: emit the configured child success event so the Kernel semantic router, not fanout retry, owns recovery.",
     "When Product Acceptance is required, read and copy the exact current spec/report refs and digests from the briefing. Reject a deterministic failed journey, block a missing/stale report, and leave missing/expired/failed Provider qualification to the Kernel external-wait gate without consuming semantic rework.",
 ]
@@ -1510,8 +1507,11 @@ def _expand_product_flow_light(
         verify_backend=verify_backend,
         role_defaults=role_defaults,
     )
-    if _role_skills(bundles, "impl"):
-        lane_template["skills_by_stage"]["impl"] = _role_skills(bundles, "impl")
+    impl_skills = _role_skills(bundles, "impl")
+    if flow_kind == "issue" and "impl" not in bundles:
+        impl_skills = _role_skills(bundles, "fix")
+    if impl_skills:
+        lane_template["skills_by_stage"]["impl"] = impl_skills
     if _role_skills(bundles, "verify"):
         lane_template["skills_by_stage"]["verify"] = _role_skills(bundles, "verify")
     pipeline = _flow_kernel_lane_pipeline(
@@ -1729,7 +1729,7 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         if explicit:
             merged["model_reasoning_effort"] = explicit
         elif default_effort and plan_mode == "task_map_only":
-            merged["model_reasoning_effort"] = default_effort
+            merged.setdefault("model_reasoning_effort", default_effort)
         explicit_transport = str(role_transports.get(stage_key) or "").strip()
         if explicit_transport:
             merged["transport"] = explicit_transport
@@ -1740,6 +1740,9 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
 
     discovery_disabled_by_surface = (
         change_surface in {"library", "backend_library"}
+        # Scoped Readers submit partial observations. Blocking acceptance still needs an assembler.
+        and not (task_pipeline and task_pipeline.get("mode") == "blocking"
+                 and _product_acceptance_mode_param(params) == "blocking")
         and "postVerifyDiscovery" not in params
         and "post_verify_discovery" not in params
     )
@@ -1801,11 +1804,34 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         ),
     ]
     plan_trigger = entry if skip_scan else "prd.scan.completed"
-    plan_instructions = (
-        _PRD_TASK_MAP_ONLY_INSTRUCTIONS
-        if plan_mode == "task_map_only"
-        else _PRD_PLAN_INSTRUCTIONS
-    )
+    if plan_mode == "task_map_only":
+        plan_instructions = list(_PRD_TASK_MAP_ONLY_INSTRUCTIONS)
+    else:
+        plan_source = (
+            "Read the bound PRD and inspect the relevant code and tests to produce"
+            if skip_scan else "Convert the completed PRD scan into"
+        )
+        plan_instructions = [
+            f"{plan_source} a machine-readable task_map and a human-readable plan.",
+            *_PRD_PLAN_INSTRUCTIONS,
+        ]
+        if plan_role != "orchestrator":
+            plan_instructions.append(
+                "Read artifact_package.task_input_policy in the effective flow metadata. When task-scoped-v1 is selected, every Task must declare evidence_contract.plan_input_selection; produce execution_spec and task_execution_input plus the full acceptance/test/real-E2E matrices. Follow zf-yoke-planner-role-context for complete shared and task-specific obligations; do not leave this policy implicit."
+            )
+        plan_instructions.extend(_TASK_MAP_CONTRACT_INSTRUCTIONS)
+    from zf.core.config.product_acceptance_agent import ACCEPTANCE_METHOD, PLAN_METHOD, PRODUCT_AGENT
+    if discovery_role == PRODUCT_AGENT:
+        plan_instructions.append(PLAN_METHOD)
+    if (
+        (plan_mode == "task_map_only" or plan_role == "orchestrator")
+        and _pick(params, "planInputPolicy", "plan_input_policy", default="full") == "task-scoped-v1"
+    ):
+        plan_instructions.extend([
+            "Supply execution_spec, task_execution_input (shared + one partition per task_id), acceptance_matrix, test_matrix and real_e2e_matrix. Keep global matrices out of task partitions.",
+            "Each task needs evidence_contract.plan_input_selection with schema_version task-plan-input-selection.v1 and nonempty implementation and task-verify lists. Each must select execution_spec or task_execution_input from this package.",
+            "Use skills_required for shared methods only, stage_skills_required.impl and .verify for stage-specific methods. Optional methods may be empty.",
+        ])
     stages = [
         *(
             [
@@ -1907,6 +1933,12 @@ def expand_prd_flow(params: dict) -> dict[str, Any]:
         discovery_role=discovery_role,
         enabled=bool(str(metadata.get("post_verify_discovery") or "").strip()),
     )
+    if discovery_role == PRODUCT_AGENT:
+        if (not discovery_stage or metadata["product_acceptance"]["mode"] != "blocking"
+                or sum(role["name"] == PRODUCT_AGENT for role in roles) != 1):
+            raise WorkflowProfileError("product-acceptance requires an independent blocking discovery Reader")
+        metadata["product_acceptance"].update(independent_role=PRODUCT_AGENT, boundary_cases_required=True)
+        discovery_stage["criteria"]["instructions"] = [*_POST_VERIFY_DISCOVERY_INSTRUCTIONS, *ACCEPTANCE_METHOD]
     if discovery_stage:
         stages.append(discovery_stage)
     if "planReview" in params or "plan_review" in params or not plan_critic_enabled:

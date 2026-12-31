@@ -521,6 +521,8 @@ def _active_task_scope(state_dir: Path, task_id: str) -> list[str]:
 
 def _evaluate_allowed_paths_guard(
     *,
+    config: ZfConfig | None = None,
+    project_root: Path | None = None,
     state_dir: Path,
     event_type: str,
     actor: str,
@@ -569,6 +571,7 @@ def _evaluate_allowed_paths_guard(
     frames = _workdir_scope_frames(
         state_dir, event_log, actor, [target for _, target in operations],
         str(event_payload.get("cwd") or ""),
+        config=config, project_root=project_root, operation_scope=operation_scope,
     )
     offending = sorted({
         target
@@ -851,6 +854,8 @@ def run(args: argparse.Namespace) -> int:
         except Exception:
             pass
 
+    # Ledger compaction must never remove inputs used for policy decisions.
+    # Keep the original arguments in memory and persist the slim projection only.
     guard_payload = (
         {**event_payload, "tool_input": raw_tool_input}
         if "tool_input" in payload
@@ -872,7 +877,7 @@ def run(args: argparse.Namespace) -> int:
 
     reader_guard_exit = _evaluate_reader_readonly_guard(
         config=config, state_dir=state_dir, project_root=project_root,
-        event_type=args.event, actor=actor, event_payload=event_payload,
+        event_type=args.event, actor=actor, event_payload=guard_payload,
         event_log=event_log, event_writer=event_writer, causation_id=causation_id,
         should_check_actor=_should_check_causation, active_task_id_for_actor=_active_task_id_for_actor,
     )
@@ -884,7 +889,7 @@ def run(args: argparse.Namespace) -> int:
         project_root=project_root,
         event_type=args.event,
         actor=actor,
-        event_payload=event_payload,
+        event_payload=guard_payload,
         event_log=event_log,
         event_writer=event_writer,
         causation_id=causation_id,
@@ -895,16 +900,33 @@ def run(args: argparse.Namespace) -> int:
         return workdir_guard_exit
 
     scope_guard_exit = _evaluate_allowed_paths_guard(
+        config=config, project_root=project_root,
         state_dir=state_dir,
         event_type=args.event,
         actor=actor,
-        event_payload=event_payload,
+        event_payload=guard_payload,
         event_log=event_log,
         event_writer=event_writer,
         causation_id=causation_id,
     )
     if scope_guard_exit:
         return scope_guard_exit
+
+    # CD-03: detect consecutive identical tool calls & readonly spin streaks.
+    try:
+        from zf.runtime.hook_loop_detector import observe_hook_tool_call
+
+        observe_hook_tool_call(
+            state_dir=state_dir,
+            event_writer=event_writer,
+            event_type=args.event,
+            actor=actor,
+            event_payload=guard_payload,
+            causation_id=causation_id,
+            task_id=_active_task_id_for_actor(event_log, actor),
+        )
+    except Exception:
+        pass
 
     # 6. ZF-PWF-STOP-GUARD-001 (doc 41 §4.5): for `provider.stop.check`
     # events, evaluate task gates and return exit 2 (block) when
@@ -923,6 +945,22 @@ def run(args: argparse.Namespace) -> int:
             # than blocking forever — the kernel discriminator still
             # provides post-hoc enforcement.
             return 0
+
+    if args.event in {
+        "worker.context.precompact",
+        "worker.context.postcompact",
+        "codex.hook.session_start",
+        "claude.hook.session_start",
+    }:
+        from zf.runtime.compaction_continuity import emit_compaction_continuity_output
+
+        emit_compaction_continuity_output(
+            state_dir=state_dir,
+            event_type=args.event,
+            actor=actor,
+            raw_payload=payload,
+            task_id=_active_task_id_for_actor(event_log, actor),
+        )
 
     return 0
 

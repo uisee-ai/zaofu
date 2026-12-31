@@ -418,6 +418,65 @@ def test_plan_integrity_waits_while_task_verify_is_active(
     assert "acceptance-without-evidence" in settled_kinds
 
 
+@pytest.mark.parametrize(
+    ("change", "expected_gap"),
+    [
+        ({}, False),
+        ({"workflow_run_id": "old-run"}, True),
+        ({"task_id": "TASK-OTHER"}, True),
+        ({"task_map_generation": "old-map"}, True),
+        ({"operation_generation": 2}, True),
+        ({"reason": "unrelated"}, True),
+        ({"task_pipeline_stage": "impl"}, True),
+    ],
+)
+def test_plan_integrity_waits_for_the_exact_verifier_handoff(
+    tmp_path: Path, change: dict[str, object], expected_gap: bool,
+) -> None:
+    task = Task(
+        id="TASK-HANDOFF",
+        status="in_progress",
+        contract=TaskContract(acceptance_criteria=["AC1: behavior works"]),
+    )
+    task.execution_binding.workflow_run_id = "run-1"
+    scope = {
+        "workflow_run_id": "run-1",
+        "task_id": task.id,
+        "task_map_generation": "map-1",
+        "operation_generation": 1,
+    }
+    built = ZfEvent(
+        type="dev.build.done", task_id=task.id,
+        payload={**scope, "task_pipeline_stage": "impl"},
+    )
+    wait = ZfEvent(
+        type="task.pipeline.stage.waiting", task_id=task.id,
+        actor="orchestrator", origin="kernel",
+        payload={
+            **scope, "task_pipeline_stage": "verify", "reason": "waiting_for_task_ref",
+            **change,
+        },
+    )
+
+    def has_gap(*events: ZfEvent) -> bool:
+        projection = build_plan_integrity_projection(
+            tmp_path, project_root=tmp_path, tasks=[task], events=list(events),
+        )
+        return any(f["kind"] == "acceptance-without-evidence" for f in projection["findings"])
+
+    assert has_gap(built, wait) is expected_gap
+    if not expected_gap:
+        ref = ZfEvent(type="task.ref.updated", task_id=task.id)
+        assert not has_gap(built, wait, ref)
+        assert has_gap(built, wait, ref, ZfEvent(
+            type="workflow.operation.settled", task_id=task.id,
+            payload={**scope, "operation_id": "verify-op", "task_pipeline_stage": "verify"},
+        ))
+        assert has_gap(wait, built)
+        wait.origin = ""
+        assert has_gap(built, wait)
+
+
 def test_plan_integrity_recognizes_legacy_fanout_verify_operation(
     tmp_path: Path,
 ) -> None:

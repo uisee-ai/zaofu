@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 from zf.core.events import ZfEvent
@@ -122,14 +123,28 @@ def source_files(root: Path) -> list[dict]:
     return [_file(root, name) for name in sorted(set(names) - {""})]
 
 
-def dependency_digest(service, root: Path) -> str:
-    """Pin declared local dependency bytes, including ignored compiler files."""
+def dependency_sources(service, root: Path) -> Iterator[tuple[str, Path | None]]:
+    """Use identical absence semantics for authorizing and copying dependencies."""
     config = service.config.runtime.workdirs
-    rows = []
     for name in sorted(set(config.required_paths + config.provision_paths)):
         path = _relative(root, name)
         if not path.exists():
-            raise ValueError(f"declared dependency is missing: {name}")
+            # Provisioning deliberately skips absent optional sources. Pin
+            # absence too, so even an empty directory invalidates the review.
+            if name in config.required_paths or path.is_symlink():
+                raise ValueError(f"declared dependency is missing: {name}")
+            yield name, None
+        else:
+            yield name, path
+
+
+def dependency_digest(service, root: Path) -> str:
+    """Pin declared local dependency bytes, including ignored compiler files."""
+    rows = []
+    for name, path in dependency_sources(service, root):
+        if path is None:
+            rows.append((name, "absent"))
+            continue
         for item in sorted(path.rglob("*")) if path.is_dir() else [path]:
             relative = str(item.relative_to(root))
             if item.is_symlink():

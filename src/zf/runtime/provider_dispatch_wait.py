@@ -37,12 +37,12 @@ def release_external_gate_delivery(
 
     row = prepared.attempt
     operation = load_workflow_operation(runtime.event_log, row["operation_id"]) or {}
-    reader_wait = (operation.get("operation_type") == "fanout_reader_child"
+    known_wait = (operation.get("operation_type") in {"fanout_reader_child", "task-stage"}
                    and operation.get("workflow_run_id") == row["run_id"]
                    and operation.get("role_instance") == row["instance_id"])
     released = task_attempt_store(runtime).release_unsent_delivery(
         str(prepared.attempt["attempt_id"]), updated_at=_now(),
-        lease_expires_at=_lease_expiry(runtime), gate_reason=reason if reader_wait else "",
+        lease_expires_at=_lease_expiry(runtime), gate_reason=reason if known_wait else "",
     )
     if not released:
         raise TaskAttemptDeliveryClaimedError(
@@ -122,3 +122,26 @@ def reader_gate_still_visible(runtime, events: list[ZfEvent], dispatch: ZfEvent,
         return True
     probes.pop(role, None)
     return False
+
+
+MAX_SYNTH_INTERACTIVE_DEFERRALS = 3
+
+
+def should_defer_synth_interactive_prompt(
+    runtime: Any,
+    *,
+    fanout_id: str,
+    run_id: str,
+    blocker: str,
+    max_attempts: int = MAX_SYNTH_INTERACTIVE_DEFERRALS,
+) -> bool:
+    """Bound repeated synth interactive-prompt deferrals to prevent retry storms."""
+    if not blocker:
+        return False
+    counts = getattr(runtime, "_synth_interactive_defer_counts", None)
+    if counts is None:
+        counts = runtime._synth_interactive_defer_counts = {}
+    key = (str(fanout_id), str(run_id), str(blocker))
+    attempt = int(counts.get(key, 0)) + 1
+    counts[key] = attempt
+    return attempt <= max(1, int(max_attempts))

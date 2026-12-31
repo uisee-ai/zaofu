@@ -44,6 +44,35 @@ def test_goal_closure_result_accepts_complete_claim_coverage() -> None:
     validate_goal_closure_result(_result())
 
 
+@pytest.mark.parametrize("fields", [
+    {"provider_qualification_status": "not_required", "product_acceptance_spec_ref": "x"},
+    {"provider_qualification_status": "passed"},
+    {"provider_qualification_required": True},
+    {"product_acceptance_required": True, "provider_qualification_status": "not_required"},
+])
+def test_optional_defaults_do_not_excuse_missing_product_identity(fields: dict) -> None:
+    with pytest.raises(GoalClosureResultError, match="Product Acceptance"):
+        validate_goal_closure_result({**_result(), **fields})
+
+
+def test_required_provider_cannot_use_not_required_placeholder() -> None:
+    result = dict(
+        _result(),
+        product_acceptance_required=True,
+        product_acceptance_spec_ref="spec.json",
+        product_acceptance_spec_digest="d" * 64,
+        product_acceptance_report_ref="report.json",
+        product_acceptance_report_digest="e" * 64,
+        product_acceptance_verdict="passed",
+        provider_qualification_required=True,
+        provider_qualification_status="not_required",
+    )
+    with pytest.raises(GoalClosureResultError, match="provider_qualification"):
+        validate_goal_closure_result(result)
+    for status in ("passed", "waiting_external"):
+        validate_goal_closure_result({**result, "provider_qualification_status": status})
+
+
 def test_goal_closure_result_rejects_pass_with_open_claim() -> None:
     result = _result()
     result["goal_coverage"][0]["status"] = "open"

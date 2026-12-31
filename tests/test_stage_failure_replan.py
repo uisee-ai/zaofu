@@ -27,6 +27,41 @@ def _config():
     return SimpleNamespace(workflow=SimpleNamespace(stages=[stage]))
 
 
+def test_rejected_read_only_diagnosis_restores_only_its_own_frozen_binding():
+    def event(kind, body, cause=None):
+        return ZfEvent(type=kind, origin="kernel", actor="zf-cli", correlation_id="run",
+                       causation_id=cause.id if cause else None, payload=body)
+
+    identity = dict(pdd_id="P", rework_of="original-test-failure", source_commit="f" * 40,
+                    task_map_generation="g1", plan_artifact_package_digest="d" * 64,
+                    target_ref="candidate/P", rework_summary={"required_actions": ["review"]},
+                    resume_scope="candidate_diagnosis_only", replan_classification="oa_semantic_return_to_plan")
+    pinned = dict(candidate_event_id="freeze", orchestration_delta_ref="delta", orchestration_delta_digest="a"*64,
+                  orchestrator_decision_ref={"ref": "decision", "sha256": "b"*64})
+    stage = dict(stage_id="issue-triage", fanout_id="plan-review", workflow_run_id="run")
+    trigger = event("issue.requested", {**identity, **pinned})
+    start = event("fanout.started", {**stage, "trigger_event_id": trigger.id}, trigger)
+    aggregate = event("fanout.aggregate.completed", {**stage, "status": "completed"}, start)
+    ready = event("task_map.ready", {**identity, **stage}, aggregate)
+    failure = event("issue.triage.failed", {
+        "failure_scope": "plan_admission", "stage_id": "issue-triage",
+        "trigger_event_id": ready.id, "reason": "missing source index",
+    }, ready)
+    events = [trigger, start, aggregate, ready, failure]
+    retry, reason = plan_reader_stage_replan(_config(), events, failure)
+    assert retry is not None, reason
+    assert retry.causation_id == failure.id
+    assert retry.payload["rework_of"] == "original-test-failure"
+    assert all(retry.payload[k] == v for k, v in pinned.items())
+    assert not retry.payload.get("task_ids")
+
+    for field, value in (("source_commit", "wrong"), ("candidate_event_id", "other-freeze"),
+                         ("task_ids", ["writer"]), ("fanout_id", "other-fanout")):
+        ready.payload = {**identity, **stage, field: value}
+        retry, reason = plan_reader_stage_replan(_config(), events, failure)
+        assert retry is None and "unverified_diagnosis_admission" in reason
+
+
 def _failure(reason="task_map rejected", findings=None):
     return ZfEvent(type="issue.triage.failed", payload={
         "reason": reason,
@@ -56,6 +91,36 @@ def test_replan_uses_failed_fanout_origin_instead_of_other_task_latest_trigger()
     assert result.payload["candidate_head_commit"] == "commit-a"
     assert result.payload["request_id"] == "request-a"
     assert "other_task_only" not in result.payload
+
+
+def test_plan_recovery_keeps_kernel_group_from_the_exact_task_fanout():
+    trigger = ZfEvent(type="task.fanout.requested", origin="kernel", task_id="parent",
+                      correlation_id="run", payload={"task_id": "parent", "workflow_run_id": "run"})
+    start = ZfEvent(type="fanout.started", origin="kernel", task_id="parent", correlation_id="run",
+                    causation_id=trigger.id, payload={
+                        "workflow_run_id": "run", "stage_id": "issue-triage", "fanout_id": "f",
+                        "trigger_event_id": trigger.id, "pdd_id": "parent", "feature_id": "parent",
+                    })
+    failed = ZfEvent(type="issue.triage.failed", origin="kernel", correlation_id="run",
+                     payload={"fanout_id": "f", "workflow_run_id": "run", "reason": "timeout"})
+
+    def retry():
+        event, note = plan_reader_stage_replan(_config(), [trigger, start, failed], failed,
+                                               authorized_generation="repair")
+        assert event is not None, note
+        return event.payload
+
+    assert retry()["pdd_id"] == retry()["feature_id"] == "parent"
+    assert "pdd_id" not in trigger.payload
+    start.payload["workflow_run_id"] = "other"
+    assert "pdd_id" not in retry()
+    start.payload["workflow_run_id"] = "run"
+    start.origin = "external"
+    assert "pdd_id" not in retry()
+    start.origin = "kernel"
+    trigger.payload.update(pdd_id="existing", feature_id="feature")
+    assert retry()["pdd_id"] == "existing"
+    assert retry()["feature_id"] == "feature"
 
 
 def test_replan_missing_failed_fanout_origin_does_not_borrow_another_task():

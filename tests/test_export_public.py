@@ -42,9 +42,11 @@ def _run_export(
     target: Path,
     *,
     env: dict[str, str],
+    historical: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["/bin/bash", str(script), "--target", str(target), "--ref", "HEAD"],
+        ["/bin/bash", str(script), "--target", str(target), "--ref", "HEAD",
+         *(["--include-historical-releases"] if historical else [])],
         cwd=source_root,
         env=env,
         text=True,
@@ -65,6 +67,9 @@ def _init_fixture_repo(root: Path, manual_name: str, manual_text: str) -> Path:
     (source / ".codex" / "skills" / "public-skill").mkdir(parents=True)
     (source / ".claude" / "worktrees" / "private").mkdir(parents=True)
     (source / "yoke" / "context-hygiene").mkdir(parents=True)
+    private = source / "yoke" / "cangjie-private" / "SKILL.md"
+    private.parent.mkdir()
+    private.write_text("Internal method")
     shutil.copy2(SCRIPT, source / "tools" / "export-public.sh")
     (source / "AGENTS.md").write_text("# Public agent rules\n", encoding="utf-8")
     (source / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
@@ -116,6 +121,7 @@ def _init_fixture_repo(root: Path, manual_name: str, manual_text: str) -> Path:
     )
 
     subprocess.run(["git", "init", "-q"], cwd=source, check=True)
+    subprocess.run(["git", "config", "--local", "core.excludesFile", os.devnull], cwd=source, check=True)
     subprocess.run(
         [
             "git",
@@ -138,6 +144,7 @@ def _init_fixture_repo(root: Path, manual_name: str, manual_text: str) -> Path:
             ".claude/settings.local.json",
             ".claude/worktrees/private/secret.txt",
             "yoke/context-hygiene/SKILL.md",
+            "yoke/cangjie-private/SKILL.md",
             "tools/export-public.sh",
             f"docs/manual/{manual_name}",
             "docs/releases/v0.0.1.md",
@@ -175,6 +182,17 @@ def test_export_includes_disclaimer_and_accepts_no_private_matches(tmp_path: Pat
 
         assert result.returncode == 0, result.stdout + result.stderr
         assert (target / "LICENSE").is_file()
+        assert (target / "install.sh").is_file()
+        assert os.access(target / "install.sh", os.X_OK)
+        for folder in ("assets/readme", "docs/manual"):
+            tracked = subprocess.check_output(
+                ["git", "ls-tree", "-r", "--name-only", "HEAD", "--", folder],
+                cwd=ROOT,
+                text=True,
+            ).splitlines()
+            assert tracked
+            for path in tracked:
+                assert (target / path).is_file() and (target / path).stat().st_size > 0
         expected_disclaimer = subprocess.run(
             ["git", "show", "HEAD:DISCLAIMER.md"],
             cwd=ROOT,
@@ -194,7 +212,6 @@ def test_export_includes_disclaimer_and_accepts_no_private_matches(tmp_path: Pat
                 check=True,
             ).stdout
             assert (target / readme).read_text(encoding="utf-8") == expected_readme
-        assert (target / "docs" / "manual" / "00-index.en.md").is_file()
         assert (target / "AGENTS.md").is_file()
         assert (target / "CLAUDE.md").is_file()
         assert (target / "zf.yaml").is_file()
@@ -207,7 +224,7 @@ def test_export_includes_disclaimer_and_accepts_no_private_matches(tmp_path: Pat
         for literal_prefix in ("ou_", "oc_", "cli_"):
             assert literal_prefix not in exported_feishu
         assert (target / "yoke" / "context-hygiene" / "SKILL.md").is_file()
-        exported_skill_index = (target / "skills" / "INDEX.md").read_text(
+        exported_skill_index = (target / "yoke" / "INDEX.md").read_text(
             encoding="utf-8"
         )
         assert "`cangjie-" not in exported_skill_index
@@ -246,7 +263,14 @@ def test_grep_fallback_sanitizes_path_with_spaces(tmp_path: Path) -> None:
     env = os.environ.copy()
     env["PATH"] = _restricted_path(tmp_path / "restricted")
 
-    result = _run_export(source / "tools" / "export-public.sh", source, target, env=env)
+    current = tmp_path / "current"
+    script = source / "tools" / "export-public.sh"
+    result = _run_export(script, source, current, env=env)
+    assert result.returncode == 0, result.stderr
+    assert not (current / "docs" / "releases").exists()
+    assert not (current / "yoke/cangjie-private").exists()
+    result = _run_export(script, source, target, env=env, historical=True)
+
 
     assert result.returncode == 0, result.stdout + result.stderr
     exported = (target / "docs" / "manual" / "manual with spaces.md").read_text(
@@ -327,3 +351,16 @@ def test_export_rejects_literal_feishu_credentials(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert "literal Feishu credential field exported" in result.stderr
+
+
+def test_private_material_does_not_leave_a_partial_export(tmp_path: Path) -> None:
+    source = _init_fixture_repo(
+        tmp_path, "unsafe.md", "-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\n",
+    )
+    target = tmp_path / "target"
+    env = os.environ.copy()
+    env.pop("ZF_EXPORT_PRIVATE_RG_PATTERN", None)
+    result = _run_export(SCRIPT, source, target, env=env)
+    assert result.returncode != 0
+    assert "private sanitization scan matched" in result.stderr
+    assert not target.exists()

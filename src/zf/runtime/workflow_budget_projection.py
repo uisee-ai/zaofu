@@ -3,6 +3,8 @@ from typing import Any
 
 
 def operation_budget_observations(events: list, *, run_id: str) -> dict[str, dict[str, Any]]:
+    from zf.runtime.workflow_budget_guard import token_breakdown
+
     result = {}
     for event in events:
         p = event.payload
@@ -11,7 +13,7 @@ def operation_budget_observations(events: list, *, run_id: str) -> dict[str, dic
             continue
         measurement = p.get("measurement") or {}
         current, baseline = measurement.get("current") or {}, measurement.get("baseline") or {}
-        token_fields = ("input_tokens", "output_tokens", "cache_read_tokens",
+        token_fields = ("input_tokens", "output_tokens",
                         "cache_creation_tokens", "cache_creation_1h_tokens")
         unpriced = measurement.get("unpriced_entries", 0)
         partial = max(0, int(current.get("partial_entries") or 0)
@@ -23,6 +25,8 @@ def operation_budget_observations(events: list, *, run_id: str) -> dict[str, dic
             "total_tokens": measurement.get("total_tokens"),
             **{key: max(0, int(current[key]) - int(baseline[key]))
                if key in current and key in baseline else None for key in token_fields},
+            **token_breakdown(baseline, current, available=measurement.get("meter_available", True),
+                              recorded_total=measurement.get("total_tokens")),
             "elapsed_seconds": measurement.get("elapsed_seconds"),
             "unpriced_entries": unpriced,
             "partial_entries": partial,

@@ -319,7 +319,7 @@ spec:
 
 
 def test_prod_controller_profiles_wire_yoke_and_enforcement():
-    """内容钉:examples/prod/controller/common/profiles.yaml 的两个 prod
+    """内容钉:controllers/common/profiles.yaml 的两个 prod
     预设必须携带 yoke wrapper bundles + strict + blocking + fail_closed
     (2026-07-08 skills+yoke 评估第一、二批;漂移即红)。"""
     import yaml
@@ -327,7 +327,7 @@ def test_prod_controller_profiles_wire_yoke_and_enforcement():
 
     profiles_path = (
         _Path(__file__).resolve().parents[1]
-        / "examples" / "prod" / "controller" / "common" / "profiles.yaml"
+        / "controllers" / "common" / "profiles.yaml"
     )
     docs = list(yaml.safe_load_all(profiles_path.read_text(encoding="utf-8")))
     by_name = {
@@ -345,18 +345,8 @@ def test_prod_controller_profiles_wire_yoke_and_enforcement():
         prod["flow_defaults"]["issue"]["roleDefaults"]["lifecycle"]["mode"]
         == "on_demand"
     )
-    assert prod["workflow"]["run_limits"]["timeout_seconds"] == 0
-    assert prod["workflow"]["execution_profiles"]["bounded-direct-v1"]["limits"]["timeout_seconds"] == 900
-    assert (
-        prod["workflow"]["execution_profiles"]["bounded-direct-v1"]
-        ["limits"]["token_budget"]
-        == 0
-    )
-    assert (
-        prod["workflow"]["execution_profiles"]["bounded-direct-v1"]
-        ["limits"]["max_usage_samples"]
-            == 60
-        )
+    assert not any(prod["workflow"]["run_limits"].values())
+    assert not any(prod["workflow"]["execution_profiles"]["bounded-direct-v1"]["limits"].values())
     assert (
         prod["flow_defaults"]["prd"]["roleDefaults"]["execution"]
         ["default_profile"]
@@ -382,9 +372,8 @@ def test_prod_controller_profiles_wire_yoke_and_enforcement():
         ]
         == "on_demand"
     )
-    assert refactor["workflow"]["run_limits"]["cost_budget_usd"] == 40
-    assert refactor["workflow"]["run_limits"]["timeout_seconds"] == 0
-    assert refactor["workflow"]["execution_profiles"]["bounded-direct-v1"]["limits"]["timeout_seconds"] == 900
+    assert not any(refactor["workflow"]["run_limits"].values())
+    assert not any(refactor["workflow"]["execution_profiles"]["bounded-direct-v1"]["limits"].values())
     assert (
         refactor["flow_defaults"]["refactor"]["roleDefaults"]["execution"]
         ["default_profile"]
@@ -423,11 +412,11 @@ def test_prod_controller_profiles_wire_yoke_and_enforcement():
 
     wrapper = (
         _Path(__file__).resolve().parents[1]
-        / "skills" / "zf-yoke-dev-worker-role-context" / "SKILL.md"
+        / "yoke" / "zf-yoke-dev-worker-role-context" / "SKILL.md"
     ).read_text(encoding="utf-8")
     assert "dependencies: []" in wrapper
     assert "Clean staging" in wrapper
-    assert "Deliver exact revision" in wrapper
+    assert "`source_commit` = `git rev-parse HEAD`" in wrapper
     assert "tdd-evidence" in wrapper
     assert "incremental-delivery" not in wrapper
     assert "debugging-triage" not in wrapper
@@ -458,7 +447,7 @@ def test_refactor_controller_uses_project_neutral_dynamic_skill_overlay():
     root = _Path(__file__).resolve().parents[1]
     expected_scope = ["core", "cli", "api", "web", "runtime"]
     for name in ("refactor-lane-v3.yaml", "refactor-lane-v3-claude.yaml"):
-        path = root / "examples" / "prod" / "controller" / name
+        path = root / "tests/fixtures/legacy" / "prod" / "controller" / name
         flow = next(yaml.safe_load_all(path.read_text(encoding="utf-8")))
         assert flow["spec"]["parityScope"] == expected_scope, name
         assert "roleSkillBundles" not in flow["spec"], name
@@ -470,7 +459,7 @@ def test_controller_entries_use_goal_scoped_delivery():
 
     from zf.core.config.loader import load_config as _load
 
-    controller = _Path(__file__).resolve().parents[1] / "examples" / "prod" / "controller"
+    controller = _Path(__file__).resolve().parents[1] / "tests/fixtures/legacy" / "prod" / "controller"
     yamls = sorted(controller.glob("*-v3*.yaml"))
     assert len(yamls) >= 8, [p.name for p in yamls]
     for path in yamls:

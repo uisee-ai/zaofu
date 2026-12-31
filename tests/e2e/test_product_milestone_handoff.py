@@ -5,19 +5,17 @@ from unittest.mock import patch
 import hashlib
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from tests.e2e.generic_workflow_complex_support import _RecordingTransport
 from tests.e2e.test_software_program_wait_handoff import submitted_software_program
 from tests.test_product_acceptance import _spec
+from tests.test_role_lifecycle_runtime import RecordingTransport
 from tests.test_workflow_registered_controller import assembly
 from zf.core.config.loader import load_config
 from zf.core.events.model import ZfEvent
-from zf.runtime.artifact_read_capability import (
-    authorize_artifact_read_from_environment,
-    provision_role_artifact_read_credential,
-)
+from zf.runtime.artifact_read_capability import authorize_artifact_read_from_environment
 from zf.runtime.artifact_read_ledger import read_attempt_artifact
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.orchestrator import Orchestrator
@@ -28,11 +26,20 @@ from zf.runtime.plan_artifact_package import (
 from zf.runtime.product_acceptance import validate_product_acceptance_report
 from zf.runtime.product_milestone_frontier import handoff
 from zf.runtime.product_milestones import acceptance_signature, check_plan_continuity
-from zf.runtime.result_submit import (
-    provision_role_submit_credential,
-    SemanticResultSubmitService,
-)
+from zf.runtime.result_submit import SemanticResultSubmitService
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+from zf.runtime.workdirs import WorkdirManager
+
+
+def milestone_runtime(state, config, root):
+    """Model prewarmed roles that can rotate and launch with fresh credentials."""
+    transport = RecordingTransport()
+    transport.alive.update(role.instance_id for role in config.roles)
+    runtime = Orchestrator(state, config, transport, project_root=root)
+    manager = WorkdirManager(state_dir=state, project_root=root, config=config)
+    for lane in ("verify-lane-0", "verify-lane-1"):
+        manager.prepare(runtime._find_role_by_instance(lane), require_checkout=False)
+    return runtime
 
 
 def product_spec(run):
@@ -168,8 +175,12 @@ def submit(runtime, request_event, status):
     p = child["payload"]
     role = scope["role"]
     manifest = hydrate_sidecar_ref(state, p["attempt_source_manifest"]).payload
-    token_file = state / "private" / "artifact-read" / "roles" / f"{role}.token"
-    with patch.dict("os.environ", {"ZF_ROLE_INSTANCE": role, "ZF_ARTIFACT_READ_TOKEN_FILE": str(token_file)}):
+    # Consume only the credentials from this launch, including after a retry.
+    assert role in runtime.transport.terminated
+    argv = next(args for name, args, _ in reversed(runtime.transport.spawned) if name == role)
+    env = dict(arg.split("=", 1) for arg in argv if arg.startswith("ZF_") and "=" in arg)
+    assert env["ZF_ROLE_INSTANCE"] == role and Path(env["ZF_EVIDENCE_DIR"]).is_dir()
+    with patch.dict("os.environ", env):
         identity = authorize_artifact_read_from_environment(state, manifest=manifest, event_log=runtime.event_log)
     assert identity["operation_id"] == child["operation_id"] and identity["attempt_id"] == manifest["attempt_id"]
     for row in p["required_reads"]:
@@ -181,7 +192,7 @@ def submit(runtime, request_event, status):
             json_path=row["json_path"],
             actor=role,
             role=role,
-            provider="mock",
+            provider=identity["provider"],
         )
     refs = [{k: scope["target_evidence"][0][k] for k in ("ref", "sha256")}]
     mark = {"passed": "passed", "rejected": "failed", "blocked": "blocked"}[status]
@@ -228,9 +239,7 @@ def submit(runtime, request_event, status):
     api = SemanticResultSubmitService(
         state_dir=state, event_log=runtime.event_log, event_writer=runtime.event_writer
     )
-    key = (
-        provision_role_submit_credential(state, role, rotate=False).read_text().strip()
-    )
+    key = Path(env["ZF_RESULT_SUBMIT_TOKEN_FILE"]).read_text().strip()
     if status == "passed":
         # The native scoped report carries the original receipts beside its observations.
         runtime.config.verification.report_evidence_gate = "fail_closed"
@@ -339,25 +348,10 @@ def check_final_judge_milestone_evidence(runtime, root, generation, head, ready)
 def test_same_run_new_session_preserves_A_and_requires_the_second_journey(
     assembly, monkeypatch, second_verdict
 ):
-    monkeypatch.setattr(
-        _RecordingTransport, "spawn", lambda self, role, argv, cwd: None, raising=False
-    )
-    monkeypatch.setattr(Orchestrator, "_wait_role_ready", lambda self, role: True)
     state, run, source, runtime, base = submitted_software_program(
-        assembly, monkeypatch
+        assembly, monkeypatch, runtime_factory=milestone_runtime
     )
     cfg = load_config(base)
-    ensure_dispatchable = Orchestrator._ensure_fanout_role_dispatchable
-
-    def activate_reader(runtime, *, role, **options):
-        ready = ensure_dispatchable(runtime, role=role, **options)
-        if ready and not options.get("prepare_only"):
-            # With the recording transport, issue the two credentials at real lazy activation time.
-            provision_role_artifact_read_credential(state, role.instance_id, role_name=role.name, provider="mock", rotate=False)
-            provision_role_submit_credential(state, role.instance_id, rotate=False)
-        return ready
-
-    monkeypatch.setattr(Orchestrator, "_ensure_fanout_role_dispatchable", activate_reader)
     spec = product_spec(run)
 
     def plan_generation(product, interface=None):
@@ -432,9 +426,7 @@ def test_same_run_new_session_preserves_A_and_requires_the_second_journey(
     ]
     (req,) = runtime.event_log.query(type="workflow.program.milestone.review_requested")
     partial = submit(runtime, req, "passed")
-    restarted = Orchestrator(
-        state, cfg, _RecordingTransport(), project_root=base.parent
-    )
+    restarted = milestone_runtime(state, cfg, base.parent)
     checkpoint = observe(restarted)
     assert [r["status"] for r in checkpoint["milestones"]] == [
         "verified",

@@ -859,6 +859,112 @@ def test_create_and_start_trigger_only_does_not_dispatch_provider(
     assert completion.payload["dispatch_policy"] == "trigger_only"
 
 
+def test_main_turn_model_survives_channel_plan_confirmation(tmp_path):
+    from zf.web.headless_agent import HeadlessTurnResult
+    from zf.web.plan_runtime import prepare_headless_artifacts
+
+    config = ZfConfig(project=ProjectConfig(name="zaofu"), channel=ChannelConfig(codex_model="retired"))
+    state_dir, log, writer, service = _runtime(tmp_path, config=config)
+    scope = dict(project_id="zaofu", conversation_id="kanban:zaofu", thread_key="main")
+    message = "Create a Channel to review the login page in src/login.ts."
+    origin = writer.emit("user.message", actor="web", payload={**scope, "message": message})
+    answer = {"plan_request": {
+        "header": "Channel setup", "id": "channel-setup", "question": "Which team?",
+        "discussion_seed": {"business_requirement": "Review the login page.",
+                            "project_paths": ["src/login.ts", "/invented/path"]},
+        "submit_action": "channel-create-and-start",
+        "submit_label": "Create & start", "allow_other": False,
+        "options": [
+            {"id": option, "label": option, "description": "Review with " + option,
+             "recommended": option == "quick-change", "submit_payload": {
+                 "template_id": option, "mode": "conversation", "dispatch_policy": "trigger_only",
+                 "channel_id": "ch-turn-model",
+             }}
+            for option in ("quick-change", "architecture-review")
+        ],
+    }}
+    result = HeadlessTurnResult(
+        ok=True, status="completed", backend="codex-headless", thread_id="main",
+        provider_session_id="session", reply=json.dumps(answer), messages=[], usage={},
+        effective_model="live-model",
+    )
+    _, draft, _ = prepare_headless_artifacts(
+        result, state_dir=state_dir, project_root=tmp_path, writer=writer,
+        turn_started=origin, user_message=origin, message=message, payload={"model": "ignored"},
+        config=config, **scope, turn_id="first", backend=result.backend, task_id=None,
+        workflow_context={}, channel_prd_context={}, validate_payload=lambda *_: "",
+    )
+    assert draft and draft.request["valid"], draft and draft.request.get("validation_error")
+    assert draft.request["discussion_seed"] == "Review the login page.\nsrc/login.ts"
+    writer.append(draft.event)
+    req = draft.request
+    applied = _execute(service, writer, "kanban-plan-apply", {"plan_response": {
+        "request_event_id": draft.event.id, "request_id": req["request_id"], "revision": req["revision"],
+        "question_id": req["question_id"], "option_id": "quick-change", "answer": "quick-change",
+    }})
+    assert applied["ok"], applied
+    invited = [e.payload["model"] for e in log.read_all() if e.type == "channel.member.invited"]
+    assert invited == ["live-model"] * 3
+    assert config.channel.codex_model == "retired"
+
+
+def test_channel_setup_binds_only_unpinned_matching_roles():
+    raw = {
+        "template_id": "quick-change", "mode": "conversation",
+        "overrides": {"role_overrides": {
+            "qa_analyst": {"backend": "claude-code"},
+            "dev_reviewer": {"model": "pinned"},
+        }},
+    }
+    payload, details, error = normalize_channel_setup_submit_payload(
+        raw, main_backend="codex-headless", main_model="current",
+    )
+    assert not error
+    assert "tech_leader" not in raw["overrides"]["role_overrides"]
+    assert {p["channel_role"]: p["model"] for p in details["profiles"]} == {
+        "tech_leader": "current", "qa_analyst": "", "dev_reviewer": "pinned",
+    }
+    assert payload["overrides"]["role_overrides"]["tech_leader"] == {"model": "current"}
+    _, other, error = normalize_channel_setup_submit_payload(
+        raw, main_backend="codex-headless", main_model="different",
+    )
+    assert not error
+    for key in ("materialization_digest", "profile_selection_digest"):
+        assert other[key] != details[key]
+
+
+def test_channel_setup_rechecks_model_before_any_creation(tmp_path, monkeypatch):
+    from zf.runtime.channel_provider_preflight import channel_provider_preflight
+
+    state_dir, log, writer, service = _runtime(tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        "zf.runtime.control_actions_channel_templates.channel_provider_preflight",
+        lambda members, **kw: channel_provider_preflight(
+            members, command_lookup=lambda _: "codex", auth_probe=lambda _: (True, "ok"), **kw,
+        ),
+    )
+    monkeypatch.setattr(
+        "zf.web.kanban_model_catalog.codex_model_catalog",
+        lambda root: calls.append(root) or {"models": [{"model": "other"}]},
+    )
+    payload, details, error = normalize_channel_setup_submit_payload(
+        {"template_id": "quick-change", "mode": "conversation", "channel_id": "ch-revoked"},
+        main_backend="codex-headless", main_model="revoked",
+    )
+    assert not error
+    assert {row["model"] for row in details["profiles"]} == {"revoked"}
+    result = _execute(service, writer, "channel-create-and-start", {
+        **payload, "message": "Review the layout",
+    })
+    assert calls == [tmp_path]
+    assert result["status"] == "provider_preflight_blocked"
+    assert project_channel(state_dir, "ch-revoked") is None
+    assert not any(e.type == "channel.created" for e in log.read_all())
+    failure = next(e for e in log.read_all() if e.type == "channel.provider.preflight.failed")
+    assert "revoked" in failure.payload["reason"]
+
+
 def test_create_and_start_blocks_before_channel_creation_when_provider_preflight_fails(
     tmp_path: Path,
     monkeypatch,
@@ -1230,7 +1336,7 @@ def test_action_bound_plan_selection_creates_channel_members_and_starts(
         state_dir,
         requirement.payload,
         strict=True,
-    ) == requirement_seed.payload["message"] + "\n\n" + origin.payload["message"]
+    ) == request["discussion_seed"]
     assert requirement.payload["refs"]["discussion_seed"] == request["discussion_seed"]
     assert requirement.payload["refs"]["plan_requirement_event_ids"] == [
         requirement_seed.id,
@@ -1739,3 +1845,76 @@ def test_template_invitation_projects_qualified_policy_into_a_frozen_provider_pa
         "skills/zf-channel-discussion-participant/SKILL.md", "skills/zf-channel-discussion-synthesizer/SKILL.md",
         "skills/zf-requirement-reconciliation/SKILL.md",
     }
+
+
+def test_phase_v2_frozen_member_delivers_independent_lens_then_review(tmp_path):
+    from zf.runtime.channel_context import build_channel_context_pack
+    from zf.runtime.channel_provider_prompt import build_channel_provider_prompt
+
+    config = ZfConfig(project=ProjectConfig(name="target"), channel=ChannelConfig(skill_guidance_policy="phase-v2"))
+    state, _, writer, service = _runtime(tmp_path, config=config)
+    result = _execute(service, writer, "channel-create-from-template", {
+        "template_id": "architecture-review", "channel_id": "ch-stages",
+        "overrides": {"backend": "codex", "discussion_mode": "multi_lens"},
+    })
+    assert result["ok"], result
+    channel = project_channel(state, "ch-stages")
+    channel["discussions"] = {"main": {"product_mode": "multi_lens", "requirement_message_id": "initial"}}
+
+    def render(role, phase):
+        member = next(m for m in channel["members"] if m["member_id"] == role)
+        message = {"message_id": phase, "thread_id": "main", "role": "user", "text": "Review scope",
+                   "refs": {} if phase == "initial" else {phase: "r1"}}
+        channel["messages"] = [{"message_id": "pre", "thread_id": "main", "role": "assistant",
+                                "text": "UNSEEN_PEER_OPINION"}, message]
+        pack = build_channel_context_pack(channel, channel_id="ch-stages", thread_id="main",
+            trigger_message_id=phase, target_member_id=role, channel_role=role,
+            skill_refs=member["skill_refs"], resolved_skill_refs=member["resolved_skill_refs"],
+            role_context_ref=member["role_context_ref"], profile_binding=member, state_dir=state, project_root=tmp_path)
+        channel["context_packs"] = {pack["context_pack_id"]: pack}
+        prompt = build_channel_provider_prompt(channel=channel, member=member, message=message,
+                                              request={"context_pack_id": pack["context_pack_id"]})
+        assert "Do not call tools" in prompt
+        if phase in ("initial", "adaptive_next_round_id"):
+            assert "UNSEEN_PEER_OPINION" not in prompt
+        return {r["logical_ref"].split("/")[1] for r in pack["skill_guidance"]}, prompt
+
+    blind, prompt = render("security_reviewer", "initial")
+    assert "zf-channel-security-review" in blind and "Review Lens" in prompt
+    assert "zf-document-reading" not in blind
+    assert "zf-project-suggest" in render("arch", "adaptive_next_round_id")[0]
+    dedup, _ = render("arch", "question_dedup_request_id")
+    review, _ = render("arch", "cross_review_request_id")
+    synthesis, _ = render("arch", "synthesis_request_id")
+    assert "zf-browser-e2e-contract" not in dedup | review
+    assert "zf-requirement-reconciliation" in dedup
+    assert "zf-channel-discussion-synthesizer" not in review
+    assert len(synthesis) == 6 and "zf-browser-e2e-contract" in synthesis
+    consensus, _ = render("arch", "consensus_review_id")
+    assert "zf-project-suggest" in consensus and "zf-channel-discussion-synthesizer" not in consensus
+
+
+def test_discussion_restart_keeps_owner_correction_and_distinguishes_replay(tmp_path: Path) -> None:
+    state, _, writer, service = _runtime(tmp_path)
+    channel_id = "ch-handover"
+    assert _execute(service, writer, "channel-create-from-template", {
+        "template_id": "quick-change", "channel_id": channel_id, "overrides": {"backend": "fake"},
+    })["ok"]
+    start = {"channel_id": channel_id, "thread_id": "main", "message": "Use 30 minutes.", "mode": "multi_lens"}
+    first = _execute(service, writer, "channel-discussion-start", start)
+    correction = _execute(service, writer, "channel-post-message", {
+        "channel_id": channel_id, "thread_id": "main", "text": "Change the window to 15 minutes.",
+    })
+    assert correction["ok"], correction
+    for _ in range(2):
+        replay = _execute(service, writer, "channel-discussion-start", {
+            **start, "restart": True, "requirement_message_id": first["message_id"],
+        })
+        assert replay["status"] == "restarted"
+        detail = project_channel(state, channel_id)
+        trigger = next(m for m in detail["messages"] if m["message_id"] == replay["message_id"])
+        assert "30 minutes" not in trigger["text"]
+        assert "15 minutes" in trigger["text"]
+        assert trigger["refs"]["source_requirement_message_id"] == first["message_id"]
+        assert trigger["refs"]["restart_owner_message_id"] == correction["message_id"]
+        assert trigger["refs"]["discussion_restart_replay"] is True

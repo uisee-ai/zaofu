@@ -136,6 +136,83 @@
         "cache_write_1h_per_mtok": "2.00",
         "output_per_mtok": "5.00"
       }
+    },
+    {
+      "provider": "google",
+      "rate_key": "google:gemini-4-neon:standard",
+      "model_ids": [
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+        "gemini-pro-orchestrator-neon"
+      ],
+      "model_aliases": ["gemini-4-neon"],
+      "accounting_modes": ["api", "subscription", "enterprise", "unknown"],
+      "conditions": {"service_tier": "standard"},
+      "units": {
+        "fresh_input_per_mtok": "2.00",
+        "cache_read_per_mtok": "0.20",
+        "cache_write_5m_per_mtok": "2.50",
+        "output_per_mtok": "12.00"
+      }
+    },
+    {
+      "provider": "google",
+      "rate_key": "google:gemini-4-carbon:standard",
+      "model_ids": [
+        "gemini-4-carbon-low",
+        "gemini-4-carbon-medium",
+        "gemini-4-carbon-high",
+        "gemini-pro-orchestrator"
+      ],
+      "model_aliases": ["gemini-4-carbon"],
+      "accounting_modes": ["api", "subscription", "enterprise", "unknown"],
+      "conditions": {"service_tier": "standard"},
+      "units": {
+        "fresh_input_per_mtok": "1.25",
+        "cache_read_per_mtok": "0.125",
+        "cache_write_5m_per_mtok": "1.5625",
+        "output_per_mtok": "10.00"
+      }
+    },
+    {
+      "provider": "google",
+      "rate_key": "google:gemini-4-hydrogen:standard",
+      "model_ids": [
+        "gemini-4-hydrogen-low",
+        "gemini-4-hydrogen-medium",
+        "gemini-4-hydrogen-high",
+        "gemini-4-hydrogen-xhigh"
+      ],
+      "model_aliases": ["gemini-4-hydrogen"],
+      "accounting_modes": ["api", "subscription", "enterprise", "unknown"],
+      "conditions": {"service_tier": "standard"},
+      "units": {
+        "fresh_input_per_mtok": "3.00",
+        "cache_read_per_mtok": "0.30",
+        "cache_write_5m_per_mtok": "3.75",
+        "output_per_mtok": "18.00"
+      }
+    },
+    {
+      "provider": "google",
+      "rate_key": "google:gemini-helium:standard",
+      "model_ids": [
+        "gemini-helium-low",
+        "gemini-helium-medium",
+        "gemini-helium-high",
+        "gemini-helium-xhigh"
+      ],
+      "model_aliases": ["gemini-4-helium", "gemini-helium"],
+      "accounting_modes": ["api", "subscription", "enterprise", "unknown"],
+      "conditions": {"service_tier": "standard"},
+      "units": {
+        "fresh_input_per_mtok": "0.50",
+        "cache_read_per_mtok": "0.05",
+        "cache_write_5m_per_mtok": "0.625",
+        "output_per_mtok": "3.00"
+      }
     }
   ]
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from zf.core.events.model import ZfEvent
@@ -55,6 +56,38 @@ def heartbeat_binding_error(
         if value and value != expected:
             return f"{key} does not match the current TaskAttempt", current
     return "", current
+
+
+def observed_cli_attempt(store: TaskAttemptStore, event: ZfEvent) -> dict | None:
+    """Resolve a workflow CLI dispatch to its current scheduler lease.
+
+    Fanout manifests use the dispatch ID as their workflow attempt ID.
+    Never apply that alias to a worker-supplied heartbeat.
+    """
+    from zf.runtime.worker_load_receipt import matches_worker_load
+
+    dispatch = event.payload.get("dispatch_id")
+    if not dispatch or event.origin != "kernel":
+        return None
+    row = store.current_for_task(str(event.task_id or ""), dispatch_id=dispatch)
+    if not row or row.get("status") != "sent":
+        return None
+    attempt = event.payload.get("attempt_id")
+    if attempt not in (row["attempt_id"], row["dispatch_id"]) or not matches_worker_load(
+        event, run=row["run_id"], task=row["task_id"], operation=row["operation_id"],
+        dispatch=row["dispatch_id"], actor=row["instance_id"], attempt=attempt, lease=row["lease_id"],
+    ):
+        return None
+    # Delayed or replayed telemetry cannot reclaim a lease or move its clock.
+    try:
+        seen = datetime.fromisoformat(event.ts)
+        now = datetime.now(timezone.utc)
+        if (not datetime.fromisoformat(row["updated_at"]) < seen <= now
+                or now >= datetime.fromisoformat(row["lease_expires_at"])):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return row
 
 
 def admit_worker_heartbeat(runtime: Any, event: ZfEvent) -> bool:

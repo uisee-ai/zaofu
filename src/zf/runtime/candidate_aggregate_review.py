@@ -5,19 +5,32 @@ from typing import Any
 from zf.core.events import ZfEvent
 from zf.core.task.store import TaskStore
 from zf.runtime.candidate_failure_checkpoint import aggregate_candidate_binding
+from zf.runtime.candidate_verification_authority import frozen_candidate_for_payload
 from zf.runtime.orchestrator_agent_policy import checkpoint_policy, orchestration_flow_kind
 from zf.runtime.run_contract import stable_json_sha256
+
+
+def _review_snapshot(events: list[ZfEvent], trigger: ZfEvent, run_id: str) -> ZfEvent | None:
+    """A resume may reference the native freeze without restating its generation."""
+    frozen = frozen_candidate_for_payload(events, run_id, payload={"candidate_event_id": trigger.id})
+    if not frozen or frozen.origin != "kernel":
+        return None
+    for key in ("pdd_id", "freeze_id", "candidate_head_commit", "candidate_ref",
+                "task_map_generation", "plan_artifact_package_digest"):
+        if key in trigger.payload and trigger.payload[key] != frozen.payload.get(key):
+            return None
+    return frozen
 
 
 def candidate_review_binding(state_dir: Path | None, config: Any,
                              events: list[ZfEvent], failure: ZfEvent) -> dict | None:
     p = failure.payload
     run_id = p.get("workflow_run_id")
-    task_id = p.get("pdd_id")
+    pdd_id = p.get("pdd_id")
     infra = p.get("failure_kind") == "infra"
     if (state_dir is None or failure.origin != "kernel"
             or failure.type not in {"test.failed", "verify.failed"}
-            or not run_id or not task_id or not p.get("fanout_id")
+            or not run_id or not pdd_id or not p.get("fanout_id")
             or p.get("failure_kind") == "budget"
             or (infra and p.get("failure_class") != "dependency_blocked")):
         return None
@@ -25,9 +38,6 @@ def candidate_review_binding(state_dir: Path | None, config: Any,
                     and (e.payload.get("workflow_run_id") or e.correlation_id) == run_id), {})
     flow = str(package.get("flow_kind") or orchestration_flow_kind(failure))
     if checkpoint_policy(config, "semantic_failure", flow_kind=flow) != "blocking":
-        return None
-    task = TaskStore(state_dir / "kanban.json").get(task_id)
-    if task is None or task.status in {"done", "cancelled"}:
         return None
     if any(e.origin == "kernel" and e.type in {
         "run.goal.completed", "run.goal.failed", "run.aborted", "run.cancelled", "run.failed",
@@ -37,18 +47,31 @@ def candidate_review_binding(state_dir: Path | None, config: Any,
     latest = next((e for e in reversed(events) if e.origin == "kernel"
         and e.type in {"test.failed", "verify.failed"} and e.payload.get("fanout_id") == p["fanout_id"]
         ), None)
-    native = next((e for e in reversed(events) if e.origin == "kernel" and e.type == "candidate.ready"
+    trigger = next((e for e in reversed(events) if e.origin == "kernel" and e.type == "candidate.ready"
                    and (e.payload.get("workflow_run_id") or e.correlation_id) == run_id), None)
     start = next((e for e in events if e.origin == "kernel" and e.type == "fanout.started"
                   and e.payload.get("fanout_id") == p["fanout_id"]), None)
     aggregate = next((e for e in events if e.id == failure.causation_id), None)
-    if (latest is None or latest.id != failure.id or native is None or start is None
-            or start.payload.get("trigger_event_id") != native.id
-            or native.payload.get("pdd_id") != task_id
-            or native.payload.get("task_map_generation") != p.get("task_map_generation")
+    if (latest is None or latest.id != failure.id or trigger is None or start is None
+            or start.payload.get("trigger_event_id") != trigger.id
+            or (start.payload.get("workflow_run_id") or start.correlation_id) != run_id
+            or start.payload.get("pdd_id", pdd_id) != pdd_id
             or aggregate is None or aggregate.origin != "kernel"
             or aggregate.type != "fanout.aggregate.completed"
             or aggregate.payload.get("fanout_id") != p["fanout_id"] or aggregate.payload.get("status") != "failed"):
+        return None
+    native = _review_snapshot(events, trigger, run_id)
+    if (native is None or native.payload.get("pdd_id") != pdd_id
+            or native.payload.get("task_map_generation") != p.get("task_map_generation")):
+        return None
+    # The candidate branch group can differ from the task owning the reader operations.
+    anchors = {value for value in (start.task_id, start.payload.get("task_id"),
+               start.payload.get("parent_task_id"), failure.task_id) if value}
+    if len(anchors) > 1:
+        return None
+    task_id = next(iter(anchors), pdd_id)
+    task = TaskStore(state_dir / "kanban.json").get(task_id)
+    if task is None or task.status in {"done", "cancelled"}:
         return None
     try:
         # An infra-labeled dependency transfers to OA only when all failed Readers
@@ -60,9 +83,10 @@ def candidate_review_binding(state_dir: Path | None, config: Any,
             return None  # Keep unproven execution failures on their existing recovery route.
         # Missing evidence does not transfer this current failure to generic retry.
         return {"workflow_run_id": run_id, "flow_kind": flow, "anchor_task_id": task_id,
-                "pdd_id": task_id, "task_map_generation": p.get("task_map_generation"),
+                "pdd_id": pdd_id, "task_map_generation": p.get("task_map_generation"),
                 "candidate_event_id": native.id, "binding_error": str(exc)}
-    if (bound["task_map_generation"] != package.get("task_map_generation")
+    if (bound["candidate_event_id"] != native.id or bound["pdd_id"] != pdd_id
+            or bound["task_map_generation"] != package.get("task_map_generation")
             or bound["plan_artifact_package_digest"] != package.get("package_digest")):
         return None
     return {**bound, "workflow_run_id": run_id, "flow_kind": flow}
@@ -113,8 +137,22 @@ def pending_candidate_reviews(*, state_dir: Path, config: Any, events: list[ZfEv
             "intervention_class": "semantic_replan", "recovery_scope": "candidate",
             "summary": "Review every admitted Candidate outcome before selecting bounded recovery; preserve unknown results.",
             "expected_downstream_events": ["orchestrator.semantic.failure.requested"],
+            "effect_expected_events": [
+                "orchestrator.semantic.decision.applied",
+            ],
+            "effect_failure_events": [
+                "orchestrator.semantic.checkpoint.rejected",
+                "orchestrator.semantic.decision.rejected",
+                "orchestrator.semantic.rework.rejected",
+            ],
+            "continuation_expected_events": [
+                "orchestrator.semantic.decision.applied",
+            ],
             "verify_condition": "expected_downstream_event:orchestrator.semantic.failure.requested",
         })
+        if rejected is None and bound.get("binding_error") == "candidate recovery target superseded":
+            actions.pop()
+            continue
         if rejected is not None or bound.get("binding_error"):
             diagnostic = rejected or failure
             actions[-1].update({

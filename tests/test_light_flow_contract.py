@@ -1,6 +1,8 @@
 """Light entry preserves the canonical Task's write and acceptance boundaries."""
 import json
 
+import pytest
+
 from zf.core.events.log import EventLog
 from zf.core.events.model import ZfEvent
 from zf.core.events.writer import EventWriter
@@ -100,3 +102,29 @@ def test_inherited_commands_keep_extra_checks_and_legacy_string_commands(tmp_pat
     assert [c['command'] for c in commands] == [
         'python -m unittest -v test_counter', 'python -m compileall counter.py']
     assert len({c['id'] for c in commands}) == 2
+
+
+@pytest.mark.parametrize("scope", [
+    "`../outside`", "`docs`", "`src/*.py`", "readme", "`README.md` and anything",
+    "`README.md`\nAllowed files: `other`", "`.git/config`",
+])
+def test_light_file_scope_rejects_unsafe_or_ambiguous_declarations(tmp_path, scope):
+    from zf.web.main_bot_prd import MainBotPrdError, _light_write_scope
+
+    (tmp_path / "docs").mkdir()
+    with pytest.raises(MainBotPrdError):
+        _light_write_scope("Allowed files: " + scope, tmp_path)
+    assert _light_write_scope("See `README.md` for examples.", tmp_path) == []
+
+
+def test_anchor_checks_skip_disabled_gates_and_preserve_fallback():
+    from types import SimpleNamespace
+
+    from zf.runtime.light_flow import configured_light_checks, light_anchor_verification
+
+    gates = {"legacy": SimpleNamespace(enabled=False, required_checks=["old"])}
+    cfg = SimpleNamespace(quality_gates=gates)
+    assert light_anchor_verification(cfg) == "python3 -m pytest -q"
+    gates["static"] = SimpleNamespace(enabled=True, required_checks=["", "unit ", "unit", "lint"])
+    assert configured_light_checks(cfg) == ["unit", "lint"]
+    assert light_anchor_verification(cfg) == "unit"

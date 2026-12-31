@@ -1,6 +1,7 @@
 """Operator-reviewed host effects; never confer a task or product verdict."""
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 
+from zf.runtime.verification_command_safety import empty_test_run
 from zf.core.events import ZfEvent
 from zf.core.state.locks import locked_path
 from zf.runtime.environment_exec import resource_locks
@@ -58,7 +60,7 @@ def _verify(root: Path, manifest: dict) -> tuple[dict, str]:
     with tempfile.TemporaryDirectory(prefix="zf-host-probe-") as temporary:
         # Operator credentials and provider configuration never enter the probe.
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": temporary,
-               "TMPDIR": temporary, "LANG": "C.UTF-8"}
+               "TMPDIR": temporary, "LANG": "C.UTF-8", "PYTHONPYCACHEPREFIX": temporary}
         with tempfile.TemporaryFile() as output:
             process = subprocess.Popen(["/bin/sh", "-c", command["command"]], cwd=root,
                 env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
@@ -73,7 +75,10 @@ def _verify(root: Path, manifest: dict) -> tuple[dict, str]:
     stable = (git(root, "rev-parse", "HEAD") == manifest["head"]
               and source_files(root) == manifest["files"]
               and not git(root, "status", "--porcelain", "--untracked-files=all"))
-    return {"status": "completed" if code == 0 and stable else "failed",
+    empty = empty_test_run(command["command"], text)
+    if empty:
+        text += "\nVerification failed: selected zero tests.\n"
+    return {"status": "completed" if code == 0 and stable and not empty else "failed",
             "exit_code": code, "source_stable": stable, "target_commit": manifest["head"],
             "command_id": command["command_id"], "command": command["command"],
             "command_digest": command["command_digest"],
@@ -176,6 +181,9 @@ def execute_action(service, *, requested, action, requested_action, payload):
         result = apply(service, payload["manifest"], approval_ref=payload.get("approval_ref", ""),
                        reviewed_digest=payload.get("reviewed_digest", ""))
     except (OSError, ValueError, KeyError, TypeError) as exc:
+        if isinstance(exc, BlockingIOError) and exc.errno == errno.EAGAIN:
+            exc = BlockingIOError("Environment is in use. Wait for the worker and local probes to release "
+                                  "the checkout, then review a fresh manifest.")
         return service._failed(requested=requested, action=action, requested_action=requested_action,
             task_id=None, reason=str(exc), status_code=409, status="host_assistance_blocked")
     service._completed(requested=requested, event=requested, action=action, requested_action=requested_action,

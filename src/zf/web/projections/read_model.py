@@ -12,6 +12,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -130,14 +131,17 @@ def db_path(state_dir: Path) -> Path:
     return Path(state_dir) / "projections" / "read_model.sqlite"
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def _connect(path: Path, *, timeout: float = 30) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA busy_timeout=30000")
-    return conn
+    conn = sqlite3.connect(path, timeout=timeout)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
@@ -418,7 +422,7 @@ def rebuild(state_dir: Path, *, config: ZfConfig | None = None) -> dict[str, Any
     manifest = build_event_manifest(state_dir, strict_io=True)
     write_event_manifest(state_dir, manifest=manifest)
     with locked_path(path):
-        with _connect(path) as conn:
+        with closing(_connect(path)) as conn, conn:
             _ensure_schema(conn)
             meta = _meta(conn)
             vacuum_required = meta.get("vacuum_required") == "1"
@@ -1098,8 +1102,12 @@ def set_cached_projection(
     kind: str,
     source_seq: int,
     payload: dict[str, Any],
+    timeout: float = 30,
 ) -> None:
-    with _connect(db_path(state_dir)) as conn:
+    # Serialize before taking SQLite's writer slot. Callers that can return a
+    # canonical result without this cache may choose a shorter contention wait.
+    encoded = json.dumps(payload, ensure_ascii=False, default=str)
+    with closing(_connect(db_path(state_dir), timeout=timeout)) as conn, conn:
         _ensure_schema(conn)
         conn.execute(
             """
@@ -1111,7 +1119,7 @@ def set_cached_projection(
                 key,
                 kind,
                 int(source_seq),
-                json.dumps(payload, ensure_ascii=False, default=str),
+                encoded,
                 _now(),
             ),
         )
@@ -1214,6 +1222,10 @@ def operator_inbox(
     config: ZfConfig | None = None,
     project_root: Path | None = None,
 ) -> dict[str, Any] | None:
+    from zf.runtime.channel_prd_inbox import PRD_EVENT_PREFIXES, PRD_EVENT_TYPES
+    from zf.runtime.provider_gate_projection import PROVIDER_GATE_EVENTS
+    from zf.runtime.delivery_review import DELIVERY_CHECKPOINTS
+    from zf.runtime.run_admission import RUN_TERMINAL_EVENT_TYPES
     from zf.runtime.operator_inbox import (
         GENERIC_APPROVAL_EXPIRED,
         GENERIC_APPROVAL_POLICY_REJECTED,
@@ -1253,11 +1265,17 @@ def operator_inbox(
         HUMAN_ESCALATION_REQUESTED,
         HUMAN_ESCALATION_SENT,
         HUMAN_ESCALATION_ACKNOWLEDGED,
+        "prd.plan.failed", "orchestrator.semantic.decision.admitted",
         RUN_MANAGER_HUMAN_DECISION_APPLIED,
         RUN_MANAGER_HUMAN_DECISION_REJECTED,
         INBOX_ITEM_READ,
         INBOX_ALL_READ,
         OWNER_VISIBLE_MESSAGE_REQUESTED,
+        "owner.visible_message.superseded",
+        "schedule.definition.changed",
+        *sorted(PROVIDER_GATE_EVENTS),
+        *PRD_EVENT_TYPES,
+        *DELIVERY_CHECKPOINTS, *RUN_TERMINAL_EVENT_TYPES, "workflow.invoke.accepted",
         "channel.question.opened",
         "channel.question.updated",
         "channel.question.resolved",
@@ -1265,11 +1283,14 @@ def operator_inbox(
         "kanban.agent.plan.requested",
         "kanban.agent.plan.answered",
     ]
-    types.extend([RUN_COMPLETED, "run.goal.updated", *_POST_TERMINAL_WORK_EVENTS, *_PROGRESS_SUCCESS_EVENTS])
+    from zf.runtime.run_admission import RUN_ADMISSION_EVENT_TYPES
+
+    types.extend([*RUN_ADMISSION_EVENT_TYPES, "run.paused", "run.resumed", "workflow.invoke.requested",
+                  RUN_COMPLETED, "run.goal.updated", *_POST_TERMINAL_WORK_EVENTS, *_PROGRESS_SUCCESS_EVENTS])
     events = hydrate_events(
         state_dir,
         types=types,
-        type_prefixes=["runtime.attention.", "channel.member.", "workflow.request."],
+        type_prefixes=["runtime.attention.", *PRD_EVENT_PREFIXES, "workflow.request.", "main_bot.prd."],
         config=config,
         require_fresh=True,
         slim=False,
@@ -1736,6 +1757,8 @@ def _row_event_dict(row: sqlite3.Row) -> dict[str, Any]:
 def _event_refs(payload: dict[str, Any]) -> Iterable[tuple[str, str]]:
     seen: set[tuple[str, str]] = set()
     for key, kind in _PAYLOAD_EVENT_REF_KEYS:
+        if key not in payload:
+            continue
         for ref_id in _payload_ref_values(payload, key):
             item = (kind, ref_id)
             if item in seen:

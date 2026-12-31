@@ -13,7 +13,18 @@ def build_claude_stream_options(
     session_id: str, role: RoleConfig, *, cwd: Path, max_turns: int,
     is_resume: bool = False, env: dict[str, str] | None = None,
 ) -> Any:
+    from zf.integrations.controller.cpa_client import STREAM_MODEL_GRANT, native_command
+    import os
+
     option_cwd = cwd
+    model = role.model if role.model and role.model != "placeholder" else None
+    active = STREAM_MODEL_GRANT.get()
+    if active:
+        model, grant = active
+        # Some SDK releases launch a bundled executable without going through PATH.
+        _, routed = native_command("claude", [], {**os.environ, **(env or {}), "ZF_CPA_RESERVATION_ID": grant})
+        env = {**(env or {}), "ANTHROPIC_BASE_URL": routed["ANTHROPIC_BASE_URL"],
+               "ANTHROPIC_AUTH_TOKEN": routed["ANTHROPIC_AUTH_TOKEN"], "ZF_CPA_RESERVATION_ID": grant}
     try:
         from claude_code_sdk import ClaudeCodeOptions  # type: ignore
     except ImportError:
@@ -28,7 +39,7 @@ def build_claude_stream_options(
         )
         stub.cwd = str(option_cwd)  # type: ignore[attr-defined]
         stub.model = (  # type: ignore[attr-defined]
-            role.model if role.model and role.model != "placeholder" else None
+            model
         )
         stub.max_turns = max_turns  # type: ignore[attr-defined]
         stub.env = dict(env or {})  # type: ignore[attr-defined]
@@ -44,7 +55,7 @@ def build_claude_stream_options(
         permission_mode=_CLAUDE_SDK_PERMISSION_MODE,
         allowed_tools=list(role.allowed_tools),
         cwd=str(option_cwd),
-        model=role.model if role.model and role.model != "placeholder" else None,
+        model=model,
         # B9: without max_turns, Claude CLI defaults to a low cap that
         # ends the stream right after the first tool call (observed:
         # Layer 2 reads briefing, gets tool_result, then stop with no

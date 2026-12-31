@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from zf.runtime.completed_task_replacements import validate_completed_task_replacements
+from zf.runtime.completed_task_replacements import admitted_map_matches, validate_completed_task_replacements
 from zf.runtime.plan_artifact_package import hydrate_plan_artifact_package
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_pipeline_contexts import (
@@ -117,10 +117,15 @@ def plan_generation(
         for port in [*plan["produced"], *plan["inherited"]]
         if port["logical_name"] == "task_map"
     ]
-    if len(ports) != 1 or ports[0]["sha256"] != p["task_map_digest"]:
-        raise PipelineBindingError(
-            "Admitted Task Map bytes differ from the formal Plan package"
-        )
+    if len(ports) != 1:
+        raise PipelineBindingError("Plan package requires a unique Task Map")
+    try:
+        body = hydrate_sidecar_ref(state_dir, ports[0]).payload
+        matches = isinstance(body, dict) and admitted_map_matches(state_dir, p, ports[0], body)
+    except (OSError, ValueError) as exc:
+        raise PipelineBindingError("Invalid admitted Task Map evidence") from exc
+    if not matches:
+        raise PipelineBindingError("Admitted Task Map differs from the formal Plan package")
     return {
         "workflow_run_id": run_id,
         "run_contract_digest": contract_digest,

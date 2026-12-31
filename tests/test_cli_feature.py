@@ -154,3 +154,27 @@ def test_feature_update_invalid_status_rejected(tmp_path: Path, monkeypatch, cap
     feature_id = [w.rstrip(":") for w in out.split() if w.startswith("F-")][0]
     result = main(["feature", "update", feature_id, "--status", "bogus"])
     assert result != 0
+
+
+@pytest.mark.parametrize("status", ["done", "cancelled"])
+def test_feature_list_terminal_status_includes_archive(tmp_path, monkeypatch, capsys, status):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "zf.yaml").write_text(
+        'version: "1.0"\nproject:\n  name: demo\n  state_dir: runtime-state\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "runtime-state").mkdir()
+    for title, state in [("Delivered", "done"), ("Dropped", "cancelled"), ("Open", "active")]:
+        assert main(["feature", "add", title, "--id-only"]) == 0
+        fid = capsys.readouterr().out.strip()
+        assert main(["feature", "update", fid, "--status", state]) == 0
+        capsys.readouterr()
+
+    assert main(["feature", "list"]) == 0
+    default = capsys.readouterr().out.splitlines()
+    assert len(default) == 1 and default[0].endswith("[active]  p3  Open")
+    assert main(["feature", "list", "--status", status]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1
+    title = "Delivered" if status == "done" else "Dropped"
+    assert lines[0].endswith(f"[{status}]  p3  {title}")

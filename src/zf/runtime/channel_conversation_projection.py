@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 from typing import Any
 
 from zf.core.events.model import ZfEvent
 from zf.core.security.redaction import redact_obj
 from zf.runtime.channel_contract_artifacts import CONTRIBUTION_SCHEMA_VERSION
 from zf.runtime.channel_projection import project_channel
-from zf.runtime.channel_reply_parsing import structured_reply_display_text
+from zf.runtime.channel_reply_parsing import channel_reply_prose
 from zf.runtime.channel_sidecar import hydrate_channel_message_text
 from zf.runtime.sidecar_refs import SidecarRefError, hydrate_sidecar_ref
 
@@ -42,6 +43,7 @@ def empty_channel_conversation(channel_id: str) -> dict[str, Any]:
         "workflow_requests": [],
         "discussion_attention": {},
         "open_questions": [],
+        "fact_reply_refs": [],
         "contributions": [],
         "message_count": 0,
         "has_more": False,
@@ -72,23 +74,19 @@ def project_channel_conversation(
     """
 
     state_dir = Path(state_dir)
+    page_limit = max(1, min(int(limit or DEFAULT_CONVERSATION_LIMIT), MAX_CONVERSATION_LIMIT))
     detail = project_channel(
         state_dir,
         channel_id,
         events=events,
         include_linked_events=False,
+        message_window=(page_limit, before),
     )
     if detail is None:
         return None
-    messages = [
-        item for item in detail.get("messages") or []
-        if isinstance(item, dict)
-    ]
-    page_messages, has_more, next_before = _message_page(
-        messages,
-        limit=limit,
-        before=before,
-    )
+    page_messages = detail["messages"]
+    has_more = detail["has_more"]
+    next_before = detail["next_before"]
     page_message_ids = {
         str(item.get("message_id") or "") for item in page_messages
     }
@@ -147,6 +145,7 @@ def project_channel_conversation(
         if isinstance(item, dict)
         and str(item.get("message_id") or "") in page_message_ids
     ]
+    _attach_recipients(public_messages, detail, reply_requests, routes)
     selected_request_ids = {
         str(item.get("request_id") or "") for item in reply_requests
     } | page_request_ids
@@ -181,9 +180,9 @@ def project_channel_conversation(
         "pinned_message_ids": detail.get("pinned_message_ids") or [],
         "attention": detail.get("attention") or [],
         "messages": public_messages,
-        "message_count": detail.get("message_count") or len(messages),
+        "message_count": detail["message_count"],
         "page": {
-            "limit": max(1, min(int(limit or DEFAULT_CONVERSATION_LIMIT), MAX_CONVERSATION_LIMIT)),
+            "limit": page_limit,
             "returned": len(public_messages),
             "before": str(before or ""),
             "has_more": has_more,
@@ -216,6 +215,7 @@ def project_channel_conversation(
         "discussions": detail.get("discussions") or {},
         "discussion_attention": detail.get("discussion_attention") or {},
         "open_questions": detail.get("open_questions") or [],
+        "fact_reply_refs": detail.get("fact_reply_refs") or [],
         "cross_reviews": [
             {key: item.get(key) for key in (
                 "request_id", "thread_id", "question_id", "target_member_id", "status", "outcome", "reason", "updated_at",
@@ -227,6 +227,15 @@ def project_channel_conversation(
         "question_graph_digests": detail.get("question_graph_digests") or {},
         "consensus": detail.get("consensus") or {},
         "syntheses": _compact_rows(detail.get("syntheses"), limit=8),
+        "synthesis_requests": [
+            {key: row[key] for key in (
+                "thread_id", "request_id", "repair_id", "recovery_reply_id",
+                "synthesis_event_id", "status", "reason", "contract_error",
+                "repair_revision", "max_repair_attempts", "ts",
+            )
+             if key in row}
+            for row in _compact_rows(detail.get("synthesis_requests"), limit=8)
+        ],
         "workflow_requests": _compact_rows(detail.get("workflow_requests"), limit=12),
         "handoffs": _compact_rows(detail.get("handoffs"), limit=12),
         "state_updates": _compact_rows(detail.get("state_updates"), limit=20),
@@ -248,28 +257,43 @@ def project_channel_conversation(
     return redact_obj(payload)
 
 
-def _message_page(
-    messages: list[dict[str, Any]],
-    *,
-    limit: int,
-    before: str,
-) -> tuple[list[dict[str, Any]], bool, str]:
-    safe_limit = max(1, min(int(limit or DEFAULT_CONVERSATION_LIMIT), MAX_CONVERSATION_LIMIT))
-    end = len(messages)
-    cursor = str(before or "").strip()
-    if cursor:
-        for index, item in enumerate(messages):
-            if cursor in {
-                str(item.get("message_id") or ""),
-                str(item.get("event_id") or ""),
-            }:
-                end = index
-                break
-    start = max(0, end - safe_limit)
-    page = messages[start:end]
-    has_more = start > 0
-    next_before = str(page[0].get("message_id") or "") if has_more and page else ""
-    return page, has_more, next_before
+def _attach_recipients(messages: list[dict], detail: dict, requests: list[dict], routes: list[dict]) -> None:
+    """Join actual deliveries to explicit intent, including names that never got a request."""
+    from zf.runtime.channel_router import detect_channel_mention_tokens, resolve_channel_mentions
+
+    actual: dict[str, dict[str, dict]] = {}
+    for item in requests:
+        target = item.get("target_member_id")
+        if target:
+            status = item.get("status")
+            if status == "failed" and item.get("failure_status") == "cancelled":
+                status = "cancelled"
+            actual.setdefault(item.get("message_id", ""), {})[target] = {
+                "target": target, "status": status, "request_id": item.get("request_id"),
+                "reason": item.get("reason", "") if item.get("status") != "completed" else "",
+            }
+    blocked = {row.get("message_id"): row["reason"] for row in [*routes, *detail.get("relay_events", [])]
+               if row.get("reason") and (row.get("routing_reason") == "blocked"
+                                         or row.get("type") == "channel.relay.suppressed")}
+    for message in messages:
+        mid = message.get("message_id", "")
+        rows = actual.get(mid, {})
+        tokens = detect_channel_mention_tokens(message.get("text", ""), explicit_mentions=message.get("mentions"))
+        for token in tokens:
+            if token in rows:
+                continue
+            targets = resolve_channel_mentions(detail, text="", explicit_mentions=[token],
+                                               sender_member_id=message.get("member_id", ""), max_targets=1000)
+            reason = blocked.get(mid)
+            if token == "all" and reason:
+                targets = [token]
+            for target in targets or [token]:
+                rows.setdefault(target, {
+                    "target": target, "status": "skipped" if reason or not targets else "unconfirmed",
+                    "reason": reason or ("no_request" if targets else "no_target"),
+                })
+        if rows:
+            message["recipient_status"] = list(rows.values())
 
 
 def _conversation_message(
@@ -305,7 +329,16 @@ def _conversation_message(
             text = "完整消息正文不可读取，请检查来源文件后重试。"
 
     if role == "assistant" or request_id:
-        text = structured_reply_display_text(text, "channel_contribution")
+        text = channel_reply_prose(text)
+    elif role == "user" and refs.get("discussion_seed_digest") and refs.get("discussion_seed") == text:
+        # Older confirmed plans recorded a stringified mapping as their opener.
+        # Only unwrap this exact legacy shape, never arbitrary user messages.
+        legacy = re.fullmatch(
+            r"\{'business_requirement': '([^'\\]+)', 'project_paths': \[(?:'[^'\\]*'(?:, '[^'\\]*')*)?\]\}",
+            text,
+        )
+        if legacy:
+            text = legacy[1]
     out = {
         key: message.get(key)
         for key in (

@@ -1,14 +1,11 @@
 // ProjectionPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
-import type { ActionResponse, AgentSummary, ChannelSummary, DeliveryFeaturesPage, EventsPage, Feature, RecentEvent, SearchResult, Snapshot } from "../../api/types";
+import type { ActionResponse, DeliveryFeaturesPage, EventsPage, Feature, RecentEvent, SearchResult, Snapshot } from "../../api/types";
 import { DeliveryTracePage } from "../../components/delivery-trace/DeliveryTracePage";
 import { Settings } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { LiveState, PageId, ProjectionKind } from "../../app/sharedTypes";
 import { KeyValuePanel, ProjectionEmptyState, eventKey, isObservabilityPage } from "../../app/shared";
-import { AgentViewPage } from "../agent-view/AgentViewPage";
 import { ObservabilityPage } from "../observability/ObservabilityPage";
-import { AutomationsPage } from "../automations/AutomationsPage";
-import { getProjectAutomations } from "../../api/client";
 import { WorkflowProposalPage } from "../workflow/WorkflowProposalPage";
 
 const LazyLoopPageV2 = lazy(() => import("../../components/delivery-trace/LoopPageV2").then((module) => ({
@@ -19,7 +16,6 @@ export function ProjectionPage({
   actionReady,
   actionState,
   activeProjectId,
-  channels,
   deliveryFeaturesPage,
   eventsPage,
   eventFilter,
@@ -32,7 +28,6 @@ export function ProjectionPage({
   setEventFilter,
   snapshot,
   onAction,
-  onAddAgentToChannel,
   onClearTaskScope,
   onOpenChannel,
   onOpenPage,
@@ -42,7 +37,6 @@ export function ProjectionPage({
   actionReady: boolean;
   actionState: string;
   activeProjectId: string;
-  channels: ChannelSummary[];
   deliveryFeaturesPage: DeliveryFeaturesPage | null;
   eventsPage: EventsPage | null;
   eventFilter: string;
@@ -55,8 +49,8 @@ export function ProjectionPage({
   setEventFilter: (value: string) => void;
   snapshot: Snapshot | null;
   onAction: (action: string, payload: Record<string, unknown>) => Promise<ActionResponse>;
-  onAddAgentToChannel: (agent: AgentSummary) => void;
   onClearTaskScope: () => void;
+  onDiscussWork: (context: string) => void;
   onOpenChannel: (channelId: string) => void;
   onOpenPage: (page: PageId) => void;
   onOpenProjection: (kind: ProjectionKind, id: string) => void;
@@ -74,19 +68,6 @@ export function ProjectionPage({
     setSelectedEventKey(eventKey(eventItems[0], 0));
   }, [eventItems, page, selectedEventKey]);
   const selectedEvent = eventItems.find((event, index) => eventKey(event, index) === selectedEventKey) ?? eventItems[0] ?? null;
-
-  // Automations data comes from the scoped /automations endpoint, not the
-  // snapshot: this page loads the light snapshot (automations ∉
-  // isObservabilityPage) where snapshot.automations is empty.
-  const [automationData, setAutomationData] = useState<Record<string, unknown> | null>(null);
-  useEffect(() => {
-    if (page !== "automations" || !activeProjectId) return undefined;
-    let cancelled = false;
-    void getProjectAutomations(activeProjectId)
-      .then((data) => { if (!cancelled) setAutomationData(data); })
-      .catch(() => { if (!cancelled) setAutomationData(null); });
-    return () => { cancelled = true; };
-  }, [activeProjectId, page]);
 
   // 保留完整 Feature 对象(含 title/source):选择器要按 source 区分真
   // feature 与 fallback:trace-ref 升格的运维/子流 trace(racing 评审)。
@@ -110,6 +91,7 @@ export function ProjectionPage({
   if (page === "workflows") {
     return (
       <WorkflowProposalPage
+        onOpenPage={onOpenPage} onSelectTask={onSelectTask} snapshot={snapshot}
         recentEvents={recentEvents}
         liveState={liveState}
         actionReady={actionReady}
@@ -123,7 +105,7 @@ export function ProjectionPage({
 
   if (page === "delivery" || page === "delivery-trace" || page === "delivery-graph") {
     return (
-      <DeliveryTracePage
+      <DeliveryTracePage key={activeProjectId}
           onOpenPage={onOpenPage}
           onSelectTask={onSelectTask}
           projectId={activeProjectId}
@@ -168,38 +150,6 @@ export function ProjectionPage({
     );
   }
 
-  if (page === "agents") {
-    return (
-      <AgentViewPage
-        recentEvents={recentEvents}
-        liveState={liveState}
-        actionReady={actionReady}
-        assignmentRoutes={snapshot?.assignment_routes ?? null}
-        channels={channels.length ? channels : snapshot?.channels ?? []}
-        executionPatterns={snapshot?.execution_patterns ?? null}
-        onAddAgentToChannel={onAddAgentToChannel}
-        onAction={onAction}
-        onSelectTask={onSelectTask}
-        projectId={activeProjectId}
-        providerCapabilities={snapshot?.provider_capabilities ?? null}
-        recovery={snapshot?.recovery ?? null}
-      />
-    );
-  }
-  if (page === "automations") {
-    return (
-      <AutomationsPage
-        actionReady={actionReady}
-        actionState={actionState}
-        automations={automationData}
-        onRun={(automationId) => onAction("automation-run", {
-          automation_id: automationId,
-          source: "web-automations-page",
-          trigger: "manual",
-        })}
-      />
-    );
-  }
   if (page === "backlogs") {
     const rows = [
       { key: "candidate_dir", value: "backlogs/ (local proposed/defer)" },

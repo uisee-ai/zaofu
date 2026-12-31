@@ -120,5 +120,15 @@ def test_heartbeat_does_not_open_a_second_owner_gate_during_resident_diagnosis(t
     writer.append(ZfEvent(type="run.manager.agent.recommendation", actor="run-manager", origin="worker",
                           payload={"workflow_run_id": "r-1", "request_id": "ask", "status": "needs_owner_decision"}))
     assert tick(2).heartbeat_sweep
+    # A worker recommendation cannot release the kernel's active recovery case.
+    signals = [e for e in log.read_all() if e.type == "recovery.signal.recorded"
+               and e.payload.get("source") == "goal_idle_driver"]
+    assert len(signals) == 1 and signals[0].payload["blocked_by"] == "active_recovery_case"
+    assert not [e for e in log.read_all() if e.type in {"human.escalate", "goal.rescan.requested"}]
+    writer.emit("run.manager.action.blocked", actor="run-manager", payload={
+        "workflow_run_id": "r-1", "request_id": "ask", "recovery_case_id": "case-a",
+        "blocker_kind": "human_decision",
+    })
+    assert tick(3).heartbeat_sweep
     escalations = [e for e in log.read_all() if e.type == "human.escalate"]
     assert len(escalations) == 1 and escalations[0].payload["rescan_count"] == 0

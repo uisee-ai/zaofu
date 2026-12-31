@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { installUiFixture } from "./ui-alignment.fixture";
 
-test("Kanban Agent keeps the composer border unchanged while typing", async ({ page }) => {
+test("Main Agent keeps a visible focus ring without shifting the composer while typing", async ({ page }) => {
   test.setTimeout(90_000);
   const { writes, errors } = await installUiFixture(page);
   await page.route("**/webchat/runtime**", route => route.fulfill({ json: {
@@ -14,18 +14,30 @@ test("Kanban Agent keeps the composer border unchanged while typing", async ({ p
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/?project=ui-review&page=board");
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-    await page.getByRole("button", { name: "Open zaofu" }).click();
-    const composer = page.locator(".headless-composer");
-    const input = composer.locator("textarea.headless-input");
+    if (width < 600) await page.getByRole("button", { name: "Open navigation" }).click();
+    await page.getByRole("button", { name: "Chat", exact: true }).click({ timeout: 6000 });
+    const composer = page.getByTestId("mb-composer");
+    const input = composer.getByTestId("mb-composer-textarea");
     await expect(input).toBeVisible({ timeout: 30_000 });
     await expect(input).toBeEnabled();
+    const settle = () => composer.evaluate(async node => {
+      await Promise.all(node.getAnimations().map(animation => animation.finished));
+    });
     await input.blur();
-    const previousStyle = await composer.evaluate(element => ({
+    const appearance = () => composer.evaluate(element => ({
       borderColor: getComputedStyle(element).borderColor,
       boxShadow: getComputedStyle(element).boxShadow,
     }));
+    await settle();
+    const idle = await appearance();
+    const bounds = await composer.boundingBox();
     await input.focus();
     await expect(input).toBeFocused();
+    await expect.poll(appearance).not.toEqual(idle);
+    await settle();
+    const previousStyle = await appearance();
+    expect(previousStyle.boxShadow).not.toBe(idle.boxShadow);
+    expect(await composer.boundingBox()).toEqual(bounds);
     await input.fill("Test message");
     await expect(input).toHaveValue("Test message");
     await expect(input).toHaveCSS("outline-style", "none");

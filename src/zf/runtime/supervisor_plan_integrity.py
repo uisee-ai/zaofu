@@ -190,7 +190,7 @@ def _has_acceptance_evidence(task: Task, events: list[ZfEvent]) -> bool:
 
 
 def _acceptance_evidence_due(task: Task, events: list[ZfEvent]) -> bool:
-    if _has_active_task_verify(task, events):
+    if _has_active_task_verify(task, events) or _awaiting_verify_handoff(task, events):
         return False
     if _has_unresolved_task_failure(task, events):
         return False
@@ -218,6 +218,41 @@ def _acceptance_evidence_due(task: Task, events: list[ZfEvent]) -> bool:
             str(payload.get("task_id") or ""),
         }:
             return True
+    return False
+
+
+def _awaiting_verify_handoff(task: Task, events: list[ZfEvent]) -> bool:
+    """Defer the gap between a kernel TaskRef wait and the next operation."""
+    run_id = task.execution_binding.workflow_run_id
+    if not run_id or task.status != "in_progress":
+        return False
+    wait = None
+    for event in reversed(events):
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if (event.task_id or payload.get("task_id")) != task.id:
+            continue
+        if event.type.startswith("workflow.operation.") or event.type in {
+            "task.created", "task.pipeline.stage.dispatched", "workflow.child.completed",
+        }:
+            return False
+        if event.type == "task.pipeline.stage.waiting" and wait is None:
+            if not (
+                event.origin == "kernel" and event.actor == "orchestrator"
+                and payload.get("workflow_run_id") == run_id
+                and payload.get("task_id") == task.id
+                and payload.get("task_pipeline_stage") == "verify"
+                and payload.get("reason") == "waiting_for_task_ref"
+            ):
+                return False
+            wait = payload
+        elif event.type == "dev.build.done":
+            return (
+                wait is not None
+                and payload.get("task_pipeline_stage") == "impl"
+                and all(wait.get(key) and wait[key] == payload.get(key) for key in (
+                    "workflow_run_id", "task_id", "task_map_generation", "operation_generation",
+                ))
+            )
     return False
 
 

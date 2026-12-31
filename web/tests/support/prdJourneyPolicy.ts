@@ -1,5 +1,11 @@
 // Test-only authorization policy for the frozen PRD preview scenario.
 export type JourneyEvent = { id: string; seq: number; type: string; task_id?: string; correlation_id?: string; payload?: Record<string, any> };
+export function terminalChatEvent(rows: JourneyEvent[], turnId: string, afterSeq = 0): JourneyEvent | undefined {
+  if (!turnId) return undefined;
+  return rows.find(row => row.seq > afterSeq && row.payload?.turn_id === turnId
+    && (row.type === "kanban.agent.turn.completed" || row.type === "kanban.agent.turn.failed"));
+}
+
 export function sameInvocation(row: JourneyEvent, invoked: JourneyEvent): boolean {
   if (row.seq < invoked.seq) return false;
   const keys = ["workflow_run_id", "trace_id", "request_id", "goal_id", "run_id"];

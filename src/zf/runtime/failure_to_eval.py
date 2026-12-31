@@ -35,6 +35,12 @@ FAILURE_TO_EVAL_EVENT_TYPES = frozenset({
 # round). RM machinery health belongs to the watchdog channel; excluded
 # events are tallied into projections/rm_health.json instead.
 _RM_SELF_EVENT_PREFIX = "run.manager."
+# Expected operator-configured delivery pauses must not produce failure
+# candidates or backlog/eval/skill closeout drafts.
+_EXPECTED_HUMAN_DELIVERY_HOLDS = frozenset({
+    "pre_delivery_human_approval",
+    "post_delivery_human_review",
+})
 
 
 def failure_candidate_from_event(
@@ -110,7 +116,7 @@ def materialize_failure_candidates_from_events(
             event_type.endswith(".failed") or event_type.endswith(".blocked")
         ):
             rm_self_events.append(event)
-        if not _should_materialize_event(event_type):
+        if not _should_materialize_event(event_type, getattr(event, "payload", None)):
             continue
         candidate = failure_candidate_from_event(event, source=source)
         failure_id = str(candidate.get("failure_id") or "")
@@ -451,9 +457,24 @@ def _failure_id(event_type: str, event_id: str, payload: Mapping[str, Any]) -> s
     return "fail-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
-def _should_materialize_event(event_type: str) -> bool:
+def _should_materialize_event(
+    event_type: str,
+    payload: Mapping[str, Any] | None = None,
+) -> bool:
     if event_type.startswith(_RM_SELF_EVENT_PREFIX):
         return False
+    if event_type == "run.goal.completion.blocked" and isinstance(payload, Mapping):
+        raw_blockers = payload.get("blockers")
+        blockers = (
+            [str(item).strip() for item in raw_blockers if str(item).strip()]
+            if isinstance(raw_blockers, list | tuple | set)
+            else []
+        )
+        reason = str(payload.get("reason") or "").strip()
+        if (blockers and set(blockers) <= _EXPECTED_HUMAN_DELIVERY_HOLDS) or (
+            not blockers and reason in _EXPECTED_HUMAN_DELIVERY_HOLDS
+        ):
+            return False
     if event_type in FAILURE_TO_EVAL_EVENT_TYPES:
         return True
     spec = spec_for_event(event_type)

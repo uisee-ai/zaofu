@@ -82,12 +82,12 @@ class AgentProfileBuilder:
             pass
 
     def catalog(self) -> dict[str, Any]:
-        skills_root = self.project_root / "skills"
-        skills = sorted(
+        skills = sorted({
             path.parent.name
-            for path in skills_root.glob("*/SKILL.md")
-            if path.is_file()
-        ) if skills_root.exists() else []
+            for folder in ("yoke", "skills")
+            for path in (self.project_root / folder).glob("*/SKILL.md")
+            if path.is_file() and path.resolve().is_relative_to(self.project_root.resolve())
+        })
         return {
             "schema_version": "agent-profile-catalog.v1",
             "providers": sorted(KNOWN_PROVIDERS),

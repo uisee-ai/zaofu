@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PlanPreview } from "../../api/types";
 import { reviewPlanArtifact } from "../../api/client";
-import PlanReviewDocument from "./PlanReviewDocument";
+import PlanReviewDocument from "./PlanReviewDocumentView";
 import type { PlanQuote } from "./planReviewDocument";
 import { MarkdownText } from "../agent-session/MarkdownText";
 import { MessageSquare, X } from "lucide-react";

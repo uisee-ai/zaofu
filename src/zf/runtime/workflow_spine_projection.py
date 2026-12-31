@@ -25,7 +25,7 @@ from zf.runtime.terminal_events import (
     task_attempt_terminal_state,
 )
 
-SPINE_SCHEMA_VERSION = "shadow-spine.v2"
+SPINE_SCHEMA_VERSION = "shadow-spine.v3"
 
 _ATTEMPT_START_EVENTS = frozenset({
     "task.dispatched",
@@ -488,9 +488,12 @@ def refresh_spine_projections(state_dir: Path, event_log) -> dict[str, Any]:
             counters[event.type] = counters.get(event.type, 0) + 1
         health["last_event_ts"] = event.ts
         # P0-4:run 级里程碑(按 pdd 聚合,回答"这个 run 走到哪了")
-        if event.type in _RUN_MILESTONE_EVENTS or event.type == "run.goal.updated":
+        cancelled_run = (
+            payload.get("workflow_run_id") if event.type == "run.cancelled" and event.origin == "kernel" else ""
+        )
+        if event.type in _RUN_MILESTONE_EVENTS or event.type == "run.goal.updated" or cancelled_run:
             run_identity = str(
-                payload.get("pdd_id")
+                cancelled_run or payload.get("pdd_id")
                 or payload.get("feature_id")
                 or payload.get("workflow_run_id")
                 or payload.get("run_id")
@@ -516,7 +519,10 @@ def refresh_spine_projections(state_dir: Path, event_log) -> dict[str, Any]:
                 run_entry["milestones"] += 1
                 run_entry["last_milestone"] = event.type
                 run_entry["last_ts"] = event.ts
-                if event.type == "run.goal.completed":
+                if cancelled_run:
+                    run_entry["status"] = "cancelled"
+                    run_entry["terminal_event_id"] = event.id
+                elif event.type == "run.goal.completed":
                     run_entry["status"] = "completed"
                     run_entry["terminal_event_id"] = event.id
                 elif event.type == "run.goal.blocked":

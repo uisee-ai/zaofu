@@ -1,17 +1,9 @@
-"""Prod-flow catalog (doc 102 §6.2) — the validated archetype catalog.
-
-The recommender's archetype catalog is the real, e2e-validated production
-workflows in ``examples/prod/``, not synthetic presets. Each selectable flow is
-registered by metadata inside the YAML file itself. This satisfies PB7's
-"recommend only from a validated set" without requiring Python code changes for
-every new prod flow. The flows are env-parameterised (ZF_STATE_DIR/...), so
-materialising one is a file copy — no ``{project_name}`` templating.
-"""
-
+"""Discover versioned product controllers and opt-in external catalogs."""
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import subprocess
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -33,6 +25,7 @@ class FlowCatalogEntry:
     order: int
     path: Path
     assembly: str = ""
+    derive_claude: bool = False
 
 
 _BACKEND_ORDER = {
@@ -45,16 +38,16 @@ _BACKEND_ORDER = {
 
 
 def find_prod_dir() -> Path | None:
-    """Locate examples/prod: env override > package-relative repo root > cwd."""
+    """Prefer explicit controller packages, then installed or local sources."""
     candidates: list[Path] = []
-    env = os.environ.get("ZF_EXAMPLES_DIR")
+    env = os.environ.get("ZF_CONTROLLERS_DIR") or os.environ.get("ZF_EXAMPLES_DIR")
     if env:
-        candidates.append(Path(env) / "prod")
-    candidates.append(Path(__file__).resolve().parents[4] / "examples" / "prod")
+        candidates.append(Path(env) if os.environ.get("ZF_CONTROLLERS_DIR") else Path(env) / "prod")
+    candidates.append(Path(__file__).resolve().parents[4] / "controllers")
     installed_root = installed_local_source_root()
     if installed_root is not None:
-        candidates.append(installed_root / "examples" / "prod")
-    candidates.append(Path.cwd() / "examples" / "prod")
+        candidates.append(installed_root / "controllers")
+    candidates.append(Path.cwd() / "controllers")
     for c in candidates:
         if c.is_dir():
             return c
@@ -72,12 +65,18 @@ def _catalog_entries() -> list[FlowCatalogEntry]:
     if prod is None:
         return []
     entries: list[FlowCatalogEntry] = []
+    root = prod.parent.parent if prod.name == "prod" else prod.parent
     paths = [*prod.glob("*.yaml"), *prod.glob("controller/*.yaml"),
-             *prod.parent.parent.glob("zf-*.yaml")]
+             *root.glob("zf-*.yaml")]
     for path in sorted(paths):
         entry = _entry_from_yaml(path)
         if entry is not None:
             entries.append(entry)
+            if (entry.backend == "codex" and entry.assembly == "project-bound-v1"
+                    and entry.path.name in {"zf-prd-v5.yaml", "zf-prd-light-v5.yaml", "zf-issue-v5.yaml"}):
+                entries.append(replace(entry, backend="claude", assembly="", derive_claude=True,
+                                       id=entry.id.removesuffix("-codex") + "-claude",
+                                       label=entry.label.replace("(Codex)", "(Claude Code)")))
     return sorted(
         entries,
         key=lambda e: (
@@ -171,12 +170,59 @@ def flow_roles(archetype: str) -> int:
     return entry.roles if entry else 0
 
 
+def bind_project_runtime(spec: dict, project_root: Path) -> None:
+    """Bind candidate and shipping references to the target checkout."""
+    runtime = spec["runtime"]
+    branch = subprocess.run(
+        ["git", "-C", str(project_root), "symbolic-ref", "--short", "HEAD"],
+        capture_output=True, text=True, timeout=10,
+    )
+    branch_name = branch.stdout.strip() if branch.returncode == 0 else "main"
+    runtime["git"].update(candidate_base_ref=branch_name, ship_target_branch=branch_name)
+    runtime["workdirs"]["provision_paths"] = [
+        path for path in runtime["workdirs"].get("provision_paths", [])
+        if (project_root / path).exists()
+    ]
+
+
+def bind_controller_backend(flow: dict, spec: dict, backend: str, verify_backend: str) -> None:
+    flow["backend"] = backend
+    if verify_backend:
+        flow["verifyBackend"] = verify_backend
+    if backend != "codex" or verify_backend:
+        # A Codex model must not be sent to a Claude primary or verify lane.
+        # Mixed teams use each provider's default until an explicit revision.
+        flow["roleDefaults"].pop("model", None)
+    for role in (spec["orchestrator"], *spec.get("roles", [])):
+        if role.get("backend") != backend:
+            role.pop("model", None)
+        role["backend"] = backend
+    runtime = spec["runtime"]
+    manager = runtime["run_manager"]
+    manager["backend"] = backend
+    if backend == "mock":
+        manager.update(backend="", resident_agent={"enabled": False})
+        runtime["autoresearch_resident"] = {"enabled": False}
+    if backend != "codex":
+        for auxiliary in (manager.get("resident_agent", {}), manager.get("source_repair", {}), runtime.get("evolution", {})):
+            if (auxiliary.get("backend") or backend) != "codex":
+                auxiliary.pop("model", None)
+
+
 def read_flow_yaml(archetype: str) -> str | None:
     """Return the prod yaml text for a flow id, or None if unavailable."""
     entry = _entry_by_id(archetype)
     if entry is None or not entry.path.is_file():
         return None
-    return entry.path.read_text(encoding="utf-8")
+    content = entry.path.read_text(encoding="utf-8")
+    if entry.derive_claude:
+        flow, config = yaml.safe_load_all(content)
+        bind_controller_backend(flow["spec"], config["spec"], "claude-code", "")
+        catalog = config["metadata"]["zaofu"]["catalog"]
+        catalog.update(id=entry.id, backend="claude", label=entry.label)
+        catalog.pop("assembly", None)
+        return yaml.safe_dump_all([flow, config], sort_keys=False)
+    return content
 
 
 def flow_path(archetype: str) -> Path | None:

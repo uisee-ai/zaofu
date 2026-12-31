@@ -3,6 +3,7 @@
 import asyncio
 from contextvars import ContextVar
 import time
+from uuid import UUID
 
 from zf.integrations.controller.binding import ManagedDenied
 from zf.integrations.controller.installation import Installation
@@ -11,6 +12,37 @@ from zf.integrations.controller.workspace_transport import WorkspaceTransport
 
 # None selects standalone credentials. Only a verified, write-enabled Gateway request sets True.
 request_authority = ContextVar('zf_controller_request_authority', default=None)
+
+
+# Reporting context is separate from request_authority. Never copy authentication
+# credentials or a capability into an asynchronous provider thread.
+request_subject: ContextVar[str | None] = ContextVar("zf_request_subject", default=None)
+turn_subject: ContextVar[tuple[str, str] | None] = ContextVar("zf_turn_subject", default=None)
+
+
+def run_attributed_turn(run, subject: str | None, operation: str, kwargs: dict):
+    scope = turn_subject.set((operation, subject) if subject and operation else None)
+    try:
+        return run(**kwargs)
+    finally:
+        turn_subject.reset(scope)
+
+
+# A child task inherits a reference. Clearing it at request exit invalidates
+# late work, while a started execution keeps its immutable accounting snapshot.
+_usage_context: ContextVar[dict | None] = ContextVar("zf_usage_context", default=None)
+
+
+def usage_initiator(workspace: str, credentials: dict) -> str | None:
+    ctx = (_usage_context.get() or {}).copy()
+    if (not ctx or ctx["workspace_id"] != workspace
+            or ctx["deployment_id"] != credentials["deployment_id"]
+            or ctx["generation"] != credentials["generation"]):
+        return None
+    try:
+        return str(UUID(str(ctx["sub"])))
+    except ValueError:
+        return None
 
 
 class AccessVerifier:
@@ -76,6 +108,9 @@ class ManagedAccessMiddleware:
         if scope['type'] not in {'http', 'websocket'}:
             return await self.app(scope, receive, send)
         context = request_authority.set(False)
+        subject = request_subject.set(None)
+        snapshot = {}
+        scope_token = _usage_context.set(snapshot)
         task = None
         started = False
 
@@ -109,7 +144,11 @@ class ManagedAccessMiddleware:
             if ((method not in {'GET', 'HEAD', 'OPTIONS'} or scope['type'] == 'websocket')
                     and origins != [self.config.gateway_origin]):
                 raise ManagedDenied('managed request origin mismatch')
+            if not self.read_only:
+                snapshot.update({k: claims.get(k) for k in ("workspace_id", "deployment_id", "generation", "sub")})
             request_authority.set(not self.read_only)
+            if method == "POST" and not self.read_only:
+                request_subject.set(claims.get("sub"))
             task = asyncio.create_task(self.app(scope, receive, tracked_send))
             while True:
                 done, _ = await asyncio.wait({task}, timeout=8)
@@ -130,7 +169,30 @@ class ManagedAccessMiddleware:
             if task and not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+            snapshot.clear()
+            _usage_context.reset(scope_token)
             request_authority.reset(context)
+            request_subject.reset(subject)
+
+
+class _StandaloneReadOnlyMiddleware:
+    """Enforce read_only=True on standalone apps even when local_account is None."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in {"http", "websocket"}:
+            return await self.app(scope, receive, send)
+        from zf.web.local_login import LocalGrant, current_grant
+
+        if current_grant.get() is not None:
+            return await self.app(scope, receive, send)
+        token = current_grant.set(LocalGrant(writable=False, binding="read_only"))
+        try:
+            return await self.app(scope, receive, send)
+        finally:
+            current_grant.reset(token)
 
 
 def install_access(app, *, read_only=False):
@@ -143,3 +205,7 @@ def install_access(app, *, read_only=False):
         app.add_middleware(ManagedAccessMiddleware, config=config, read_only=read_only)
         from zf.integrations.controller.exports import install_export_route
         install_export_route(app, config)
+        from zf.integrations.controller.team_agents import install_report_route
+        install_report_route(app, config)
+    elif read_only:
+        app.add_middleware(_StandaloneReadOnlyMiddleware)

@@ -427,6 +427,31 @@ def _discussion_session(
     return session if isinstance(session, dict) else {}
 
 
+def discussion_restart_trigger(
+    channel: dict[str, Any], *, thread_id: str, source_id: str, message: str,
+) -> tuple[str, dict[str, Any]]:
+    """Distinguish replay of a prior source from a newly edited requirement."""
+    if not source_id:
+        return message, {}
+    owners = [
+        item for item in _dict_rows(channel.get("messages"))
+        if str(item.get("thread_id") or "main") == thread_id
+        and item.get("role") == "user" and item.get("source") != "runtime"
+        and not (item.get("refs") or {}).get("discussion_restart_replay")
+        and not (item.get("refs") or {}).get("consensus_review_id")
+        and not (item.get("refs") or {}).get("synthesis_request_id")
+        and str(item.get("text") or "").strip()
+    ]
+    original = next((row for row in owners if row.get("message_id") == source_id), None)
+    if not original or original["text"].strip() != message.removeprefix("@all ").strip():
+        return message, {}
+    latest = owners[-1]
+    return (
+        "重新发起讨论（系统回放）。请结合原始需求和后续更正。最近一条用户输入：\n" + latest["text"],
+        {"discussion_restart_replay": True, "restart_owner_message_id": latest["message_id"]},
+    )
+
+
 def _is_semantic_source_message(
     message: dict[str, Any],
     *,

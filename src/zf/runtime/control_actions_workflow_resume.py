@@ -39,6 +39,27 @@ class WorkflowResumeActionsMixin:
                 status_code=422,
                 status="rejected",
             )
+        stage_feedback = None
+        if "operator_feedback" in payload:
+            from zf.runtime.reader_replan_feedback import operator_feedback
+
+            try:
+                if (self.actor != "web" or self.surface != "web" or requested.actor != "web"
+                        or requested.type != "web.action.requested"
+                        or safe_resume_action != "needs_stage_replan"
+                        or requested.payload.get("action") != action):
+                    raise ValueError("operator feedback requires a Web stage replan request")
+                body = requested.payload.get("request")
+                if not isinstance(body, dict) or any(body.get(key) != payload.get(key) for key in (
+                    "checkpoint_id", "safe_resume_action", "operator_feedback",
+                )):
+                    raise ValueError("stage feedback does not match the recorded request")
+                feedback = operator_feedback(body)
+                if feedback:
+                    stage_feedback = (requested.id, feedback)
+            except ValueError as exc:
+                return self._failed(requested=requested, action=action, requested_action=requested_action,
+                                    task_id=None, reason=str(exc), status_code=422, status="rejected")
         if safe_resume_action == "trigger_rework" and not bool(
             payload.get("mutating_resume_supported")
         ):
@@ -98,6 +119,7 @@ class WorkflowResumeActionsMixin:
             project_root=self.project_root,
             checkpoint_id=checkpoint_id,
             override_task_map_ref=str(payload.get("override_task_map_ref") or ""),
+            stage_feedback=stage_feedback,
         )
         status = _workflow_resume_status(result)
         ok = status in {"applied", "no_op"}

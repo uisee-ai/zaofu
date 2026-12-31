@@ -150,3 +150,53 @@ def test_operations_exposes_safe_exporter_and_alert_health(
     assert "must-not-leak" not in response.text
     assert payload["alerts"]["enabled"] is True
     assert client.post("/api/projects/default/observability/operations").status_code == 405
+
+
+def test_operations_match_legacy_decision_and_only_its_own_alerts(state_dir, tmp_path):
+    from zf.runtime.run_manager import _pending_human_decisions
+
+    log = EventLog(state_dir / "events.jsonl")
+    client = TestClient(create_app(state_dir, config=ZfConfig(), project_root=tmp_path))
+
+    def requests():
+        response = client.get("/api/projects/default/observability/operations")
+        assert response.status_code == 200
+        data = response.json()["source_requests"]
+        assert data["available"]
+        return {row["created_event_id"]: row for row in data["items"]}
+
+    def alert(cause, run="run1", route="run_manager_human_decision"):
+        event = ZfEvent(type="owner.visible_message.requested", actor="supervisor",
+                        causation_id=cause, correlation_id=run, payload={
+                            "human_action_required": True, "route": route, "task_id": "T1",
+                        })
+        log.append(event)
+        return event.id
+
+    request = ZfEvent(type="human.escalate", actor="run-manager", causation_id="incident",
+                      correlation_id="run1", payload={"workflow_run_id": "run1", "task_id": "T1",
+                      "question": "Check session ownership", "blocking_scope": "run"})
+    log.append(request)
+    linked = alert(request.id)
+    other = [alert("unknown"), alert(request.id, run="run2"), alert(request.id, route="other")]
+    token = _pending_human_decisions(log.read_all())[0]["decision_token"]
+    pending = requests()
+    assert pending[request.id]["decision_token"] == token == "incident"
+    assert pending[request.id]["actions"] == []
+    assert pending[linked]["status"] == "pending"
+    log.append(ZfEvent(type="human.escalation.acknowledged", actor="web", payload={
+        "decision_token": token, "escalation_event_id": request.id, "decision": "dismissed",
+    }))
+    processing = requests()
+    assert processing[request.id]["status"] == "processing"
+    assert processing[linked]["status"] == "pending"
+    applied = ZfEvent(type="run.manager.human_decision.applied", actor="run-manager",
+                      payload={"decision_token": token, "decision": "dismissed"})
+    log.append(applied)
+    done = requests()
+    assert done.keys() == pending.keys()
+    for key in (request.id, linked):
+        assert done[key]["status"] == "applied"
+        assert done[key]["resolved_event_id"] == applied.id
+        assert not done[key]["verification_required"]
+    assert all(done[key]["status"] == "pending" for key in other)

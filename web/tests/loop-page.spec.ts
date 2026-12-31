@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.use({ timezoneId: "UTC" });
+
 function loopViewWithAttempts(attemptCount: number) {
   const attempts = Array.from({ length: attemptCount }, (_, index) => {
     const startedAt = new Date(Date.UTC(2026, 7, 20, 0, index));
@@ -153,6 +155,9 @@ async function installLoopStreamHarness(page: Page): Promise<void> {
 }
 
 async function mockLoopBootstrap(page: Page): Promise<void> {
+  await page.route("**/api/web-session", route => route.fulfill({
+    json: { mode: "read_only", unlocked: false, actions_enabled: false },
+  }));
   const project = (projectId: string) => ({
     project_id: projectId,
     name: projectId,
@@ -251,12 +256,50 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
   await page.waitForTimeout(1_600);
   expect(loopViewRequests).toBe(1);
 
+  await page.getByRole("button", { name: /Business loops/ }).click();
+  const rail = loopPage.getByTestId("loop-rail");
+  const plates = loopPage.getByTestId("loop-layer");
+  await expect(plates).toHaveCount(3);
+  await expect(plates.last()).toHaveAttribute("data-active", "true");
+  expect(await loopPage.locator(".lp-body").evaluate(node => node.clientHeight)).toBeLessThanOrEqual(164);
+  await expect(page.getByTestId("loop-backflow")).toContainText("rework");
+  await page.getByTestId("loop-backflow").click();
+  await expect(page.getByTestId("loop-stage").nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(plates.nth(1)).toHaveAttribute("data-active", "true");
+  const tabsTop = () => loopPage.locator(".lp-tabs").evaluate(node => node.offsetTop);
+  const before = await tabsTop();
+  await page.getByRole("button", { name: "Expand topology" }).click();
+  const replay = page.getByRole("dialog");
+  await expect(replay).toBeVisible();
+  expect(await tabsTop()).toBe(before);
+  await expect(rail.getByTestId("loop-layer")).toHaveCount(3);
+  await expect(rail.getByTestId("loop-stage").nth(1)).toContainText("14:34:30");
+  await expect(rail.getByTestId("loop-stage").nth(1)).toContainText("875×");
+  const scrubber = replay.getByRole("slider", { name: "Observation" });
+  await expect(scrubber).toHaveAttribute("aria-valuetext", "2 / 3");
+  await expect(replay.getByText("implementation", { exact: true })).toBeVisible();
+  await expect(replay.locator("time")).toHaveAttribute("datetime", "2026-08-20T14:34:30.000Z");
+  await replay.getByRole("button", { name: "Change replay speed" }).click();
+  await scrubber.press("End");
+  const lastStage = replay.getByTestId("loop-stage").last();
+  await expect(lastStage).toHaveAttribute("aria-pressed", "true");
+  await expect(lastStage).toBeInViewport({ ratio: .95 });
+  await expect(replay.getByRole("button", { name: "Next step" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Expand topology" })).toBeFocused();
+  await expect(plates.last()).toHaveAttribute("data-active", "true");
+  await expect(loopPage.getByRole("slider", { name: "Observation" })).toHaveAttribute("aria-valuetext", "3 / 3");
+  expect(await tabsTop()).toBe(before);
+  await expect(loopPage.getByRole("button", { name: "Change replay speed" })).toHaveText("2×");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByTestId("loop-chip-delivery").click();
+  await expect(page.getByTestId("loop-hover-delivery")).toBeHidden();
   await page.getByTestId("loop-member").click();
   const drawer = page.getByTestId("loop-attempt-drawer");
   await expect(drawer).toBeVisible();
   await expect(drawer.getByTestId("loop-attempt-count")).toHaveText("Showing 100 of 875 records");
   await expect(drawer.getByTestId("loop-attempt-row")).toHaveCount(100);
+  await expect(drawer.getByTestId("loop-attempt-row").first()).toContainText("00:00:00–00:00:30");
   expect(await drawer.locator("*").count()).toBeLessThan(600);
 
   await drawer.getByTestId("loop-attempt-load-more").click();
@@ -265,6 +308,7 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
 
   await page.getByTestId("loop-task-row").getByRole("button", { name: /TASK-HIGH-CHURN/ }).click();
   await expect(drawer).toHaveCount(0);
+  await page.getByRole("button", { name: /Business loops/ }).click();
   await page.getByTestId("loop-member").click();
   await expect(page.getByTestId("loop-attempt-row")).toHaveCount(100);
 
@@ -336,7 +380,7 @@ test("Loop owns its request, bounds attempt DOM, and fits a 368px container", as
   expect(maxActiveLoopRequests).toBe(1);
 
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.getByLabel("Project").selectOption("loop-browser-test-2");
+  await page.getByLabel("Project", { exact: true }).selectOption("loop-browser-test-2");
   await page.getByRole("button", { name: "Loop", exact: true }).click();
   await expect.poll(() => loopRequestProjects.includes("loop-browser-test-2"), { timeout: 4_000 }).toBe(true);
   expect(deliveryFeatureRequests).toBe(0);
@@ -414,7 +458,8 @@ test("identity-bound attempts, unpaired events and admitted plan remain distinct
     } } };
   await page.route("**/api/projects/*/loop-view", route => route.fulfill({ json: view }));
   await page.goto("/?page=behavior-loop&project=loop-browser-test&request=req-1&expected_run=wrong-run&task=TASK-HIGH-CHURN");
-  await expect(page.getByRole("alert")).toContainText("不一致");
+  await expect(page.getByRole("alert")).toContainText("Run mismatch");
+  await expect(page.getByTestId("loop-rail")).toHaveCount(0);
   await expect(page.getByTestId("loop-attempt-drawer")).toHaveCount(0);
   await page.goto("/?page=behavior-loop&project=loop-browser-test&request=req-1&expected_run=run-loop-browser-test&task=TASK-HIGH-CHURN");
   const timeline = page.getByTestId("loop-timeline");
@@ -424,10 +469,26 @@ test("identity-bound attempts, unpaired events and admitted plan remain distinct
   const comparison = page.getByTestId("loop-plan-comparison");
   await comparison.locator("summary").click();
   await expect(comparison).toContainText("TASK-NOT-OBSERVED");
-  await expect(comparison).toContainText("尚未观察到尝试");
-  await expect(comparison).toContainText("ETA 和成本预测未显示");
+  await expect(comparison).toContainText("No attempts observed");
+  await expect(comparison).toContainText("ETA and cost forecasts are omitted");
   await expect(page.getByTestId("loop-attempt-drawer")).toContainText("web.action.completed");
-  await expect(page.getByRole("link", { name: "返回 Workflow" })).toHaveAttribute("href", /request=req-1/);
+  await expect(page.getByRole("link", { name: "Back to workflow" })).toHaveAttribute("href", /request=req-1&expected_run=run-loop-browser-test/);
   await timeline.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("identity-timeline.png") });
+});
+
+test("a failed first Loop read can be retried without navigating away", async ({page}) => {
+  await mockLoopBootstrap(page);
+  await installLoopStreamHarness(page);
+  let attempts = 0;
+  await page.route("**/api/projects/*/loop-view", route => {
+    if (++attempts === 1) return route.fulfill({status: 500, json: {detail: "internal failure"}});
+    return route.fulfill({json: loopViewWithAttempts(2)});
+  });
+  await page.goto("/?page=behavior-loop&project=loop-browser-test");
+  const alert = page.getByRole("alert").filter({hasText: "Loop data is temporarily unavailable."});
+  await expect(alert).not.toContainText("/api/");
+  await alert.getByRole("button", {name: "Retry"}).click();
+  await expect(page.getByTestId("loop-page-v2")).toBeVisible();
+  expect(attempts).toBe(2);
 });

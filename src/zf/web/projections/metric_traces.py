@@ -14,7 +14,8 @@ def current_seq(state_dir: Path, config=None) -> int:
     return int(facts.refresh_events(state_dir, config).get("source_seq", 0))
 
 
-def list_events(state_dir: Path, *, as_of_seq: int, before_seq: int | None, limit: int):
+def list_events(state_dir: Path, *, as_of_seq: int, before_seq: int | None, limit: int,
+                task_id: str = "", actor: str = "", q: str = "", category: str = ""):
     """Select the requested traces before loading their bounded scalar inputs.
 
     Trace identity is resolved once from the complete canonical payload during
@@ -23,10 +24,25 @@ def list_events(state_dir: Path, *, as_of_seq: int, before_seq: int | None, limi
     to a trace that already appeared on an earlier page.
     """
     with connect_readonly(db_path(state_dir)) as conn:
+        from zf.web.projections.trace_pages import _matches_category, _matches_query
+        conditions = ["MAX(seq)<?"]
+        params = [as_of_seq, before_seq if before_seq is not None else as_of_seq + 1]
+        if task_id:
+            conditions.append("MAX(task_id=?)")
+            params.append(task_id)
+        if actor:
+            conn.create_function("matches_actor", 1, lambda value: actor in (value or "").casefold())
+            conditions.append("MAX(matches_actor(actor))")
+        if category:
+            conn.create_function("in_category", 2, lambda key, kind: _matches_category(key, kind, category))
+            conditions.append("MAX(in_category(trace_key,type))")
+        if q:
+            conn.create_function("matches_query", 4, lambda *values: _matches_query(*values, q))
+            conditions.append("MAX(matches_query(trace_key,task_id,actor,type))")
         keys = [row[0] for row in conn.execute(
             "SELECT trace_key FROM metric_event WHERE seq<=? AND trace_key!='' "
-            "GROUP BY trace_key HAVING MAX(seq)<? ORDER BY MAX(seq) DESC LIMIT ?",
-            (as_of_seq, before_seq if before_seq is not None else as_of_seq + 1, limit))]
+            "GROUP BY trace_key HAVING " + " AND ".join(conditions) + " ORDER BY MAX(seq) DESC LIMIT ?",
+            [*params, limit])]
         if not keys:
             return []
         rows = conn.execute(
@@ -37,17 +53,19 @@ def list_events(state_dir: Path, *, as_of_seq: int, before_seq: int | None, limi
                               causation_id=r["causation_id"], payload=json.loads(r["payload"]))) for r in rows]
 
 
-def summaries(state_dir: Path, *, as_of_seq: int, before_seq: int | None, limit: int) -> list[dict]:
+def summaries(state_dir: Path, *, as_of_seq: int, before_seq: int | None, limit: int,
+              task_id: str = "", actor: str = "", q: str = "", category: str = "") -> list[dict]:
     """Current cursor reads bounded aggregates; older snapshots replay scalars."""
     from zf.web.projections.trace_pages import _finalize_trace_summaries, _trace_summaries
     with connect_readonly(db_path(state_dir)) as conn:
         conn.execute("BEGIN")
         current = int(facts.meta(conn, "events", {}).get("source_seq", 0))
-        if current == as_of_seq:
+        if current == as_of_seq and not (task_id or actor or q or category):
             rows = conn.execute("SELECT trace_key,payload FROM metric_trace WHERE last_seq<? ORDER BY last_seq DESC LIMIT ?",
                                 (before_seq if before_seq is not None else as_of_seq + 1, limit)).fetchall()
             return _finalize_trace_summaries({r[0]: json.loads(r[1]) for r in rows})
-    return _trace_summaries(list_events(state_dir, as_of_seq=as_of_seq, before_seq=before_seq, limit=limit),
+    return _trace_summaries(list_events(state_dir, as_of_seq=as_of_seq, before_seq=before_seq, limit=limit,
+                                        task_id=task_id, actor=actor, q=q, category=category),
                             as_of_seq=as_of_seq)
 
 

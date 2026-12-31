@@ -63,6 +63,18 @@ def test_codex_tool_result_preserves_confirmed_outcome(provider_item: dict, outc
     assert _message_event_payload(message)["tool_call_id"] == "call-1"
 
 
+def test_live_delta_marks_only_explicit_public_progress() -> None:
+    raw = {"public_commentary_id": "note-1"}
+    note = HeadlessMessage(type="status", content="Checking", raw=raw)
+    assert _message_event_payload(note)["commentary_id"] == "note-1"
+    for message in (
+        HeadlessMessage(type="status", content="running"),
+        HeadlessMessage(type="thinking", content="internal", raw=raw),
+        HeadlessMessage(type="text", content="reply", raw=raw),
+    ):
+        assert "commentary_id" not in _message_event_payload(message)
+
+
 def test_codex_turn_completion_detects_output_and_context_exhaustion() -> None:
     incomplete, reason = headless_agent._codex_turn_completion({
         "params": {
@@ -92,18 +104,18 @@ def state_dir(tmp_path: Path) -> Path:
     return sd
 
 
-def _fake_claude_script(tmp_path: Path) -> Path:
+def _fake_claude_script(tmp_path: Path, capture: Path | None = None) -> Path:
     script = tmp_path / "fake_claude.py"
     script.write_text(
         "\n".join(
             [
                 "import json, os, sys",
                 "payload = sys.stdin.readline()",
-                "capture = os.environ.get('FAKE_CLAUDE_CAPTURE')",
+                f"capture = {str(capture) if capture else ''!r}",
                 "if capture:",
                 "    open(capture, 'w', encoding='utf-8').write(payload)",
                 "print(json.dumps({'type':'system','session_id':'claude-session-1'}), flush=True)",
-                "print(json.dumps({'type':'assistant','message':{'content':[{'type':'text','text':'headless answer'}]}}), flush=True)",
+                "print(json.dumps({'type':'assistant','message':{'model':'claude-main','content':[{'type':'text','text':'headless answer'}]}}), flush=True)",
                 "print(json.dumps({'type':'result','session_id':'claude-session-1','result':'final headless answer','usage':{'input_tokens':3,'output_tokens':4}}), flush=True)",
             ]
         ),
@@ -136,15 +148,18 @@ def _fake_codex_script(tmp_path: Path, *, reply: str = "headless reply") -> Path
                 "    elif method == 'initialized':",
                 "        pass",
                 "    elif req_id and method == 'thread/start':",
-                "        assert msg['params']['approvalPolicy'] == 'never'",
+                "        assert msg['params']['approvalPolicy'] == os.getenv('FAKE_CODEX_POLICY', 'never')",
                 "        assert msg['params']['sandbox'] == expected_sandbox",
                 "        if expected_thinking and not expected_model and not os.environ.get('FAKE_CODEX_ONE_TURN'):",
                 "            assert msg['params']['config']['model_reasoning_effort'] == expected_thinking",
                 "        baseline = {} if os.environ.get('FAKE_CODEX_NO_BASELINE') else {'model':'baseline-model','reasoningEffort':'low'}",
+                "        if os.environ.get('FAKE_CODEX_CATALOG'): baseline['reasoningEffort'] = None",
                 "        print(json.dumps({'jsonrpc':'2.0','id':req_id,'result':{'threadId':'codex-thread-1', **baseline}}), flush=True)",
+                "    elif req_id and method == 'model/list':",
+                "        print(json.dumps({'jsonrpc':'2.0','id':req_id,'result':{'data':json.loads(os.environ['FAKE_CODEX_CATALOG'])}}), flush=True)",
                 "    elif req_id and method == 'thread/resume':",
                 "        if expect_resume_security:",
-                "            assert msg['params']['approvalPolicy'] == 'never'",
+                "            assert msg['params']['approvalPolicy'] == os.getenv('FAKE_CODEX_POLICY', 'never')",
                 "            assert msg['params']['sandbox'] == expected_sandbox",
                 "            print(json.dumps({'jsonrpc':'2.0','id':req_id,'result':{'threadId':'codex-thread-resumed','model':'baseline-model','reasoningEffort':'low'}}), flush=True)",
                 "        else:",
@@ -198,7 +213,7 @@ def test_task_conversation_guidance_is_bound_to_the_current_task(
     assert ("matching delivery receipt" in prompt) is bound
 
 
-def test_system_prompt_requires_exact_artifact_lineage_for_create_task(
+def test_turn_requires_exact_artifact_lineage_for_create_task(
     state_dir: Path,
     tmp_path: Path,
 ) -> None:
@@ -207,7 +222,10 @@ def test_system_prompt_requires_exact_artifact_lineage_for_create_task(
         project_root=tmp_path,
     )
 
-    prompt = agent._system_prompt("read_only")
+    prompt = agent._system_prompt("read_only") + agent._build_prompt(
+        message="Prepare a handoff", task_id="T1",
+        context={"operation_kind": "channel_turn", "requested_action": "create-task"},
+    )
 
     assert "contract.spec_ref" in prompt
     assert "contract.source_ref" in prompt
@@ -274,8 +292,7 @@ def test_chat_orchestrator_injects_canonical_channel_prd_context(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     capture = tmp_path / "stdin.jsonl"
-    script = _fake_claude_script(tmp_path)
-    monkeypatch.setenv("FAKE_CLAUDE_CAPTURE", str(capture))
+    script = _fake_claude_script(tmp_path, capture)
     monkeypatch.setenv(
         "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
         f"{sys.executable} {script}",
@@ -522,8 +539,7 @@ def test_claude_headless_turn_parses_reply_and_persists_thread(
     monkeypatch: pytest.MonkeyPatch,
 ):
     capture = tmp_path / "stdin.jsonl"
-    script = _fake_claude_script(tmp_path)
-    monkeypatch.setenv("FAKE_CLAUDE_CAPTURE", str(capture))
+    script = _fake_claude_script(tmp_path, capture)
     monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
 
     agent = KanbanHeadlessAgent(state_dir=state_dir, project_root=state_dir.parent)
@@ -536,6 +552,7 @@ def test_claude_headless_turn_parses_reply_and_persists_thread(
     assert result.ok is True
     assert result.backend == "claude-headless"
     assert result.provider_session_id == "claude-session-1"
+    assert result.effective_model == "claude-main"
     assert result.reply == "final headless answer"
     assert result.usage == {"input_tokens": 3, "output_tokens": 4}
     assert result.permission_snapshot["backend"] == "claude-headless"
@@ -1002,10 +1019,20 @@ def test_codex_model_is_sent_to_provider_turn(tmp_path: Path, monkeypatch: pytes
     assert result.ok
 
 
+@pytest.mark.parametrize("missing_effort", [False, True])
 def test_one_turn_model_restores_provider_baseline_across_agent_instances(
-    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_effort: bool,
 ) -> None:
     script = _fake_codex_script(tmp_path)
+    capture = tmp_path / "rpc.jsonl"
+    monkeypatch.setenv("FAKE_CODEX_CAPTURE", str(capture))
+    if missing_effort:
+        monkeypatch.setenv("FAKE_CODEX_CATALOG", json.dumps([
+            {"model": "example-model", "isDefault": True, "defaultReasoningEffort": "high",
+             "supportedReasoningEfforts": [{"reasoningEffort": "high"}]},
+            {"model": "baseline-model", "defaultReasoningEffort": "low",
+             "supportedReasoningEfforts": [{"reasoningEffort": "low"}]},
+        ]))
     monkeypatch.setenv("FAKE_CODEX_MODEL", "example-model")
     monkeypatch.setenv("FAKE_CODEX_THINKING_LEVEL", "high")
     make_agent = lambda: KanbanHeadlessAgent(
@@ -1015,6 +1042,7 @@ def test_one_turn_model_restores_provider_baseline_across_agent_instances(
     first = make_agent().run_turn(backend="codex-headless", message="first", thread_key="main",
                                   model="example-model", thinking_level="high", permission_profile="read_only")
     assert first.ok, first.error
+    assert first.effective_model == "example-model"
     stored = HeadlessThreadStore(state_dir=state_dir, project_root=tmp_path).load(thread_key="main")
     assert stored["providers"]["codex-headless"]["one_turn_model_restore"] == {
         "model": "baseline-model", "thinking_level": "low",
@@ -1025,6 +1053,10 @@ def test_one_turn_model_restores_provider_baseline_across_agent_instances(
     monkeypatch.setenv("FAKE_CODEX_EXPECT_RESUME_SECURITY", "1")
     second = make_agent().run_turn(backend="codex-headless", message="second", thread_key="main", permission_profile="read_only")
     assert second.ok, second.error
+    assert second.effective_model == "baseline-model"
+    methods = [json.loads(line)["method"] for line in capture.read_text().splitlines()]
+    assert methods.count("model/list") == int(missing_effort)
+    assert methods.count("turn/start") == 2
     stored = HeadlessThreadStore(state_dir=state_dir, project_root=tmp_path).load(thread_key="main")
     assert "one_turn_model_restore" not in stored["providers"]["codex-headless"]
 
@@ -1075,6 +1107,27 @@ def test_effort_only_after_model_override_returns_to_original_model(
     assert second.ok, second.error
     stored = HeadlessThreadStore(state_dir=state_dir, project_root=tmp_path).load(thread_key="main")
     assert stored["providers"]["codex-headless"]["one_turn_model_restore"]["model"] == "baseline-model"
+
+
+@pytest.mark.parametrize("catalog", [
+    [{"model": "other", "defaultReasoningEffort": "low", "supportedReasoningEfforts": [{"reasoningEffort": "low"}]}],
+    [{"model": "baseline-model", "defaultReasoningEffort": "high", "supportedReasoningEfforts": [{"reasoningEffort": "low"}]}],
+    [{"model": "baseline-model", "defaultReasoningEffort": "low", "supportedReasoningEfforts": [{"reasoningEffort": "low"}]}] * 2,
+])
+def test_one_turn_missing_effort_requires_unambiguous_supported_default(
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, catalog: list[dict],
+) -> None:
+    script = _fake_codex_script(tmp_path)
+    capture = tmp_path / "rpc.jsonl"
+    monkeypatch.setenv("FAKE_CODEX_CAPTURE", str(capture))
+    monkeypatch.setenv("FAKE_CODEX_CATALOG", json.dumps(catalog))
+    agent = KanbanHeadlessAgent(state_dir=state_dir, project_root=tmp_path,
+                                backends={"codex-headless": CodexHeadlessBackend(command=f"{sys.executable} {script}")})
+    result = agent.run_turn(backend="codex-headless", message="hello", thread_key="main",
+                            model="other", thinking_level="high", permission_profile="read_only")
+    assert not result.ok
+    assert "restorable model and effort" in result.error
+    assert "turn/start" not in [json.loads(line)["method"] for line in capture.read_text().splitlines()]
 
 
 def test_one_turn_override_fails_closed_when_baseline_is_unknown(
@@ -1199,26 +1252,40 @@ def test_codex_headless_resume_reapplies_provider_security(
     assert result.provider_session_id == "codex-thread-resumed"
 
 
+@pytest.mark.parametrize("session", ["", "resumed"])
+def test_interactive_codex_ask_uses_patch_review_on_start_and_resume(tmp_path, monkeypatch, session):
+    capture = tmp_path / "rpc.jsonl"
+    monkeypatch.setenv("FAKE_CODEX_CAPTURE", str(capture))
+    monkeypatch.setenv("FAKE_CODEX_SANDBOX", "read-only")
+    monkeypatch.setenv("FAKE_CODEX_POLICY", "on-request")
+    monkeypatch.setenv("FAKE_CODEX_EXPECT_RESUME_SECURITY", "1")
+    codex = CodexHeadlessBackend(command=f"{sys.executable} {_fake_codex_script(tmp_path)}")
+    result = codex.run_turn(
+        prompt="edit a plan", cwd=tmp_path, system_prompt="project policy", thread_id="t",
+        provider_session_id=session, on_session_id=lambda _: None, on_message=None, timeout_s=5,
+        permission_profile="project_writer", on_permission_request=lambda _: {"behavior": "deny"},
+    )
+    assert result.ok and result.resumed == bool(session)
+    calls = [json.loads(line) for line in capture.read_text().splitlines()]
+    [request] = [c for c in calls if c.get("method") in {"thread/start", "thread/resume"}]
+    instructions = request["params"]["developerInstructions"]
+    assert "project policy" in instructions and "apply_patch" in instructions
+
+
 def test_codex_headless_fails_fast_when_explicit_sandbox_is_unsupported(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setenv("ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX", "workspace-write")
-    def fake_which(name: str) -> str | None:
-        return {
-            "unshare": "/usr/bin/unshare",
-        }.get(name)
+    monkeypatch.setattr(headless_agent._CodexRpcClient, "start", lambda _: pytest.fail("unexpected provider launch"))
 
     def fake_run(argv, **kwargs):
-        assert argv == ["/usr/bin/unshare", "-n", "true"]
-        return subprocess.CompletedProcess(
-            argv,
-            1,
-            stdout="",
-            stderr="unshare: unshare failed: Operation not permitted\n",
-        )
+        if argv == ["codex", "sandbox", "--help"]:
+            return subprocess.CompletedProcess(argv, 0, "--permission-profile --include-managed-config", "")
+        assert argv == ["codex", "sandbox", "--permission-profile", ":workspace",
+                        "--include-managed-config", "-C", str(tmp_path), "--", "/usr/bin/true"]
+        return subprocess.CompletedProcess(argv, 1, "", "bwrap: loopback: Failed RTM_NEWADDR")
 
-    monkeypatch.setattr(headless_agent.shutil, "which", fake_which)
     monkeypatch.setattr(headless_agent.subprocess, "run", fake_run)
     codex = CodexHeadlessBackend(command="codex")
 
@@ -1237,7 +1304,37 @@ def test_codex_headless_fails_fast_when_explicit_sandbox_is_unsupported(
     assert result.ok is False
     assert result.status == "sandbox_unsupported"
     assert "Codex sandbox unsupported" in result.error
-    assert "ZF_KANBAN_AGENT_CODEX_HEADLESS_SANDBOX=danger-full-access" in result.error
+    assert "before model inference" in result.error
+    assert result.usage == {}
+    assert "Failed RTM_NEWADDR" in result.error
+    assert "scripts/setup-codex-sandbox.sh --check" in result.error
+
+
+def test_codex_headless_starts_when_native_read_only_probe_succeeds(tmp_path, monkeypatch):
+    script = _fake_codex_script(tmp_path)
+    executable = tmp_path / "codex"
+    executable.write_text(f"#!{sys.executable}\n" + script.read_text())
+    executable.chmod(0o700)
+    monkeypatch.setenv("FAKE_CODEX_SANDBOX", "read-only")
+
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if argv == [str(executable), "sandbox", "--help"]:
+            return subprocess.CompletedProcess(argv, 0, "--permission-profile --include-managed-config", "")
+        assert argv == [str(executable), "sandbox", "--permission-profile", ":read-only",
+                        "--include-managed-config", "-C", str(tmp_path), "--", "/usr/bin/true"]
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(headless_agent.subprocess, "run", run)
+    result = CodexHeadlessBackend(command=str(executable)).run_turn(
+        prompt="hello", cwd=tmp_path, system_prompt="", thread_id="t", provider_session_id="",
+        on_session_id=lambda _: None, on_message=None, timeout_s=5, permission_profile="read_only",
+        strict_read_only=True,
+    )
+    assert len(calls) == 2
+    assert result.ok and result.reply == "headless reply"
 
 
 def test_codex_headless_project_writer_approves_allowed_patch(
@@ -1514,6 +1611,9 @@ def test_headless_permission_snapshot_blocking_drift_prevents_resume(
     assert result.provider_session_id == "old-session"
     assert result.permission_drift["status"] == "blocking"
     assert "cwd" in result.error
+    saved = store.load(scope="project", task_id="TASK-DRIFT")["providers"]["claude-headless"]
+    assert saved["provider_session_id"] == "old-session"
+    assert saved["workdir"] == saved["permission_snapshot"]["cwd"] == "/tmp/old-project"
 
 
 def test_chat_orchestrator_can_use_claude_headless_backend(
@@ -1904,7 +2004,7 @@ def test_workspace_writer_runs_real_headless_executor_and_records_profile(
         if event.type == "provider.permission.snapshot.recorded"
     ]
     assert snapshots[-1].payload["permission_profile"] == "workspace_writer"
-    assert snapshots[-1].payload["snapshot"]["permission_mode"] == "bypassPermissions"
+    assert snapshots[-1].payload["snapshot"]["main_agent_tools"] == "project-shell-v1"
     completed = [
         event for event in events if event.type == "kanban.agent.turn.completed"
     ]
@@ -2227,14 +2327,15 @@ def test_chat_orchestrator_extracts_and_resumes_durable_plan_request(
     ]) == user_message_count
 
 
+@pytest.mark.parametrize("main_bot", [False, True])
 def test_chat_orchestrator_discusses_exact_pending_plan_without_answering(
+    main_bot: bool,
     state_dir: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     capture = tmp_path / "plan-discussion-stdin.jsonl"
-    script = _fake_claude_script(tmp_path)
-    monkeypatch.setenv("FAKE_CLAUDE_CAPTURE", str(capture))
+    script = _fake_claude_script(tmp_path, capture)
     monkeypatch.setenv(
         "ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD",
         f"{sys.executable} {script}",
@@ -2302,6 +2403,7 @@ def test_chat_orchestrator_discusses_exact_pending_plan_without_answering(
             "conversation_id": "kanban:project-a",
             "thread_key": "main",
             "sync": True,
+            **({"source": "main-bot"} if main_bot else {}),
             "message": "Why is Direct recommended over Research?",
             "plan_discussion": discussion,
         },
@@ -2311,6 +2413,8 @@ def test_chat_orchestrator_discusses_exact_pending_plan_without_answering(
     sent = json.loads(capture.read_text(encoding="utf-8"))
     prompt = sent["message"]["content"][0]["text"]
     assert "Why is Direct recommended over Research?" in prompt
+    assert ("Use a FLAT payload" in prompt) is main_bot
+    assert ("Action guide (fully included for this turn)" in prompt) is not main_bot
     assert '"schema_version": "kanban-plan-discussion.v1"' in prompt
     assert '"request_event_id":' in prompt
     assert "Chat about this plan before I choose" not in prompt
@@ -2920,3 +3024,106 @@ def test_create_task_proposal_requires_title():
     assert proposal["action"] == "create-task"
     assert proposal["valid"] is False
     assert "title is required" in proposal["validation_error"]
+
+@pytest.mark.parametrize("message", ["创建一个需求澄清频道，讨论登录页", "Create a Channel to review login"])
+def test_main_agent_has_channel_setup_without_access_to_the_installation(state_dir, tmp_path, message):
+    from zf.runtime.channel_templates import CHANNEL_TEMPLATES
+
+    agent = KanbanHeadlessAgent(state_dir=state_dir, project_root=tmp_path)
+    context = {"main_agent": True, "operation_kind": "kanban_turn", "requested_action": "chat-orchestrator"}
+    prompt = agent._build_prompt(message=message, task_id="", context=context)
+    for token in ("channel_setup", "channel-create-and-start", "discussion_seed", "submit_payload",
+                  "conversation", "allow_other=false", *CHANNEL_TEMPLATES):
+        assert token in prompt
+    assert "headless_actions.md" not in prompt
+    assert "channel-create-and-start" not in agent._build_prompt(
+        message=message, task_id="", context={**context, "team_member": True},
+    )
+    assert "without action_proposal or plan_request JSON" in agent._system_prompt("read_only")
+
+
+def test_action_methods_follow_bindings_not_catalog_or_keywords(state_dir, tmp_path):
+    agent = KanbanHeadlessAgent(state_dir=state_dir, project_root=tmp_path)
+    system = agent._system_prompt("read_only")
+    assert len(system.encode()) <= 6000
+    assert "without action_proposal or plan_request JSON" in system
+    assert "Never mutate" in system and "workflow action token" in system
+    context = {"workflow_route_catalog": ["x"], "canonical_channel_prds": {"items": ["x"]},
+               "channel_profile_catalog": {"name": "x"}, "thread_context": {"prior": "x"}}
+    ordinary = agent._build_prompt(message="说明如何创建任务", task_id="", context=context)
+    assert "Past decisions grant no permissions" in ordinary
+    assert "headless_actions.md" in ordinary
+    assert "contract.handoff_artifacts" not in ordinary and "parameters may contain" not in ordinary
+    task = agent._build_prompt(message="continue", task_id="T1", context=context)
+    assert "parameters may contain" in task and "Profile registration" not in task
+    repair = agent._build_prompt(message="revise", task_id="", context={"plan_discussion": {"id": "p"}})
+    assert "Before saving the PRD" in repair and "Profile registration" in repair
+    assert "Action guide (fully included" in repair and "headless_actions.md" not in repair
+
+
+@pytest.mark.parametrize("prefix", ["kanban", "kanban-agent"])
+def test_channel_handoff_preserves_the_bound_project_conversation(
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str,
+) -> None:
+    from zf.web.agent_conversation_store import AgentConversationStore
+
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
+    monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {_fake_claude_script(tmp_path)}")
+    project = "default"
+    conversation = f"{prefix}:{project}"
+    thread = f"kanban:{project}"
+    store = AgentConversationStore(state_dir)
+    store.ensure_thread(project_id=project, conversation_id=conversation, thread_id=thread)
+    client = TestClient(create_app(state_dir, project_root=state_dir.parent))
+    headers = {"x-zf-web-token": "test-token"}
+    body = {
+        "backend": "claude-headless", "sync": True, "permission_profile": "read_only",
+        "project_id": project, "source": "web-channel-project-profile",
+        "thread_key": thread, "message": "Review this project profile.",
+    }
+
+    result = client.post("/api/actions/chat-orchestrator", headers=headers, json=body)
+    assert result.status_code == 200, result.text
+    messages = [row for row in EventLog(state_dir / "events.jsonl").read_all() if row.type == "user.message"]
+    assert len(messages) == 1 and messages[0].payload["conversation_id"] == conversation
+    before = store.thread_message_ids(project_id=project, conversation_id=conversation, thread_id=thread)
+    assert before
+    conflict = client.post("/api/actions/chat-orchestrator", headers=headers, json={
+        **body, "conversation_id": "unrelated", "message": "Do not redirect this input.",
+    })
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["status"] == "turn_conflict"
+    assert store.thread_message_ids(project_id=project, conversation_id=conversation, thread_id=thread) == before
+
+
+@pytest.mark.parametrize("mode,maximum", [("blocking", 8), ("blocking", 4), ("warning", 4), ("blocking", 0)])
+def test_main_chat_shows_the_configured_issue_light_limit(state_dir, tmp_path, monkeypatch, mode, maximum):
+    from zf.core.config.loader import load_config
+    from zf.web.headless_methods import read_builtin_guide
+
+    config = load_config(Path(__file__).resolve().parents[1] / "zf-issue-v5.2.yaml")
+    split = config.workflow.work_units.split_quality
+    split.mode, split.max_acceptance_criteria = mode, maximum
+    seen = []
+
+    def fake_turn(agent, **kw):
+        seen.append(agent._build_prompt(message=kw["message"], task_id="", context=kw["context"], isolated=True))
+        return HeadlessTurnResult(True, "completed", "codex-headless", "main", "provider", "ok", [], {})
+
+    monkeypatch.setattr(KanbanHeadlessAgent, "run_turn", fake_turn)
+    monkeypatch.setenv("ZF_KANBAN_AGENT_CODEX_HEADLESS_CMD", f"{sys.executable} {_fake_codex_script(tmp_path)}")
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-token")
+    client = TestClient(create_app(state_dir, config=config, project_root=state_dir.parent))
+    response = client.post("/api/actions/chat-orchestrator", headers={"x-zf-web-token": "test-token"},
+                           json={"backend": "codex-headless", "thread_key": "main", "source": "main-bot", "sync": True,
+                                 "message": "Use Issue Light to fix and verify seven status filters."})
+    assert response.status_code == 200, response.text
+    prompt, = seen
+    for text in (prompt, read_builtin_guide("Task")):
+        assert "Group related examples" in text
+        assert "every input and expected result" in text
+    if mode == "blocking" and maximum:
+        assert f"at most {maximum} acceptance criteria" in prompt
+    else:
+        assert "acceptance criteria per task" not in prompt

@@ -1,3 +1,4 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 import { TaskInspect } from "./TaskInspect";
 // ObservabilityPage + exclusive closure, extracted verbatim from App.tsx (P1 split).
 import { useObservabilityPanelData } from "./useObservabilityPanelData";
@@ -10,10 +11,12 @@ import { formatTokens } from "../../lib/format";
 import { buildObservabilityEventWindow } from "../../app/observabilityModel";
 import { buildProjectCostPresentation } from "../../app/costPrecision";
 import { useProjectCost } from "../../app/useProjectCost";
-import { Archive, Bell, Boxes, ChevronRight, FolderGit2, Gauge, GitFork, Map as MapIcon, PauseCircle, PlayCircle, Radio, SkipBack, SkipForward, Wrench, X } from "lucide-react";
+import { Archive, Bell, Boxes, ChevronRight, FolderGit2, Gauge, GitFork, LoaderCircle, Map as MapIcon, PauseCircle, PlayCircle, Radio, SkipBack, SkipForward, Wrench, X } from "lucide-react";
 import { Fragment, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { LiveState, PageId, ParsedEventFilter, ProjectionKind, ProjectionMetricSpec, UiTone } from "../../app/sharedTypes";
 import { EventTable, PreBlock, ProjectionEmptyState, ProjectionList, ProjectionMetricGrid, TablePage, TraceDetailPanel, TraceIndexList, asRecord, asStringArray, eventChannelId, eventFamily, eventKey, eventPayload, eventSummary, formatUsd, parseEventFilter, stringify, textValue, truncateInline } from "../../app/shared";
+
+import "./observabilitySummary.css";
 
 const ProjectSkillDecisions = lazy(() => import("./ProjectSkillDecisions"));
 
@@ -198,6 +201,11 @@ export function ObservabilityPage({
   const fanouts = snapshot?.fanouts ?? [];
   const candidates = snapshot?.candidates ?? [];
   const effectiveCost = useProjectCost(activeProjectId, snapshot?.cost);
+  const { t, language } = useUiPreferences();
+  const pending = language === "zh-CN" ? "等待快照" : "Snapshot pending";
+  const runtimeState = !snapshotReady ? pending : snapshot?.runtime.live == null
+    ? (language === "zh-CN" ? "未知" : "unknown")
+    : snapshot.runtime.live ? "live" : "stopped";
   const projectCost = buildProjectCostPresentation(effectiveCost);
   const maxContext = (snapshot?.agents ?? []).reduce<number | null>((max, agent) => {
     if (typeof agent.context_usage_ratio !== "number") return max;
@@ -323,22 +331,36 @@ export function ObservabilityPage({
     onOpenProjection("trace", traceId);
   };
   const streamTone: UiTone = liveState === "live" ? "ok" : liveState === "connecting" || liveState === "reconnecting" ? "warn" : "err";
+  // Empty strings reserve space only until each source arrives. Keep measured
+  // zeroes, absent usage and unknown context distinct from loading.
+  const deferred = scopedTraceMode ? "load on open" : "";
   const metrics: ProjectionMetricSpec[] = [
-    { icon: MapIcon, label: "Traces", value: scopedTraceMode || snapshotReady ? traces.length : "-", meta: "causation chains", tone: traces.length ? "info" : "muted" },
-    { icon: Radio, label: "Events", value: scopedTraceMode ? "-" : eventsPage ? eventItems.length : "-", meta: scopedTraceMode ? "load on open" : `seq ${snapshot?.seq ?? "-"}`, tone: !scopedTraceMode && eventItems.length ? "info" : "muted" },
-    { icon: PlayCircle, label: "Runs", value: scopedTraceMode ? "-" : snapshotReady ? runs.length : "-", meta: scopedTraceMode ? "load on open" : `${snapshot?.active_runs.length ?? 0} active`, tone: !scopedTraceMode && snapshot?.active_runs.length ? "warn" : !scopedTraceMode && runs.length ? "info" : "muted" },
-    { icon: GitFork, label: "Fanouts", value: scopedTraceMode ? "-" : snapshotReady ? fanouts.length : "-", meta: scopedTraceMode ? "load on open" : "fan-out / fan-in", tone: !scopedTraceMode && fanouts.length ? "info" : "muted" },
-    { icon: Gauge, label: "Context", value: scopedTraceMode ? "-" : maxContext == null ? "unknown" : `${Math.round(maxContext * 100)}%`, meta: scopedTraceMode ? "load on open" : `${snapshot?.agents?.length ?? 0} agents`, tone: !scopedTraceMode && maxContext != null ? maxContext >= 0.9 ? "err" : maxContext >= 0.75 ? "warn" : "ok" : "muted" },
-    { icon: Boxes, label: "Tokens", value: scopedTraceMode ? "-" : formatTokens(projectCost.totalTokens), meta: scopedTraceMode ? "load on open" : `${formatUsd(projectCost.totalUsd)}${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`, tone: !scopedTraceMode && projectCost.hasUsage ? projectCost.precisionTone : "muted" },
+    { icon: MapIcon, label: "Traces", value: scopedTraceMode || snapshotReady ? traces.length : "",
+      meta: "causation chains", tone: traces.length ? "info" : "muted" },
+    { icon: Radio, label: "Events", value: scopedTraceMode ? "—" : eventsPage ? eventItems.length : "",
+      meta: deferred || (snapshot?.seq == null ? "event stream" : `seq ${snapshot.seq}`),
+      tone: !scopedTraceMode && eventItems.length ? "info" : "muted" },
+    { icon: PlayCircle, label: "Runs", value: scopedTraceMode ? "—" : snapshotReady ? runs.length : "",
+      meta: deferred || (snapshot?.active_runs.length ? `${snapshot.active_runs.length} active` : "workflow runs"),
+      tone: !scopedTraceMode && snapshot?.active_runs.length ? "warn" : !scopedTraceMode && runs.length ? "info" : "muted" },
+    { icon: GitFork, label: "Fanouts", value: scopedTraceMode ? "—" : snapshotReady ? fanouts.length : "",
+      meta: deferred || "fan-out / fan-in", tone: !scopedTraceMode && fanouts.length ? "info" : "muted" },
+    { icon: Gauge, label: "Context", value: scopedTraceMode ? "—" : !snapshotReady ? "" : maxContext == null ? "unknown" : `${Math.round(maxContext * 100)}%`,
+      meta: deferred || (snapshot?.agents?.length ? `${snapshot.agents.length} agents` : "peak usage"),
+      tone: !scopedTraceMode && maxContext != null ? maxContext >= 0.9 ? "err" : maxContext >= 0.75 ? "warn" : "ok" : "muted" },
+    { icon: Boxes, label: "Tokens", value: scopedTraceMode ? "—" : projectCost.hasUsage ? formatTokens(projectCost.totalTokens) : snapshotReady ? "—" : "",
+      meta: deferred || (projectCost.hasUsage ? `${formatUsd(projectCost.totalUsd)}${projectCost.precisionLabel ? ` · ${projectCost.precisionLabel}` : ""}`
+        : snapshotReady ? t("No usage recorded") : "project usage"),
+      tone: !scopedTraceMode && projectCost.hasUsage ? projectCost.precisionTone : "muted" },
   ];
   const tabs: Array<{ id: ObservabilityTab; label: string; count?: number }> = [
-    { id: "traces", label: "Traces", count: traces.length },
-    { id: "events", label: "Events", count: scopedTraceMode ? undefined : eventItems.length },
+    { id: "traces", label: "Traces", count: scopedTraceMode || snapshotReady ? traces.length : undefined },
+    { id: "events", label: "Events", count: scopedTraceMode || !eventsPage ? undefined : eventItems.length },
     { id: "logs", label: "Event Logs" },
     { id: "operations", label: "Operations" },
-    { id: "runs", label: "Runs", count: scopedTraceMode ? undefined : runs.length },
-    { id: "fanouts", label: "Fanouts", count: scopedTraceMode ? undefined : fanouts.length },
-    { id: "candidates", label: "Candidates", count: scopedTraceMode ? undefined : candidates.length },
+    { id: "runs", label: "Runs", count: scopedTraceMode || !snapshotReady ? undefined : runs.length },
+    { id: "fanouts", label: "Fanouts", count: scopedTraceMode || !snapshotReady ? undefined : fanouts.length },
+    { id: "candidates", label: "Candidates", count: scopedTraceMode || !snapshotReady ? undefined : candidates.length },
     { id: "pipeline", label: "Pipeline", count: taskPipeline?.summary.task_count },
     { id: "integration", label: "Integration", count: integrationQueue?.summary.total },
     { id: "repair", label: "Repair", count: repairActions?.summary.total },
@@ -351,6 +373,10 @@ export function ObservabilityPage({
     if (next === "traces") {
       onOpenPage("traces");
       return;
+    }
+    // Entering the canonical route re-reads the URL before the tab effect runs.
+    if (activePage !== "observability") {
+      persistObservabilityQuery(next, traceFilters, { autoFollow: autoFollowEvents, foldNoise: foldNoiseEvents });
     }
     setTab(next);
     if (activePage !== "observability") onOpenPage("observability");
@@ -408,20 +434,20 @@ export function ObservabilityPage({
           <h2>Observability</h2>
           <span className="muted">events, logs, and read-only operational signals</span>
         </div>
-        <span className={`metric-chip tone-${streamTone}`}>{liveState}</span>
+        <span className={`obs-stream tone-${streamTone}`}>Stream {liveState}</span>
       </div>
       {panelError ? <p role="alert">{panelError}</p> : null}
-      <ObservabilityStateNotice
-        hiddenNoiseCount={hiddenNoiseCount}
-        liveState={liveState}
-        snapshotReady={snapshotReady}
-        truncatedEventCount={truncatedEventCount}
-      />
       <div className="runtime-health-strip observability-strip" aria-label="Observability scope">
         <span><strong>Project</strong><em className="mono">{activeProjectId || snapshot?.project.project_id || "default"}</em></span>
-        <span><strong>Stream</strong><em className={`badge badge-${streamTone}`}>{liveState}</em></span>
-        <span><strong>Runtime</strong><em>{snapshot?.runtime.live ? "live" : "stopped"}</em></span>
+        <span><strong>Runtime</strong><em role="status" className={snapshotReady ? "" : "obs-pending"}>
+          {!snapshotReady && <LoaderCircle size={13} aria-hidden="true" />}{runtimeState}
+        </em></span>
         <span><strong>Truth</strong><em>EventLog / TaskStore</em></span>
+        <ObservabilityStateNotice
+          hiddenNoiseCount={hiddenNoiseCount}
+          liveState={liveState}
+          truncatedEventCount={truncatedEventCount}
+        />
       </div>
       <LongRunTruthBand projection={snapshot?.long_run_truth} snapshotReady={snapshotReady} />
       <ProjectionMetricGrid metrics={metrics} />
@@ -431,13 +457,31 @@ export function ObservabilityPage({
             className={`tab-button ${tab === item.id ? "active" : ""}`}
             key={item.id}
             type="button"
+            aria-pressed={tab === item.id}
             onClick={() => openTab(item.id)}
           >
-            {item.label}{typeof item.count === "number" ? <span className="muted"> {item.count}</span> : null}
+            {item.label}
+            {"count" in item && <span className="obs-tab-count">{item.count ? ` ${item.count}` : null}</span>}
           </button>
         ))}
       </div>
 
+      {!snapshotReady && ["runs", "fanouts", "candidates"].includes(tab) && (
+        <section className="obs-records-loading" aria-busy="true">
+          <div className="section-heading">
+            <div>
+              <h2>{tabs.find((item) => item.id === tab)?.label}</h2>
+              <span className="muted" role="status">{language === "zh-CN"
+                ? "记录就绪后将自动显示" : "Records will appear automatically"}</span>
+            </div>
+          </div>
+          <div aria-hidden="true">
+            {[0, 1, 2, 3, 4].map(row => (
+              <div className="obs-record-placeholder" key={row}><i /><i /><i /><i /><i /></div>
+            ))}
+          </div>
+        </section>
+      )}
       {tab === "traces" ? (
         <div className="observability-workbench">
           <section className="subsection observability-left-pane">
@@ -458,7 +502,7 @@ export function ObservabilityPage({
             ) : (
               <ProjectionEmptyState
                 state={{
-                  title: snapshotReady ? "Select a trace" : "Trace snapshot pending",
+                  title: snapshotReady ? "Select a trace" : "Loading traces",
                   description: snapshotReady
                     ? "Open a trace row to inspect the graph route, waterfall, source events, and task links."
                     : "Trace projections will appear after the project snapshot finishes loading.",
@@ -480,7 +524,7 @@ export function ObservabilityPage({
           <section className="subsection observability-left-pane event-control-pane">
             <div className="inline-heading">
               <h3>Event Views</h3>
-              <span className="muted">{eventItems.length} loaded</span>
+              {eventsPage && <span className="muted">{eventItems.length} loaded</span>}
             </div>
             <div className="event-saved-view-list" aria-label="Event saved views">
               {eventSavedViews.map((view) => (
@@ -494,7 +538,7 @@ export function ObservabilityPage({
                     <strong>{view.label}</strong>
                     <small>{view.description}</small>
                   </span>
-                  <em>{view.count}</em>
+                  {eventsPage && <em>{view.count}</em>}
                 </button>
               ))}
             </div>
@@ -531,18 +575,18 @@ export function ObservabilityPage({
             <div className="event-audit-mini-grid" aria-label="Audit projection summary">
               <div>
                 <span>Mutation audit</span>
-                <strong>{mutationAuditCount}</strong>
+                <strong>{snapshotReady ? mutationAuditCount : "—"}</strong>
               </div>
               <div className={worktreeActionCount ? "needs-action" : ""}>
                 <span>Worktree action</span>
-                <strong>{worktreeActionCount}</strong>
+                <strong>{snapshotReady ? worktreeActionCount : "—"}</strong>
               </div>
             </div>
           </section>
           <section className="subsection observability-main-pane">
             <div className="inline-heading">
               <h3>Event Stream</h3>
-              <span className="muted">{renderedEventItems.length}/{eventItems.length} read-only</span>
+              <span className="muted">{eventsPage ? `${renderedEventItems.length}/${eventItems.length} ` : ""}read-only</span>
             </div>
             <EventReplayControls
               autoFollow={autoFollowEvents}
@@ -550,7 +594,7 @@ export function ObservabilityPage({
               hiddenNoiseCount={hiddenNoiseCount}
               playing={replayPlaying}
               position={replayIndex}
-              total={replayEvents.length}
+              total={eventsPage ? replayEvents.length : null}
               onAutoFollowChange={setAutoFollowEvents}
               onFoldNoiseChange={setFoldNoiseEvents}
               onJump={selectReplay}
@@ -569,8 +613,8 @@ export function ObservabilityPage({
             ) : (
               <ProjectionEmptyState
                 state={{
-                  title: snapshotReady ? "No events match this view" : "Event snapshot pending",
-                  description: snapshotReady ? "Adjust filters or wait for runtime events." : "Events will appear after the project snapshot loads.",
+                  title: eventsPage ? "No events match this view" : "Loading events",
+                  description: eventsPage ? "Adjust filters or wait for runtime events." : "Records will appear automatically.",
                   icon: Radio,
                   compact: true,
                 }}
@@ -587,7 +631,7 @@ export function ObservabilityPage({
           <ProjectSkillDecisions key={activeProjectId} projectId={activeProjectId || snapshot?.project.project_id} />
         </Suspense>}
       </details>}
-      {tab === "runs" ? (
+      {snapshotReady && tab === "runs" ? (
         <div className="run-dossier-workspace">
           <ProjectionList
             emptyState={{ title: "No workflow runs yet", description: "Runs appear after zf start, workflow invoke events, or archived runtime execution records.", icon: PlayCircle, compact: true }}
@@ -605,7 +649,7 @@ export function ObservabilityPage({
           ) : null}
         </div>
       ) : null}
-      {tab === "fanouts" ? (
+      {snapshotReady && tab === "fanouts" ? (
         <ProjectionList
           emptyState={{ title: "No fanout executions yet", description: "Fanout lanes appear after task_map.ready, STAR fanout dispatch, or workflow fan-out events.", icon: GitFork, compact: true }}
           title="Fanouts"
@@ -615,7 +659,7 @@ export function ObservabilityPage({
           detail={textValue(projectionDetail?.fanout_id) ? projectionDetail : null}
         />
       ) : null}
-      {tab === "candidates" ? (
+      {snapshotReady && tab === "candidates" ? (
         <ProjectionList
           emptyState={{ title: "No candidates yet", description: "Candidate projections appear after writer fanout, integration, or ship-candidate events are recorded.", icon: Boxes, compact: true }}
           title="Candidates"
@@ -652,13 +696,27 @@ function LongRunTruthBand({
   projection?: LongRunTruthProjection;
   snapshotReady: boolean;
 }) {
-  if (!projection || projection.status === "empty") {
+  // Lightweight snapshots carry an empty object until the scoped projection arrives.
+  if (!projection?.status || projection.status === "empty") {
+    const empty = snapshotReady && projection?.status === "empty";
     return (
-      <section className="long-run-truth" data-testid="long-run-truth" data-state={snapshotReady ? "empty" : "loading"}>
+      <section className="long-run-truth" data-testid="long-run-truth" data-state={empty ? "empty" : "loading"}>
         <div className="long-run-truth-heading">
           <strong>Current Run Truth</strong>
-          <span>{snapshotReady ? "No scoped workflow run" : "Loading event authority"}</span>
+          <span>{empty ? "No scoped workflow run" : "Loading event authority"}</span>
         </div>
+        {!empty && <>
+          <div className="long-run-truth-facts" aria-hidden="true">
+            {["Generation", "Candidate", "Events", "Operations", "Gate", "No progress"].map(label => (
+              <span key={label}><small>{label}</small><strong /></span>
+            ))}
+          </div>
+          <div className="long-run-truth-milestones" aria-hidden="true">
+            {["Verified", "Landed", "Reachable", "Notified"].map(label => (
+              <span key={label}><i /><small>{label}</small><strong /></span>
+            ))}
+          </div>
+        </>}
       </section>
     );
   }
@@ -1198,9 +1256,9 @@ function EventReplayControls({
   onPlayingChange: (value: boolean) => void;
   playing: boolean;
   position: number;
-  total: number;
+  total: number | null;
 }) {
-  const disabled = total === 0;
+  const disabled = !total;
   return (
     <div className="observability-replay-bar" aria-label="Event replay controls">
       <div className="observability-replay-buttons">
@@ -1217,11 +1275,11 @@ function EventReplayControls({
         <button className="icon-button" disabled={disabled} type="button" onClick={() => onJump(position + 1)} title="Next event">
           <ChevronRight size={14} aria-hidden="true" />
         </button>
-        <button className="icon-button" disabled={disabled} type="button" onClick={() => onJump(total - 1)} title="Latest event">
+        <button className="icon-button" disabled={disabled} type="button" onClick={() => onJump((total ?? 0) - 1)} title="Latest event">
           <SkipForward size={14} aria-hidden="true" />
         </button>
       </div>
-      <span className="muted mono">{disabled ? "0/0" : `${Math.min(position + 1, total)}/${total}`}</span>
+      {total != null && <span className="muted mono">{Math.min(position + 1, total)}/{total}</span>}
       <label className="observability-toggle">
         <input type="checkbox" checked={autoFollow} onChange={(event) => onAutoFollowChange(event.target.checked)} />
         <span>Auto-follow</span>
@@ -1239,16 +1297,13 @@ function EventReplayControls({
 function ObservabilityStateNotice({
   hiddenNoiseCount,
   liveState,
-  snapshotReady,
   truncatedEventCount,
 }: {
   hiddenNoiseCount: number;
   liveState: LiveState;
-  snapshotReady: boolean;
   truncatedEventCount: number;
 }) {
   const messages = [];
-  if (!snapshotReady) messages.push("snapshot pending");
   if (liveState === "degraded") messages.push("stream degraded; latest snapshot is still read-only");
   if (liveState === "reconnecting") messages.push("reconnecting with last cursor");
   if (hiddenNoiseCount) messages.push(`${hiddenNoiseCount} heartbeat/progress events folded`);

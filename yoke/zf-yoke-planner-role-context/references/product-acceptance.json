@@ -1,0 +1,63 @@
+{
+  "logical_name": "product_acceptance_spec",
+  "schema_version": "product_acceptance_spec.v1",
+  "body": {
+    "assembly_owner": "TASK-ASSEMBLY",
+    "entrypoints": [
+      {
+        "entrypoint_id": "product-web",
+        "start_command": "./bin/product --host 0.0.0.0 --port 8080",
+        "health_check": "curl -fsS http://127.0.0.1:8080/health",
+        "owner": "TASK-ASSEMBLY"
+      }
+    ],
+    "user_journeys": [
+      {
+        "journey_id": "journey-save",
+        "title": "Users can view their saved content after saving",
+        "mandatory": true,
+        "verification_tier": "e2e",
+        "assertions": [
+          {
+            "assertion_id": "saved-content-visible",
+            "statement": "After a successful submission, the UI displays the value saved on the server",
+            "observation_kind": "dom",
+            "mandatory": true
+          }
+        ]
+      }
+    ],
+    "integration_checks": [
+      {
+        "check_id": "save-and-view",
+        "task_ids": ["TASK-SAVE", "TASK-ASSEMBLY"],
+        "assertion": "Reopening the page displays the saved value"
+      }
+    ],
+    "product_milestones": [
+      {
+        "milestone_id": "save",
+        "task_ids": ["TASK-SAVE", "TASK-ASSEMBLY"],
+        "journey_ids": ["journey-save"],
+        "interfaces": {}
+      }
+    ],
+    "candidate_reader_assignments": [
+      {
+        "role_instance": "candidate-reader",
+        "acceptance": [
+          {"task_id": "TASK-SAVE", "acceptance_id": "AC-PERSIST"},
+          {"task_id": "TASK-ASSEMBLY", "acceptance_id": "AC-DISPLAY"}
+        ],
+        "journey_ids": ["journey-save"],
+        "plan_reads": {"task_map": ["$.tasks[0]", "$.tasks[1]"]},
+        "integration_check_ids": ["save-and-view"]
+      }
+    ],
+    "provider_qualification": {
+      "required_for_goal": false,
+      "providers": [],
+      "ttl_seconds": 0
+    }
+  }
+}

@@ -22,6 +22,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--delay-seconds", type=float, default=1.0)
     parser.add_argument("--authorized-merge-event")
     parser.add_argument("--require-signed-ledger", action="store_true")
+    parser.add_argument("--rollback-on-boot-failure", action="store_true")
+    parser.add_argument("--source-root", default="")
+    parser.add_argument("--base-commit", default="")
+    parser.add_argument("--applied-commit", default="")
+    parser.add_argument("--source-tree-sha256", default="")
+    parser.add_argument("--boot-probe-timeout", type=float, default=20.0)
     args = parser.parse_args(argv)
 
     project_root = Path(args.project_root).resolve()
@@ -53,7 +59,58 @@ def main(argv: list[str] | None = None) -> int:
         "start",
         "--control-plane-only",
     ]
+    if args.rollback_on_boot_failure and args.applied_commit and args.base_commit:
+        return _spawn_and_probe_with_rollback(
+            command=command,
+            project_root=project_root,
+            state_dir=state_dir,
+            source_root=Path(args.source_root).resolve() if args.source_root else project_root,
+            base_commit=args.base_commit,
+            applied_commit=args.applied_commit,
+            source_tree_sha256=args.source_tree_sha256,
+            boot_probe_timeout=args.boot_probe_timeout,
+        )
     os.execvp(command[0], command)
+    return 1
+
+
+def _spawn_and_probe_with_rollback(
+    *,
+    command: list[str],
+    project_root: Path,
+    state_dir: Path,
+    source_root: Path,
+    base_commit: str,
+    applied_commit: str,
+    source_tree_sha256: str,
+    boot_probe_timeout: float,
+) -> int:
+    from zf.core.events.log import EventLog
+    from zf.core.events.writer import EventWriter
+    from zf.runtime.source_repair_recovery import probe_and_rollback_failed_boot
+
+    process = subprocess.Popen(command, cwd=str(project_root))
+    receipt = {
+        "source_root": str(source_root.resolve()),
+        "base_commit": base_commit,
+        "applied_commit": applied_commit,
+        "source_tree_sha256": source_tree_sha256,
+    }
+    writer = EventWriter(EventLog(state_dir / "events.jsonl"), default_origin="kernel")
+    outcome = probe_and_rollback_failed_boot(
+        source_root,
+        state_dir,
+        receipt,
+        writer=writer,
+        boot_timeout_seconds=boot_probe_timeout,
+        process=process,
+    )
+    if outcome["status"] == "boot_verified":
+        return 0
+    if process.poll() is None:
+        _terminate_watcher(process.pid)
+    if outcome["status"] == "rolled_back":
+        os.execvp(command[0], command)
     return 1
 
 

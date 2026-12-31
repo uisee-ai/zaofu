@@ -38,7 +38,7 @@ test("current task handoff links its workspace, target, inputs and partial failu
   await page.goto("/?project=ui-review&page=task&task=TASK-HANDOFF");
   await expect(page.locator(".reader-status")).toContainText("验证中");
   await expect(page.getByRole("complementary", { name: "任务属性" })).toContainText("verify-2");
-  await expect(page.getByTestId("handoff-binding-details")).toHaveCount(0);
+  await expect(page.getByTestId("handoff-binding-details")).not.toHaveAttribute("open", "");
   await page.getByRole("link", { name: "查看任务事件" }).click();
   const inspect = page.getByText(/查看任务运行详情 ·/);
   await inspect.click();

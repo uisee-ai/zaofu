@@ -102,3 +102,35 @@ def event_log_from_project(
         allow_unsigned=bool(getattr(es, "allow_unsigned_fallback", False)),
         durable_observer=observer,
     )
+
+
+def event_log_for_state_dir(
+    state_dir: Path,
+    *,
+    config: ZfConfig | None = None,
+    warn: bool = False,
+) -> EventLog:
+    """Build an EventLog for ``state_dir`` honoring project event signing when configured."""
+    resolved = Path(state_dir)
+    effective_config = config
+    if effective_config is None:
+        from zf.core.config.lkg import CONFIG_DIR, LKG_YAML
+
+        candidates: list[Path] = []
+        env_cfg = os.environ.get("ZF_CONFIG", "").strip()
+        if env_cfg:
+            candidates.append(Path(env_cfg))
+        candidates.extend([
+            resolved.parent / "zf.yaml",
+            resolved / CONFIG_DIR / LKG_YAML,
+        ])
+        for candidate in candidates:
+            if candidate.is_file():
+                try:
+                    from zf.core.config.loader import load_config
+
+                    effective_config = load_config(candidate)
+                    break
+                except Exception:
+                    continue
+    return event_log_from_project(resolved, config=effective_config, warn=warn)

@@ -335,6 +335,7 @@ export function buildChannelConversation(detail: ChannelDetail | null, selectedC
       // renders — and an unroutable message is a delivery failure anyway.
       kind: (byDesignGuard ? "status" : "error") as AgentPartKind,
       state: "completed" as const,
+      refs: { routing_block: reason },
       title: byDesignGuard ? "未自动扇出(防风暴)" : "Not routed",
       summary: byDesignGuard
         ? "Agent 回帖里的 @mention 未转发(防风暴,by design)。需要成员间定向"

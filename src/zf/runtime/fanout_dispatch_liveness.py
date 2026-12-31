@@ -8,6 +8,7 @@ import time
 
 from zf.core.config.schema import RoleConfig
 from zf.core.events.model import ZfEvent
+from zf.runtime.reader_evidence_environment import is_evidence_reader
 
 
 class FanoutDispatchLivenessMixin:
@@ -83,7 +84,7 @@ class FanoutDispatchLivenessMixin:
         ):
             return True, {}
         registry = self._role_lifecycle_registry()
-        per_dispatch = role.lifecycle.reader_context_scope == "dispatch"
+        per_dispatch = role.lifecycle.reader_context_scope == "dispatch" or is_evidence_reader(role)
         if per_dispatch and not dispatch_id:
             return False, {"defer_reason": "reader_context_dispatch_id_missing"}
         if not (task_id or trace_id):
@@ -95,6 +96,7 @@ class FanoutDispatchLivenessMixin:
         previous = self._reader_fanout_context_scope(role.instance_id)
         if provider_session_replaced or (
             not any(previous) and registry.get(role.instance_id) is None
+            and not (is_evidence_reader(role) and self.transport.is_alive(role.instance_id))
         ):
             registry.update_instance_meta(
                 role.instance_id,
@@ -495,6 +497,7 @@ class FanoutDispatchLivenessMixin:
         child_id: str,
         role_instance: str,
         reason: str = "",
+        run_id: str = "",
         window_s: float = 60.0,
     ) -> bool:
         try:
@@ -512,6 +515,8 @@ class FanoutDispatchLivenessMixin:
                 or str(payload.get("child_id") or "") != child_id
                 or str(payload.get("role_instance") or "") != role_instance
             ):
+                continue
+            if run_id and payload.get("run_id") != run_id:
                 continue
             if reason and str(payload.get("reason") or "") != reason:
                 continue
@@ -857,7 +862,9 @@ class FanoutDispatchLivenessMixin:
             reason_parts.append(f"role_activation_failed:{activation_error}")
         if alive_error:
             reason_parts.append(alive_error)
-        if not dispatchable:
+        if role.instance_id in getattr(self, "_hard_cap_exceeded", {}):
+            reason_parts.append("context_hard_cap_exceeded:session_reader")
+        elif not dispatchable:
             reason_parts.append(f"worker_state_not_dispatchable:{state}")
         reason = "; ".join(reason_parts) or "worker_not_dispatchable"
         respawn_action = ""
@@ -911,18 +918,21 @@ class FanoutDispatchLivenessMixin:
         alive: bool | None,
         dispatchable: bool,
         causation_id: str | None,
+        environment: dict[str, object] | None = None,
     ) -> None:
         if self._fanout_dispatch_deferred_recently(
             fanout_id=fanout_id,
             child_id=child_id,
             role_instance=role_instance,
             reason=reason,
+            run_id=run_id if environment is not None else "",
         ):
             return
         self.event_writer.append(ZfEvent(
             type="fanout.child.dispatch_deferred",
             actor="zf-cli",
             payload={
+                **(environment or {}),
                 "fanout_id": fanout_id,
                 "trace_id": trace_id,
                 "stage_id": stage_id,

@@ -11,7 +11,7 @@ from zf.core.config.render import build_config_inspection_report
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTROLLER_DIR = ROOT / "examples" / "prod" / "controller"
+CONTROLLER_DIR = ROOT / "tests/fixtures/legacy" / "prod" / "controller"
 
 pytestmark = pytest.mark.mock_e2e
 

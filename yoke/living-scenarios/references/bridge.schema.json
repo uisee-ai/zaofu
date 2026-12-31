@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "seed": { "type": "integer", "minimum": 1, "maximum": 999999 },
+    "seconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+    "events": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tick": { "type": "integer", "minimum": 0, "maximum": 8999 },
+          "closed": { "type": "boolean" }
+        },
+        "required": ["tick", "closed"]
+      }
+    }
+  },
+  "required": ["seed", "seconds", "events"]
+}

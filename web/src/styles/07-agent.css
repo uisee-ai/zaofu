@@ -423,12 +423,8 @@
   border-color: color-mix(in oklab, var(--brand) 32%, var(--line));
 }
 
-.channel-report-preview-panel,
-.automation-preview-refs {
-  margin-top: 10px;
-}
-
 .channel-report-preview-panel {
+  margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }

@@ -408,12 +408,13 @@ class ControlledActionService(
                 requested=requested, action=action,
                 requested_action=requested_action, payload=payload,
             )
+        if action == "schedule-control":
+            from zf.runtime.project_schedules import controlled_change
+            return controlled_change(self, payload, requested)
         if action == "automation-run":
             return self._automation_run(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                payload=payload,
+                requested=requested, action=action,
+                requested_action=requested_action, payload=payload,
             )
         if action == "maintenance-prepare":
             return self._maintenance_prepare(
@@ -479,11 +480,10 @@ class ControlledActionService(
             "workflow-config-validate",
             "workflow-config-apply",
         }:
-            return self._workflow_config_action(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                payload=payload,
+            from zf.runtime.prd_review import guarded_workflow_action
+            return guarded_workflow_action(
+                self, self._workflow_config_action, requested=requested, action=action,
+                requested_action=requested_action, payload=payload,
             )
         if action in {"runtime-stop", "runtime-restart", "runtime-resume"}:
             return self._runtime_lifecycle_action(
@@ -492,20 +492,10 @@ class ControlledActionService(
                 requested_action=requested_action,
                 payload=payload,
             )
-        if action == "failure-closeout":
-            return self._failure_closeout_action(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                payload=payload,
-            )
-        if action == "failure-closeout-activate":
-            return self._failure_closeout_activate_action(
-                requested=requested,
-                action=action,
-                requested_action=requested_action,
-                payload=payload,
-            )
+        if action in {"failure-closeout", "failure-closeout-activate"}:
+            handle = (self._failure_closeout_action if action == "failure-closeout"
+                      else self._failure_closeout_activate_action)
+            return handle(requested=requested, action=action, requested_action=requested_action, payload=payload)
         if action == "task-requeue":
             return self._task_requeue_action(
                 requested=requested, action=action,
@@ -521,6 +511,10 @@ class ControlledActionService(
                 requested=requested, action=action,
                 requested_action=requested_action, payload=payload,
             )
+        if action == "candidate-recovery-decision":
+            from zf.runtime.candidate_recovery_decision import decide_recovery
+
+            return decide_recovery(self, requested, action, requested_action, payload)
         if action == "stage-replan-new-generation":
             from zf.runtime.paused_owner_plan_redrive import apply_stage_replan
 

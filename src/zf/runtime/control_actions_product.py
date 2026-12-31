@@ -19,6 +19,7 @@ from zf.runtime.control_actions_helpers import _task_id_from_payload
 from zf.runtime.control_actions_helpers import _task_metadata_payload
 from zf.runtime.control_actions_helpers import _task_priority
 from zf.runtime.control_actions_helpers import _task_updates_from_payload
+from zf.runtime.control_actions_helpers import task_has_completion_gate_evidence
 from zf.runtime.control_actions_helpers import _workflow_stage
 from zf.runtime.operator_intent import infer_operator_intent
 from zf.runtime.operator_intent import validate_operator_intent_payload
@@ -129,6 +130,14 @@ class ProductActionsMixin:
                 status_code=422,
                 status="invalid_payload",
             )
+        if payload.get("prepare_workflow") is True and (
+            execution_mode != "workflow" or payload.get("workflow_plan") is not None
+        ):
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=task_id or None, status_code=422, status="invalid_payload",
+                reason="prepare_workflow requires execution_mode workflow without a legacy workflow_plan",
+            )
         request_id = _required_text(payload, "request_id")
         if execution_mode == "direct" and (
             request_id or payload.get("workflow_plan") is not None
@@ -199,6 +208,19 @@ class ProductActionsMixin:
             blocked_by=_string_list(payload.get("blocked_by")),
             contract=_task_contract_from_payload(payload.get("contract")),
         )
+        if task.contract.work_item_kind not in {"", "feat", "issue"}:
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=task.id, status_code=422, status="invalid_work_item_kind",
+                reason="work_item_kind must be feat or issue",
+            )
+        parent_id = task.contract.parent_task_id
+        if parent_id and (parent_id == task.id or store.get(parent_id) is None):
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=task.id, status_code=422, status="invalid_parent",
+                reason="parent_task_id must identify an existing task in this project",
+            )
         raw_workflow_plan = payload.get("workflow_plan")
         workflow_plan_warning = ""
         if (
@@ -694,6 +716,21 @@ class ProductActionsMixin:
                 reason="no supported task fields to update",
                 status_code=422,
                 status="invalid_payload",
+            )
+
+        if (
+            updates.get("status") == "done"
+            and task.status != "done"
+            and not task_has_completion_gate_evidence(task, self.writer.event_log)
+        ):
+            return self._failed(
+                requested=requested,
+                action=action,
+                requested_action=requested_action,
+                task_id=task_id,
+                reason="terminal status 'done' requires verification gate evidence",
+                status_code=409,
+                status="gate_evidence_required",
             )
 
         if "contract" in updates and current_authority_revision(task):

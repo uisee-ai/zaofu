@@ -225,3 +225,11 @@ class TestEscalateAnomaly:
 def test_process_observations_do_not_refresh_a_working_provider():
     events = [{'type': 'worker.runtime.observed', 'actor': 'verify-lane-0'}] * 10
     assert not any(s.signal == 'repeat_decisions' for s in DriftDetector().check(events))
+
+
+def test_worker_heartbeat_cannot_trigger_repeat_decisions():
+    detector = DriftDetector(repeat_threshold=3)
+    events = [{"type": "worker.heartbeat", "actor": "worker-a"} for _ in range(15)]
+    assert not any(s.signal == "repeat_decisions" for s in detector.check(events))
+    events.extend([{"type": "dev.blocked", "actor": "worker-a"}] * 3)
+    assert any(s.signal == "repeat_decisions" for s in detector.check(events))

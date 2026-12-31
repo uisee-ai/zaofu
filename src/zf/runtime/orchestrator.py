@@ -321,25 +321,6 @@ def _classify_outcome_reason(
     return ""
 
 
-def _parse_event_ts(value: object) -> datetime | None:
-    if isinstance(value, datetime):
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value
-    if not isinstance(value, str) or not value.strip():
-        return None
-    text = value.strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
-
-
 class WorkflowRuntimeCoordinator(
     FanoutCoordinationMixin,
     EventCursorMixin,
@@ -520,6 +501,7 @@ class WorkflowRuntimeCoordinator(
         # _find_available_role (skip dispatch) and _check_context_
         # thresholds (force recycle after drain_hold_seconds).
         self._hard_cap_exceeded: dict[str, float] = {}
+        self._hard_cap_sessions: dict[str, str] = {}
         # B-COST-02: consecutive usage-capture misses per claude-code
         # instance. Debounces the cost.usage.capture_miss probe so a
         # transient/early-boot None doesn't false-alarm.
@@ -584,11 +566,13 @@ class WorkflowRuntimeCoordinator(
         #
         # We emit a real worker.state.changed → idle event so persistence
         # is consistent and future restarts won't replay the block.
+        from zf.runtime.host_restart_guard import should_clear_operator_park_on_init
+        allow_unpark = should_clear_operator_park_on_init(control_plane_only=control_plane_only)
         blocked_instances = [
             inst for inst, st in self._last_worker_state.items()
             if st == "blocked_human"
         ]
-        if blocked_instances and not control_plane_only:
+        if blocked_instances and allow_unpark:
             import sys
             print(
                 f"⚠ zf start: clearing blocked_human on "
@@ -634,7 +618,7 @@ class WorkflowRuntimeCoordinator(
                     latest_pause = event
                     break
             if (
-                not control_plane_only
+                allow_unpark
                 and latest_pause is not None
                 and isinstance(latest_pause.payload, dict)
                 and latest_pause.payload.get("source") == "remediation_cascade"
@@ -726,8 +710,6 @@ class WorkflowRuntimeCoordinator(
         from zf.runtime.backend_session_reader import get_reader_for_backend
         self._session_readers: dict[str, object] = {}
         for r in self.config.roles:
-            if is_configured_orchestrator_role(self.config, r):
-                continue
             reader = get_reader_for_backend(r.backend)
             if reader is not None and r.backend not in self._session_readers:
                 self._session_readers[r.backend] = reader
@@ -956,13 +938,14 @@ class WorkflowRuntimeCoordinator(
         )
         return decisions
 
-    def _reconcile_reader_fanout_triggers(self) -> None:
+    def _reconcile_reader_fanout_triggers(self, *, events: list[ZfEvent] | None = None) -> None:
         from zf.runtime.event_window import read_runtime_events
         from zf.runtime.workflow_dependency_barrier import (
             reconcile_dependency_barriers,
         )
 
-        events = read_runtime_events(self.event_log, self.state_dir)
+        if events is None:
+            events = read_runtime_events(self.event_log, self.state_dir)
         for decision in reconcile_dependency_barriers(self.config, events):
             self.event_writer.append(decision.to_event())
         self._recover_unstarted_reader_fanouts()
@@ -1450,6 +1433,7 @@ class WorkflowRuntimeCoordinator(
         """
         from zf.core.state.role_sessions import RoleSessionRegistry
         from zf.runtime.heartbeat_sweep import sweep_heartbeats
+        from zf.runtime.provider_turn_liveness import heartbeat_provider_turn
 
         try:
             registry = RoleSessionRegistry(
@@ -1542,7 +1526,7 @@ class WorkflowRuntimeCoordinator(
                     (instance_id, "worker.stuck"), None
                 )
                 continue
-            active_turn = self._active_provider_turn(instance_id)
+            active_turn = heartbeat_provider_turn(self, instance_id)
             if active_turn:
                 turn_age_s = active_turn.get("age_s")
                 grace_s = self._provider_turn_stuck_grace_seconds(instance_id)
@@ -1661,10 +1645,9 @@ class WorkflowRuntimeCoordinator(
             (role for role in self.all_roles() if role.instance_id == instance_id),
             None,
         )
-        from zf.core.config.provider_registry import target_workflow_backends
+        from zf.runtime.provider_turn_liveness import dispatch_turn, uses_dispatch_turn
 
-        dispatch_anchored = (set(target_workflow_backends()) - {"codex"}) | {"claude"}
-        if role is None or str(role.backend or "") not in dispatch_anchored:
+        if role is None or not uses_dispatch_turn(role.backend):
             return None
         task = self._active_task_for_instance(instance_id)
         if task is None or self._heartbeat_worker_finished_current_dispatch(instance_id):
@@ -1672,22 +1655,7 @@ class WorkflowRuntimeCoordinator(
         dispatch = self._latest_dispatch_event_for_task(task.id)
         if dispatch is None:
             return None
-        payload = dispatch.payload if isinstance(dispatch.payload, dict) else {}
-        started_at = _parse_event_ts(dispatch.ts)
-        age_s = None
-        if started_at is not None:
-            age_s = (datetime.now(timezone.utc) - started_at).total_seconds()
-        return {
-            "provider": str(role.backend or "claude-code"),
-            "session_id": "",
-            "turn_id": str(
-                payload.get("run_id")
-                or payload.get("dispatch_id")
-                or dispatch.id
-            ),
-            "started_at": dispatch.ts,
-            "age_s": age_s,
-        }
+        return dispatch_turn(role.backend, dispatch)
 
     def _active_codex_turn(self, instance_id: str) -> dict[str, object] | None:
         from zf.runtime.provider_turn_liveness import active_codex_turn
@@ -1905,6 +1873,7 @@ class WorkflowRuntimeCoordinator(
 
                 loaded = load_writer_task_map(
                     stage=stage,
+                    skill_config=self.config,
                     event=event,
                     independent_task_bases=task_pipeline_enabled_for_event(self, event),
                     pdd_id=pdd_id,
@@ -2398,7 +2367,12 @@ class WorkflowRuntimeCoordinator(
             pass
         try:
             if role is not None:
-                self._get_spawn_coordinator().notify_first_dispatch(role)
+                coordinator = self._get_spawn_coordinator()
+                dispatch_id = getattr(context, "dispatch_id", None) or ""
+                if dispatch_id.startswith("run-fanout-") and getattr(role, "backend", None) == "antigravity":
+                    coordinator.notify_first_dispatch(role, briefing_path=briefing_path, dispatch_id=dispatch_id)
+                else:
+                    coordinator.notify_first_dispatch(role)
         except Exception:
             pass
         return delivery_context
@@ -2596,7 +2570,7 @@ class WorkflowRuntimeCoordinator(
                 if settle is not None:
                     decisions.append(settle)
 
-            if not event.task_id and event.type == "run.goal.completed":
+            if event.type == "run.goal.completed":
                 settle = self._settle_candidate_tasks_done(event)
                 if settle is not None:
                     decisions.append(settle)
@@ -3109,7 +3083,17 @@ class WorkflowRuntimeCoordinator(
         if not admit_worker_heartbeat(self, event):
             return
         self._renew_task_attempt_lease(event)
-        if event.type in {"run.goal.completed", "run.goal.blocked", "run.failed"}:
+        # Only a live terminal archives sessions. Parent settlement shares the
+        # candidate path below with restart reconciliation.
+        if event.type == "run.goal.completed" and event.origin in ("", "kernel"):
+            from zf.runtime.session_archival import archive_terminal_run_sessions
+
+            run = event.payload.get("workflow_run_id") or event.payload.get("run_id") or event.correlation_id
+            if run:
+                self._safe_housekeeping("archive_goal_sessions", lambda: archive_terminal_run_sessions(
+                    self.state_dir, self.project_root, workflow_run_id=run, reason="run_goal_completed",
+                ))
+        if event.type in {"run.goal.blocked", "run.failed"}:
             try:
                 from zf.runtime.workflow_task_lifecycle import (
                     settle_workflow_managed_task_from_run_terminal,
@@ -3129,6 +3113,11 @@ class WorkflowRuntimeCoordinator(
             )
 
             reconcile_cancelled_run_resources(self, trigger_event=event)
+        try:
+            from zf.runtime.reader_snapshot_runtime import release_reader_snapshot_leases_for_event
+            release_reader_snapshot_leases_for_event(self, event)
+        except Exception:
+            pass
         if event.type in {
             "fanout.child.dispatched",
             "fanout.child.completed",
@@ -3245,6 +3234,9 @@ class WorkflowRuntimeCoordinator(
                     apply_acceptance_evidence_event(self.task_store, event)
                 except Exception:
                     pass
+            elif event.type == "worker.restarted":
+                from zf.runtime.restricted_worker_reconnect import restore_restarted_worker_pipe
+                restore_restarted_worker_pipe(self, event)
             elif event.type == "worker.heartbeat":
                 # α-2 (2026-05-17): persist worker liveness to
                 # role_sessions.yaml so α-3 sweep can sense idle / silent
@@ -3506,7 +3498,7 @@ class WorkflowRuntimeCoordinator(
                 "ship.failed",
                 "ship.blocked",
                 "ship.conflict",
-                "run.delivery.settled",
+                "run.delivery.settled", "run.delivery.reviewed", "run.delivery.approved",
                 "run.delivery.failed",
                 "run.delivery.blocked",
             }:
@@ -3546,8 +3538,8 @@ class WorkflowRuntimeCoordinator(
             self._maybe_update_writer_fanout(event)
             # LH-0.T4: clear hard-cap mark when the worker successfully
             # recycled (new session = fresh context).
-            if event.type == "worker.recycled" and event.actor:
-                self._hard_cap_exceeded.pop(event.actor, None)
+            if event.type == "worker.recycled":
+                self._clear_recycled_context_cap(event)
         except Exception:
             pass  # housekeeping never blocks the loop
 
@@ -3627,7 +3619,9 @@ class WorkflowRuntimeCoordinator(
             plan = manager.plan(role)
             if plan.role_kind != "reader":
                 return
-            status = manager.reset_reader_if_dirty(role)
+            from zf.runtime.reader_snapshot_runtime import inspect_reader_workdir
+
+            status, is_snapshot = inspect_reader_workdir(manager, role, event)
             status_classification = manager.classify_reader_status(status)
         except Exception:
             return
@@ -3644,7 +3638,8 @@ class WorkflowRuntimeCoordinator(
                 "status": status,
                 **status_classification,
                 **self._reader_write_policy_payload(status),
-                "reset": True,
+                "reset": not is_snapshot,
+                "tainted": is_snapshot,
             },
             causation_id=event.id,
             correlation_id=event.correlation_id,
@@ -4723,6 +4718,7 @@ class WorkflowRuntimeCoordinator(
 
         return load_writer_task_map(
             stage=stage,
+            skill_config=self.config,
             event=event,
             independent_task_bases=task_pipeline_enabled_for_event(self, event),
             pdd_id=pdd_id,

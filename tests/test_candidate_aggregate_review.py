@@ -52,6 +52,68 @@ def _mixed(tmp_path, width=2, *, blocked=False):
     return runtime, failure, peer_ref
 
 
+def _with_group(tmp_path, *, resume):
+    runtime, failure, peer_ref = _mixed(tmp_path)
+    events = runtime.event_log.read_all()
+    # The group is a branch namespace. The workflow anchor owns the operation.
+    runtime.event_log.path.write_text("")
+    for event in events:
+        if event.type == "candidate.ready":
+            event = replace(event, payload={**event.payload, "pdd_id": "default", "freeze_id": "native"})
+            if resume:
+                runtime.event_writer.append(event)
+                event = ZfEvent(type="candidate.ready", origin="kernel", correlation_id=event.correlation_id,
+                    payload={"workflow_run_id": "run-semantic-1", "pdd_id": "default",
+                             "freeze_id": "native", "candidate_snapshot_event_id": event.id,
+                             "candidate_head_commit": "c" * 40})
+            trigger = event.id
+        if event.type == "fanout.started":
+            event = replace(event, payload={**event.payload, "pdd_id": "default", "trigger_event_id": trigger,
+                                            "task_id": "TASK-1", "parent_task_id": "TASK-1"})
+        if event.type in {"test.failed", "fanout.aggregate.completed"}:
+            event = replace(event, payload={**event.payload, "pdd_id": "default"})
+        runtime.event_writer.append(event)
+    return runtime, failure, peer_ref
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_group_and_anchor_are_distinct_through_candidate_review(tmp_path, resume):
+    runtime, failure, _ = _with_group(tmp_path, resume=resume)
+    projection = build_run_manager_projection(runtime.state_dir, config=runtime.config,
+                                              project_root=runtime.project_root)
+    action, = [a for a in projection["pending_actions"] if a.get("source_event_id") == failure.id]
+    assert action["action"] == "orchestrator-rework-triage"
+    assert (action["task_id"], action["pdd_id"]) == ("TASK-1", "default")
+    for _ in range(2):
+        run_manager_tick(state_dir=runtime.state_dir, writer=runtime.event_writer, config=runtime.config,
+            project_root=runtime.project_root, event_log=runtime.event_log, spawn_repairs=False)
+    request, = [e for e in runtime.event_log.read_all() if e.type == "orchestrator.semantic.failure.requested"]
+    prepared = request_semantic_failure_checkpoint(runtime, request)
+    ctx = prepared.context.input_body["checkpoint_context"]
+    assert ctx["candidate_failure_scope"] == "aggregate"
+    assert ctx["candidate_failure_id"] == failure.id
+
+
+@pytest.mark.parametrize(("kind", "field", "wrong"), [
+    ("fanout.started", "parent_task_id", "TASK-2"),
+    ("fanout.started", "workflow_run_id", "other"),
+    ("candidate.ready", "pdd_id", "wrong"),
+    ("candidate.ready", "candidate_head_commit", "e" * 40),
+    ("candidate.ready", "task_map_generation", "different"),
+    ("candidate.ready", "freeze_id", "wrong"),
+    ("candidate.ready", "candidate_snapshot_event_id", "absent"),
+    ("test.failed", "task_map_generation", "old"),
+])
+def test_resumed_review_rejects_inconsistent_authority(tmp_path, kind, field, wrong):
+    from zf.runtime.candidate_aggregate_review import pending_candidate_reviews
+
+    runtime, _, _ = _with_group(tmp_path, resume=True)
+    events = runtime.event_log.read_all()
+    target = next(e for e in reversed(events) if e.type == kind)
+    events[events.index(target)] = replace(target, payload={**target.payload, field: wrong})
+    assert not pending_candidate_reviews(state_dir=runtime.state_dir, config=runtime.config, events=events)
+
+
 @pytest.mark.parametrize(("width", "blocked"), [(2, False), (8, False), (2, True)])
 def test_rm_tick_requests_once_then_binds_every_candidate_member(tmp_path, width, blocked):
     runtime, failure, peer_ref = _mixed(tmp_path, width, blocked=blocked)

@@ -188,11 +188,16 @@ def _restart_role(
         return 1
 
     if event_log:
+        from zf.runtime.artifact_read_capability import _credential_metadata
+
+        generation = _credential_metadata(state_dir, role.instance_id).get("generation")
         event_log.append(ZfEvent(
-            type="worker.restarted", actor="zf-cli",
+            type="worker.restarted", actor="zf-cli", origin="kernel",
             task_id=decision.task_id or None,
             payload={
                 "role": role_name,
+                "role_instance": role.instance_id,
+                "artifact_read_generation": generation,
                 "recovery_action": decision.action,
                 "recovery_reason": decision.reason,
                 "resume_failed_synth": resume_failed_synth,

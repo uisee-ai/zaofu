@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import hashlib
 import re
 import threading
 import uuid
@@ -16,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
+from zf.core.state.locks import locked_path
 from zf.core.task.store import TaskStore
 from zf.web.agent_artifact_store import (
     AgentArtifactAccessDenied,
@@ -36,7 +39,12 @@ from zf.web.agent_profile_builder import (
     AgentProfileNotFound,
 )
 from zf.web.agent_runtime_db import SCHEMA_VERSION
-from zf.web.agent_session_runtime import cancel_agent_session_run, run_key
+from zf.web.agent_session_runtime import (
+    can_steer_agent_session_run,
+    cancel_agent_session_run,
+    run_key,
+    steer_agent_session_run,
+)
 from zf.web.agent_tool_policy import AgentToolCatalog
 from zf.web.agent_turn_store import AgentTurnConflict, AgentTurnNotFound, AgentTurnStore
 from zf.web.agent_turn_contract import (
@@ -45,15 +53,18 @@ from zf.web.agent_turn_contract import (
     TURN_TERMINAL_STATES,
 )
 from zf.web.agent_webchat_contract import build_legacy_shadow_projection, capabilities_for_surface
+from zf.web.main_bot_threads import context_dividers
 from zf.web.main_bot_runtime import (
     MainBotThreadMetaStore,
     QUEUE_EDIT_LEASES,
     TOOL_APPROVAL_BROKER,
     hydrate_recent_turn_parts,
+    hydrate_turn_times,
     provider_model_catalog,
 )
 from zf.web.main_bot_threads import resolve_thread_native_sessions
 from zf.web.projections.request_util import _request_json
+from zf.web.main_bot_receipts import bind_receipt, reject_receipt
 from zf.web.webchat_runtime import durable_webchat_enabled
 
 _MODEL_CATALOG_LOCK = threading.BoundedSemaphore(1)
@@ -113,17 +124,55 @@ def build_webchat_router(
         thread_id: str = "",
         surface: str = "kanban_agent",
         include_shadow: bool = False,
+        include_context_dividers: bool = False,
+        checkout_id: str = "",
     ) -> JSONResponse:
         ctx, turns, conversations, artifacts = services(project_id)
         current_profile = AgentProfileBuilder(
             ctx.state_dir, project_root=ctx.project_root,
         ).current("kanban-agent")
-        listed_turns = turns.list_turns(
+        recent_interactions = turns.list_interactions(
             project_id=project_id,
             conversation_id=conversation_id,
             thread_id=thread_id,
             limit=160,
         )
+        pending_interactions = turns.list_interactions(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            status="pending",
+            limit=500,
+        )
+        seen_keys = {
+            (str(item.get("interaction_id") or ""), int(item.get("revision") or 0))
+            for item in recent_interactions
+        }
+        interactions = [
+            *recent_interactions,
+            *[
+                item for item in pending_interactions
+                if (str(item.get("interaction_id") or ""), int(item.get("revision") or 0))
+                not in seen_keys
+            ],
+        ]
+        listed_turns = turns.list_turns(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            thread_id=thread_id,
+            limit=160,
+            visible_only=True,
+        )
+        hydrate_turn_times(turns, listed_turns)
+        active = next((turn for turn in listed_turns
+                       if turn["state"] in TURN_ACTIVE_STATES | TURN_CLAIMABLE_STATES), None)
+        native_steer = bool(active and active["state"] == "running" and can_steer_agent_session_run(run_key(
+            run_id=active["current_attempt_id"], thread_id=thread_id,
+            project_id=project_id, conversation_id=conversation_id,
+        )))
+        page = conversations.list_messages(
+            project_id=project_id, conversation_id=conversation_id, thread_id=thread_id, limit=500,
+        ) if conversation_id and thread_id else None
         payload = {
             "schema_version": "webchat-runtime.v1",
             "rollout": {
@@ -134,18 +183,15 @@ def build_webchat_router(
             "project_id": project_id,
             "conversation_id": conversation_id,
             "thread_id": thread_id,
-            "capabilities": capabilities_for_surface(surface, native_steer=True),
+            "capabilities": capabilities_for_surface(surface, native_steer=native_steer),
             "turns": listed_turns,
             "turn_parts": hydrate_recent_turn_parts(turns, listed_turns),
+            "checkout_id": checkout_id,
             "provider_sessions": resolve_thread_native_sessions(
-                ctx.state_dir, ctx.project_root, thread_id=thread_id,
+                ctx.state_dir, ctx.project_root, thread_id=thread_id, checkout_id=checkout_id,
             ) if thread_id else {},
-            "interactions": turns.list_interactions(
-                project_id=project_id,
-                conversation_id=conversation_id,
-                thread_id=thread_id,
-                limit=160,
-            ),
+            "interactions": interactions,
+            "pending_interaction_count": len(pending_interactions),
             "queue": turns.list_queue(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -167,12 +213,7 @@ def build_webchat_router(
                 project_id=project_id,
                 conversation_id=conversation_id,
             ),
-            "messages": conversations.list_messages(
-                project_id=project_id,
-                conversation_id=conversation_id,
-                thread_id=thread_id,
-                limit=500,
-            )["items"] if conversation_id and thread_id else [],
+            "messages": page["items"] if page else [],
             "artifacts": artifacts.list_versions(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -186,6 +227,12 @@ def build_webchat_router(
                 "profile": (current_profile or {}).get("profile") or {},
             },
         }
+        if include_context_dividers and surface == "kanban_agent" and page:
+            payload["context_dividers"] = context_dividers(
+                conversations, writer(ctx).event_log, turns=listed_turns,
+                project_id=project_id, conversation_id=conversation_id, thread_id=thread_id,
+                since=page["next_before"] if page["has_more"] else "",
+            )
         if include_shadow:
             payload["shadow"] = build_legacy_shadow_projection(
                 writer(ctx).event_log.read_all(),
@@ -199,7 +246,12 @@ def build_webchat_router(
         authorization: str | None = Header(default=None),
         x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
-        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        surface = request.query_params.get("surface", "kanban")
+        action = {"kanban": "chat-orchestrator", "terminal": "terminal-session-create",
+                  "channel": "channel-update-member-permission"}.get(surface)
+        if action is None:
+            raise HTTPException(422, "unknown model catalog surface")
+        denied = auth(action, request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
         from zf.core.config.provider_registry import canonical_headless_backend_id
@@ -207,6 +259,23 @@ def build_webchat_router(
 
         ctx = resolve_ctx(project_id)
         canonical = canonical_headless_backend_id(backend) or backend
+        from zf.integrations.controller.model_catalog import ModelAccessError, web_catalog
+        from zf.integrations.controller.binding import ManagedDenied
+        default_client = {"codex-headless": "codex", "claude-headless": "claude-code"}.get(canonical)
+        client = request.query_params.get("client", default_client)
+        if client is not None:
+            if client not in {"codex", "claude-code"}:
+                raise HTTPException(422, "unknown model client")
+            try:
+                managed = web_catalog(ctx.project_root, client, state_dir=ctx.state_dir, thread_key=thread_key if surface == 'kanban' else '', task_id=task_id)
+            except ModelAccessError as exc:
+                return JSONResponse({"error": exc.code, "last_success": exc.last_success}, status_code=exc.status)
+            except ManagedDenied:
+                raise HTTPException(403, "workspace_model_access_denied") from None
+            if managed is not None:
+                return JSONResponse(managed)
+        if surface != "kanban":
+            raise HTTPException(404, "model_catalog_not_supported")
         if canonical != "codex-headless" or cached:
             return JSONResponse(
                 provider_model_catalog(
@@ -262,6 +331,11 @@ def build_webchat_router(
                     f"stale interaction revision {requested_revision}; "
                     f"current is {int(pending['revision'])}"
                 )
+            if "request_digest" in payload and (
+                payload["request_digest"] != pending["request_digest"]
+                or payload.get("currentness") != pending.get("currentness")
+            ):
+                raise AgentTurnConflict("interaction request or scope changed")
             item, consumed = turns.answer_interaction(
                 interaction_id,
                 revision=requested_revision,
@@ -277,25 +351,43 @@ def build_webchat_router(
             raise HTTPException(404, "interaction not found") from None
         except (AgentTurnConflict, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
-        emit(ctx, "agent.session.interaction.answered", {
-            "interaction_id": interaction_id,
-            "revision": item["revision"],
-            "turn_id": item["turn_id"],
-            "response_digest": item["response_digest"],
-            "consumed": consumed,
-            "resume_requested": payload.get("resume") is not False,
-        })
+        if consumed:
+            emit(ctx, "agent.session.interaction.answered", {
+                "interaction_id": interaction_id,
+                "revision": item["revision"],
+                "turn_id": item["turn_id"],
+                "response_digest": item["response_digest"],
+                "consumed": consumed,
+                "resume_requested": payload.get("resume") is not False,
+            })
         resumed = None
         if consumed and item.get("kind") == "tool_approval":
             woke = TOOL_APPROVAL_BROKER.resolve(interaction_id, item.get("response") or {})
             resumed = {"status": "delivered_to_provider" if woke else "resolved_recorded"}
         elif (
-            consumed
-            and payload.get("resume") is not False
+            payload.get("resume") is not False
             and resume_turn is not None
             and item.get("kind") == "ask_user"
         ):
-            resumed = resume_turn(ctx, turns.get(str(item["turn_id"])), item)
+            def resume_queued_answer():
+                # Serialize the read and provider claim across web processes.
+                # Bound the number of lock files and never use request paths.
+                turn_id = str(item["turn_id"])
+                slot = hashlib.sha256(turn_id.encode()).hexdigest()[:2]
+                with locked_path(ctx.state_dir / "locks" / ("answer-" + slot)):
+                    current = turns.get(turn_id)
+                    if current.get("state") != "resume_queued":
+                        return None
+                    # Only the original provider attempt can recover a committed
+                    # answer. A replay must not wake a newer question or attempt.
+                    attempt = item.get("attempt_id")
+                    if (not consumed and not attempt) or attempt != current.get("current_attempt_id"):
+                        return None
+                    if current.get("terminal_reason") not in ("", "pending_interaction") or item.get("status") != "answered":
+                        return None
+                    return resume_turn(ctx, current, item)
+
+            resumed = await asyncio.to_thread(resume_queued_answer)
         elif consumed and payload.get("resume") is False:
             resumed = {"status": "resolved_without_resume"}
         elif consumed:
@@ -319,48 +411,40 @@ def build_webchat_router(
             return denied
         ctx, turns, _, _ = services(project_id)
         payload = await _request_json(request)
+        thread_id = str(payload.get("thread_id") or payload.get("thread_key") or "")
+        if payload.get("text_only", False) is not False:
+            raise HTTPException(409, "Text only requires a direct Main Agent message.")
+        source_id = str(payload.get("source_turn_id") or "")
+        if source_id:
+            try:
+                source_turn = turns.get(source_id)
+            except AgentTurnNotFound:
+                source_turn = None
+            if (source_turn and source_turn["project_id"] == project_id
+                    and source_turn["request"].get("payload", {}).get("text_only") is True):
+                raise HTTPException(409, "Text-only turns do not accept queued updates.")
+        handle = bind_receipt(request, ctx.state_dir, project_id, "queue",
+                              str(payload.get("idempotency_key") or ""), payload, thread=thread_id)
         try:
-            thread_id = str(payload.get("thread_id") or payload.get("thread_key") or "")
             item, created = turns.enqueue(
                 project_id=project_id,
                 conversation_id=str(payload.get("conversation_id") or ""),
                 thread_id=thread_id,
                 message=str(payload.get("message") or ""),
-                idempotency_key=str(payload.get("idempotency_key") or ""),
+                idempotency_key=str(payload.get("idempotency_key") or f"queue-{uuid.uuid4().hex}"),
                 request=dict(payload),
                 source_turn_id=str(payload.get("source_turn_id") or ""),
             )
         except (ValueError, AgentTurnConflict) as exc:
+            reject_receipt(ctx.state_dir, handle)
             raise HTTPException(400, str(exc)) from exc
         emit(ctx, "agent.session.queue.recorded", {
             "queue_id": item["queue_id"], "created": created,
             "source_turn_id": item["source_turn_id"],
         })
         queue_dispatch = None
-        source_turn_id = str(item.get("source_turn_id") or "")
-        if source_turn_id and dispatch_queue is not None:
-            try:
-                source_turn = turns.get(source_turn_id)
-            except AgentTurnNotFound:
-                source_turn = None
-            if (
-                source_turn is not None
-                and str(source_turn.get("project_id") or "") == project_id
-                and str(source_turn.get("conversation_id") or "")
-                == str(item.get("conversation_id") or "")
-                and str(source_turn.get("thread_id") or "")
-                == str(item.get("thread_id") or "")
-                and str(source_turn.get("state") or "") in TURN_TERMINAL_STATES
-            ):
-                blocking = turns.list_turns(
-                    project_id=project_id,
-                    conversation_id=str(item.get("conversation_id") or ""),
-                    thread_id=str(item.get("thread_id") or ""),
-                    states=tuple(TURN_ACTIVE_STATES | TURN_CLAIMABLE_STATES),
-                    limit=1,
-                )
-                if not blocking:
-                    queue_dispatch = dispatch_queue(ctx, source_turn)
+        if created and dispatch_queue and (source := turns.queue_source(project_id, item["queue_id"])):
+            queue_dispatch = dispatch_queue(ctx, source)
         return JSONResponse({
             "ok": True,
             "created": created,
@@ -379,12 +463,14 @@ def build_webchat_router(
         denied = auth("webchat-queue-cancel", request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
-        _, turns, _, _ = services(project_id)
+        ctx, turns, _, _ = services(project_id)
         try:
-            return JSONResponse({
-                "ok": True,
-                "item": turns.cancel_queue(queue_id, project_id=project_id),
-            })
+            item = turns.cancel_queue(queue_id, project_id=project_id, is_leased=QUEUE_EDIT_LEASES.is_leased)
+            if item["state"] == "cancelled" and dispatch_queue:
+                source = turns.queue_source(project_id, queue_id, state="cancelled")
+                if source:
+                    dispatch_queue(ctx, source)
+            return JSONResponse({"ok": True, "item": item})
         except AgentTurnNotFound:
             raise HTTPException(404, "queue item not found") from None
         except AgentTurnConflict as exc:
@@ -407,40 +493,58 @@ def build_webchat_router(
         is_force_stop = raw_op == "force_stop"
         operation = "cancel" if is_force_stop else raw_op
         idem_key = str(payload.get("idempotency_key") or "").strip() or f"ctrl-{turn_id}-{raw_op}-{uuid.uuid4().hex[:8]}"
+        queue_id = str(payload.get("queue_id") or "").strip()
+        if "queue_id" in payload and (not queue_id or payload.get("native_steer") is not True
+                                      or not str(payload.get("idempotency_key") or "").strip()):
+            raise HTTPException(409, "queued updates require an item, native steering and an idempotency key")
+        handle = ""
         try:
             turn = turns.get(turn_id)
             if str(turn["project_id"]) != project_id:
                 raise AgentTurnNotFound(turn_id)
+            if operation != "cancel" and (payload.get("text_only", False) is not False
+                                         or turn["request"].get("payload", {}).get("text_only") is True):
+                raise AgentTurnConflict("Text-only turns support cancellation only.")
+            if operation == "steer":
+                handle = bind_receipt(request, ctx.state_dir, project_id, operation, idem_key,
+                                      {**payload, "turn_id": turn_id}, thread=turn["thread_id"])
             receipt, created = turns.apply_control(
                 operation=operation,
                 turn_id=turn_id,
                 idempotency_key=idem_key,
                 native_steer=bool(payload.get("native_steer", False)),
                 message=str(payload.get("message") or ""),
+                expected_attempt_id=str(payload.get("expected_attempt_id") or ""),
+                queue_id=queue_id, is_leased=QUEUE_EDIT_LEASES.is_leased,
             )
         except AgentTurnNotFound:
             raise HTTPException(404, "turn not found") from None
         except (AgentTurnConflict, ValueError) as exc:
+            reject_receipt(ctx.state_dir, handle)
             raise HTTPException(409, str(exc)) from exc
         process = None
-        native_codex_dispatched = False
-        if created and operation == "steer" and bool(payload.get("native_steer", False)):
-            from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
+        if created and operation == "steer" and receipt["status"] == "pending":
+            key = run_key(
+                run_id=receipt["attempt_id"], thread_id=turn["thread_id"],
+                project_id=project_id, conversation_id=turn["conversation_id"],
+            )
 
-            turn_rec = turns.get(turn_id)
-            provider_sid = str(turn_rec.get("provider_session_id") or "").strip()
-            if provider_sid:
-                native_codex_dispatched = CODEX_APP_SERVER_POOL.steer_thread(
-                    provider_sid,
-                    str(payload.get("message") or ""),
-                )
+            def send_steer() -> dict[str, Any]:
+                # Finish the reservation even if the HTTP client disconnects during provider I/O.
+                outcome = steer_agent_session_run(key, str(payload["message"]))
+                settled = turns.settle_steer(receipt["receipt_id"], outcome)
+                if queue_id and dispatch_queue and (source := turns.get(turn_id))["state"] in TURN_TERMINAL_STATES:
+                    dispatch_queue(ctx, source)
+                return settled
+
+            receipt = await asyncio.to_thread(send_steer)
         if (created and operation in {"interrupt", "cancel"}) or is_force_stop:
             from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL
 
             turn = turns.get(turn_id)
             provider_sid = str(turn.get("provider_session_id") or "").strip()
             if provider_sid:
-                native_codex_dispatched = CODEX_APP_SERVER_POOL.interrupt_thread(provider_sid)
+                CODEX_APP_SERVER_POOL.interrupt_thread(provider_sid)
             process = cancel_agent_session_run(run_key(
                 run_id=str(turn.get("current_attempt_id") or turn_id),
                 thread_id=str(turn["thread_id"]),
@@ -455,6 +559,11 @@ def build_webchat_router(
                         "UPDATE webchat_turn SET state = 'cancelled', terminal_reason = 'operator_force_stop', updated_at = ? WHERE turn_id = ?",
                         (utc_now(), turn_id),
                     )
+        helpers = []
+        if operation == "cancel":
+            from zf.web.main_bot_helpers import stop_helpers
+
+            helpers = await asyncio.to_thread(stop_helpers, ctx.state_dir, project_id, turn_id, receipt["attempt_id"])
         resumed = None
         if created and operation == "interrupt" and resume_turn is not None:
             resumed = resume_turn(ctx, turns.get(turn_id), {
@@ -474,7 +583,7 @@ def build_webchat_router(
         return JSONResponse({
             "ok": True, "created": created, "receipt": receipt,
             "turn": turns.get(turn_id),
-            "process": vars(process) if process is not None else None,
+            "process": vars(process) if process is not None else None, "helpers": helpers,
             "resume": resumed,
         })
 

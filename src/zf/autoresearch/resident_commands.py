@@ -25,7 +25,7 @@ def _command_for_request(
     mode = normalize_research_mode(payload.get("mode") or payload.get("research_mode"))
     scenarios = _string_list(payload.get("scenarios")) or default_scenarios_for_mode(mode)
     fix_wait = str(payload.get("fix_wait_strategy") or "none")
-    return [
+    command = [
         sys.executable,
         "-m",
         "zf.cli.main",
@@ -56,3 +56,10 @@ def _command_for_request(
             ) if key in payload},
         }, ensure_ascii=False),
     ]
+    triage_mode = str(payload.get("triage_mode") or "").strip().lower()
+    if scenarios == ["incident-reproduction"] and (
+        triage_mode == "fast"
+        or (bool(payload.get("context_ref")) and triage_mode != "full_e2e")
+    ):
+        command.append("--fast-incident-triage")
+    return command

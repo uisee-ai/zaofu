@@ -712,3 +712,54 @@ def _workdir_projection(
         "active_task": active_task,
         "error": git_error,
     }
+
+
+def project_reader_snapshots(
+    state_dir: Path,
+    *,
+    config: ZfConfig | None = None,
+    project_root: Path | None = None,
+) -> dict:
+    """Read-only projection of commit-keyed reader snapshot pool, setup progress, and trust."""
+    from zf.runtime.reader_snapshot_runtime import read_setup_progress
+    from zf.runtime.reader_snapshots import ReaderSnapshotPool, open_mailbox_held_roles
+    from zf.runtime.setup_execution import SetupTrustStore
+
+    resolved_root = project_root or _resolve_project_root_for_state(state_dir)
+    strategy = (
+        getattr(getattr(getattr(config, "runtime", None), "workdirs", None), "reader_strategy", "role")
+        if config is not None
+        else "role"
+    )
+    snapshots: list[dict] = []
+    if config is not None and resolved_root is not None:
+        try:
+            pool = ReaderSnapshotPool(
+                state_dir=state_dir,
+                project_root=resolved_root,
+                config=config,
+            )
+            snapshots = pool.doctor(mailbox_held_roles=open_mailbox_held_roles(state_dir))
+        except Exception:
+            snapshots = []
+    setup_data = read_setup_progress(state_dir)
+    setup_entries = sorted(
+        list((setup_data.get("entries") or {}).values()),
+        key=lambda item: str(item.get("updated_at") or ""),
+        reverse=True,
+    )
+    approved = SetupTrustStore(state_dir).list_approved()
+    return {
+        "schema": "workdirs-snapshots.v1",
+        "strategy": strategy,
+        "snapshots": snapshots,
+        "setup_progress": setup_entries,
+        "approved_setup_digests": approved,
+        "summary": {
+            "total": len(snapshots),
+            "ready": sum(1 for row in snapshots if row.get("status") == "ready"),
+            "tainted": sum(1 for row in snapshots if row.get("status") == "tainted"),
+            "active_leases": sum(int(row.get("active_leases") or 0) for row in snapshots),
+            "reclaimable": sum(1 for row in snapshots if row.get("reclaimable")),
+        },
+    }

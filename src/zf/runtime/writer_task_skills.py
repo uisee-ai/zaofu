@@ -3,7 +3,35 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
+
+
+def task_skill_policy(config: Any) -> dict[str, Any]:
+    """Pin only the resolution inputs used by the signed Plan preflight."""
+    skills = getattr(getattr(config, "runtime", None), "skills", None)
+    return {
+        "strict": bool(getattr(skills, "strict", False)),
+        "sources": [
+            {"name": source.name, "path": str(source.path)}
+            for source in getattr(config, "skill_sources", ())
+        ],
+    }
+
+
+def plan_task_skill_issues(
+    selected: list[dict[str, Any]], *, policy: dict[str, Any], project_root: Path, state_dir: Path,
+) -> list[str]:
+    """Resolve selected tasks using the kernel policy, never candidate-provided roots."""
+    from zf.core.config.schema import SkillSourceConfig, ZfConfig
+    from zf.core.skills.provenance import validate_task_stage_skills
+
+    if not any(t.get("skills_required") or t.get("stage_skills_required") for t in selected):
+        return []
+    config = ZfConfig(skill_sources=[SkillSourceConfig(**s) for s in policy["sources"]])
+    return validate_task_stage_skills(
+        selected, config=config, project_root=project_root, state_dir=state_dir,
+    )
 
 
 def validated_writer_task_skills(
@@ -49,4 +77,4 @@ def validated_stage_skills(task: dict[str, Any], *, task_id: str) -> dict[str, l
     return result
 
 
-__all__ = ["validated_stage_skills", "validated_writer_task_skills"]
+__all__ = ["plan_task_skill_issues", "task_skill_policy", "validated_stage_skills", "validated_writer_task_skills"]

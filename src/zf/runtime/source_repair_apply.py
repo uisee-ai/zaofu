@@ -127,6 +127,7 @@ def apply_verified_checkpoint_repair(
         "repair_commit": required["repair_commit"],
         "applied_commit": applied_commit,
         "source_root": str(root),
+        "worktree": str(worktree),
         "source_tree_sha256": source_tree_sha256(root),
         "checkpoint_id": required["checkpoint_id"],
         "safe_resume_action": required["safe_resume_action"],

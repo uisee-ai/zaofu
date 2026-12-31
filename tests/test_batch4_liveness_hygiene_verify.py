@@ -523,4 +523,53 @@ def test_state_prune_rotates_daemon_watcher_log(tmp_path: Path) -> None:
     assert (state_dir / "logs" / "watcher.log").stat().st_size == 0
 
 
+def test_pipeline_busy_projection_preserves_unacknowledged_dispatch(tmp_path: Path) -> None:
+    from zf.runtime.housekeeping import (
+        apply_task_dispatched_heartbeat_seed, apply_worker_state_changed_event,
+        apply_worker_heartbeat_event,
+    )
 
+    role = "dev-lane-0"
+    reg = RoleSessionRegistry(tmp_path / "role_sessions.yaml", tmp_path)
+    dispatched = ZfEvent(
+        type="task.dispatched", actor="orchestrator", origin="kernel", task_id="TASK-STORE-CSV",
+        payload={"assignee": role, "dispatch_id": "d-1", "operation_id": "op-1", "stage_id": "impl"},
+    )
+    busy = ZfEvent(
+        type="worker.state.changed", actor=role, origin="kernel", task_id="TASK-STORE-CSV",
+        payload={"instance_id": role, "from": "idle", "to": "busy", "operation_id": "op-1"},
+    )
+    apply_task_dispatched_heartbeat_seed(reg, dispatched)
+    timestamp, _ = reg.get_last_heartbeat(role)
+    apply_worker_state_changed_event(reg, busy)
+    after, payload = reg.get_last_heartbeat(role)
+    now = datetime.now(timezone.utc) + timedelta(seconds=75)
+    assert sweep_heartbeats(registry=reg, now=now).startup_no_ack_instances == [role]
+    assert after == timestamp
+    assert payload["dispatch_id"] == "d-1"
+
+    apply_worker_heartbeat_event(reg, ZfEvent(
+        type="worker.heartbeat", actor=role, task_id="TASK-STORE-CSV",
+        payload={"state": "busy", "current_task_id": "TASK-STORE-CSV"},
+    ))
+    assert not sweep_heartbeats(registry=reg, now=now).startup_no_ack_instances
+
+
+def test_busy_transition_does_not_inherit_another_dispatch(tmp_path: Path) -> None:
+    from zf.runtime.housekeeping import apply_task_dispatched_heartbeat_seed, apply_worker_state_changed_event
+
+    role = "dev-lane-0"
+    reg = RoleSessionRegistry(tmp_path / "role_sessions.yaml", tmp_path)
+    for task, op, state in [("A", "op-2", "busy"), ("B", "op-1", "busy"), ("A", "op-1", "idle")]:
+        apply_task_dispatched_heartbeat_seed(reg, ZfEvent(
+            type="task.dispatched", actor="orchestrator", origin="kernel", task_id="A",
+            payload={"assignee": role, "operation_id": "op-1", "dispatch_id": "d-1"},
+        ))
+        apply_worker_state_changed_event(reg, ZfEvent(
+            type="worker.state.changed", actor=role, origin="kernel", task_id=task,
+            payload={"instance_id": role, "to": state, "operation_id": op},
+        ))
+        _, payload = reg.get_last_heartbeat(role)
+        assert payload["source"] == "worker.state.changed"
+        assert payload["current_task_id"] == task
+        assert payload["state"] == state

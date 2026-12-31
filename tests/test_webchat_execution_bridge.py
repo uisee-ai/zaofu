@@ -24,7 +24,7 @@ def test_implicit_dispatch_keeps_effective_write_policy(tmp_path, monkeypatch, s
     state = tmp_path / "runtime-state"
     state.mkdir()
     monkeypatch.setenv("ZF_KANBAN_WEBCHAT_RUNTIME", "durable")
-    request = {"message": "continue the task"}
+    request = {"message": "continue the task", "checkout_id": "selected-checkout"}
     if profile is not None:
         request["permission_profile"] = profile
     turn = {"turn_id": "turn-a", "project_id": "project-a", "conversation_id": "chat-a", "thread_id": "main",
@@ -35,14 +35,14 @@ def test_implicit_dispatch_keeps_effective_write_policy(tmp_path, monkeypatch, s
         context = SimpleNamespace(state_dir=state, project_root=tmp_path, config=None)
         bridge.resume_durable_webchat_turn(context, turn, {"response": {"answer": "continue"}}, chat_handler=handler)
     elif surface == "recovery":
-        store = SimpleNamespace(list_turns=Mock(return_value=[turn]))
+        store = SimpleNamespace(list_turns=Mock(return_value=[turn]), list_interactions=Mock(return_value=[]))
         monkeypatch.setattr(bridge, "AgentTurnStore", lambda _: store)
         assert bridge.schedule_durable_webchat_recovery(
             state_dir=state, project_root=tmp_path, config=None, chat_handler=handler,
         ) == 1
     else:
         item = {"queue_id": "queue-a", "claimed_turn_id": "turn-next", "message": "continue", "request": request}
-        store = SimpleNamespace(claim_next_queue=Mock(return_value=item), finish_queue=Mock())
+        store = SimpleNamespace(list_queue=Mock(return_value=[item]), claim_next_queue=Mock(return_value=item), finish_queue=Mock())
         monkeypatch.setattr(bridge, "AgentTurnStore", lambda _: store)
         result = bridge.safe_dispatch_next_durable_webchat_queue(
             state_dir=state, writer=EventWriter(EventLog(state / "events.jsonl")), durable_run=turn,
@@ -52,3 +52,4 @@ def test_implicit_dispatch_keeps_effective_write_policy(tmp_path, monkeypatch, s
         assert result["result"]["ok"]
     handler.assert_called_once()
     assert handler.call_args.kwargs["payload"]["permission_profile"] == expected
+    assert handler.call_args.kwargs["payload"]["checkout_id"] == "selected-checkout"

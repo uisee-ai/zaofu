@@ -40,8 +40,18 @@ def command_path_refs(command: str) -> list[str]:
     docker_image_seen = not docker_run
     skip_docker_value = False
     command_position = True
+    git_diff = git_paths = False
     for index, token in enumerate(tokens):
         normalized = str(token).strip()
+        if command_position:
+            git_diff = tokens[index:index + 2] == ["git", "diff"]
+            git_paths = False
+        if git_diff and token == "--":
+            git_paths = True
+        elif git_paths and token.startswith(":(exclude)"):
+            # Check the underlying repository path. Other Git magic and
+            # ordinary executable arguments retain their original spelling.
+            token = token.removeprefix(":(exclude)")
         if docker_run and index < 2:
             continue
         if docker_run and not docker_image_seen:

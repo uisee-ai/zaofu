@@ -25,7 +25,12 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
+import { useUiPreferences } from "../../app/UiPreferences";
+import { matchesTerminalHandoff, terminalBindingKey, terminalHandoffBlocker } from "./handoff";
 import type { ThemeMode } from "../../app/sharedTypes";
+import { WorkspaceModelAction } from "../WorkspaceModelAction";
+import type { TerminalRejectionHandler } from "./api";
+import { TerminalAccess, type TerminalAccessProps } from "./TerminalAccess";
 import { TerminalView } from "./TerminalView";
 import {
   activeTerminalAfterClose,
@@ -38,6 +43,7 @@ import {
 } from "./terminalModel";
 import type {
   TerminalAttachmentMode,
+  TerminalHandoffRequest,
   TerminalProvider,
   TerminalSession,
 } from "./types";
@@ -46,13 +52,7 @@ import "./terminal.css";
 
 import type { QuoteDestinationProps } from "./TerminalQuote";
 
-export interface TerminalHandoffRequest {
-  requestId: string;
-  provider: TerminalProvider;
-  providerSessionId?: string;
-  threadId: string;
-  title: string;
-}
+export type { TerminalHandoffRequest } from "./types";
 
 interface TerminalDrawerProps extends QuoteDestinationProps {
   onClose: () => void;
@@ -67,10 +67,7 @@ interface TerminalTabsState {
   openIds: string[];
 }
 
-interface TerminalAttachmentState {
-  mode: TerminalAttachmentMode;
-  takeoverNonce: number;
-}
+type AttachmentModes = Record<string, TerminalAttachmentMode>;
 
 interface TerminalConnectionState {
   error: string;
@@ -86,7 +83,6 @@ const PROVIDER_LABELS: Record<TerminalProvider, string> = {
   opencode: "OpenCode",
   pi: "Pi",
 };
-const DEFAULT_ATTACHMENT: TerminalAttachmentState = { mode: "control", takeoverNonce: 0 };
 const DEFAULT_DOCK_HEIGHT = 420;
 const MIN_DOCK_HEIGHT = 240;
 const DOCK_HEIGHT_KEY = "zf.webTerminalDockHeight.v1";
@@ -132,8 +128,28 @@ function connectionTone(session: TerminalSession, connection?: TerminalConnectio
   return "pending";
 }
 
-export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, onQuote, handoff, onHandoffConsumed }: TerminalDrawerProps) {
-  const { page, loading, busy, error, refresh, create, rename, stop } = useTerminalSessions(projectId);
+export function TerminalDrawer({ access, onSession, onSaveToken, onUnlockSession, ...drawer }: TerminalDrawerProps & TerminalAccessProps) {
+  // Keep the user's observation mode across reauthorization, never a takeover request.
+  const [modes, setModes] = useState<AttachmentModes>({});
+  return (
+    <TerminalAccess access={access} onSession={onSession} onSaveToken={onSaveToken}
+      onUnlockSession={onUnlockSession} onClose={drawer.onClose}>
+      {onRejected => <TerminalWorkspace {...drawer} modes={modes} setModes={setModes} onRejected={onRejected} />}
+    </TerminalAccess>
+  );
+}
+
+function TerminalWorkspace({
+  onClose, projectId, themeMode, quoteTargets, onQuote, handoff, onHandoffConsumed, onRejected,
+  modes, setModes,
+}: TerminalDrawerProps & {
+  modes: AttachmentModes;
+  setModes: React.Dispatch<React.SetStateAction<AttachmentModes>>;
+  onRejected: TerminalRejectionHandler;
+}) {
+  const { page, loading, busy, error, refresh, create, rename, stop } = useTerminalSessions(projectId, onRejected);
+  const { t } = useUiPreferences();
+  const [handoffError, setHandoffError] = useState("");
   const consumedHandoffIdRef = useRef<string>("");
   const activeSessions = useMemo(
     () => activeTerminalSessions(page?.sessions ?? []),
@@ -144,7 +160,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
   const [tabs, setTabs] = useState<TerminalTabsState>(
     () => restoredTabsRef.current ?? { activeId: "", openIds: [] },
   );
-  const [attachments, setAttachments] = useState<Record<string, TerminalAttachmentState>>({});
+  const [takeovers, setTakeovers] = useState<Record<string, number>>({});
   const [connections, setConnections] = useState<Record<string, TerminalConnectionState>>({});
   const [visited, setVisited] = useState<string[]>([]);
   const [waitingOpen, setWaitingOpen] = useState(false);
@@ -189,7 +205,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
     initializedTabsRef.current = true;
     setTabs((current) => {
       let openIds = reconcileOpenTerminalTabs(current.openIds, page.sessions);
-      if (firstProjection && restoredTabsRef.current === null && openIds.length === 0) {
+      if (firstProjection && !handoff && restoredTabsRef.current === null && openIds.length === 0) {
         openIds = activeSessions.map((session) => session.session_id);
       }
       const activeId = openIds.includes(current.activeId)
@@ -200,7 +216,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
       }
       return { activeId, openIds };
     });
-  }, [activeSessions, page]);
+  }, [activeSessions, handoff, page]);
 
   useEffect(() => {
     if (!initializedTabsRef.current) return;
@@ -263,9 +279,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
     (session) => !tabs.openIds.includes(session.session_id),
   );
   const hasLaunchableProvider = (page?.allowed_providers.length ?? 0) > 0;
-  const activeAttachment = active
-    ? (attachments[active.session_id] ?? DEFAULT_ATTACHMENT)
-    : DEFAULT_ATTACHMENT;
+  const activeMode = active ? modes[active.session_id] ?? "control" : "control";
   const capabilityLabel = page?.capability.available
     ? `${page.capability.backend} ${page.capability.version}`.trim()
     : (page?.capability.reason || "Terminal runtime unavailable");
@@ -283,11 +297,13 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
   }, []);
 
   function activateSession(sessionId: string) {
+    setHandoffError("");
     setTabs((current) => ({ ...current, activeId: sessionId }));
     setActionsMenuOpen(false);
   }
 
   function openExistingSession(sessionId: string) {
+    setHandoffError("");
     setTabs((current) => ({
       activeId: sessionId,
       openIds: openTerminalTab(current.openIds, sessionId),
@@ -295,84 +311,71 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
     setAddMenuOpen(false);
   }
 
-  async function createSession(provider: TerminalProvider) {
+  async function createSession(provider: TerminalProvider, model = "") {
+    setHandoffError("");
     const slot = `${provider.replace(/[^a-z0-9]/g, "-")}-${Date.now().toString(36)}`;
     const ordinal = activeSessions
       .filter((session) => session.provider === provider).length + 1;
     const title = `${PROVIDER_LABELS[provider]} ${ordinal}`;
     setAddMenuOpen(false);
     try {
-      const session = await create(provider, slot, title);
+      const session = await create(provider, slot, title, model ? { model } : undefined);
       setTabs((current) => ({
         activeId: session.session_id,
         openIds: openTerminalTab(current.openIds, session.session_id),
-      }));
-      setAttachments((current) => ({
-        ...current,
-        [session.session_id]: DEFAULT_ATTACHMENT,
       }));
     } catch {
       // useTerminalSessions owns the user-facing error state.
     }
   }
 
-  // Consume seamless Continue-in-Terminal handoff from Main Bot once runtime capability is ready.
   useEffect(() => {
-    if (!handoff || !page?.capability.available) return;
-    if (consumedHandoffIdRef.current === handoff.requestId) return;
-    consumedHandoffIdRef.current = handoff.requestId;
-
-    const bindingKey = `main-bot:${handoff.threadId}`;
-    const existing = activeSessions.find(
-      (session) =>
-        (handoff.providerSessionId && session.provider_session_id === handoff.providerSessionId)
-        || (session.linked_binding_key === bindingKey && session.provider === handoff.provider),
-    );
-    if (existing) {
-      setTabs((current) => ({
-        activeId: existing.session_id,
-        openIds: openTerminalTab(current.openIds, existing.session_id),
-      }));
+    if (!handoff || loading || consumedHandoffIdRef.current === handoff.requestId) return;
+    let cancelled = false;
+    const consume = async () => {
+      const binding = await terminalBindingKey(handoff);
+      if (cancelled) return;
+      consumedHandoffIdRef.current = handoff.requestId;
       onHandoffConsumed?.();
-      return;
-    }
-
-    const allowed = page.allowed_providers ?? [];
-    const targetProvider = allowed.includes(handoff.provider)
-      ? handoff.provider
-      : allowed[0];
-    if (!targetProvider) {
+      setHandoffError("");
+      if (handoff.projectId !== projectId || !page?.enabled || !page.capability.available) return;
+      const blocker = terminalHandoffBlocker(page, handoff);
+      if (blocker) {
+        setHandoffError(blocker);
+        return;
+      }
+      const native = handoff.providerSessionId;
+      const existing = native && activeSessions.find(session => matchesTerminalHandoff(session, handoff, binding));
+      if (existing) {
+        openExistingSession(existing.session_id);
+        return;
+      }
+      const slot = `mb-${handoff.requestId}`;
+      try {
+        const session = await create(handoff.provider, slot, handoff.title, {
+          link_mode: native ? "resume" : "standalone",
+          resume_native: Boolean(native),
+          resume_provider_session_id: native,
+          linked_binding_key: binding,
+          checkout_id: handoff.checkoutId,
+        });
+        if (consumedHandoffIdRef.current !== handoff.requestId) return;
+        if (session.slot !== slot || !matchesTerminalHandoff(session, handoff, binding)) {
+          setHandoffError("Could not verify the terminal session. Reopen the chat and try again.");
+          return;
+        }
+        openExistingSession(session.session_id);
+      } catch {
+        // The terminal hook displays errors such as the single-writer lock.
+      }
+    };
+    void consume().catch(() => {
+      if (cancelled) return;
+      setHandoffError("Could not verify the terminal session. Reopen the chat and try again.");
       onHandoffConsumed?.();
-      return;
-    }
-
-    const slot = `${targetProvider.replace(/[^a-z0-9]/g, "-")}-mb-${Date.now().toString(36)}`;
-    const cleanResumeId =
-      targetProvider === handoff.provider ? (handoff.providerSessionId || "").trim() : "";
-    const title = handoff.title || `${PROVIDER_LABELS[targetProvider]} · Agent`;
-    void create(targetProvider, slot, title, {
-      link_mode: cleanResumeId ? "resume" : "standalone",
-      resume_native: Boolean(cleanResumeId),
-      resume_provider_session_id: cleanResumeId || undefined,
-      linked_binding_key: bindingKey,
-    })
-      .then((session) => {
-        setTabs((current) => ({
-          activeId: session.session_id,
-          openIds: openTerminalTab(current.openIds, session.session_id),
-        }));
-        setAttachments((current) => ({
-          ...current,
-          [session.session_id]: DEFAULT_ATTACHMENT,
-        }));
-      })
-      .catch(() => {
-        // useTerminalSessions surfaces the user-facing error banner (e.g., 409 single-writer lock).
-      })
-      .finally(() => {
-        onHandoffConsumed?.();
-      });
-  }, [activeSessions, create, handoff, onHandoffConsumed, page]);
+    });
+    return () => { cancelled = true; };
+  }, [activeSessions, create, handoff, loading, onHandoffConsumed, page, projectId]);
 
   function beginRename(session: TerminalSession) {
     setRenamingSessionId(session.session_id);
@@ -415,25 +418,13 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
   }
 
   function setAttachmentMode(sessionId: string, mode: TerminalAttachmentMode) {
-    setAttachments((current) => ({
-      ...current,
-      [sessionId]: { ...(current[sessionId] ?? DEFAULT_ATTACHMENT), mode },
-    }));
+    setModes(current => ({ ...current, [sessionId]: mode }));
     setActionsMenuOpen(false);
   }
 
   function takeOver(sessionId: string) {
-    setAttachments((current) => {
-      const previous = current[sessionId] ?? DEFAULT_ATTACHMENT;
-      return {
-        ...current,
-        [sessionId]: {
-          mode: "control",
-          takeoverNonce: previous.takeoverNonce + 1,
-        },
-      };
-    });
-    setActionsMenuOpen(false);
+    setAttachmentMode(sessionId, "control");
+    setTakeovers(current => ({ ...current, [sessionId]: (current[sessionId] ?? 0) + 1 }));
   }
 
   function startResize(event: ReactPointerEvent<HTMLDivElement>) {
@@ -541,7 +532,7 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
                       aria-controls={`terminal-panel-${session.session_id}`}
                       aria-selected={selected}
                       data-session-id={session.session_id}
-                      title={`${session.title} · ${PROVIDER_LABELS[session.provider]}`}
+                      title={`${session.title} · ${session.model || PROVIDER_LABELS[session.provider]}`}
                       onClick={() => activateSession(session.session_id)}
                       onDoubleClick={() => beginRename(session)}
                     >
@@ -602,13 +593,11 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
             {addMenuOpen ? (
               <div className="web-terminal-menu web-terminal-add-menu" role="menu">
                 <span className="web-terminal-menu-heading">New session</span>
-                {(page?.allowed_providers ?? []).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void createSession(value)}
-                  >
+                {(page?.allowed_providers ?? []).map((value) => page?.model_clients?.includes(value) ? (
+                  <WorkspaceModelAction key={projectId + value} projectId={projectId} provider={value} surface="terminal"
+                    label={`New ${PROVIDER_LABELS[value]} terminal`} onApply={model => void createSession(value, model)} />
+                ) : (
+                  <button key={value} type="button" role="menuitem" onClick={() => void createSession(value)}>
                     <Plus aria-hidden="true" /> New {PROVIDER_LABELS[value]} terminal
                   </button>
                 ))}
@@ -667,22 +656,22 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
                   <button
                     type="button"
                     role="menuitemradio"
-                    aria-checked={activeAttachment.mode === "observe"}
+                    aria-checked={activeMode === "observe"}
                     title="Read-only; multiple browsers can watch without taking input control"
                     onClick={() => setAttachmentMode(active.session_id, "observe")}
                   >
                     <Eye aria-hidden="true" /> Observe
-                    {activeAttachment.mode === "observe" ? <Check aria-hidden="true" /> : null}
+                    {activeMode === "observe" ? <Check aria-hidden="true" /> : null}
                   </button>
                   <button
                     type="button"
                     role="menuitemradio"
-                    aria-checked={activeAttachment.mode === "control"}
+                    aria-checked={activeMode === "control"}
                     title="Request normal input and resize control; one controller per session"
                     onClick={() => setAttachmentMode(active.session_id, "control")}
                   >
                     <Keyboard aria-hidden="true" /> Control
-                    {activeAttachment.mode === "control" ? <Check aria-hidden="true" /> : null}
+                    {activeMode === "control" ? <Check aria-hidden="true" /> : null}
                   </button>
                   {page?.allow_takeover ? (
                     <button
@@ -786,12 +775,12 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
             This Project has no supported Coding Agent provider in its effective configuration.
           </div>
         ) : null}
+        {handoffError && <div className="web-terminal-notice is-error" role="alert">{t(handoffError)}</div>}
         {error ? <div className="web-terminal-notice is-error">{error}</div> : null}
 
         <div className="web-terminal-panels">
           {openSessions.map((session) => {
             const selected = tabs.activeId === session.session_id;
-            const attachment = attachments[session.session_id] ?? DEFAULT_ATTACHMENT;
             return (
               <section
                 className={`web-terminal-session-panel ${selected ? "is-active" : ""}`}
@@ -809,13 +798,15 @@ export function TerminalDrawer({ onClose, projectId, themeMode, quoteTargets, on
                   expectedClose={
                     session.state !== "active" || stoppingSessionIds.has(session.session_id)
                   }
-                  mode={attachment.mode}
+                  mode={modes[session.session_id] ?? "control"}
                   projectId={projectId}
                   session={session}
                   themeMode={themeMode}
-                  takeoverNonce={attachment.takeoverNonce}
+                  takeoverNonce={takeovers[session.session_id] ?? 0}
+                  onObserve={() => setAttachmentMode(session.session_id, "observe")}
                   onTakeOver={page?.allow_takeover ? () => takeOver(session.session_id) : undefined}
                   visible={selected}
+                  onRejected={onRejected}
                   onStatusChange={updateTerminalStatus}
                 />}
               </section>

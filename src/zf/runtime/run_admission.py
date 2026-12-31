@@ -460,11 +460,18 @@ def admit_workflow_invoke(
 
 def _run_limits_payload(runtime: Any) -> dict[str, float | int]:
     limits = getattr(getattr(runtime.config, "workflow", None), "run_limits", None)
-    return {
+    out: dict[str, float | int] = {
         "timeout_seconds": float(getattr(limits, "timeout_seconds", 0.0) or 0.0),
         "token_budget": int(getattr(limits, "token_budget", 0) or 0),
         "cost_budget_usd": float(getattr(limits, "cost_budget_usd", 0.0) or 0.0),
     }
+    max_turns = int(getattr(limits, "max_provider_turns", 0) or 0)
+    if max_turns:
+        out["max_provider_turns"] = max_turns
+    max_diag = int(getattr(limits, "max_diagnostic_runs", 0) or 0)
+    if max_diag:
+        out["max_diagnostic_runs"] = max_diag
+    return out
 
 
 def reject_workflow_invoke_admission(

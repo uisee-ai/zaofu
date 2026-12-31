@@ -17,6 +17,8 @@ from zf.runtime.task_publication import reconcile_task_publication
 
 @pytest.fixture
 def batch(case):
+    case[0].writer.default_origin = 'kernel'
+    case[2]['request_hash'] = 'request-1'
     service, first = prepare(case)
     policy = service.config.runtime.task_publication
     policy.max_publications_per_run = 8
@@ -40,7 +42,8 @@ def batch(case):
             'workflow_run_id': 'run-1', 'task_map_generation': 'map-1',
             'task_pipeline_stage': 'impl', 'operation_generation': 1,
             'active_attempt_id': f'attempt-{number}', 'lease_id': f'lease-{number}',
-            'dispatch_id': f'dispatch-{number}', 'role_instance': f'dev-{number}'}
+            'dispatch_id': f'dispatch-{number}', 'role_instance': f'dev-{number}',
+            'request_hash': f'request-{number}'}
         request = {'result_identity': {'source_branch': branch,
             'contract_snapshot_ref': descriptor['ref'],
             'contract_snapshot_digest': descriptor['sha256']}, 'workdir_write_scopes': ['probe.py']}

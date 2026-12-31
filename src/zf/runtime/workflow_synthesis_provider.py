@@ -56,8 +56,8 @@ def invoke_synthesis_agent(
     provider_options = {}
     if (
         oa
-        and canonical_headless_backend(backend) == "codex-headless"
-        and canonical_headless_backend(oa.backend) == "codex-headless"
+        and canonical_headless_backend(backend) in {"codex-headless", "antigravity-headless"}
+        and canonical_headless_backend(oa.backend) == canonical_headless_backend(backend)
     ):
         if oa.model:
             provider_options["model"] = oa.model
@@ -84,6 +84,8 @@ def invoke_synthesis_agent(
         )
         raise WorkflowSynthesisError(f"workflow synthesis provider failed: {reason}")
     reply = str(getattr(result, "reply", "") or "").strip()
+    if not reply:
+        raise WorkflowSynthesisError("workflow synthesis provider returned no reply")
     try:
         parsed = json.loads(reply)
     except json.JSONDecodeError as exc:

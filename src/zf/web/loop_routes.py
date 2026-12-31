@@ -56,7 +56,7 @@ def build_loop_router(
                 return cached
         except Exception:
             source_seq = 0
-        events = list(enumerate(event_log_from_project(ctx.state_dir, config=ctx.config).read_all()))
+        events = list(enumerate(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()))
         projection = build_loop_projection(events=events, generated_at=_now(), project_id=project_id)
         if source_seq:
             try:
@@ -140,7 +140,7 @@ def build_loop_router(
                 }, status_code=409)
 
         event_log = event_log_from_project(ctx.state_dir, config=ctx.config)
-        events = list(enumerate(event_log.read_all()))
+        events = list(enumerate(event_log.read_all_readonly()))
         projection = build_loop_projection(events=events, generated_at=_now(), project_id=project_id)
         result = request_loop_action(
             events=events,
@@ -234,7 +234,7 @@ def build_loop_router(
                 }, status_code=409)
 
         event_log = event_log_from_project(ctx.state_dir, config=ctx.config)
-        events = list(enumerate(event_log.read_all()))
+        events = list(enumerate(event_log.read_all_readonly()))
         projection = build_loop_projection(events=events, generated_at=_now(), project_id=project_id)
         result = request_loop_learning_promotion(
             projection=projection,

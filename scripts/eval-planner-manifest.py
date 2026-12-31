@@ -314,14 +314,7 @@ def main():
     template.mkdir()
     subprocess.run(["git", "init", "-q", str(template)], check=True)
     role = RoleConfig(name="planner", backend="codex", skills=suite["skills"])
-    methods = {
-        name: next(
-            root / name / "SKILL.md"
-            for root in (ROOT / "skills", ROOT / "yoke")
-            if (root / name / "SKILL.md").exists()
-        )
-        for name in role.skills
-    }
+    methods = {name: ROOT / "yoke" / name / "SKILL.md" for name in role.skills}
     material = materialize_role_skills(
         config=ZfConfig(roles=[role]),
         role=role,

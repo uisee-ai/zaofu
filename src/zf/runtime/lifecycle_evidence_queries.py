@@ -686,3 +686,22 @@ class LifecycleEvidenceQueriesMixin:
             ):
                 return None
         return manifest_event
+
+    def _rejected_artifact_manifest_event_ids(
+        self,
+        events: list[ZfEvent],
+        task_id: str,
+    ) -> set[str]:
+        rejected: set[str] = set()
+        for event in events:
+            if event.task_id != task_id or event.type != "artifact.manifest.rejected":
+                continue
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            origin_id = str(
+                payload.get("trigger_event_id")
+                or payload.get("origin_event_id")
+                or "",
+            )
+            if origin_id:
+                rejected.add(origin_id)
+        return rejected

@@ -291,6 +291,8 @@ _AUDITED_FIELDS: set[str] = {
     # Gate and Candidate identity are revalidated from the ledger, never from this set.
     "_orphan_owner_waits",
     "_hard_cap_exceeded",
+    # Same lifetime as the cap sample. A recycled session only clears its own sample.
+    "_hard_cap_sessions",
     # Transient: freeze-silence dedup flag (ZF-E2E-RACING-P2, registered
     # ZF-E2E-PRDCTL). Restart resets to False → at worst one extra layer-2
     # wake on the first frozen event after restart; freeze truth itself is

@@ -644,3 +644,61 @@ def test_workflow_proposal_blocks_synthesis_not_represented_by_config(
         state_dir,
         request["request_id"],
     )["status"] == "ready"
+
+
+@pytest.mark.parametrize("path", ["docs/issues/deadline.md", "docs/issues/"])
+def test_light_preview_rejects_out_of_scope_generated_checks(tmp_path: Path, path: str) -> None:
+    config = tmp_path / "zf.yaml"
+    _config(config)
+    with config.open("a") as f:
+        f.write("  quality_gates:\n    static:\n      required_checks:\n"
+                "        - python3 -m unittest discover -s tests -v\n"
+                f"        - git diff --exit-code HEAD -- desk/ tests/ {path}\n")
+    state = tmp_path / "state"
+    req = _request(state, requirement_fields={
+        "source_refs": {"task_contract_digest": "a" * 64},
+        "scope": ["desk/sla.py", "tests/test_sla.py"],
+    })
+    result, _ = build_workflow_proposal(state, request=req, base_config_path=config, flow_kind="issue")
+    assert result["approval_status"] == "blocked"
+    problem = next(b for b in result["blockers"] if b["kind"] == "verification_path_out_of_scope")
+    assert problem["severity"] == "STOP" and path in problem["message"]
+    assert "light-verification-2" in problem["message"]
+
+
+def test_light_preview_keeps_scoped_checks_and_skips_disabled_gates(tmp_path: Path) -> None:
+    config = tmp_path / "zf.yaml"
+    _config(config)
+    with config.open("a") as f:
+        f.write("  quality_gates:\n    static:\n      required_checks: ['git diff HEAD -- desk/sla.py']\n"
+                "    runtime:\n      enabled: false\n      required_checks: ['git diff -- docs/issues/']\n")
+    state = tmp_path / "state"
+    req = _request(state, requirement_fields={
+        "source_refs": {"task_contract_digest": "a" * 64},
+        "scope": ["desk/sla.py", "tests/test_sla.py"],
+    })
+    result, _ = build_workflow_proposal(state, request=req, base_config_path=config, flow_kind="issue")
+    assert result["approval_status"] == "approvable"
+
+
+def test_light_preview_checks_bound_task_command_ids(tmp_path: Path) -> None:
+    from zf.core.task.schema import Task, TaskContract
+    from zf.core.task.store import TaskStore
+    from zf.runtime.task_workflow_plans import task_workflow_binding_digest
+
+    config = tmp_path / "zf.yaml"
+    _config(config)
+    state = tmp_path / "state"
+    task = Task(id="ROOT", title="Repair SLA", contract=TaskContract(
+        work_item_kind="feat", scope=["desk/sla.py"],
+        validation={"commands": [{"id": "SLA", "command": "git diff HEAD -- docs/issues/"}]},
+    ))
+    TaskStore(state / "kanban.json").add(task)
+    req = _request(state, requirement_fields={
+        "source_refs": {"task_contract_digest": task_workflow_binding_digest(task)},
+        "task_input_binding": {"task_id": task.id}, "scope": task.contract.scope,
+    })
+    result, _ = build_workflow_proposal(state, request=req, base_config_path=config, flow_kind="issue")
+    assert any("SLA" in problem["message"] and "docs/issues/" in problem["message"]
+               and "Issue Light" in problem["fix_it"] and "PRD" in problem["fix_it"]
+               for problem in result["blockers"])

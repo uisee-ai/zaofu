@@ -51,6 +51,14 @@ def _plan_artifact_package_identity(payload: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _admission_run(trigger: ZfEvent) -> dict[str, str]:
+    """A recovery trace can differ from its kernel-owned workflow Run."""
+    run = trigger.payload.get("workflow_run_id")
+    if trigger.origin == "kernel" and isinstance(run, str) and run.strip():
+        return {"workflow_run_id": run.strip()}
+    return {}
+
+
 def emit_upstream_failure_for_bad_task_map(
     coordinator: Any,
     *,
@@ -147,7 +155,8 @@ def emit_upstream_failure_for_bad_task_map(
             "trace_id": trace_id,
             "pdd_id": pdd_id,
             "failure_scope": "plan_admission",
-            **({key: trigger_payload[key] for key in ("workflow_run_id", "stage_replan_generation",
+            **_admission_run(trigger_event),
+            **({key: trigger_payload[key] for key in ("stage_replan_generation",
                     "stage_replan_generation_source_event_id") if trigger_payload.get(key)}
                if trigger_event.origin == "kernel" and trigger_payload.get("stage_replan_generation") else {}),
             "plan_admission_incident_id": plan_admission_incident_id,
@@ -209,14 +218,25 @@ def emit_plan_admission_cancel(
         task_map_path=task_map_path,
     )
     task_state_conflict = reason == "terminal_tasks"
+    # A kernel-authored diagnostic freeze grants zero Writers. Asking the
+    # Planner to fill that empty selection cannot create write authority.
+    diagnosis_only = (
+        trigger_event.origin == "kernel"
+        and trigger_payload.get("resume_scope") == "candidate_diagnosis_only"
+        and trigger_payload.get("replan_classification") == "oa_semantic_return_to_plan"
+        and bool(trigger_payload.get("source_commit"))
+        and reason == "writer fanout task_map has no tasks"
+    )
+    conflict = task_state_conflict or diagnosis_only
+    failure_scope = "task_state_admission" if task_state_conflict else "plan_admission"
     previous = None
-    if task_state_conflict:
+    if conflict:
         previous = next((e for e in coordinator.event_log.read_all()
                          if e.type == "fanout.cancelled" and e.payload.get("trigger_event_id") == trigger_event.id
                          and e.payload.get("stage_id") == stage_id
                          and e.payload.get("plan_admission_incident_id") == incident_id
-                         and e.payload.get("failure_scope") == "task_state_admission"), None)
-    canonical_failure = None if task_state_conflict else emit_upstream_failure_for_bad_task_map(
+                         and e.payload.get("failure_scope") == failure_scope), None)
+    canonical_failure = None if conflict else emit_upstream_failure_for_bad_task_map(
         coordinator,
         trigger_event=trigger_event,
         trace_id=trace_id,
@@ -233,10 +253,12 @@ def emit_plan_admission_cancel(
         "trace_id": trace_id,
         "pdd_id": pdd_id,
         "feature_id": feature_id or pdd_id,
-        **({"workflow_run_id": str(trigger_payload.get("workflow_run_id") or trace_id)} if task_state_conflict else {}),
+        **({"workflow_run_id": str(trigger_payload.get("workflow_run_id") or trace_id)}
+           if task_state_conflict else _admission_run(trigger_event)),
         "source_index_ref": source_index_ref,
         "task_ids": [task_id for task_id in task_ids or [] if task_id],
-        "failure_scope": "task_state_admission" if task_state_conflict else "plan_admission",
+        "failure_scope": failure_scope,
+        **({"source_commit": trigger_payload["source_commit"]} if diagnosis_only else {}),
         "plan_admission_incident_id": incident_id,
         "canonical_failure_event_id": (
             canonical_failure.id if canonical_failure is not None else ""
@@ -255,7 +277,7 @@ def emit_plan_admission_cancel(
     cancelled = previous or ZfEvent(
         type="fanout.cancelled",
         actor="zf-cli",
-        origin="kernel" if task_state_conflict else "",
+        origin="kernel" if conflict else "",
         task_id=pdd_id or None,
         payload=payload,
         causation_id=trigger_event.id,
@@ -310,6 +332,14 @@ def _emit_unroutable_plan_admission_escalation(
         "plan admission rejected and no upstream failure route is declared; "
         "operator recovery is required"
     )
+    freeze = cancelled.payload.get("source_commit") if (
+        cancelled.origin == "kernel" and cancelled.payload.get("resume_scope") == "candidate_diagnosis_only"
+    ) else ""
+    if freeze:
+        escalation_reason = (
+            "The frozen candidate needs an owner decision on the outstanding evidence. "
+            "Review the original candidate and its obligations before authorizing new work"
+        )
     coordinator.event_writer.append(ZfEvent(
         type="human.escalate",
         actor="zf-cli",
@@ -317,6 +347,7 @@ def _emit_unroutable_plan_admission_escalation(
         correlation_id=trace_id or None,
         payload={
             "failure_class": failure_class,
+            **({"source_commit": freeze, "workflow_run_id": trace_id} if freeze else {}),
             "failure_scope": "plan_admission",
             "reason": f"{escalation_reason}: {reason}",
             "source_event_id": cancelled.id,

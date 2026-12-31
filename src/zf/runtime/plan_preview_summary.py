@@ -30,6 +30,9 @@ def build_plan_preview_summary(state_dir: Path, events: list[Any], *, plan_id: s
     ports, error = preview_package_artifacts(payload, state_dir=state_dir, project_root=project_root)
     bundle, bundle_error = read_plan_preview_bundle(payload, state_dir=state_dir, project_root=project_root)
     error = error or bundle_error
+    for port in ports:
+        if port["name"] == "task_map":
+            payload = {**payload, "task_map_ref": port["ref"]}
     plan_ref = str(payload.get("plan_artifact_ref") or payload.get("plan_ref") or "")
     digest = str(payload.get("plan_artifact_digest") or "")
     if plan_ref and not error and not any(p["name"] == "accepted_plan" for p in ports):

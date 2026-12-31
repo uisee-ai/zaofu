@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
+
+
+def is_chat_source(root: Path, source: str) -> bool:
+    """An existing file with an event-shaped name retains file semantics."""
+    return bool(re.fullmatch(r"evt-[0-9a-f]{12}", source)) and not (root / source).exists()
 
 
 def request_source_ref(project_root: Path, state_dir: Path, payload: Mapping[str, Any]) -> str:
@@ -31,6 +37,11 @@ def project_ref(
         return ""
     contract = task_input_contract or {}
     evidence = contract.get("evidence_contract") or {}
+    if (raw.startswith("artifacts/main-bot-prd/") and raw == contract.get("source_ref")
+            and raw == contract.get("product_contract_ref")):
+        # Main Agent sidecars are relative to state_dir. Intake verifies the approved
+        # reference and projects the Markdown into the request's reader directory.
+        return raw
     if (isinstance(evidence, Mapping) and evidence.get("channel_id")
             and raw == contract.get("source_ref")):
         # A Channel ref is relative to state_dir, not project_root. Keep its

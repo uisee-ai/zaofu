@@ -417,3 +417,106 @@ def test_operator_websocket_accepts_only_current_gateway_session(managed):
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect(path, headers=headers):
                 pytest.fail('revoked Gateway session opened an operator socket')
+
+
+def test_guarded_partial_native_receipt_retries_from_durable_execution(managed, monkeypatch):
+    from zf.integrations.controller import model_receipts
+
+    config, peer, context, credentials = managed
+    execution = Execution((config, credentials, context), operation_id="parent", provider="codex",
+                          model="gpt-fixture", session_id="thread").begin(lambda: None)
+    execution.body["budget"]["guard_source"] = "fixture-cpa"
+    proofs = [{"attempt_id": "fixture-attempt", "request_id": "req_" + "a" * 24, "proof": "a" * 64}]
+    monkeypatch.setattr(model_receipts, "request_proofs", lambda grant: proofs)
+    execution.finish({}, status="completed", usage_complete=False)
+    row = execution.ledger.get(execution.id)
+    assert row["body"]["guard_proofs"] == proofs
+    monkeypatch.setattr(model_receipts, "request_proofs", lambda grant: pytest.fail("proofs already persisted"))
+    settled = []
+    def reply(method, path, body):
+        assert path.endswith("/" + row["body"]["budget"]["id"] + "/settle")
+        assert body["guard_receipts"] == proofs and body["origin_id"] == credentials["deployment_id"]
+        settled.append(body["record_id"])
+        return {"status": "settled"}
+    assert reconcile_executions(config, credentials, SimpleNamespace(request=reply), [context]) == 0
+    assert settled == [row["body"]["record_id"]]
+
+
+def test_processed_prefix_after_closed_gap_does_not_replay_settled_records(managed):
+    from tests.test_controller_observation import ack
+    from zf.integrations.controller.collector import Collector, now
+
+    _, _, context, _ = managed
+    outbox = Collector(context.state_dir, context.config).outbox
+    for i in range(3):
+        outbox.enqueue(f'gap-{i}', now(), {'kind': 'operation', 'operation_id': f'op-{i}'})
+    sent = outbox.pending(32)
+    first, gap, last = sent[-3:]
+    outbox.acknowledge(sent[:-2], ack(sent[:-2]))
+    outbox.acknowledge([gap], ack([gap], 'rejected'))
+    outbox.acknowledge([last], ack([last]))
+    origin = outbox.config.deployment_id
+    stream = dict(origin_id=origin, workspace_id=outbox.config.workspace_id,
+                  stream_id=outbox.status()['stream_id'], contiguous_seq=first['seq'], processed_seq=last['seq'])
+    response = dict(protocol='zfc.control.v1', recovery_epoch=0, streams=[stream],
+                    dispositions=[dict(workspace_id=stream['workspace_id'], message_id=gap['message_id'], action='close')])
+    outbox.reconcile(origin, response)
+    assert outbox.status()['pending_records'] == 0
+    with outbox.connect() as db:
+        assert db.execute('SELECT status FROM messages WHERE message_id=?', (gap['message_id'],)).fetchone()[0] == 'disposed'
+    stream['processed_seq'] = last['seq'] + 1
+    with pytest.raises(ValueError, match='watermark'):
+        outbox.reconcile(origin, response)
+    stream['processed_seq'] = gap['seq']
+    response.update(recovery_epoch=1, dispositions=[])
+    outbox.reconcile(origin, response)
+    assert outbox.pending(32) == [last]
+
+
+def test_managed_turn_only_reports_the_verified_subject_for_the_matching_run(managed):
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+
+    from zf.integrations.controller.access import (
+        ManagedAccessMiddleware, request_authority, request_subject, run_attributed_turn, turn_subject,
+    )
+
+    config, peer, context, _ = managed
+    uid = str(uuid4())
+
+    class Backend:
+        backend_id = 'fixture'
+
+        @managed_turn
+        def run_turn(self, **kwargs):
+            assert request_authority.get() is None
+            return SimpleNamespace(status='completed', provider_session_id='native',
+                                   usage={'input_tokens': 12, 'output_tokens': 3})
+
+    def dispatch():
+        actor = request_subject.get()
+        assert actor == uid
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for run in ('a', 'b'):
+                args = dict(cwd=context.project_root, thread_id='thread', run_id=run,
+                            provider_session_id='', timeout_s=30, initiator_id=str(uuid4()))
+                pool.submit(run_attributed_turn, Backend().run_turn, actor, 'a', args).result()
+                assert pool.submit(turn_subject.get).result() is None
+
+    async def app(scope, receive, send):
+        await asyncio.to_thread(dispatch)
+
+    async def deny(message):
+        pytest.fail("unexpected refusal")
+
+    verifier = SimpleNamespace(verify=lambda *_: {'sub': uid})
+    scope = {'type': 'http', 'method': 'POST', 'path': '/api/projects/a/actions/chat-orchestrator',
+             'headers': [(b'x-zf-access-context', b'test'), (b'origin', config.gateway_origin.encode())]}
+    asyncio.run(ManagedAccessMiddleware(app, config, verifier)(scope, None, deny))
+    assert request_subject.get() is None
+    synchronize_workspace(config)
+    events = [r["payload"] for r in peer.records.values() if r["payload"]["kind"] == "usage"]
+    assert {r["run_id"]: r.get("identity_refs") for r in events} == {
+        "a": {"initiator_id": uid}, "b": None,
+    }

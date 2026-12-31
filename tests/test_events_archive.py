@@ -255,3 +255,28 @@ class TestEventsActiveArchive:
         ]
         # today_fresh is in the new active file, not archive
         assert path.read_text().count("today_fresh") == 1
+
+
+def test_runtime_snapshot_cache_isolated_from_supplied_ledger(tmp_path, monkeypatch):
+    from zf.runtime.event_window import runtime_event_snapshot_scope, select_runtime_events
+
+    log = EventLog(tmp_path / "events.jsonl")
+    log.append(ZfEvent(type="first"))
+    read_all = log.read_all
+    reads = 0
+
+    def counted_read():
+        nonlocal reads
+        reads += 1
+        return read_all()
+
+    monkeypatch.setattr(log, "read_all", counted_read)
+    with runtime_event_snapshot_scope():
+        assert [e.type for e in read_runtime_events(log, tmp_path)] == ["first"]
+        supplied = [ZfEvent(type="supplied")]
+        assert select_runtime_events(supplied, tmp_path) == supplied
+        assert [e.type for e in read_runtime_events(log, tmp_path)] == ["first"]
+        assert reads == 1
+        log.append(ZfEvent(type="second"))
+        assert [e.type for e in read_runtime_events(log, tmp_path)] == ["first", "second"]
+        assert reads == 2

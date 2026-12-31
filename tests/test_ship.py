@@ -400,3 +400,15 @@ def test_candidate_quality_failed_blocks_even_with_integration_event(tmp_path: P
 
     assert result.status == "blocked"
     assert "candidate is not ready" in result.payload["blockers"]
+
+
+def test_scoped_retry_cannot_ship_a_moved_candidate(tmp_path: Path) -> None:
+    base = _init_repo(tmp_path)
+    _, _, _, service = _state(tmp_path)
+    reviewed = _candidate_branch(tmp_path, "R1", "feature.txt", "reviewed")
+    _candidate_branch(tmp_path, "R1", "feature.txt", "changed")
+    _git(tmp_path, "checkout", "-q", "main")
+    result = service.ship(target_ref="candidate/R1", pdd_id="R1", expected_source_commit=reviewed)
+    assert result.event_type == "ship.blocked"
+    assert "candidate commit changed" in str(result.payload["blockers"])
+    assert _git(tmp_path, "rev-parse", "main") == base

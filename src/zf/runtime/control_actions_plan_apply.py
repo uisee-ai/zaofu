@@ -334,7 +334,8 @@ class PlanApplyActionsMixin:
             "channel_id": child_channel_id,
             "thread_id": child_thread_id,
             "message_id": f"msg-{request_id}",
-            "message": origin_message,
+            # Keep the original setup exchange bound by the event IDs and digest below.
+            "message": discussion_seed,
             **({"origin_binding": origin_binding} if origin_binding else {}),
             "expected_materialization_digest": str(
                 submit_details.get("materialization_digest") or ""

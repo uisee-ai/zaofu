@@ -13,6 +13,27 @@ TASK_PIPELINE_GENERATION_ADMITTED = "task.pipeline.generation.admitted"
 CANDIDATE_FREEZE_RECEIPT_SCHEMA = "candidate-freeze-receipt.v1"
 
 
+def workflow_version(binding: dict) -> tuple[str, str]:
+    """Identify one Task Map revision within a Run, independent of attempts or Task IDs."""
+    return str(binding.get("workflow_run_id") or ""), str(binding.get("task_map_generation") or "")
+
+
+def admitted_workflow_versions(events: Iterable[ZfEvent]) -> dict[str, str]:
+    """Only kernel admissions advance execution. Draft maps and worker claims cannot."""
+    versions = {}
+    for event in events:
+        if event.type == TASK_PIPELINE_GENERATION_ADMITTED and event.origin == "kernel":
+            run, generation = workflow_version(event.payload)
+            if run and generation:
+                versions[run] = generation
+    return versions
+
+
+def superseded_workflow_version(versions: dict[str, str], binding: dict) -> bool:
+    run, generation = workflow_version(binding)
+    return bool(generation and run in versions and versions[run] != generation)
+
+
 def paused_pipeline_tasks(
     events: list[ZfEvent], contexts: dict[str, dict[str, Any]],
 ) -> frozenset[str]:

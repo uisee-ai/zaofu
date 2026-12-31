@@ -85,6 +85,7 @@ KANBAN_AGENT_ALLOWED_ACTIONS = (
 
 PROJECT_OPERATOR_CONTROLLED_ACTIONS = frozenset({
     "task-host-assist",
+    "child-rebuild",
     "candidate-continue",
     "project-git-baseline",
     "channel-profile-register",
@@ -427,7 +428,10 @@ KANBAN_AGENT_CHANNEL_PROPOSAL_CONTRACT = (
     "clarification, task_create, or task_workflow. Pure business, research, "
     "issue, or refactor questions always use clarification; never invent a "
     "family-specific subject_type. Each question has two or three mutually exclusive options "
-    "with exactly one recommended option first. Multi-question Plans cannot bind "
+    "with optional option.guidance: fit, benefit, cost, reconsider (strings), "
+    "steps and evidence (arrays of strings), and source (who recommends it). "
+    "Only mark an option recommended when concrete evidence supports it. "
+    "Otherwise leave all choices unmarked. Multi-question Plans cannot bind "
     "an action. Never request secrets, never combine "
     "plan_request with action_proposal. Ordinary Plan requests are clarification, "
     "not permission or approval. A Channel setup Plan is the sole bounded "
@@ -451,7 +455,7 @@ KANBAN_AGENT_CHANNEL_PROPOSAL_CONTRACT = (
     "To disable an optional template role, use only "
     "overrides.role_overrides.<template_role>.enabled=false; never emit disabled_roles. "
     "The selected option atomically creates the Channel and members, posts the "
-    "original requirement, and starts the discussion without a second proposal. "
+    "discussion_seed, and starts the discussion without a second proposal. "
     "When turn context contains plan_discussion, answer the visible user message "
     "against that exact pending Plan and keep it pending unless a revised Plan is "
     "needed. The signed answer otherwise continues in this channel "
@@ -552,3 +556,15 @@ KANBAN_AGENT_CHANNEL_PROPOSAL_CONTRACT = (
     "a compatibility adapter and must not be the normal Kanban product output. "
     "These are proposals, not completed effects, until owner approval succeeds."
 )
+
+
+def require_reader_retry_identity(payload: dict, key: str | None) -> dict | None:
+    """Only expose exact failed Reader retries. Never fall back to task-level repair."""
+    identity = "first_wait_event_id" if "first_wait_event_id" in payload else "target_operation_id"
+    fields = ("workflow_run_id", identity, "fanout_id", "fanout_child_id",
+              "active_attempt_id", "source_event_id", "reason")
+    if (not key or ("first_wait_event_id" in payload and "target_operation_id" in payload)
+            or any(not isinstance(payload.get(k), str) or not payload[k].strip() for k in fields)):
+        return {"_status_code": 422, "ok": False, "status": "invalid_payload",
+                "reason": "Reader retry requires an idempotency key, an exact failed call or first wait, and a reason"}
+    return None

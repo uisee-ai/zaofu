@@ -155,7 +155,7 @@ class TerminalUsageService:
             codex_shell_snapshots_root or codex_config_root / "shell_snapshots"
         ).resolve(strict=False)
         self.cost_path = self.state_dir / TERMINAL_COST_FILENAME
-        self._cache: OrderedDict[tuple[str, str, str], _UsageRead] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, str, str, bool], _UsageRead] = OrderedDict()
         self._lock = RLock()
 
     def prepare_launch(self, provider: str, project_root: Path) -> TerminalUsageLaunch:
@@ -323,6 +323,10 @@ class TerminalUsageService:
             provider_session_path=str(rollout) if rollout is not None else "",
         )
 
+    def closed_turns(self, record: TerminalSessionRecord) -> list:
+        boundary = self._read_snapshot(record, collect_closed=True).turn_boundary
+        return boundary.get("closed", []) if boundary.get("session_id") == record.provider_session_id else []
+
     def snapshot(self, record: TerminalSessionRecord) -> dict[str, object]:
         internal = self._read_snapshot(record)
         if (
@@ -408,7 +412,7 @@ class TerminalUsageService:
             f"terminal:{record.project_id}:{record.session_id}:g{record.generation}"
         )
 
-    def _read_snapshot(self, record: TerminalSessionRecord) -> _UsageSnapshot:
+    def _read_snapshot(self, record: TerminalSessionRecord, *, collect_closed: bool = False) -> _UsageSnapshot:
         if record.provider not in _QUALIFIED_PROVIDERS:
             return _UsageSnapshot(
                 status="unsupported",
@@ -445,7 +449,7 @@ class TerminalUsageService:
                 provider=record.provider,
                 reason="provider transcript is not available yet",
             )
-        key = (self.instance_id(record), record.provider_session_id, str(path))
+        key = (self.instance_id(record), record.provider_session_id, str(path), collect_closed)
         try:
             with self._lock, path.open("rb") as handle:
                 version = UsageCursor.file_version(handle)
@@ -454,7 +458,7 @@ class TerminalUsageService:
                     self._cache.move_to_end(key)
                     return state.snapshot
                 if not state or not state.cursor.continues(handle, version):
-                    state = _UsageRead()
+                    state = _UsageRead(boundary=CodexTurnBoundary(collect_closed=collect_closed))
                 # Evict before mutation so a partial read or parse failure cannot be resumed.
                 self._cache.pop(key, None)
                 records = state.cursor.records(handle, version[2])

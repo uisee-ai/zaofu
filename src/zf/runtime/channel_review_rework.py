@@ -114,3 +114,39 @@ __all__ = [
     "discussion_tick_is_self_loop",
     "open_unseen_consensus_blockers",
 ]
+
+
+def answered_draft(channel: dict, thread_id: str, *, answer_id: str = "") -> bool:
+    """Bind re-synthesis to the latest draft and its own complete set of answers."""
+    from zf.runtime.channel_synthesis_currentness import current_synthesis_consensus
+
+    session = (channel.get("discussions") or {}).get(thread_id) or {}
+    if session.get("state") not in {"phase2_relay", "phase3_synthesis"} or current_synthesis_consensus(channel, thread_id):
+        return False
+    latest = next((row for row in reversed(channel.get("synthesis_requests") or [])
+                   if row.get("thread_id") == thread_id), {})
+    event_id = latest.get("synthesis_event_id")
+    boundary = session.get("continued_at") or session.get("started_at") or ""
+    if (not event_id or latest.get("status") != "proposed" or not latest.get("artifact_digest")
+            or latest.get("ts", "") < boundary):
+        return False
+    questions = channel.get("open_questions") or []
+    if isinstance(questions, dict):
+        questions = questions.values()
+    bound = [q for q in questions if q.get("thread_id") == thread_id and q.get("opening_cause") == event_id]
+    return (bool(bound) and all(q.get("status") == "resolved" and q.get("resolution") == "answered" for q in bound)
+            and (not answer_id or any(q.get("resolved_event_id") == answer_id for q in bound)))
+
+
+def review_attention(consensus: dict, *, active: bool) -> tuple[str, str] | None:
+    """A returned review is distinct from an unpublished or still pending review."""
+    blocked = consensus.get("blocked") or []
+    reviewers = set(consensus.get("required_signers") or [])
+    responded = set(consensus.get("signed") or {}) | {row.get("member_id") for row in blocked}
+    if active or reviewers - responded:
+        return "running", "synthesis_review_active"
+    if blocked and not consensus.get("reopened"):
+        if all(row.get("blocker_kind") == "revision_request" for row in blocked):
+            return "ready", "synthesis_revision_requested"
+        return "blocked", "synthesis_revision_requested"
+    return None

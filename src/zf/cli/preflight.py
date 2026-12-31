@@ -53,6 +53,7 @@ def run(args: argparse.Namespace) -> int:
 
     results = run_preflight_checks(
         config,
+        state_dir=path.parent / config.project.state_dir,
         check_provider_auth=not bool(getattr(args, "skip_provider_auth", False)),
     )
     ok = preflight_ok(results)

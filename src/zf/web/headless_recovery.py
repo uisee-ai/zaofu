@@ -31,7 +31,7 @@ def reconcile_kanban_startup(
         turn_store.reconcile_queue_claims()
     for item in durable_recovered:
         writer.emit(
-            "agent.session.turn.recovery_queued",
+            "agent.session.turn.recovery_failed" if item.get("board") else "agent.session.turn.recovery_queued",
             actor="web",
             payload={
                 "turn_id": str(item.get("turn_id") or ""),

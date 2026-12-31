@@ -550,6 +550,8 @@ class ChannelTemplateActionsMixin:
             )
         provider_preflight = channel_provider_preflight(
             list(materialized.get("members") or []),
+            config=self.config, template_id=_required_text(payload, "template_id"),
+            project_root=self.project_root or self.state_dir.parent,
             dispatch_policy=dispatch_policy,
         )
         if provider_preflight["status"] == "blocked":
@@ -889,6 +891,11 @@ class ChannelTemplateActionsMixin:
             or payload.get("text")
             or "Continue the discussion."
         ).strip()
+        from zf.runtime.channel_semantic_sources import discussion_restart_trigger
+        source_requirement_message_id = str(payload.get("requirement_message_id") or "").strip()
+        message, replay_refs = discussion_restart_trigger(
+            channel, thread_id=thread_id, source_id=source_requirement_message_id if restarted else "", message=message,
+        )
         context_digest = _stable_control_id(
             "discussion-context",
             discussion_id,
@@ -953,13 +960,9 @@ class ChannelTemplateActionsMixin:
                 payload.get("dispatch_policy")
             ),
         })
-        source_requirement_message_id = str(
-            payload.get("requirement_message_id") or ""
-        ).strip()
+        refs.update(replay_refs)
         if source_requirement_message_id:
-            refs["source_requirement_message_id"] = (
-                source_requirement_message_id
-            )
+            refs["source_requirement_message_id"] = source_requirement_message_id
         if (
             not continuing
             and discussion_engine_mode(product_mode)

@@ -76,6 +76,8 @@ export interface TaskCardProjection {
 }
 
 export interface Task {
+  work_item_kind?: "feat" | "issue";
+  parent_task_id?: string;
   id: string;
   title: string;
   status: string;
@@ -268,7 +270,84 @@ export interface WorkflowRequestsPage {
   items: Array<Record<string, unknown>>;
 }
 
+export interface CandidateRecovery {
+  mode?: "review_only";
+  status: string;
+  plan_id: string;
+  revision: string;
+  workflow_run_id: string;
+  source_commit: string;
+  plan_failure_id: string;
+  candidate_failure_id: string;
+  task_map_generation: string;
+  successor_generation?: string;
+  attempt: number;
+  blocker: string;
+  blocking_event_ids: string[];
+  reason: string;
+  gates: {event_id: string; kind: string}[];
+  task_ids: string[];
+  required_task_ids: string[];
+  previous_task_ids: string[];
+  selected_task_ids?: string[];
+  path_owners: Record<string, string>;
+  unassigned_paths: string[];
+  findings: {finding_id: string; classification: string; task_ids: string[]}[];
+  can_decide: boolean;
+  note?: string;
+  decision_id?: string;
+  trigger_id?: string;
+  started_event_id?: string;
+  outcome_id?: string;
+}
+
+export interface WorkflowWait {
+  created_at?: string;
+  run_id: string;
+  request_id: string;
+  event_id: string;
+  task_id: string;
+  owner: "run_manager" | "workflow_owner" | "provider";
+  provider?: {
+    backend: string;
+    code: string;
+    kind: "verification" | "authentication" | "network" | "quota" | "permission" | "session" | "unknown";
+    reset_at: string;
+    auto_retry: boolean;
+    members: Array<{
+      instance_id: string;
+      task_id: string;
+      operation_id: string;
+      event_id: string;
+      state: "waiting" | "requested" | "checking" | "manual";
+      can_verify: boolean;
+      can_recheck: boolean;
+    }>;
+  };
+  reason: string;
+  resume_condition?: string;
+  reject_reason?: string;
+  next_step: "inspect_evidence" | "review_blocker" | "review_request" | "provider_recheck";
+}
+
+export interface CandidateReaderRetry {
+  run_id: string;
+  stage_id: string;
+  failure_event_id: string;
+  candidate_event_id: string;
+  target_commit: string;
+  reason: string;
+}
+
 export interface WorkflowRequestDetail {
+  candidate_reader_retry?: CandidateReaderRetry | null;
+  workflow_waits?: WorkflowWait[];
+  candidate_recovery?: CandidateRecovery;
+  input_confirmation?: { source: string; digest: string; target: string; project: string } | null;
+  light_delivery?: boolean;
+  prd_blocker?: string;
+  prd_review_event_id?: string;
+  previous_proposal?: Record<string, unknown> | null;
   preparation?: Record<string, unknown>;
   ok: boolean;
   status: string;
@@ -371,7 +450,7 @@ export interface GoalCoverageNode {
   gap_ref?: string;
   plan_coverage?: "covered" | "uncovered";
   execution?: "pending" | "running" | "done" | "failed" | "blocked";
-  task_verification?: "unverified" | "passed" | "rejected" | "blocked" | "stale";
+  task_verification?: "unverified" | "not_applicable" | "passed" | "rejected" | "blocked" | "stale";
   closure?: "unknown" | "open" | "closed" | "waived" | "blocked";
   task_ids?: string[];
   task_ids_total?: number;
@@ -1277,6 +1356,14 @@ export interface DeliveryFlowTaskMetrics {
 }
 
 export interface DeliveryFlowMetrics {
+  final_reviews?: Array<{
+    task_id?: string;
+    role: string;
+    deferred: number;
+    dispatch_seconds: number | null;
+    session_seconds: number | null;
+    first_action_seconds: number | null;
+  }>;
   workflow_archetype?: DeliveryWorkflowArchetype | string;
   tasks?: Record<string, DeliveryFlowTaskMetrics>;
 }
@@ -1583,6 +1670,7 @@ export interface RuntimeSummary {
     context_task_id?: string;
     backend: string;
     configured_backend?: string;
+    model_clients?: string[];
     default_backend?: string;
     backends?: Array<{
       id: string;
@@ -1695,6 +1783,7 @@ export interface TraceSummary {
 }
 
 export interface TraceIndexPage {
+  membership_filters?: { task_id: string; actor: string; q: string; category?: string };
   schema_version: "trace-list.v2" | string;
   items: TraceSummary[];
   limit: number;
@@ -2108,6 +2197,40 @@ export interface RoleSummary {
   spawned_at: string;
   last_heartbeat: string;
   cost: CostRole;
+}
+
+export interface UsageRow {
+  workflow_run_id: string;
+  stage_id: string;
+  operation_id: string;
+  role_instance: string;
+  attempt_id: string;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  cache_creation_1h_tokens: number;
+  total_tokens: number;
+  sample_count: number;
+}
+
+export interface MonitorAttempt {
+  instance_id: string;
+  task_id: string;
+  workflow_run_id: string;
+  operation_id: string;
+  attempt_id: string;
+  started_at: string;
+  waiting_since: string;
+}
+
+export interface MonitorUsage {
+  active_attempts?: MonitorAttempt[];
+  since: string;
+  groups: UsageRow[];
+  heartbeat_start: string;
+  heartbeat_counts: (number | null)[];
+  unattributed_samples: number;
 }
 
 export interface AgentSummary {
@@ -2605,6 +2728,8 @@ export interface TaskDiff {
 }
 
 export interface TraceDetail {
+  focus_seq?: number | null;
+  has_newer?: boolean;
   schema_version: "trace-detail.v2" | string;
   trace_id: string;
   trace_id_opaque?: boolean;
@@ -2629,6 +2754,9 @@ export interface TraceDetail {
 }
 
 export interface TraceLifecycleSpan {
+  first_seq?: number;
+  last_seq?: number;
+  role?: string;
   trace_id: string;
   span_id: string;
   parent_span_id: string | null;
@@ -2689,6 +2817,8 @@ export interface TraceSpanPage {
 }
 
 export interface TraceExecutionRouteStage {
+  first_event_id?: string;
+  last_event_id?: string;
   stage: string;
   label: string;
   status: string;
@@ -2875,6 +3005,9 @@ export interface AgentSessionRawOutput {
 }
 
 export interface WebChatTurn {
+  started_at?: string;
+  ended_at?: string;
+  request?: { checkout_id?: string; payload?: { model?: string; checkout_id?: string; text_only?: boolean } };
   schema_version: "webchat-turn.v1" | string;
   turn_id: string;
   project_id: string;
@@ -2908,6 +3041,7 @@ export interface WebChatInteraction {
 }
 
 export interface WebChatQueueItem {
+  steer_status?: "pending" | "unknown";
   queue_id: string;
   idempotency_key: string;
   project_id: string;
@@ -2996,6 +3130,11 @@ export interface WebChatToolCatalog {
 }
 
 export interface WebChatRuntime {
+  context_dividers?: Array<
+    | { id: string; kind: "clear" | "compact"; created_at: string; summary: string }
+    | { id: string; kind: "handoff"; message_id: string; sources: string[]; target: string }
+  >;
+  checkout_id?: string;
   schema_version: "webchat-runtime.v1" | string;
   project_id: string;
   conversation_id: string;
@@ -3114,6 +3253,8 @@ export interface WorkspaceProjectsPage {
 }
 
 export interface ChannelDetail extends ChannelSummary {
+  fact_reply_refs?: Array<{ thread_id: string; question_id: string; member_id: string;
+    request_id: string; run_id: string; message_id: string }>;
   member_invitation_proposals?: Array<Record<string, unknown>>;
   empty?: boolean;
   schema_version?: string;
@@ -3287,6 +3428,7 @@ export interface LongRunTruthProjection {
 }
 
 export interface Snapshot {
+  snapshot_slice?: string;
   read_projection?: { state: "ready" | "building" | "refreshing" | "error"; generated_at_epoch?: number; source_cursor?: { source_seq?: number }; error?: string };
   seq: number;
   generated_at: string;
@@ -3457,6 +3599,7 @@ export interface OperatorInboxItem {
 }
 
 export interface OperatorInboxProjection {
+  workflow_waits?: WorkflowWait[];
   schema_version: string;
   is_derived_projection: boolean;
   summary: {
@@ -3464,9 +3607,11 @@ export interface OperatorInboxProjection {
     unread?: number;
     pending: number;
     action_required_pending?: number;
+    workflow_waits?: number;
     noise_pending?: number;
     notification_pending?: number;
     plan_approvals: number;
+    approvals?: number;
     attention: number;
     human_decisions?: number;
     decisions?: number;
@@ -3583,6 +3728,8 @@ export interface OperatorInputResponse {
 }
 
 export interface ActionResponse {
+  verification_url?: string;
+  request_id?: string;
   ok: boolean;
   status: string;
   action: string;
@@ -3609,7 +3756,7 @@ export interface ActionResponse {
   client_message_id?: string;
   message_id?: string;
   duplicate?: boolean;
-  blockers?: string[];
+  blockers?: Array<string | { title?: string; message?: string; fix_it?: string }>;
 }
 
 // overview-pulse.v1 — RUN PULSE / TASK FLOW bands (read-only derived
@@ -3714,6 +3861,7 @@ export interface LoopViewPromiseItem {
 }
 
 export interface LoopViewAttempt {
+  stage_id?: string;
   attempt_id?: string;
   record_kind?: "attempt" | "signal";
   started_ts: string;
@@ -3731,7 +3879,7 @@ export interface LoopViewTask {
   fails: number;
   counted: number;
   source: string;
-  signals?: Array<{ task_id: string; type: string; ts: string; seq: number; reason: string }>;
+  signals?: Array<{ id?: string; trace_id?: string; task_id: string; type: string; ts: string; seq: number; reason: string }>;
 }
 
 export interface LoopViewLoop {
@@ -3745,6 +3893,22 @@ export interface LoopViewLoop {
   members?: Array<{ kind: string; id: string; note: string }>;
   node_stats?: Record<string, Record<string, number>>;
   acct?: { open: number; recovered: number; exhausted: number };
+}
+
+export interface LoopEventRef {
+  seq: number;
+  type: string;
+  ts: string;
+  id: string;
+  trace_id: string;
+  failure_class?: string;
+  cause?: LoopEventRef;
+}
+
+export interface LoopEvidence {
+  refs: Record<number, LoopEventRef>;
+  plans: Array<LoopEventRef & { tasks: string[]; replaces: Record<string, LoopEventRef>; digest: string }>;
+  goal: { start?: LoopEventRef; end?: LoopEventRef };
 }
 
 export interface LoopViewProjection {
@@ -3772,6 +3936,7 @@ export interface LoopViewProjection {
   };
   stages: Array<{
     id: string;
+    observation?: LoopEventRef;
     rounds: number;
     last_status: string;
     last_ts: string;
@@ -3779,6 +3944,7 @@ export interface LoopViewProjection {
   }>;
   tasks: LoopViewTask[];
   timeline?: {
+    evidence?: LoopEvidence;
     tasks: LoopViewTask[];
     attempt_count: number;
     failed_attempt_count: number;
@@ -3800,6 +3966,8 @@ export interface LoopViewProjection {
 // First-run welcome onboarding (see core/workspace/onboarding.py)
 export interface OnboardingBackend {
   id: string;
+  label?: string;
+  commands?: string[];
   detected: boolean;
   path: string;
   note: string;
@@ -3807,16 +3975,19 @@ export interface OnboardingBackend {
 }
 
 export interface OnboardingStatus {
+  cloud_start?: { assistant: string; ready: boolean; reviewed_files: boolean };
   schema_version: string;
+  private_project_root?: string | null;
   show_welcome: boolean;
   completed: boolean;
   skipped: boolean;
   step: number;
   backend: string;
   primary_backend: string;
+  verify_backend?: string;
   mixed_enabled: boolean;
   mixed_available: boolean;
   notifications: string;
   backends: OnboardingBackend[];
-  preflight: Array<{ name: string; ok: boolean; detail: string }>;
+  preflight: Array<{ name: string; ok: boolean; optional?: boolean; detail: string }>;
 }

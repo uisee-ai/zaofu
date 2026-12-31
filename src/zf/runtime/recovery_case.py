@@ -215,8 +215,16 @@ def recovery_action_admission(
 def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
     """Fold recovery lifecycle from append-only events without writing truth."""
 
+    from zf.runtime.task_pipeline_contexts import admitted_workflow_versions, superseded_workflow_version
+
     cases: dict[str, dict[str, Any]] = {}
+    delivered_diagnoses: dict[str, str] = {}
+    admissions = []
+    owner_decisions = {}
+    events = list(events)
     for event in events:
+        if event.type == "task.pipeline.generation.admitted":
+            admissions.append(event)
         payload = _mapping(event.payload)
         explicit = str(payload.get("recovery_case_id") or "").strip()
         if not explicit:
@@ -227,6 +235,9 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
             "status": "open",
             "workflow_run_id": _first(payload, "workflow_run_id", "run_id"),
             "task_id": str(event.task_id or payload.get("task_id") or ""),
+            "operation_id": _first(payload, "operation_id", "workflow_operation_id"),
+            "stage_id": _first(payload, "stage_id", "expected_next_stage"),
+            "fanout_id": _first(payload, "fanout_id", "upstream_fanout_id"),
             "task_map_generation": str(payload.get("task_map_generation") or ""),
             "target_commit": _first(payload, "target_commit", "candidate_head_commit"),
             "failure_class": str(payload.get("failure_class") or ""),
@@ -235,9 +246,21 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
             "action_count": 0,
             "consecutive_failures": 0,
         })
+        if not case.get("workflow_run_id"):
+            case["workflow_run_id"] = _first(payload, "workflow_run_id", "run_id")
+        if not case.get("task_id"):
+            case["task_id"] = str(event.task_id or payload.get("task_id") or "")
+        if not case.get("operation_id"):
+            case["operation_id"] = _first(payload, "operation_id", "workflow_operation_id")
+        if not case.get("stage_id"):
+            case["stage_id"] = _first(payload, "stage_id", "expected_next_stage")
+        if not case.get("fanout_id"):
+            case["fanout_id"] = _first(payload, "fanout_id", "upstream_fanout_id")
         case["last_event_id"] = event.id
         case["last_event_type"] = event.type
         event_type = event.type
+        if event_type == "candidate.recovery.decided" and event.origin == "kernel" and event.actor == "web":
+            owner_decisions[explicit] = event
         if event_type == "run.manager.action.planned":
             case["action_count"] += 1
             case["status"] = "action_planned"
@@ -250,6 +273,7 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
             "autoresearch.loop.requested",
             "autoresearch.loop.started",
         }:
+            delivered_diagnoses.pop(explicit, None)
             case["status"] = "diagnosing"
         elif event_type == "run.manager.action.effect.pending":
             case["status"] = "verifying"
@@ -268,6 +292,23 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
             "run.manager.action.verify.passed",
             "run.manager.action.effect.passed",
         }:
+            if event_type == "run.manager.action.effect.passed" and payload.get("recovery_scope") == "candidate":
+                from zf.runtime.candidate_review_effect import candidate_effect, review_effect, review_plan_progress
+
+                # Re-evaluate legacy receipts without rewriting the append-only ledger.
+                pending = next((e for e in events if e.id == payload.get("effect_pending_event_id")), None)
+                if pending and candidate_effect(pending.payload):
+                    outcome, applied = review_effect(events, pending.payload)
+                    if not applied:
+                        case["status"] = "open" if outcome else "verifying"
+                        case["effect_recheck"] = outcome.id if outcome else "awaiting_application"
+                        continue
+                    if outcome.payload.get("decision") == "return_to_plan":
+                        progress_state = review_plan_progress(events, outcome)
+                        case["recovery_status"] = progress_state["status"]
+                        if progress_state["status"] != "recovered":
+                            case["status"] = {"failed": "blocked"}.get(progress_state["status"], progress_state["status"])
+                            continue
             if payload.get("action") in {"repair-closeout-validate", "repair-closeout-apply", "repair-closeout-dispose"}:
                 # Validation/apply completes a repair step, not the original
                 # workflow. Its scoped continuation effect must still arrive.
@@ -282,6 +323,7 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
                 from zf.runtime.candidate_reader_duplicate import duplicate_diagnosis_closed
 
                 if case["status"] not in {"waiting", "blocked", "superseded"}:
+                    delivered_diagnoses[explicit] = event.id
                     case["status"] = ("superseded" if duplicate_diagnosis_closed(event, payload.get("request_id", ""))
                                       and explicit != payload.get("superseding_recovery_case_id") else "diagnosing")
                 continue
@@ -331,6 +373,22 @@ def build_recovery_case_projection(events: Iterable[ZfEvent]) -> dict[str, Any]:
                 case["status"] = "verifying"
         # Generic task/plan progress is never fault-specific effect evidence.
 
+    if owner_decisions:
+        from zf.runtime.candidate_recovery_decision import progress
+
+        for key, approval in owner_decisions.items():
+            outcome = progress(events, approval)
+            cases[key]["status"] = {"approved": "action_planned", "executing": "applied",
+                "verifying": "verifying", "recovered": "resolved", "superseded": "superseded",
+                "failed": "blocked"}.get(outcome["status"], "waiting")
+            cases[key]["owner_decision_id"] = approval.id
+            cases[key]["recovery_status"] = outcome["status"]
+    versions = admitted_workflow_versions(admissions)
+    for case in cases.values():
+        if case["status"] in _ACTIVE_STATUSES and superseded_workflow_version(versions, case):
+            case["status"] = "superseded"
+        if case["status"] == "diagnosing" and case["recovery_case_id"] in delivered_diagnoses:
+            case["diagnosis_delivered_event_id"] = delivered_diagnoses[case["recovery_case_id"]]
     rows = sorted(cases.values(), key=lambda item: str(item["recovery_case_id"]))
     counts: dict[str, int] = {}
     for row in rows:

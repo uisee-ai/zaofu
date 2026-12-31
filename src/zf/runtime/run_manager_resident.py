@@ -68,11 +68,20 @@ def resident_run_manager_tmux_session(config: ZfConfig) -> str:
     return f"{config.session.tmux_session}-run-manager"
 
 
-def build_resident_run_manager_role(config: ZfConfig) -> RoleConfig | None:
+def build_resident_run_manager_role(
+    config: ZfConfig,
+    *,
+    project_root: Path | None = None,
+    state_dir: Path | None = None,
+) -> RoleConfig | None:
     if not resident_run_manager_enabled(config):
         return None
     run_manager = config.runtime.run_manager
     resident = run_manager.resident_agent
+    allowed_paths = [
+        str(Path(project_root).resolve()) if project_root is not None else "${ZF_PROJECT_ROOT}",
+        str(Path(state_dir).resolve()) if state_dir is not None else "${ZF_STATE_DIR}",
+    ]
     return RoleConfig(
         name=RESIDENT_RUN_MANAGER_ROLE_NAME,
         backend=run_manager.backend,
@@ -93,10 +102,7 @@ def build_resident_run_manager_role(config: ZfConfig) -> RoleConfig | None:
         stuck_threshold_seconds=600.0,
         lifecycle=RoleLifecycleConfig(mode="resident"),
         constraints=ConstraintsConfig(
-            allowed_paths=[
-                "${ZF_PROJECT_ROOT}",
-                "${ZF_STATE_DIR}",
-            ],
+            allowed_paths=allowed_paths,
         ),
         stages=["run-monitor"],
         triggers=[
@@ -115,13 +121,22 @@ def build_resident_run_manager_role(config: ZfConfig) -> RoleConfig | None:
     )
 
 
-def dedicated_resident_run_manager_role(config: ZfConfig) -> RoleConfig | None:
+def dedicated_resident_run_manager_role(
+    config: ZfConfig,
+    *,
+    project_root: Path | None = None,
+    state_dir: Path | None = None,
+) -> RoleConfig | None:
     """Return the resident role only when it is hosted in a dedicated session."""
     if not resident_run_manager_enabled(config):
         return None
     if resident_run_manager_session_mode(config) != "dedicated":
         return None
-    return build_resident_run_manager_role(config)
+    return build_resident_run_manager_role(
+        config,
+        project_root=project_root,
+        state_dir=state_dir,
+    )
 
 
 def resident_preserve_marker_path(state_dir: Path) -> Path:
@@ -362,7 +377,11 @@ def spawn_resident_run_manager(
     instructions_dir: Path,
     dry_run: bool = False,
 ) -> RoleConfig | None:
-    role = build_resident_run_manager_role(config)
+    role = build_resident_run_manager_role(
+        config,
+        project_root=project_root,
+        state_dir=state_dir,
+    )
     if role is None:
         return None
     if any(existing.instance_id == role.instance_id for existing in config.roles):
@@ -471,7 +490,11 @@ def rebind_preserved_resident_run_manager(
     new control-plane process.
     """
 
-    role = dedicated_resident_run_manager_role(config)
+    role = dedicated_resident_run_manager_role(
+        config,
+        project_root=project_root,
+        state_dir=state_dir,
+    )
     if role is None:
         return None
     running = True
@@ -626,7 +649,11 @@ def _apply_resident_restart_request(
     instructions_dir: Path,
     dry_run: bool,
 ) -> None:
-    role = build_resident_run_manager_role(config)
+    role = build_resident_run_manager_role(
+        config,
+        project_root=project_root,
+        state_dir=state_dir,
+    )
     if role is None:
         _emit_restart_failed(
             writer,

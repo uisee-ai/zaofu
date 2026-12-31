@@ -56,6 +56,15 @@ def run_aliases(events: Iterable[ZfEvent]) -> dict[str, str]:
         priority = 0 if event.type in {"run.started", "run.goal.started"} else 1
         canonical_roots[root] = min(priority, canonical_roots.get(root, priority))
     aliases: dict[str, str] = {}
+
+    def root_for(alias: str) -> str:
+        # Merging a trace into a run redirects its root. Compress visited
+        # paths instead of rewriting every unrelated alias on every merge.
+        while aliases[alias] != alias:
+            aliases[alias] = aliases[aliases[alias]]
+            alias = aliases[alias]
+        return alias
+
     for event in rows:
         payload = _payload(event)
         correlation_id = str(getattr(event, "correlation_id", "") or "").strip()
@@ -91,16 +100,22 @@ def run_aliases(events: Iterable[ZfEvent]) -> dict[str, str]:
             )
         if not identities:
             continue
+        # Repeated worker and heartbeat events usually carry only identities
+        # already pointing to the same target. No join is needed in that case.
+        target = aliases.get(identities[0])
+        if target is not None and all(aliases.get(identity) == target for identity in identities):
+            continue
         # An event may be malformed or stale and carry identities from two
         # already-established runs.  Such an event is evidence of a conflict,
         # not authority to union the two run namespaces.  Keep both canonical
         # roots intact so admission can reject the event in its original
         # identity domain.
+        known = {identity: root_for(identity) for identity in identities if identity in aliases}
         established_roots = {
             (
                 identity
                 if identity in canonical_roots
-                else aliases.get(identity, "")
+                else known.get(identity, "")
             )
             for identity in identities
         }
@@ -124,10 +139,7 @@ def run_aliases(events: Iterable[ZfEvent]) -> dict[str, str]:
         if not canonical:
             canonical = next(
                 (
-                    aliases[identity]
-                    for identity in identities
-                    if identity in aliases
-                    and aliases[identity] in canonical_roots
+                    target for target in known.values() if target in canonical_roots
                 ),
                 "",
             )
@@ -136,27 +148,15 @@ def run_aliases(events: Iterable[ZfEvent]) -> dict[str, str]:
             # with trace/correlation aliases without splitting it into another
             # run. Do not fall back to event ids: an unscoped legacy terminal
             # must not manufacture a second run in a shared state directory.
-            canonical = next(
-                (
-                    aliases[identity]
-                    for identity in identities
-                    if identity in aliases
-                ),
-                identities[0],
-            )
-        replaced = {
-            aliases[identity]
-            for identity in identities
-            if identity in aliases and aliases[identity] != canonical
-        }
-        if replaced:
-            aliases = {
-                alias: canonical if target in replaced else target
-                for alias, target in aliases.items()
-            }
+            canonical = next(iter(known.values()), identities[0])
+        for target in known.values():
+            aliases[target] = canonical
         for alias in identities:
             if alias:
                 aliases[alias] = canonical
+    # Export the same flat, insertion-ordered map to every consumer.
+    for alias in aliases:
+        aliases[alias] = root_for(alias)
     return aliases
 
 
@@ -189,6 +189,33 @@ def event_run_id(event: ZfEvent, *, aliases: dict[str, str]) -> str:
     return ""
 
 
+def _dismissal_run(
+    receipt: ZfEvent, previous: dict[str, tuple[int, ZfEvent]], aliases: dict[str, str],
+) -> str:
+    """Recover a missing run ID only from the kernel's exact review disposition."""
+    body = _payload(receipt)
+    if (receipt.origin != "kernel" or receipt.actor != "run-manager" or body.get("decision") != "dismissed"
+            or not receipt.causation_id or receipt.causation_id != body.get("source_event_id")):
+        return ""
+    escalation = previous.get(str(body.get("source_escalation_event_id") or ""))
+    ack = previous.get(receipt.causation_id)
+    if not escalation or not ack or escalation[0] >= ack[0]:
+        return ""
+    source, answer = escalation[1], ack[1]
+    token = body.get("decision_token")
+    if (source.type != "human.escalate" or source.origin != "kernel"
+            or answer.type != "human.escalation.acknowledged" or _payload(answer).get("decision") != "dismissed"
+            or not token or any(_payload(row).get("decision_token") != token for row in (source, answer))):
+        return ""
+    run = event_run_id(source, aliases=aliases)
+    for row in (answer, receipt):
+        p = _payload(row)
+        if any(value and aliases.get(str(value)) != run for value in
+               (p.get("run_id"), p.get("workflow_run_id"), p.get("trace_id"), row.correlation_id)):
+            return ""
+    return run
+
+
 def events_for_run(
     events: Iterable[ZfEvent],
     *,
@@ -205,8 +232,13 @@ def events_for_run(
         return []
     singleton = len(set(aliases.values())) == 1
     scoped: list[ZfEvent] = []
-    for event in rows:
+    reviews: dict[str, tuple[int, ZfEvent]] = {}
+    for index, event in enumerate(rows):
         event_run = event_run_id(event, aliases=aliases)
+        if event.type in {"human.escalate", "human.escalation.acknowledged"}:
+            reviews[event.id] = (index, event)
+        elif not event_run and event.type == "run.manager.human_decision.applied":
+            event_run = _dismissal_run(event, reviews, aliases)
         if event_run == canonical:
             scoped.append(event)
         elif not event_run and include_legacy_single_run and singleton:

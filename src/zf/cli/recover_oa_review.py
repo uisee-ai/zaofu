@@ -42,7 +42,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def register_recover_candidate_repair(subparsers: argparse._SubParsersAction) -> None:
-    parser = subparsers.add_parser("candidate-repair", help="Recheck a cap-rejected OA Candidate repair on its original Run")
+    parser = subparsers.add_parser("candidate-repair", help="Recheck a Candidate repair rejected by the cap or legacy summary validation")
     parser.add_argument("--state-dir", default=None)
     parser.add_argument("--decision", required=True, help="Original submitted OA decision event id")
     parser.add_argument("--approval-ref", default="", help="Operator approval reference for applying the original decision")

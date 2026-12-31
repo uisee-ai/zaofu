@@ -46,7 +46,7 @@ def review_claim_briefing(policy: str) -> list[str]:
         'candidate to recompute the facts. Link fixes by fix_items[].comparison (other for a separate obligation) and unresolved questions by owner_decision_items[].comparison. A command owner selects acceptance and commands '
         'within a task; verify_only uses the Task Pipeline Verify entry. Evaluate cross-task ordering separately '
         'against the requirement and direct dependencies. Unresolved execution contracts remain unknown. '
-        'Positive assessments are verdict metadata; leave clean findings and Planner-owned gates empty.', '',
+        'Positive assessments are verdict metadata. Leave clean findings and gates owned by the plan author empty.', '',
     ]
 
 

@@ -12,12 +12,6 @@ export const pageAgents = [
 ];
 const workflow = { request_id: "REQ-UI", status: "proposed", kind: "prd", revision: 1, objective: "Align the workspace with clear acceptance criteria", proposal_digest: "fixture-proposal", proposal_ref: { ref: "fixture/proposal.json", digest: "fixture-proposal" } };
 const channel = { channel_id: "ui-channel", name: "Workspace design", status: "open", leader_member_id: "designer", discussion: { mode: "single_responder", default_responder_id: "designer" }, members: [{ member_id: "designer", display_name: "Designer", member_type: "agent", status: "active", permissions: ["message"] }], messages: [{ message_id: "m-1", thread_id: "main", role: "user", text: "Keep the existing navigation and improve the page hierarchy.", ts: stamp }], provider_runs: [{ run_id: "run-design", message_id: "m-1", thread_id: "main", target_member_id: "designer", status: "completed", provider: "codex", updated_at: stamp, parts: [{ id: "answer", kind: "text", state: "completed", content: "The overview should put actionable work first.\n\nKeep runtime evidence accessible and preserve the existing controls." }] }], reply_requests: [], workflow_requests: [], syntheses: [] };
-const automations = ["Daily brief", "Weekly review"].map((title, index) => ({
-  automation_id: index ? "weekly-review" : "daily-brief", title, status: "ready", window: index ? "7 days" : "24 hours", next_run: "2026-10-27 09:00", trigger: "scheduled", last_run: { run_id: `automation-run-${index}` },
-  run_counts_summary: { terminal_total: 4, completed: 4, failed: 0, events_total: 20 },
-  recent_runs: [{ run_id: `automation-run-${index}`, status: "completed", started_at: stamp }], run_counts_by_day: [], proposals: [{ title: "Review blocked acceptance", status: "proposed" }],
-  outputs: [{ type: "report", title: `${title} report`, summary: "The implementation is progressing; one task needs acceptance evidence.", insights: [{ title: "Acceptance evidence needed", summary: "UI-104 is waiting for an owner decision.", severity: "warning" }] }],
-}));
 
 export async function installWorkspacePages(page: Page, options: { locked?: boolean; empty?: boolean } = {}) {
   const result = await installUiFixture(page, { locked: options.locked, snapshot: {
@@ -41,7 +35,6 @@ export async function installWorkspacePages(page: Page, options: { locked?: bool
     else if (path.endsWith("/agent-monitoring")) json = { project_id: "ui-review", source_seq: 1, source_version: "fixture", status: "ready", generated_at: stamp, agents: options.empty ? [] : pageAgents, agent_live: {}, agent_cockpit: { summary: {} }, cost: { total_usd: 0, per_role: {} }, metrics_snapshot: {}, fleet_stats: { role_efficiency: [] } };
     else if (path.endsWith("/agents")) json = options.empty ? [] : pageAgents;
     else if (path.endsWith("/agent-live") || path.endsWith("/agent-cockpit")) json = {};
-    else if (path.endsWith("/automations")) json = { project_id: "ui-review", items: automations };
     else if (path.endsWith("/delivery-features")) json = { features: pageFeatures, delivery_features: pageFeatures };
     else if (path.includes("/delivery-traces/")) json = {
       schema_version: "delivery-trace.v1", feature_id: "F-UI", trace_id: "", status: "in_progress", synthetic: false,

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -160,6 +161,14 @@ def plan_digest_checklist(
     return checks
 
 
+def _table_literal(value: str) -> str:
+    """Render technical text literally inside a Markdown table cell."""
+    text = " ".join(value.splitlines()).replace("|", r"\|")
+    fence = '`' * (1 + max((len(run) for run in re.findall(r"`+", text)), default=0))
+    pad = " " if text.startswith('`') or text.endswith('`') else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def render_plan_digest(
     task_items: list[dict],
     *,
@@ -181,10 +190,11 @@ def render_plan_digest(
         "|---|---|---|---|---|---|---|",
     ]
     for i in items:
-        paths = ", ".join(str(p) for p in (i.get("allowed_paths") or [])[:4])
+        paths = ", ".join(_table_literal(str(p)) for p in (i.get("allowed_paths") or [])[:4])
         if len(i.get("allowed_paths") or []) > 4:
             paths += " …"
-        verify = _verification_summary(i).replace("\n", " ")[:60] or "—"
+        command = _verification_summary(i)
+        verify = _table_literal(command[:60]) + (" …" if len(command) > 60 else "") if command else "—"
         lines.append(
             f"| {i.get('task_id','?')} | {i.get('owner_role') or i.get('owner_instance') or '-'} | "
             f"{i.get('wave','-')} | "

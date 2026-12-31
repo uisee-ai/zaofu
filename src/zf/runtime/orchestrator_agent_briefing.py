@@ -214,8 +214,8 @@ def build_orchestrator_agent_operation_briefing(
                 "use work_units.task_ids and stage_ids (impl, verify, acceptance_review); "
                 "preferred_role_refs are ordered soft preferences within the stage pool. "
                 "WRC enforces capabilities/dependencies and may use a compatible idle fallback. "
-                "Graph/dependency changes require Planner revision and normal approval, "
-                "not new edges in this advisory execution plan."
+                "Graph and dependency changes require a revision by the plan author and normal approval. "
+                "Do not add edges to this advisory execution plan."
             )
             output_rules.append(
                 "- every `run_plan.context_routes[].required_sources[]` must use an "
@@ -223,6 +223,12 @@ def build_orchestrator_agent_operation_briefing(
                 "When reusing a prior plan, recheck every route against the current "
                 "manifest; previous source authority does not carry over automatically. "
                 "Repair invalid refs in the same scratch before resubmission."
+            )
+            output_rules.append(
+                "- delegation[].capability_refs selects execution capabilities of one preferred role "
+                "from effective-config (e.g. role_kind:writer or backend:codex). Leave [] when no "
+                "extra constraint is needed. Task Map CAP-* business IDs belong in goal coverage. "
+                "Validate the draft and correct any reported role or capability in the same scratch."
             )
             strategy = context.input_body.get("checkpoint_context") or {}
             if strategy.get("candidate_reader_assignments_digest"):

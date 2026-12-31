@@ -53,7 +53,7 @@ test('slow execution reads finish while newer structures coalesce into one follo
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   await expect.poll(() => reads).toBe(1);
   for (generation = 2; generation <= 3; generation++) {
@@ -64,7 +64,7 @@ test('slow execution reads finish while newer structures coalesce into one follo
   }
   release();
   await expect.poll(() => reads).toBe(2);
-  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('3 个已观测角色');
+  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('Roles observed · 3');
   await expect(page.locator('.sdlc-footer')).toHaveAttribute('title', /Event 3/);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
@@ -84,7 +84,7 @@ test('structure to live execution keeps every stage and context node visible', a
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   for (let i = 1; i <= 3; i++) {
     await expect.poll(() => executionReads).toBe(i);
@@ -111,7 +111,7 @@ test('Workflow does not display Plan documents or preview even after loading the
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   await expect(page.locator('.execution-context-run')).toBeVisible();
   for (const text of ['数据读取正常', 'Run 状态：', '最近执行观测', 'Plan 待审阅', '最近失败执行', '阶段连线表示', '其他阶段：']) {
@@ -137,7 +137,7 @@ test('single task offers expandable declared Claims without drawing an empty dep
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   await page.getByRole('button', { name: '任务 Graph' }).click();
   const single = page.getByRole('region', { name: '单任务概览' });
@@ -153,14 +153,14 @@ test('observed worker records, task relations and cross-view navigation', async 
   let fullReads = 0;
   await page.route('**/api/projects/**', route => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('/workflow-requests')) return route.fulfill({ json: { items: [{ request_id: 'A', objective: 'A', status: 'proposed', revision: 1, proposal_digest: 'A' }] } });
+    if (path.endsWith('/workflow-requests')) return route.fulfill({ json: { items: [{ request_id: 'A', run_id: 'run-A', observations: { operation_tokens: { new: 4235 } }, objective: 'A', status: 'running', revision: 1, proposal_digest: 'A' }] } });
     if (path.endsWith('/graph/structure')) return route.fulfill({ json: { schema_version: 'sdlc-workbench-structure.v1', partial: true, generation: 'one', scope, nodes: graph.nodes.slice(0, 2), edges: [graph.edges[1]], diagnostics: [] } });
     if (path.endsWith('/graph/execution')) { expect(route.request().headers()['x-zf-structure-generation']).toBe('one'); return route.fulfill({ json: executionSummary }); }
     if (path.endsWith('/graph')) { fullReads++; return route.fulfill({ json: graph }); }
-    if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: { request_id: 'A', objective: 'A', status: 'proposed', revision: 1, proposal_digest: 'A' }, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
+    if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: { request_id: 'A', objective: 'A', status: 'proposed', revision: 1, proposal_digest: 'A' }, requirement: {}, proposal: {}, artifacts: {}, lifecycle: { submitted: true }, links: { run_id: 'run-A' } } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   const nav = page.getByRole('navigation', { name: 'Workflow graph views' });
   await expect(nav.getByRole('button', { name: '执行 Graph' })).toHaveAttribute('aria-pressed', 'true');
@@ -174,7 +174,7 @@ test('observed worker records, task relations and cross-view navigation', async 
   await expect(role).toContainText('orchestrator');
   await expect.poll(async () => { const card = await role.boundingBox(); const canvas = await page.getByTestId('workflow-graph-canvas').boundingBox(); return Boolean(card && canvas && card.x >= canvas.x && card.x + card.width <= canvas.x + canvas.width); }).toBe(true);
   const impl = page.locator('.react-flow__node[data-id="workflow:stage:impl"]');
-  await expect(impl).toContainText('3 个已观测角色 · 4 条执行记录');
+  await expect(impl).toContainText('Roles observed · 3 / Records · 4');
   await expect(impl).toContainText('TASK-1 · 实现登录');
   await expect(impl).toContainText('Bash');
   expect(fullReads).toBe(0);
@@ -184,6 +184,7 @@ test('observed worker records, task relations and cross-view navigation', async 
   await impl.getByRole('button', { name: /dev-1/ }).click();
   const inspector = page.getByRole('complementary', { name: '图节点详情' });
   await expect(inspector).toContainText('operation:new');
+  await expect(inspector).toContainText('4,235 Tokens');
   await expect(inspector.getByLabel('执行预算用量')).toContainText('1,510,948 / 1,500,000 tokens');
   await expect(inspector.getByLabel('执行预算用量')).toContainText('非缓存输入：51,770 · 缓存读取：1,456,256 · 输出：2,922');
   await expect(inspector.getByLabel('执行预算用量')).toContainText('金额：未知（21 条未定价）');
@@ -213,11 +214,11 @@ test('observed worker records, task relations and cross-view navigation', async 
   await expect(inspector).toContainText('当前执行记录未提供 Trace ID');
   await expect(page.getByLabel('更多视图')).toHaveCount(0);
   await page.getByRole('button', { name: 'Close node details' }).click();
-  await impl.getByRole('button', { name: /展开全部/ }).click();
+  await impl.getByRole('button', { name: /Show all/ }).click();
   await expect(impl).toContainText('dev-3');
   await page.getByRole('button', { name: '展开记录', exact: true }).click();
-  await expect(impl).toContainText('记录：old');
-  await expect(impl).toContainText('记录：new');
+  await expect(impl).toContainText('Record · old');
+  await expect(impl).toContainText('Record · new');
   await page.screenshot({ path: info.outputPath('execution-graph.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -237,13 +238,13 @@ test('started execution loads automatically and retains a retryable structure on
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   await expect(page.getByRole('alert')).toContainText('503');
-  await expect(page.locator('.execution-graph-stage').first()).toContainText('执行记录未加载');
+  await expect(page.locator('.execution-graph-stage').first()).toContainText('Records not loaded');
   expect(reads).toBe(1);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('3 个已观测角色');
+  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('Roles observed · 3');
   expect(reads).toBe(2);
 });
 
@@ -259,7 +260,7 @@ test('full graph remains reachable when the execution summary fails', async ({ p
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await expect(page.getByRole('alert')).toContainText('503');
   await page.getByRole('button', { name: '读取完整运行图', exact: true }).click();
   await expect.poll(() => fullReads).toBe(1);
@@ -279,7 +280,7 @@ test('operation details show only recorded parent-child execution links', async 
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   await page.locator('.react-flow__node[data-id="workflow:stage:impl"]').getByRole('button', { name: /dev-1/ }).click();
   const details = page.getByRole('complementary', { name: '图节点详情' });
@@ -328,11 +329,9 @@ test('stale execution summary refreshes structure and remains generation-bound',
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
-  await expect(page.getByRole('alert')).toContainText('409');
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('3 个已观测角色');
+  await expect(page.locator('.react-flow__node[data-id="workflow:stage:impl"]')).toContainText('Roles observed · 3');
   expect(structures).toBe(2);
   expect(summaries).toBe(2);
 });
@@ -350,10 +349,10 @@ test('unidentified tasks are never linked to unrelated execution records', async
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   const worker = page.getByRole('button', { name: /dev-unbound/ });
-  await expect(worker).toContainText('Task：未关联');
+  await expect(worker).toContainText('Task · Unassigned');
   await expect(worker).not.toContainText('不相关任务');
   await worker.click();
   const inspector = page.getByRole('complementary', { name: '图节点详情' });
@@ -376,7 +375,7 @@ test('opening full workflow structure loads the complete graph', async ({ page }
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   await expect(page.locator('.execution-context-run')).toBeVisible();
   expect(fullReads).toBe(0);
@@ -425,7 +424,7 @@ test('live execution refresh preserves worker selection and viewport without req
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   const impl = page.locator('.react-flow__node[data-id="workflow:stage:impl"]');
   await expect(impl).toContainText('dev-1');
@@ -459,7 +458,7 @@ test('Run result never claims completion without matching terminal evidence', as
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   const result = page.locator('.react-flow__node[data-id="ui:run-result:A"]');
   await expect(result).toContainText('已完成');
@@ -487,7 +486,7 @@ test('unstarted preview shows goal and pending Run without inventing execution',
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: { objective: '准备目标' }, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   await expect(page.locator('.execution-context-goal')).toContainText('准备目标');
   await expect(page.locator('.execution-context-run')).toContainText('尚未启动');
@@ -509,7 +508,7 @@ test('observed workers without a compiled stage remain visible without inventing
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: request, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: { ok: true, fields: {} } });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   const unassigned = page.locator('.react-flow__node[data-id="ui:unassigned-workers:A"]');
   await expect(unassigned).toContainText('未归属阶段');
@@ -536,7 +535,7 @@ for (const stageStatus of ['running', 'aggregating', 'blocked']) test(`initial v
     if (path.includes('/workflow-requests/')) return route.fulfill({ json: { result: item, requirement: {}, proposal: {}, artifacts: {}, lifecycle: {}, links: {} } });
     return route.fulfill({ json: {} });
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   await page.locator('#root').evaluate(el => { el.style.height = '100vh'; });
   const current = page.locator('.react-flow__node[data-id="workflow:stage:prd-plan"]');
   async function isFullyVisible() {
@@ -576,7 +575,7 @@ test('approved stage team is visible before the first worker or business Task', 
     if (path.includes('/workflow-requests/')) return route.fulfill({json:{result:request, requirement:{}, proposal:{}, artifacts:{}, lifecycle:{}, links:{}}});
     return route.fulfill({json:{ok:true}});
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
   const card = page.locator('.react-flow__node[data-id="workflow:stage:plan"]');
   await expect(card).toContainText('已准入 0/3 项义务');
   for (const role of ['product-scan','tech-scan','planner']) await expect(card.getByText(role,{exact:true})).toBeVisible();
@@ -598,7 +597,7 @@ async function showTeam(page: Page, node: ReturnType<typeof stage>) {
     if (path.includes('/workflow-requests/')) return route.fulfill({json:{result:request, requirement:{}, proposal:{}, artifacts:{}, lifecycle:{}, links:{}}});
     return route.fulfill({json:{ok:true}});
   });
-  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh');
+  await page.goto('/tests/inbox-workflow.html?surface=graph-refresh&graph=workflow');
 }
 
 test('stage member shows its rejection before the first execution attempt', async ({page}, info) => {

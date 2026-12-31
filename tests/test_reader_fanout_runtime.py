@@ -667,6 +667,39 @@ def test_reader_recovery_rejects_stale_snapshot_after_concurrent_append(
     ]
 
 
+def test_checkpoint_decision_cannot_complete_a_reader_on_the_same_role(tmp_path: Path) -> None:
+    _, log, _, orch = _state(tmp_path)
+    _start_fanout(orch)
+    for kind, extra in [
+        ("orchestrator.semantic.decision.submitted", {}),
+        ("workflow.child.completed", {"output_profile_id": "orchestrator-semantic-decision"}),
+    ]:
+        event = EventWriter(log).append(ZfEvent(
+            type=kind, actor="review-a", correlation_id="trace-1",
+            payload={"role_instance": "review-a", "status": "completed", "report": {"status": "passed"}, **extra},
+        ))
+        snapshot = build_reader_fanout_recovery_snapshot(orch, log.read_all())
+        assert orch._resolve_orphan_reader_fanout_child(event, event.payload, recovery_snapshot=snapshot) is None
+        orch._maybe_update_reader_fanout(event)
+        assert not any(e.causation_id == event.id and e.type == "fanout.child.completed" for e in log.read_all())
+
+
+def test_orphan_result_needs_a_real_dispatch_before_role_matching(tmp_path: Path) -> None:
+    _, log, _, orch = _state(tmp_path)
+    _start_fanout(orch)
+    result = EventWriter(log).append(ZfEvent(
+        type="workflow.child.completed", actor="review-a", correlation_id="trace-1",
+        payload={"status": "completed"},
+    ))
+    snapshot = build_reader_fanout_recovery_snapshot(orch, log.read_all())
+    match = orch._resolve_orphan_reader_fanout_child(result, result.payload, recovery_snapshot=snapshot)
+    assert match
+    child = orch._fanout_child(snapshot.manifests_by_id[match[0]], match[1])
+    for status in ("pending", "queued"):
+        child["status"] = status
+        assert orch._resolve_orphan_reader_fanout_child(result, result.payload, recovery_snapshot=snapshot) is None
+
+
 def test_reader_recovery_binds_orphan_once_and_replays_bound_event(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1141,6 +1174,14 @@ def test_selected_reader_repair_is_restart_idempotent_and_semantic_rejects(
     log.append(malformed)
     orch.run_once(events=[malformed])
 
+    closed = ZfEvent(
+        type="agent.turn.completed",
+        actor="verify-1",
+        correlation_id="run-durable",
+        payload={"status": "completed", "turnId": "provider-1", "threadId": "thread-1"},
+    )
+    log.append(closed)
+    orch.run_once(events=[malformed, closed])
     repairs = [
         event for event in log.read_all()
         if event.type == "workflow.call.result.repair.requested"
@@ -2589,6 +2630,16 @@ def test_reader_affinity_stage_slot_handoff_uses_upstream_lane(tmp_path: Path):
     (state_dir / "kanban.json").write_text("[]\n", encoding="utf-8")
     log = EventLog(state_dir / "events.jsonl")
     writer = EventWriter(log)
+    writer_inputs = {
+        "required_reads": [{"source_id": "critical-reader-repair-context",
+                            "artifact_id": "writer.json", "artifact_sha256": "f" * 64}],
+        "input_consumption_policy": {"attempt_id": "writer"},
+        "input_consumption_policy_ref": "writer-policy.json",
+        "input_consumption_policy_digest": "b" * 64,
+        "attempt_source_manifest": {"ref": "writer.json"},
+        "attempt_source_manifest_ref": "writer.json",
+        "attempt_source_manifest_digest": "a" * 64,
+    }
     upstream = FanoutContext(
         fanout_id="fanout-dev-evt-1",
         stage_id="dev-fanout",
@@ -2608,6 +2659,7 @@ def test_reader_affinity_stage_slot_handoff_uses_upstream_lane(tmp_path: Path):
                     "lane_id": "lane0",
                     "stage_slot": "impl",
                     "affinity_tag": "pi-core",
+                    **writer_inputs,
                 },
             ),
         ],
@@ -2723,6 +2775,11 @@ def test_reader_affinity_stage_slot_handoff_uses_upstream_lane(tmp_path: Path):
     )
     orch = Orchestrator(state_dir, config, transport)  # type: ignore[arg-type]
 
+    source = tmp_path / "candidate-note.json"
+    source.write_bytes(b'{"spec":"current"}')
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    explicit = {"source_id": "note", "artifact_id": "candidate", "artifact_sha256": digest,
+                "json_path": "$.spec"}
     orch.run_once(events=[ZfEvent(
         type="candidate.ready",
         actor="zf-cli",
@@ -2730,6 +2787,9 @@ def test_reader_affinity_stage_slot_handoff_uses_upstream_lane(tmp_path: Path):
         payload={
             "fanout_id": upstream.fanout_id,
             "pdd_id": "F-11111111",
+            "artifact_refs": [{"source_id": "note", "artifact_id": "candidate",
+                               "ref": source.name, "sha256": digest}],
+            "required_reads": [explicit],
         },
     )])
 
@@ -2747,6 +2807,10 @@ def test_reader_affinity_stage_slot_handoff_uses_upstream_lane(tmp_path: Path):
     assert dispatched[0].payload["lane_id"] == "lane0"
     assert dispatched[0].payload["stage_slot"] == "review"
     assert dispatched[0].payload["upstream_child_id"] == "dev-1-TASK-1"
+    reader = started.payload["expected_children"][0]["payload"]
+    for key, value in writer_inputs.items():
+        assert reader.get(key) != value
+    assert explicit in reader["required_reads"]
 
     child_id = dispatched[0].payload["child_id"]
     orch.run_once(events=[ZfEvent(
@@ -5053,12 +5117,17 @@ def test_plan_fanout_child_briefing_requires_durable_plan_artifact(tmp_path: Pat
     assert "docs/plans/product-plan-authoring-product-arch-plan.md" in briefing
 
 
-def test_task_map_briefing_uses_workdir_relative_relocatable_ref(tmp_path: Path):
+@pytest.mark.parametrize("inline", [False, True])
+def test_task_map_briefing_uses_workdir_relative_relocatable_ref(tmp_path: Path, inline: bool):
     state_dir = tmp_path / ".zf-custom"
     state_dir.mkdir()
     orch = Orchestrator.__new__(Orchestrator)
     orch.state_dir = state_dir
     role = RoleConfig(name="planner", backend="mock", role_kind="reader")
+    if inline:
+        orch.config = ZfConfig(project=ProjectConfig(name="plan"), roles=[role],
+            workflow=WorkflowConfig(flow_metadata={"flow_kind": "prd", "plan_mode": "task_map_only",
+                                                   "plan_review": {"mode": "none"}}))
     context = FanoutContext(
         fanout_id="fanout-prd-plan",
         stage_id="prd-plan",
@@ -5083,6 +5152,24 @@ def test_task_map_briefing_uses_workdir_relative_relocatable_ref(tmp_path: Path)
     )
 
     briefing = path.read_text(encoding="utf-8")
+    if inline:
+        assert "artifacts/plan/task_map.json" not in briefing
+        assert "submit the task map inline" in briefing
+        assert "plan_md" in briefing
+        assert "Write plan artifacts inside" not in briefing
+        orch.event_log = EventLog(state_dir / "events.jsonl")
+        retry = orch._write_fanout_retry_briefing(
+            role=role, run_id="retry", child={"child_id": "planner", "payload": {"flow_kind": "prd"}},
+            manifest={"fanout_id": context.fanout_id, "stage_id": "prd-plan", "trace_id": "trace-1",
+                      "topology": "fanout_reader", "aggregate_config": {
+                          "child_success_event": "prd.plan.child.completed",
+                          "child_failure_event": "prd.plan.child.failed", "success_event": "task_map.ready",
+                      }},
+        ).read_text(encoding="utf-8")
+        assert "artifacts/plan/task_map.json" not in retry
+        assert "submit the task map inline" in retry
+        assert "plan_md" in retry
+        return
     assert "workdir-relative path `artifacts/plan/task_map.json`" in briefing
     assert '"task_map_ref": "artifacts/plan/task_map.json"' in briefing
     assert "the kernel relocates it into runtime artifact storage" in briefing
@@ -7811,6 +7898,18 @@ def test_orphan_child_result_rebinds_by_role_instance(tmp_path: Path):
     review_a = next(e for e in dispatched if e.payload["child_id"] == "review-a")
     expected_run_id = review_a.payload["run_id"]
 
+    # Transport receipts do not constitute a second business result or repair.
+    orch.run_once(events=[ZfEvent(
+        type="agent.turn.completed",
+        actor="review-a",
+        correlation_id="trace-1",
+        payload={"status": "completed", "threadId": "thread-1", "turnId": "turn-1"},
+    )])
+    assert not [
+        e for e in log.read_all()
+        if e.type in {"fanout.child.completed", "workflow.call.result.repair.requested"}
+    ]
+
     # Bare completion: only actor + status, NO fanout_id/child_id/run_id.
     orch.run_once(events=[ZfEvent(
         type="workflow.child.completed",
@@ -8957,6 +9056,7 @@ def test_reader_briefing_with_candidate_ref_keeps_candidate_block(
     assert transport.sent
     briefing = Path(transport.sent[0][1]).read_text(encoding="utf-8")
     assert "EVALUATE THE CANDIDATE" in briefing
+    assert "ship.completed" in briefing and "pre-delivery" in briefing
     assert "SUBJECT OF REVIEW" not in briefing
 
 

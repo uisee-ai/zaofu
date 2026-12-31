@@ -330,6 +330,14 @@ class SurgeryActionsMixin:
                 409,
             )
         latest_delivery = delivery_events[-1] if delivery_events else None
+        from zf.runtime.delivery_phase import approval_hold
+        if approval_hold(events, claim_id) and (
+            not latest_delivery or latest_delivery.type not in {"run.delivery.failed", "run.delivery.blocked"}
+            or any(e.type == "run.goal.completion.rejected" and e.origin == "kernel"
+                   and e.payload.get("claim_id") == claim_id for e in events)
+        ):
+            return self._surgery_failed(requested, action, requested_action,
+                                        "ship-retry requires a failed approved delivery", 409)
         latest_payload = (
             latest_delivery.payload
             if latest_delivery is not None and isinstance(latest_delivery.payload, dict)
@@ -379,14 +387,23 @@ class SurgeryActionsMixin:
                 "ship-retry could not resolve the scoped candidate_ref",
             )
 
+        target_commit = str(claim_payload.get("target_commit") or latest_payload.get("target_commit") or "")
+        if payload.get("target_commit") and payload["target_commit"] != target_commit:
+            return self._surgery_failed(
+                requested, action, requested_action, "ship-retry commit does not match the scoped Goal claim", 409,
+            )
+
         from zf.runtime.ship import ShipService
 
+        from zf.runtime.delivery_phase import pending_checks
         result = ShipService(
             state_dir=self.state_dir,
             project_root=self.project_root,
             config=self.config,
             event_log=self.writer.event_log,
         ).ship(
+            expected_source_commit=target_commit,
+            require_exact_head=bool(pending_checks(claim_payload)),
             target_ref=target_ref,
             pdd_id=str(
                 claim_payload.get("pdd_id")
@@ -405,7 +422,7 @@ class SurgeryActionsMixin:
         )
         terminal = self.writer.append(ZfEvent(
             type=terminal_type,
-            actor=self.actor,
+            origin="kernel", actor=self.actor,
             causation_id=requested.id,
             correlation_id=run_id,
             payload={

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize("kind", ["prd", "issue", "refactor"])
 def test_catalog_binds_actual_pipeline_mode(kind, monkeypatch):
-    path = ROOT / f"examples/prod/controller/{kind}-task-pipeline-v4-canary.yaml"
+    path = ROOT / f"tests/fixtures/legacy/prod/controller/{kind}-task-pipeline-v4-canary.yaml"
     monkeypatch.setenv("ZF_TASK_PIPELINE_MODE", "shadow")
     shadow = workflow_route_catalog(load_config(path))
     monkeypatch.setenv("ZF_TASK_PIPELINE_MODE", "blocking")
@@ -63,7 +63,7 @@ def test_start_preview_rejects_changed_execution_policy(tmp_path, change):
 
 
 def test_catalog_policy_is_stable_and_keeps_compatibility_topology():
-    config = load_config(ROOT / "examples/prod/controller/issue-task-pipeline-v4-canary.yaml")
+    config = load_config(ROOT / "tests/fixtures/legacy/prod/controller/issue-task-pipeline-v4-canary.yaml")
     catalog = workflow_route_catalog(config)
     assert workflow_route_catalog(config) == catalog
     route = catalog["routes"][0]

@@ -120,7 +120,7 @@ def loader_text() -> str:
     ],
 )
 def test_loader_reads_config_field(
-    cls_name: str, field_name: str, loader_text: str,
+    cls_name: str, field_name: str, loader_text: str, tmp_path: Path,
 ) -> None:
     """Each schema field must appear as a string literal in loader.py.
 
@@ -136,6 +136,55 @@ def test_loader_reads_config_field(
           file with a justification citing the loader line that wires
           it.
     """
+    # Nested YAML keys differ from dataclass fields. Exercise the loader with
+    # non-default values so a missing or misrouted read still fails the audit.
+    nested = {
+        "landing_queue_max_drift_retests": ("landing_queue.max_drift_retests", 8),
+        "landing_queue_batch_merge_enabled": ("landing_queue.batch_merge.enabled", True),
+        "landing_queue_batch_max_size": ("landing_queue.batch_merge.max_size", 9),
+        "conflict_preflight_merge_tree_check": ("conflict_policy.preflight_merge_tree_check", False),
+        "conflict_auto_resolve_low_risk": ("conflict_policy.auto_resolve_low_risk", True),
+        "conflict_high_risk_path_globs": ("conflict_policy.high_risk_path_globs", ["audit/**"]),
+        "cleanup_after_ship_enabled": ("cleanup_after_ship.enabled", True),
+        "cleanup_auto_archive_iteration": ("cleanup_after_ship.auto_archive_iteration", True),
+        "cleanup_prove_squash_rebase_equivalence": ("cleanup_after_ship.prove_squash_rebase_equivalence", False),
+        "cleanup_keep_when": ("cleanup_after_ship.keep_when", "dirty"),
+        "worktree_bootstrap_shared_directories": ("worktree_bootstrap.shared_directories", ["shared"]),
+        "worktree_bootstrap_copy_gitignored_files": ("worktree_bootstrap.copy_gitignored_files", ["local"]),
+        "remote_pr_match_head_commit": ("remote_pr.match_head_commit", False),
+        "remote_pr_auto_detect_merge_queue": ("remote_pr.auto_detect_merge_queue", False),
+        "post_ship_unreviewed_reminder_hours": ("post_ship_guards.unreviewed_reminder_hours", 13),
+        "post_ship_security_check_on_merge": ("post_ship_guards.security_check_on_merge", True),
+        "receipt_require_tested_sha_match": ("receipt_policy.require_tested_sha_match", False),
+        "receipt_require_five_dim_merge_risk": ("receipt_policy.require_five_dim_merge_risk", False),
+        "receipt_block_credentialed_verify_on_fork_pr": ("receipt_policy.block_credentialed_verify_on_fork_pr", False),
+        "takeover_lease_ttl_seconds": ("takeover.lease_ttl_seconds", 301),
+    }
+    git = cls_name == "GitIsolationConfig" and field_name in nested
+    if git or (cls_name, field_name) == ("ProjectConfig", "teardown_script"):
+        import yaml
+        from zf.core.config.loader import load_config
+
+        doc = {"version": "1.0", "project": {"name": "audit"}}
+        path = tmp_path / "zf.yaml"
+        path.write_text(yaml.safe_dump(doc))
+        baseline = load_config(path)
+        if git:
+            key, value = nested[field_name]
+            node = doc["runtime"] = {"git": {}}
+            node = node["git"]
+            *parents, leaf = key.split(".")
+            for parent in parents:
+                node = node.setdefault(parent, {})
+            node[leaf] = value
+        else:
+            value = "scripts/teardown.sh"
+            doc["project"]["scripts"] = {"teardown": value}
+        path.write_text(yaml.safe_dump(doc))
+        config = load_config(path)
+        assert getattr(baseline.runtime.git if git else baseline.project, field_name) != value
+        assert getattr(config.runtime.git if git else config.project, field_name) == value
+        return
     if (cls_name, field_name) in _ALLOWLIST:
         pytest.skip(
             f"allowlisted: {_ALLOWLIST[(cls_name, field_name)]}"

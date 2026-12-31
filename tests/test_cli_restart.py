@@ -112,7 +112,10 @@ class TestRestart:
         main(["start", "--dry-run"])
         _simulate_role_restart(monkeypatch, "dev")
         events = (project_dir / ".zf" / "events.jsonl").read_text()
-        assert "worker.restarted" in events
+        restart = next(e for e in map(json.loads, events.splitlines()) if e["type"] == "worker.restarted")
+        assert restart["origin"] == "kernel"
+        assert restart["payload"]["role_instance"] == "dev"
+        assert "artifact_read_generation" in restart["payload"]
 
     def test_restart_uses_project_state_dir(self, tmp_path: Path, monkeypatch):
         monkeypatch.chdir(tmp_path)

@@ -7,6 +7,12 @@ from pathlib import Path
 
 from zf.core.config.schema import RoleConfig
 
+OPTIONAL_SKILL_GUIDANCE = (
+    "Follow required and explicitly requested skills within your authorized scope. "
+    "Load optional skills only when they match the task and improve the result. "
+    "You may skip all optional skills and work directly."
+)
+
 
 def render_skill_briefing_section(
     role: RoleConfig,
@@ -15,41 +21,27 @@ def render_skill_briefing_section(
     if not role.skills:
         return []
 
-    entries_by_name = {
-        getattr(entry, "name", ""): entry
-        for entry in (skill_entries or [])
-    }
-    ordered_skills = list(role.skills)
-    for entry in skill_entries or []:
-        name = str(getattr(entry, "name", "") or "").strip()
-        if name and name not in ordered_skills:
-            ordered_skills.append(name)
-
+    # Role order first, transitive dependencies last. Do not mutate the frozen bindings.
+    entries_by_name = {name: entry for entry in skill_entries or []
+                       if (name := str(getattr(entry, "name", "") or "").strip())}
     auto_lines: list[str] = []
     demand_lines: list[str] = []
-    for skill in ordered_skills:
+    for skill in dict.fromkeys([*role.skills, *entries_by_name]):
         entry = entries_by_name.get(skill)
-        line = _render_skill_line(skill, entry)
-        if entry is not None and bool(getattr(entry, "auto_inject", False)):
-            auto_lines.append(line)
-        else:
-            demand_lines.append(line)
+        group = auto_lines if getattr(entry, "auto_inject", False) else demand_lines
+        group.append(_render_skill_line(skill, entry))
 
     lines = [
         "## Enabled Skills",
         "",
-        "Use only the matching `zf.yaml` skills below. This index contains "
-        "metadata, not skill bodies; full provenance remains in the runtime "
-        "skills manifest.",
+        "Use only listed skills. Follow the `SKILL.md` instructions for each skill you use.",
     ]
     if auto_lines:
         lines.extend([
             "",
             "### Auto-Injected Skills (Required)",
             "",
-            "Invoke or read every skill in this subsection before substantive "
-            "stage work. Their materialized `SKILL.md` bodies are active "
-            "instructions.",
+            "Invoke or read every skill in this section before stage work.",
             *auto_lines,
         ])
     if demand_lines:
@@ -57,9 +49,9 @@ def render_skill_briefing_section(
             "",
             "### Load-On-Demand Skills",
             "",
-            "Load a skill in this subsection only when its description matches "
-            "the current task.",
             *demand_lines,
+            "",
+            OPTIONAL_SKILL_GUIDANCE,
         ])
     lines.append("")
     return lines
@@ -120,18 +112,9 @@ def auto_injected_skill_entries(skill_entries: list | None) -> list:
 
 
 def _render_skill_line(skill: str, entry: object | None) -> str:
-    description = (
-        str(getattr(entry, "description", "") or "").strip()
-        if entry is not None else ""
-    )
-    status = (
-        str(getattr(entry, "status", "") or "").strip()
-        if entry is not None else ""
-    )
-    dependency_of = (
-        tuple(getattr(entry, "dependency_of", ()) or ())
-        if entry is not None else ()
-    )
+    description = str(getattr(entry, "description", "") or "").strip()
+    status = str(getattr(entry, "status", "") or "").strip()
+    dependency_of = getattr(entry, "dependency_of", ()) or ()
     suffix_parts = [status] if status else []
     if dependency_of:
         suffix_parts.append(f"dependency of: {', '.join(dependency_of)}")
@@ -140,4 +123,4 @@ def _render_skill_line(skill: str, entry: object | None) -> str:
     return f"- `/{skill}`{description_suffix}{suffix}"
 
 
-__all__ = ["auto_injected_skill_entries", "render_skill_briefing_section"]
+__all__ = ["OPTIONAL_SKILL_GUIDANCE", "auto_injected_skill_entries", "render_skill_briefing_section"]

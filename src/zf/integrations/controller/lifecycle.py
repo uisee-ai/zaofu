@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import os
 from pathlib import Path
 import threading
@@ -11,6 +12,7 @@ import uuid
 from zf.integrations.controller.binding import bind, binding_path, ManagedDenied
 from zf.integrations.controller.installation import Installation, private_read
 from zf.integrations.controller.ledger import Ledger
+from zf.integrations.controller.sync_diagnostics import failure_category
 from zf.integrations.controller.workspace import project_contexts, synchronize_workspace
 
 
@@ -169,9 +171,8 @@ def serve(config, *, host, port, ssl_keyfile=None, ssl_certfile=None):
                 try:
                     synchronize_workspace(load_controller_workspace(config.path))
                     interval = applied(load_controller_workspace(config.path)).interval_seconds
-                except Exception:
-                    # Access/admission independently fail closed; pending receipts are durable.
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).warning("Connector will retry (%s)", failure_category(exc))
         thread = threading.Thread(target=synchronize, daemon=True, name='ControllerConnector')
         thread.start()
         uvicorn.run(app, host=host, port=port, ssl_keyfile=ssl_keyfile, ssl_certfile=ssl_certfile)

@@ -453,14 +453,23 @@ def test_startup_recovery_creates_one_new_fenced_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     state = _state(tmp_path)
-    marker = tmp_path / "provider-calls.txt"
+    # Count launches on the host. A recovered read-only provider cannot create a marker.
+    from zf.web import project_sandbox
+
+    launches = []
+    launch = project_sandbox.launch_cli
+
+    def observe(*args, **kwargs):
+        process = launch(*args, **kwargs)
+        launches.append(process.pid)
+        return process
+
+    monkeypatch.setattr(project_sandbox, "launch_cli", observe)
     script = tmp_path / "fake_recovery_provider.py"
     script.write_text(
         "\n".join([
             "import json, pathlib, sys",
             "sys.stdin.readline()",
-            f"path = pathlib.Path({str(marker)!r})",
-            "path.write_text(path.read_text() + 'call\\n' if path.exists() else 'call\\n')",
             "print(json.dumps({'type':'system','session_id':'recovered-session'}), flush=True)",
             "print(json.dumps({'type':'result','session_id':'recovered-session','result':'recovered'}), flush=True)",
         ]),
@@ -498,7 +507,7 @@ def test_startup_recovery_creates_one_new_fenced_attempt(
         store.settle(old_claim, state="completed")
     second = create_app(state, project_root=tmp_path)
     assert second.state.webchat_recovery_scheduled == 0
-    assert marker.read_text(encoding="utf-8").splitlines() == ["call"]
+    assert len(launches) == 1
 
 
 def test_invalid_combined_plan_and_action_is_preserved_but_not_actionable(tmp_path: Path) -> None:
@@ -553,7 +562,11 @@ def test_native_and_legacy_question_dedupe_and_large_tool_output_uses_artifact(
         type="question", content="Choose scope",
         raw={"native_interaction": native},
     ))
-    recorder(HeadlessMessage(type="tool_result", content="x" * 20_000))
+    recorder(HeadlessMessage(type="text", content="OLD-ANSWER", raw={"origin_kind": "replay"}))
+    recorder(HeadlessMessage(type="text", content="NEW-ANSWER"))
+    recorder(HeadlessMessage(type="status", content="Reviewing", raw={"public_commentary_id": "phase-1"}))
+    recorder(HeadlessMessage(type="tool_result", content="x" * 20_000,
+                             raw={"call_id": "test", "tool_outcome": "failed"}))
     settlement = settle_durable_reply(
         state_dir=state, run=run, reply="Waiting for scope.",
         provider_session_id="native-session", ok=True,
@@ -564,8 +577,12 @@ def test_native_and_legacy_question_dedupe_and_large_tool_output_uses_artifact(
     interactions = AgentTurnStore(state).list_interactions(turn_id=run.turn_id)
     assert len(interactions) == 1
     parts = AgentTurnStore(state).replay_parts(run.turn_id, limit=20)["items"]
+    assert "OLD-ANSWER" not in str(parts)
+    assert "NEW-ANSWER" in str(parts)
     tool = next(item for item in parts if item["kind"] == "tool_result")
     assert tool["content_ref"].startswith("artifact://")
+    assert tool["refs"]["tool_outcome"] == "failed" and tool["refs"]["tool_call_id"] == "test"
+    assert any(item["refs"].get("commentary_id") == "phase-1" for item in parts)
     artifact_id = tool["refs"]["artifact_version_id"]
     artifact, body = AgentArtifactStore(state).read(
         artifact_id, principal="kanban-agent",
@@ -690,6 +707,8 @@ def test_interrupt_starts_one_new_fenced_attempt_on_same_turn(
             "line = sys.stdin.readline()",
             "prompt = json.loads(line).get('prompt', line) if line.strip().startswith('{') else line",
             "print(json.dumps({'type':'system','session_id':'interrupt-session'}), flush=True)",
+            "if 'operator steer' in prompt and 'use the smaller implementation' not in prompt:",
+            "    sys.exit(1)",
             "if 'operator steer' not in prompt:",
             "    time.sleep(20)",
             "print(json.dumps({'type':'result','session_id':'interrupt-session','result':'resumed'}), flush=True)",
@@ -737,3 +756,29 @@ def test_interrupt_starts_one_new_fenced_attempt_on_same_turn(
     assert duplicate.status_code == 200
     assert duplicate.json()["created"] is False
     assert len(store.attempts("turn-interrupt")) == 2
+
+
+def test_cancelled_stream_does_not_wait_for_inherited_pipe():
+    """A stopped launcher may leave its sandbox's pipe open after exit."""
+    import io
+    from types import SimpleNamespace
+    from threading import Event
+
+    from zf.web.headless_agent import _stream_claude_process
+
+    release = Event()
+
+    def inherited_stdout():
+        release.wait(timeout=3)
+        yield ""
+
+    process = SimpleNamespace(stdin=io.StringIO(), stdout=inherited_stdout(), stderr=None,
+                              poll=lambda: -15, wait=lambda **kw: -15)
+    try:
+        _, _, timed_out = _stream_claude_process(
+            process, prompt="read only", timeout_s=1, on_session_id=lambda _: None,
+            on_message=None, cancelled=lambda: True,
+        )
+        assert not timed_out and not release.is_set()
+    finally:
+        release.set()

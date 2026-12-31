@@ -1,13 +1,19 @@
+import { translate } from "../src/lib/uiMessages.js";
 import { DEFAULT_PREFERENCES, UI_PREFERENCES_KEY, formatDateTime, normalizePreferences, readPreferences, resolvedLanguage } from "../src/lib/uiPreferences.js";
 function assert(condition: unknown, message: string): void { if (!condition) throw new Error(message); }
 assert(readPreferences({ getItem: (key) => key === "zf.themeMode" ? "dark" : null }).theme === "dark", "migrate legacy dark theme");
 assert(readPreferences({ getItem: (key) => key === UI_PREFERENCES_KEY ? '{"theme":"light","taskDensity":"compact"}' : "dark" }).theme === "light", "new preferences override legacy theme");
 assert(readPreferences({ getItem: () => { throw new Error("denied"); } }).theme === "system", "storage denial recovers");
 assert(readPreferences({ getItem: (key) => key === UI_PREFERENCES_KEY ? "{broken" : "dark" }).theme === "dark", "corrupt preference document recovers legacy theme");
+assert(normalizePreferences({ followUpMode: "invalid" }).followUpMode === "queue", "queue follow-ups by default");
+assert(readPreferences({ getItem: () => '{"followUpMode":"steer"}' }).followUpMode === "steer", "restore live follow-ups");
 const sanitized = normalizePreferences({ accent: "invalid", timeZone: "Mars", motion: "invalid", theme: "dark" });
 assert(sanitized.theme === "dark" && sanitized.accent === "indigo" && sanitized.timeZone === "system", "invalid individual fields recover without erasing valid values");
 assert(resolvedLanguage(DEFAULT_PREFERENCES, "zh-TW") === "zh-CN", "system Chinese locale resolves");
 assert(resolvedLanguage(DEFAULT_PREFERENCES, "fr") === "en", "untranslated system locale uses English");
+assert(translate("Inbox", "zh-CN") === "收件箱" && translate("Back to inbox", "zh-CN") === "返回收件箱", "Chinese inbox navigation");
+assert(translate("Needs attention", "zh-CN") === "待处理" && translate("pending", "zh-CN") === "待处理", "Pending states keep their own label");
+assert(translate("Inbox", "en") === "Inbox", "English inbox navigation");
 const base = { ...DEFAULT_PREFERENCES, language: "en" as const, dateStyle: "iso" as const, timeZone: "UTC" };
 assert(formatDateTime("2026-01-01T01:02:03Z", base) === "2026-01-01 01:02:03", "UTC date and 24 hour time");
 assert(formatDateTime("2026-01-01T01:02:03Z", { ...base, timeZone: "America/New_York" }) === "2025-12-31 20:02:03", "timezone crosses calendar date");

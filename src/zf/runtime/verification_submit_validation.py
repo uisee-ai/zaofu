@@ -74,6 +74,20 @@ def validate_verification_submission(
         source_event_id="", persist=False, events=events or (),
     )
     errors = [dict(issue) for issue in adapted.issues]
+    if profile_id == "workflow-read" and event_type == "flow.discovery.child.completed":
+        from zf.runtime.module_gap_plan import validate_module_gap_plan_payload
+        from zf.runtime.module_gap_task_declarations import discovery_gap_feedback
+
+        # Use the same task contract as aggregation while the reader can still edit the draft.
+        gaps = adapted.payload.get("gap_tasks") or adapted.payload.get("tasks")
+        if gaps:
+            validation = validate_module_gap_plan_payload({
+                "schema_version": "module-gap-plan.v1", "gap_tasks": gaps,
+            })
+            errors.extend(
+                {"field": "gap_tasks", "code": "discovery_gap_task_invalid", "message": message}
+                for message in discovery_gap_feedback(validation.errors)
+            )
     errors.extend(typed_admission_issues_for(state_dir, adapted, semantic_submit=True,
         operation=operation, events=events))
     if adapted.payload.get('failure_class') == 'verifier_execution_failure':

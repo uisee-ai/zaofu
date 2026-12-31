@@ -499,3 +499,59 @@ def test_update_task_proposal_preserves_partial_contract_fields(fields: dict) ->
     }}), user_message=message)
     assert proposal is not None and proposal["valid"]
     assert proposal["payload"]["contract"] == fields
+
+
+@pytest.mark.parametrize("version", ["PRD 5.2", "Issue Light v5.2"])
+def test_prepare_card_keeps_explicit_controller_version(version):
+    data = json.loads(_create_task_answer(source_quote="create task"))
+    data["action_proposal"]["payload"].update(prepare_workflow=True)
+    proposal = extract_action_proposal(json.dumps(data), user_message=f"create task with {version} Workflow",
+                                       proposal_context={"causation_id": "evt-user"})
+    assert proposal["valid"]
+    assert any(version in c for c in proposal["payload"]["contract"]["constraints"])
+
+
+@pytest.mark.parametrize("intent", ["仅登记", "不分派", "禁止派发", "tracking-only", "do not dispatch"])
+def test_direct_card_cannot_promise_tracking_only(intent):
+    data = json.loads(_create_task_answer(source_quote=intent))
+    data["action_proposal"]["payload"]["execution_mode"] = "direct"
+    proposal = extract_action_proposal(json.dumps(data), user_message=f"{intent}，execution_mode=direct",
+                                       proposal_context={"causation_id": "evt-user"})
+    assert not proposal["valid"] and "direct" in proposal["validation_error"]
+
+
+@pytest.mark.parametrize("quote,expected", [
+    ("Issue Light 5.2, Issue 5.2", "Issue Light 5.2"),
+    ("Issue 5.2, issue-light-v5.2", "issue-light-v5.2"),
+    ("PRD 5.2, PRD Standard 5.2", "PRD Standard 5.2"),
+    ("Issue 5.2, PRD 5.2", ""),
+    ("Issue Light 5.2, Issue Standard 5.2", ""),
+    ("Issue 5.1, Issue 5.2", ""),
+])
+def test_version_aliases_keep_specific_topology_and_reject_conflicts(quote, expected):
+    proposal = extract_action_proposal(_create_task_answer(source_quote="create task"),
+        user_message=f"create task with {quote}", proposal_context={"causation_id": "evt-user"})
+    if expected:
+        assert proposal["valid"]
+        assert "Workflow version: " + expected in proposal["payload"]["contract"]["constraints"]
+    else:
+        assert not proposal["valid"] and "Multiple workflow versions" in proposal["validation_error"]
+
+
+def test_numbered_acceptance_summary_does_not_duplicate_typed_signoff():
+    from zf.web.projections.common import normalize_proposed_task_contract
+
+    typed = [
+        {"id": "AC-01", "text": "Return the exact label at the deadline"},
+        {"id": "AC-02", "text": "A named owner reviews the labels after delivery",
+         "verification_owner": "human", "evidence_stage": "post_delivery"},
+    ]
+    summary = ["AC-01 Label boundary", "AC-02 Confirm labels"]
+    payload = {"contract": {"acceptance_criteria": typed, "acceptance": summary, "verification": "pytest"}}
+    contract = normalize_proposed_task_contract(payload)["contract"]
+    assert contract["acceptance_criteria"] == typed
+    assert contract["acceptance"] == "\n".join(summary)
+    assert payload["contract"]["acceptance"] == summary
+    for extra in ["AC-03 Separate check", "AC-01 Reused ID", "Unnumbered check"]:
+        amended = {"contract": {"acceptance_criteria": typed, "acceptance": [summary[0], extra]}}
+        assert extra in normalize_proposed_task_contract(amended)["contract"]["acceptance_criteria"]

@@ -13,6 +13,7 @@ from zf.runtime.plan_artifact_package import (
 )
 from zf.runtime.run_manager_router import build_no_progress_projection
 from zf.runtime.run_scope import event_run_id, events_for_run, run_aliases
+from zf.runtime.workflow_activity import project_workflow_activity
 from zf.runtime.workflow_operation import reduce_workflow_operations
 
 
@@ -81,7 +82,10 @@ def project_long_run_truth(events: Iterable[ZfEvent]) -> dict[str, Any]:
     }
 
     no_progress = build_no_progress_projection(authority_rows)
+    activity, _ = project_workflow_activity(scoped, run_id)
     run_status, run_terminal = _run_status(scoped)
+    if activity["admission"] in {"running", "paused"}:
+        run_status, run_terminal = activity["admission"], None
     gate = _current_gate(
         authority_rows,
         generation=generation,
@@ -124,6 +128,7 @@ def project_long_run_truth(events: Iterable[ZfEvent]) -> dict[str, Any]:
         "current": {
             "run_id": run_id,
             "run_status": run_status,
+            "activity": activity,
             "run_terminal_event_id": str(getattr(run_terminal, "id", "") or ""),
             "task_map_generation": generation,
             "plan_package_ref": str(package.get("package_ref") or ""),
@@ -183,6 +188,7 @@ def _empty_projection(*, raw_event_count: int) -> dict[str, Any]:
         "current": {
             "run_id": "",
             "run_status": "unobserved",
+            "activity": {},
             "run_terminal_event_id": "",
             "task_map_generation": "",
             "plan_package_ref": "",
@@ -386,8 +392,20 @@ def _gate_resolved(rows: list[ZfEvent], requested: ZfEvent) -> bool:
         start = rows.index(requested) + 1
     except ValueError:
         start = 0
+    from zf.runtime.supervisor_human_decisions import candidate_replan_applied, matching_alert_scope
+
     for event in rows[start:]:
         current = _payload(event)
+        if (event.type == "human.escalation.acknowledged"
+                and current.get("decision") == "approve_controlled_action"):
+            continue
+        if event.type == "run.manager.human_decision.rejected" and current.get("preserve_gate") is True:
+            continue
+        if current.get("decision") == "approve_candidate_replan":
+            if (candidate_replan_applied(event) and current["source_escalation_event_id"] == requested.id
+                    and matching_alert_scope(event, requested)):
+                return True
+            continue
         if (
             event.type == "task.pipeline.external_gate.satisfied"
             and str(current.get("escalation_event_id") or "") == requested.id

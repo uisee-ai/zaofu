@@ -11,7 +11,7 @@ for (const source of ["session bootstrap", "task in a legacy tab"] as const) {
     let challenged = false;
     await page.route(url => url.pathname === "/", route => {
       if (challenged && route.request().isNavigationRequest()) {
-        return route.fulfill({ contentType: "text/html; charset=utf-8", body: "<h1>登录本地工作区</h1>" });
+        return route.fulfill({ contentType: "text/html; charset=utf-8", body: "<h1>登录工作区</h1>" });
       }
       return route.continue();
     });
@@ -32,7 +32,8 @@ for (const source of ["session bootstrap", "task in a legacy tab"] as const) {
     } else {
       await page.goto("/?project=ui-review&page=board&task=UI-101");
     }
-    await expect(page.getByRole("heading", { name: "登录本地工作区" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "登录工作区" })).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("zf.localSessionSeen"))).toBe("1");
     const query = new URL(page.url()).searchParams;
     expect(query.get("project")).toBe("ui-review");
     expect(query.get("task")).toBe("UI-101");

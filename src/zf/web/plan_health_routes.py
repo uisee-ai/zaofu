@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 
 
@@ -35,7 +35,7 @@ def build_plan_health_router(
         from zf.runtime.plan_preview_artifacts import preview_artifact_path
 
         events = list(
-            event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+            event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()
         )
         items = []
         for item in _pending(events, workflow_run_id):
@@ -60,37 +60,52 @@ def build_plan_health_router(
         return {"schema_version": "plan-pending.v1", "pending": items}
 
     @router.get("/api/projects/{project_id}/operator/inbox")
-    def operator_inbox(project_id: str) -> dict:
+    def project_inbox(project_id: str, request: Request) -> Response:
+        from zf.web.projections.page_sync import page_response
+
         ctx = resolve_ctx(project_id)
+        view = request.headers.get("x-zf-view")
+        data = operator_inbox(ctx, foreground=view in {"v1", "count"})
+        if view == "count":
+            from fastapi.responses import JSONResponse
+            # The separate session-scoped decisions use these IDs to avoid
+            # counting an approval that already appears in the project inbox.
+            return JSONResponse({"summary": data["summary"],
+                                 "ids": [row["id"] for row in data["items"]
+                                         if row["id"].startswith("agent-review:")]},
+                                headers={"Cache-Control": "private, no-store"})
+        return page_response(request, ctx.state_dir, "inbox", data)
+
+    def operator_inbox(ctx, *, foreground: bool = False) -> dict:
         if ctx is None:
             raise HTTPException(status_code=404, detail="unknown project")
         try:
             from zf.web.projections import read_model
 
-            projected = read_model.operator_inbox(
-                ctx.state_dir,
-                config=ctx.config,
-                project_root=getattr(ctx, "project_root", None),
-            )
-            if projected is not None:
-                return projected
+            # A first visit must not serialize all other panels behind a
+            # synchronous event-index rebuild. Cold reads use the same
+            # canonical fallback as a missing projection.
+            status = read_model.projection_status(ctx.state_dir) if foreground else None
+            if status is None or (status["projection_state"] == "ready" and not status["tail_behind"]):
+                projected = read_model.operator_inbox(
+                    ctx.state_dir, config=ctx.config, project_root=getattr(ctx, "project_root", None),
+                )
+                if projected is not None:
+                    return projected
         except Exception:
             pass
-        from zf.core.events.factory import event_log_from_project
+        from zf.web.projections.page_sync import page_events
         from zf.runtime.operator_inbox import build_operator_inbox
 
-        events = list(
-            event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
-        )
         return build_operator_inbox(
             ctx.state_dir,
-            events,
+            page_events(ctx),
             project_root=getattr(ctx, "project_root", None),
         )
 
     @router.get("/api/operator/inbox")
     def default_operator_inbox() -> dict:
-        return operator_inbox("default")
+        return operator_inbox(resolve_ctx("default"))
 
     @router.get("/api/projects/{project_id}/plans/{plan_id}/preview/summary")
     def plan_preview_summary(project_id: str, plan_id: str, response: Response) -> dict:
@@ -102,7 +117,7 @@ def build_plan_health_router(
         from zf.runtime.plan_preview_summary import build_plan_preview_summary
 
         preview = build_plan_preview_summary(ctx.state_dir,
-            list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all()),
+            list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()),
             plan_id=plan_id, project_root=getattr(ctx, "project_root", None))
         if preview.get("ok") is False:
             raise HTTPException(404, preview["reason"])
@@ -117,7 +132,7 @@ def build_plan_health_router(
         from zf.runtime.operator_plan_preview import build_plan_preview
 
         events = list(
-            event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+            event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()
         )
         preview = build_plan_preview(
             ctx.state_dir,
@@ -147,7 +162,7 @@ def build_plan_health_router(
         from zf.runtime.plan_preview_artifacts import read_preview_artifact
         try:
             item = bound_plan_source(ctx.state_dir,
-                list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all()),
+                list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()),
                 plan_id=plan_id, name=name, project_root=ctx.project_root)
             body = read_preview_artifact(item["ref"], state_dir=ctx.state_dir,
                 project_root=ctx.project_root, digest=item["sha256"]).encode()
@@ -170,7 +185,8 @@ def build_plan_health_router(
 
         try:
             content = read_plan_preview_attachment(
-                ctx.state_dir, event_log_from_project(ctx.state_dir, config=ctx.config).read_all(),
+                ctx.state_dir,
+                list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()),
                 plan_id=plan_id, name=name, project_root=getattr(ctx, "project_root", None),
             )
         except PlanSourceError as exc:
@@ -195,7 +211,7 @@ def build_plan_health_router(
         from zf.runtime.plan_input_review import inspect_plan_inputs, PORTS
         import json
         try:
-            events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+            events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
             _, bindings, _ = bound_plan_sources(ctx.state_dir, events, plan_id=plan_id, project_root=ctx.project_root)
             artifacts = {row["name"]: json.loads(read_preview_artifact(row["ref"], state_dir=ctx.state_dir,
                 project_root=ctx.project_root, digest=row["sha256"])) for row in bindings if row["name"] in PORTS}

@@ -30,16 +30,24 @@ def serialized_workflow_submit(function: Callable[..., dict[str, Any]]) -> Calla
     return submit
 
 
-def handoff_blockers(state_dir: Path, events: list) -> list[str]:
+def handoff_blockers(state_dir: Path, events: list, *, replacement: tuple[str, str] = ("", "")) -> list[str]:
     from zf.runtime.run_admission import build_run_admission_projection
     from zf.runtime.run_scope import event_run_id, run_aliases
     from zf.runtime.workflow_operation import reduce_workflow_operations, TERMINAL_OPERATION_STATUSES
     from zf.runtime.channel_reply_remediation import fold_channel_reply_states
 
     runs = build_run_admission_projection(events)
-    # Blocked Runs can resume; their policy must survive a controller restart.
+    # A terminal rotation only retires the old fence after the replacement is accepted.
+    retired = set()
+    if any(r.terminal_type == "run.goal.blocked" for r in runs.runs.values()):
+        from zf.runtime.full_prd_review import superseded_terminals
+
+        retired = superseded_terminals(events)
+    if all(replacement):
+        retired.add(replacement[1])
     blockers = [f"Run {r.run_id} ({r.status})" for r in runs.runs.values()
-                if not r.terminal or r.terminal_type == "run.goal.blocked"]
+                if not r.terminal or (r.terminal_type == "run.goal.blocked"
+                                      and r.terminal_event_id not in retired)]
     aliases = run_aliases(events)
     settled = {r.run_id for r in runs.runs.values() if r.terminal and r.terminal_type != "run.goal.blocked"}
     answered = {str(e.causation_id or e.payload.get("source_event_id") or "") for e in events
@@ -52,15 +60,16 @@ def handoff_blockers(state_dir: Path, events: list) -> list[str]:
     blockers += [f"Channel reply {row['request_id']}" for row in fold_channel_reply_states(events).values()
                  if row["status"] in {"pending", "queued", "running"} or row["failure_status"] == "delivery_unknown"]
     blockers += [f"Task {task.id} ({task.status})" for task in TaskStore(state_dir / "kanban.json").list_all()
-                 if task.status in {"in_progress", "review", "blocked"} or task.active_dispatch_id]
+                 if task.active_dispatch_id or task.status in {"in_progress", "review"}
+                 or (task.status == "blocked" and not (all(replacement) and task.id == replacement[0]))]
     return blockers
 
 
-def current_handoff_blockers(state_dir: Path) -> list[str]:
+def current_handoff_blockers(state_dir: Path, *, replacement: tuple[str, str] = ("", "")) -> list[str]:
     from zf.core.events import EventLog
     log = EventLog(state_dir / "events.jsonl")
     try:
-        return handoff_blockers(state_dir, log.read_all())
+        return handoff_blockers(state_dir, log.read_all(), replacement=replacement)
     finally:
         log.close()
 
@@ -93,7 +102,15 @@ def prepare_workflow_consumer(*, config_path: Path, state_dir: Path, writer: Any
             return {}
         if ready.get("tmux_session") != config.session.tmux_session:
             return _blocked("Runtime 缺少同项目配置回执或 session 已变更；请先通过 zf restart 完成受控重启。")
-        if blockers := handoff_blockers(state_dir, writer.event_log.read_all()):
+        replacement = ("", "")
+        if str(payload.get("request_id") or "").startswith("full-"):
+            from zf.runtime.full_prd_review import reviewed_replacement
+            from zf.runtime.workflow_proposal import load_workflow_proposal
+
+            proposal = load_workflow_proposal(state_dir, payload["workflow_proposal_ref"])
+            if proposal.get("proposal_digest") == payload.get("workflow_proposal_digest"):
+                replacement = reviewed_replacement(state_dir, None, config, proposal)
+        if blockers := handoff_blockers(state_dir, writer.event_log.read_all(), replacement=replacement):
             return _blocked("配置已保存，现有工作仍使用原策略。等待这些工作结束后重试此提案：" + "; ".join(blockers[:8]))
         previous_owner_pid = owner["owner_pid"]
         from zf.runtime.cli_command import default_zf_cli_cmd

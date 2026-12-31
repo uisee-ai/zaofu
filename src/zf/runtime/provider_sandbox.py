@@ -55,12 +55,15 @@ def probe_configured_codex_sandbox(config: ZfConfig, root: Path) -> dict | None:
     return {"roles": roles, "probe": result}
 
 
-def probe_codex_sandbox(root: Path, *, codex: str = "codex", bound_input: Path | None = None) -> dict:
+def probe_codex_sandbox(
+    root: Path, *, codex: str = "codex", bound_input: Path | None = None,
+    permission_profile: str = ":workspace", timeout_s: float = 20,
+) -> dict:
     """Probe the installed interface; never infer capability from unshare or bypass."""
     def run(command: list[str], phase: str) -> dict:
         try:
             result = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                                    timeout=20, check=False)
+                                    timeout=timeout_s, check=False)
             return {"phase": phase, "command": command, "returncode": result.returncode,
                     "stdout": result.stdout, "stderr": result.stderr}
         except subprocess.TimeoutExpired as exc:
@@ -78,7 +81,7 @@ def probe_codex_sandbox(root: Path, *, codex: str = "codex", bound_input: Path |
         return {**help_result, "returncode": 2, "stderr":
                 "Unqualified Codex sandbox interface; require --permission-profile and --include-managed-config. "
                 "No weaker fallback was attempted."}
-    command = [codex, "sandbox", "--permission-profile", ":workspace", "--include-managed-config"]
+    command = [codex, "sandbox", "--permission-profile", permission_profile, "--include-managed-config"]
     command.extend(["-C", str(root.resolve()), "--"])
     if bound_input is not None:
         return run([*command, "/bin/cat", str(bound_input)], "bound_input")

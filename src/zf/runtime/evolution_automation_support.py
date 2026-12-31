@@ -104,7 +104,11 @@ def skill_maintenance_decision(
         .get("current_vs_raw", {})
     )
     delta = current_vs_raw.get("median_delta")
-    if isinstance(delta, (int, float)) and float(delta) < 0:
+    if (
+        comparison.get("status") != "incomparable"
+        and not current_vs_raw.get("unmatched_pairs")
+        and isinstance(delta, (int, float)) and float(delta) < 0
+    ):
         return (
             "deactivate",
             "matched raw treatment outperformed the current Skill; propose "

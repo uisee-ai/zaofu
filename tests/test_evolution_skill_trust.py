@@ -414,6 +414,93 @@ def _comparison_rows(*, min_trials: int, replicates: int, overtrigger: bool = Fa
     return evaluator, control, baseline, candidate
 
 
+@pytest.mark.parametrize("raw_score,expected", [(95, "baseline_better"), (90, "tie")])
+def test_upgrade_does_not_justify_retaining_a_skill(raw_score, expected) -> None:
+    from zf.runtime.evolution_automation_support import skill_maintenance_decision
+
+    evaluator, raw, current, candidate = _comparison_rows(min_trials=2, replicates=2)
+    for row in raw:
+        row["scores"]["correctness"] = raw_score
+        for case in row["case_results"]:
+            case["score"] = raw_score
+    result = compare_repeated_trials(
+        evaluator, attempt_id="negative-transfer", control=raw, baseline=current,
+        candidate=candidate, attempt=_claim_attempt(),
+    )
+    assert result["status"] == "candidate_better"
+    assert result["adoption_eligible"] is False
+    assert f"candidate_vs_raw_{expected}" in result["blocking_reasons"]
+    assert result["skill_verdicts"] == {
+        "candidate_vs_raw": expected, "candidate_vs_current": "candidate_better",
+        "current_vs_raw": "baseline_better",
+    }
+    assert skill_maintenance_decision(result)[0] == "deactivate"
+
+
+def test_mislabeled_raw_arm_is_incomparable() -> None:
+    evaluator, raw, current, candidate = _comparison_rows(min_trials=2, replicates=2)
+    raw[0]["treatment"], current[0]["treatment"] = current[0]["treatment"], raw[0]["treatment"]
+    result = compare_repeated_trials(
+        evaluator, attempt_id="swapped", control=raw, baseline=current,
+        candidate=candidate, attempt=_claim_attempt(),
+    )
+    assert result["status"] == "incomparable" and not result["adoption_eligible"]
+    assert "control arm" in result["reason"]
+
+
+def test_new_skill_two_arm_win_and_hidden_case_regression() -> None:
+    evaluator, raw, _, candidate = _comparison_rows(min_trials=2, replicates=2)
+    attempt = _claim_attempt()
+    attempt["evaluation_policy"]["skill_adoption"]["required_arms"] = ["raw", "candidate"]
+    for row in raw:
+        row["arm"] = "baseline"
+    raw[0]["case_results"][0]["gate_passed"] = False
+
+    def compare():
+        return compare_repeated_trials(evaluator, attempt_id="two-arm", baseline=raw,
+                                       candidate=candidate, attempt=attempt)
+
+    assert compare()["adoption_eligible"] is True
+    candidate[1]["case_results"][1]["gate_passed"] = False
+    blocked = compare()
+    assert blocked["adoption_eligible"] is False
+    assert "paired_gate_regression:candidate_vs_raw" in blocked["blocking_reasons"]
+    pairs = blocked["paired_lifts"]["comparisons"]["candidate_vs_raw"]
+    assert pairs["rescued_pairs"] == ["explicit-1::1"]
+    assert pairs["regressed_pairs"] == ["implicit-1::2"]
+    assert pairs["net_pass_rate_delta"] == 0
+    candidate[0]["case_results"].pop()
+    missing = compare()["paired_lifts"]["comparisons"]["candidate_vs_raw"]
+    assert missing["unmatched_pairs"] == ["negative-1::1"]
+
+
+def test_score_only_history_cannot_claim_a_rescue() -> None:
+    from zf.runtime.evolution_skill_claim import paired_skill_lifts
+
+    pairs = paired_skill_lifts(
+        baseline=[{"case_results": [{"case_id": "a", "score": 70}]}],
+        candidate=[{"case_results": [{"case_id": "a", "score": 90, "gate_passed": True}]}],
+    )["comparisons"]["candidate_vs_raw"]
+    assert pairs["median_delta"] == 20
+    assert pairs["unknown_gate_pairs"] == ["a::1"] and pairs["rescued_pairs"] == []
+    assert pairs["net_pass_rate_delta"] is None
+
+
+def test_comparison_usage_distinguishes_partial_and_measured_zero() -> None:
+    evaluator, raw, current, candidate = _comparison_rows(min_trials=2, replicates=2)
+    raw[0]["usage"] = {"input_tokens": 10, "output_tokens": 5, "cost_usd": 0.02}
+    for row in candidate:
+        row["usage"] = {"input_tokens": 10, "output_tokens": 5, "cost_usd": 0}
+    result = compare_repeated_trials(
+        evaluator, attempt_id="usage", control=raw, baseline=current,
+        candidate=candidate, attempt=_claim_attempt(),
+    )
+    assert result["arms"]["control"]["usage"] == result["arms"]["baseline"]["usage"] == {}
+    assert result["arms"]["candidate"]["usage"] == {
+        "input_tokens": 20, "output_tokens": 10, "tokens": 30, "cost_usd": 0,
+    }
+
+
 def test_single_replicate_skill_win_remains_non_adoptable() -> None:
     evaluator, control, baseline, candidate = _comparison_rows(
         min_trials=1,

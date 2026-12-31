@@ -43,7 +43,8 @@ def configuration(root: Path, *, harness: Path) -> list[dict]:
     }
     cfg["session"] = {"tmux_session": root.name}
     cfg["profile_sources"] = [str(harness / p) for p in cfg["profile_sources"]]
-    cfg["skill_sources"][0]["path"] = str(harness / "skills")
+    skill_source = cfg["skill_sources"][0]
+    skill_source["path"] = str(harness / skill_source["path"])
     cfg["workflow"]["plan_approval"] = True
     cfg["orchestrator"]["model"] = "gpt-6.1-terra"
     cfg["quality_gates"]["static"]["required_checks"] = [

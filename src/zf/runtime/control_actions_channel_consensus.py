@@ -8,6 +8,8 @@ from zf.core.state.locks import locked_path
 from zf.core.events import ZfEvent
 from zf.runtime.channel_contracts import normalize_product_discussion_mode
 from zf.runtime.channel_consensus_identity import consensus_reached_payload
+from zf.runtime.channel_discussion import settle_signed_discussion
+from zf.runtime.channel_synthesis_currentness import current_synthesis_consensus
 from zf.runtime.channel_owner_authority import (
     channel_owner_authority_error,
 )
@@ -148,6 +150,9 @@ class ChannelConsensusActionsMixin:
                 "resolution": resolution,
             },
         )
+        if self.surface == "web" and question.get("opening_cause") and resolution == "answered":
+            from zf.runtime.channel_web_reviews import continue_answered_draft
+            continue_answered_draft(self, event)
         return {
             "_status_code": 202,
             "ok": True,
@@ -237,6 +242,7 @@ class ChannelConsensusActionsMixin:
             )
             or expected_revision != current_revision
             or bool(consensus.get("revision_pending"))
+            or not current_synthesis_consensus(channel, thread_id)
         ):
             return self._failed(
                 requested=requested,
@@ -285,6 +291,14 @@ class ChannelConsensusActionsMixin:
                 status="review_revision_required",
                 reason="review blockers require a new PRD revision before Owner confirmation",
             )
+        product_mode = normalize_product_discussion_mode(
+            consensus.get("product_mode")
+            or (
+                channel.get("discussion", {}).get("mode")
+                if isinstance(channel.get("discussion"), dict)
+                else ""
+            )
+        )
         idempotency_key = str(
             payload.get("idempotency_key")
             or _stable_control_id(
@@ -313,6 +327,14 @@ class ChannelConsensusActionsMixin:
                 and str(prior_payload.get("idempotency_key") or "")
                 == idempotency_key
             ):
+                reached_id = str(consensus.get("reached_event_id") or "")
+                if (self.surface == "web" and product_mode == "multi_lens" and decision == "confirm"
+                        and prior.type == "channel.consensus.signed"
+                        and prior_payload.get("artifact_digest") == artifact_digest
+                        and prior_payload.get("prd_revision") == current_revision):
+                    _, reached_id = settle_signed_discussion(
+                        self.state_dir, self.writer, channel_id, thread_id, consensus, source=self.surface,
+                    )
                 return {
                     "_status_code": 200,
                     "ok": True,
@@ -329,6 +351,7 @@ class ChannelConsensusActionsMixin:
                     "artifact_digest": artifact_digest,
                     "prd_revision": current_revision,
                     "event_id": prior.id,
+                    "reached_event_id": reached_id,
                     "idempotency_key": idempotency_key,
                     "duplicate": True,
                 }
@@ -432,17 +455,13 @@ class ChannelConsensusActionsMixin:
             correlation_id=channel_id,
             payload=event_payload,
         )
-        product_mode = normalize_product_discussion_mode(
-            consensus.get("product_mode")
-            or (
-                channel.get("discussion", {}).get("mode")
-                if isinstance(channel.get("discussion"), dict)
-                else ""
+        reached_event_id = ""
+        if decision == "confirm" and product_mode == "multi_lens" and self.surface == "web":
+            _, reached_event_id = settle_signed_discussion(
+                self.state_dir, self.writer, channel_id, thread_id, consensus, source=self.surface,
             )
-        )
-        reached_event = None
         if decision == "confirm" and product_mode != "multi_lens":
-            reached_event = self.writer.emit(
+            reached_event_id = self.writer.emit(
                 "channel.consensus.reached",
                 actor=self.actor,
                 task_id=_task_id_from_payload(payload),
@@ -458,7 +477,7 @@ class ChannelConsensusActionsMixin:
                         payload.get("accept_readiness_risk")
                     ),
                 ),
-            )
+            ).id
         self._completed(
             requested=requested,
             event=event,
@@ -486,9 +505,7 @@ class ChannelConsensusActionsMixin:
             "artifact_digest": artifact_digest,
             "prd_revision": current_revision,
             "event_id": event.id,
-            "reached_event_id": (
-                reached_event.id if reached_event is not None else ""
-            ),
+            "reached_event_id": reached_event_id,
             "idempotency_key": idempotency_key,
             "duplicate": False,
         }

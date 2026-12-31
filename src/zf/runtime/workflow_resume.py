@@ -39,6 +39,7 @@ WORKFLOW_RESUME_APPLIED_EVENT = "workflow.resume.applied"
 WORKFLOW_RESUME_REJECTED_EVENT = "workflow.resume.rejected"
 STAGE_TRANSITION_STALLED_EVENT = "stage.transition.stalled"
 TASK_REF_REPAIR_REQUESTED_EVENT = "task.ref.repair.requested"
+_REPLAYABLE_RUNTIME_STOPS = frozenset({"graceful_stop", "fast_stop", "zf_start_boot_reconcile"})
 _CONTROL_REWORK_ROLES = {"", "orchestrator"}
 _DESIGN_REWORK_ROLES = {"arch", "critic"}
 _GENERIC_IMPL_ROLES = {"dev", "impl", "writer", "coding", "coding-agent"}
@@ -301,10 +302,7 @@ def build_workflow_operation_resume_checkpoints(
                       if operation.get("operation_type") == "fanout_synth"
                       else "redrive_budget_amended_reader_operation")
             )
-            reason = (
-                "owner amended every exceeded budget dimension after the "
-                "operation was blocked"
-            )
+            reason = "owner amended every exceeded budget dimension after the budget stop"
         elif (
             status == "suspended"
             and pending_reader_budget_amendment(event_list, operation) is not None
@@ -322,6 +320,11 @@ def build_workflow_operation_resume_checkpoints(
         elif abstained:
             action = "redrive_abstained_task_verification"
             reason = "admitted verifier execution failed; one same-target retry is available"
+        elif (task_pipeline_stage and status == "requested" and operation.get("redrive_count")
+              and operation.get("last_event_type") == "workflow.operation.redrive_admitted"
+              and not operation.get("active_attempt_id")):
+            action = "no_action"
+            reason = "admitted Task stage replay awaits scheduler dispatch"
         elif undispatched and status == "cancelled":
             action = "redrive_undispatched_task_pipeline_operation"
             reason = "stale cleanup cancelled a pipeline request before any TaskAttempt existed"
@@ -344,12 +347,7 @@ def build_workflow_operation_resume_checkpoints(
             status == "suspended"
             and task_pipeline_stage
             and str(operation.get("reason") or "")
-            in {
-                "graceful_stop",
-                "fast_stop",
-                "task_pipeline_attempt_lease_expired",
-                "completion_audit_retry",
-            }
+            in (_REPLAYABLE_RUNTIME_STOPS | {"task_pipeline_attempt_lease_expired", "completion_audit_retry"})
         ):
             action = "redrive_interrupted_task_pipeline_operation"
             reason = (
@@ -359,7 +357,7 @@ def build_workflow_operation_resume_checkpoints(
         elif (
             status == "suspended"
             and str(operation.get("operation_type") or "") in {"fanout_reader_child", "fanout_synth"}
-            and str(operation.get("reason") or "") in {"graceful_stop", "fast_stop"}
+            and str(operation.get("reason") or "") in _REPLAYABLE_RUNTIME_STOPS
         ):
             action = "redrive_interrupted_reader_operation"
             reason = "reader operation retains its pinned request after runtime stop"
@@ -2551,6 +2549,20 @@ def _reader_stage_replan_checkpoints(
         replan_event, note = plan_reader_stage_replan(
             config, events, event, event_index=event_index, state_dir=state_dir,
         )
+        if replan_event is None and note == "cap_exhausted":
+            from zf.runtime.escalation_terminal import missing_task_cap_handoff
+
+            scope = missing_task_cap_handoff(event_index, event)
+            if scope:
+                action = "handoff_exhausted_task_replan"
+                out.append(WorkflowResumeCheckpoint(
+                    task_id=scope[1], workflow_run_id=scope[0],
+                    last_trusted_event_id=event.id, last_completed_stage=_stage_from_event(event.type),
+                    expected_next_stage="operator_review", expected_next_role="",
+                    blocking_event_id=event.id, safe_resume_action=action,
+                    idempotency_key=_idempotency_key(scope[1], event.id, action, scope[2]),
+                    evidence_event_ids=[event.id], reason=note, source_event_type=event.type,
+                ))
         if replan_event is None:
             continue
         stage, _selection = reader_stage_for_failure(config, events, event)
@@ -2909,10 +2921,19 @@ def _first_nonempty(*values: Any) -> str:
     return ""
 
 
-from zf.runtime.workflow_resume_apply import (  # noqa: E402
-    WorkflowResumeApplyResult,
-    apply_workflow_resume,
-)
+if False:  # TYPE_CHECKING guard for PEP 562 lazy re-exports in __all__
+    from zf.runtime.workflow_resume_apply import (
+        WorkflowResumeApplyResult,
+        apply_workflow_resume,
+    )
+
+
+def __getattr__(name: str) -> Any:
+    if name in {"WorkflowResumeApplyResult", "apply_workflow_resume"}:
+        from zf.runtime import workflow_resume_apply
+
+        return getattr(workflow_resume_apply, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [

@@ -207,3 +207,51 @@ def test_create_task_rejects_foreign_explicit_requirement_before_mutation(tmp_pa
     })
     assert not result['ok']
     assert TaskStore(state / 'kanban.json').get('T-FOREIGN') is None
+
+
+def test_local_issue_cannot_link_a_missing_or_self_parent(tmp_path):
+    state_dir, writer, service = _runtime(tmp_path)
+    store = TaskStore(state_dir / "kanban.json")
+    feat = {"task_id": "TASK-FEAT", "title": "[Feat] Export", "execution_mode": "workflow"}
+    issue = {"task_id": "TASK-ISSUE", "title": "[Issue] Deadline", "execution_mode": "workflow"}
+    for parent in ("TASK-ISSUE", "TASK-FEAT"):
+        issue["contract"] = {"parent_task_id": parent}
+        assert not _execute(service, writer, "create-task", issue)["ok"]
+        assert store.get("TASK-ISSUE") is None
+    assert _execute(service, writer, "create-task", feat)["ok"]
+    assert _execute(service, writer, "create-task", issue)["ok"]
+    assert store.get("TASK-ISSUE").contract.parent_task_id == "TASK-FEAT"
+
+
+def test_local_work_item_kind_round_trip_and_legacy_projection(tmp_path):
+    from zf.core.events import ZfEvent
+    from zf.web.projections.common import normalize_proposed_task_contract
+    from zf.web.projections.tasks import _local_work_item
+
+    state_dir, writer, service = _runtime(tmp_path)
+    store = TaskStore(state_dir / "kanban.json")
+    for kind in ("feat", "issue"):
+        payload = normalize_proposed_task_contract({
+            "task_id": "TASK-" + kind, "title": "Plain title", "execution_mode": "workflow",
+            "contract": {"task_type": kind, "parent_task_id": "TASK-feat" if kind == "issue" else ""},
+        })
+        assert payload["contract"]["work_item_kind"] == kind
+        assert _execute(service, writer, "create-task", payload)["ok"]
+        task = store.get(payload["task_id"])
+        assert task.contract.work_item_kind == kind
+        assert _local_work_item(task, [])["work_item_kind"] == kind
+    assert not _execute(service, writer, "create-task", {
+        "title": "Bad kind", "contract": {"work_item_kind": "other"},
+    })["ok"]
+
+    task.contract.work_item_kind = ""
+    assert not _local_work_item(task, [])
+    request = {"source": "main-bot-proposal", "proposal_event_id": "p",
+               "notes": "contract.task_type(unmapped): issue\nother"}
+    event = ZfEvent(type="task.created", task_id=task.id, payload={"request": request, "proposal_event_id": "p"})
+    assert _local_work_item(task, [(1, event)]) == {"work_item_kind": "issue", "parent_task_id": "TASK-feat"}
+    request["proposal_event_id"] = "unrelated"
+    assert not _local_work_item(task, [(1, event)])
+    request["proposal_event_id"] = "p"
+    request["notes"] += "\ncontract.task_type(unmapped): feat"
+    assert not _local_work_item(task, [(1, event)])

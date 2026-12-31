@@ -112,7 +112,9 @@ class GoalClosureBridgeMixin:
             # process crash. Reuse it so the caller can idempotently retry the
             # fanout start instead of treating the durable fact as completion.
             return prior
-        claim_set = self._latest_goal_claim_set(
+        from zf.runtime.goal_claim_set import pinned_goal_claim_refs
+
+        claim_set = pinned_goal_claim_refs(
             events,
             workflow_run_id=workflow_run_id,
             goal_id=goal_id,
@@ -331,6 +333,21 @@ class GoalClosureBridgeMixin:
         candidate_child_authorities: dict[str, dict] = {}
         product_report: dict = {}
         product_report_descriptor: dict = {}
+        reader_controls = []
+        candidate_reports = []
+        spec = product_acceptance.get("spec") or {}
+        target = str(identity.get("candidate_head_commit") or "")
+        candidate_ref = _resolve_candidate_ref(
+            events, workflow_run_id=workflow_run_id, target_commit=target, payload=payload,
+        )
+        report_identity = {
+            "workflow_run_id": workflow_run_id,
+            "task_map_generation": str(identity.get("task_map_generation") or ""),
+            "candidate_ref": candidate_ref,
+            "target_commit": target,
+            "product_acceptance_spec_ref": str(product_acceptance.get("spec_ref") or ""),
+            "product_acceptance_spec_digest": str(product_acceptance.get("spec_digest") or ""),
+        }
         source_types = {item.id: item.type for item in events}
         for event in reversed(events):
             if event.type != "workflow.call.result.admitted" or not isinstance(event.payload, dict):
@@ -385,6 +402,16 @@ class GoalClosureBridgeMixin:
             if batch and event.id not in selected:
                 history.append((ref_text, digest))
                 continue
+            if batch and event.id in batch["readers"]:
+                from zf.runtime.goal_task_verify_evidence import candidate_report_locator
+
+                reader_controls.append(envelope.get("control_result") or {})
+                report_ref = candidate_report_locator(
+                    self.state_dir, event, envelope, run=workflow_run_id,
+                    generation=report_identity["task_map_generation"], target=target,
+                )
+                if report_ref:
+                    candidate_reports.append((event.id, report_ref))
             remaining.discard(event.id)
             admitted_index += 1
             admitted_refs.append(ref_text)
@@ -482,49 +509,16 @@ class GoalClosureBridgeMixin:
                 and str(body.get("product_acceptance_report_digest") or "")
             ):
                 candidate_descriptor = {
-                    "ref": str(body.get("product_acceptance_report_ref") or ""),
-                    "sha256": str(
-                        body.get("product_acceptance_report_digest") or ""
-                    ),
+                    "ref": str(body["product_acceptance_report_ref"]),
+                    "sha256": str(body["product_acceptance_report_digest"]),
                 }
                 try:
-                    from zf.runtime.product_acceptance import (
-                        validate_product_acceptance_report,
-                    )
+                    from zf.runtime.product_acceptance import validate_product_acceptance_report
 
-                    hydrated_report = hydrate_sidecar_ref(
-                        self.state_dir,
-                        candidate_descriptor,
-                    ).payload
+                    hydrated_report = hydrate_sidecar_ref(self.state_dir, candidate_descriptor).payload
                     if not isinstance(hydrated_report, dict):
                         continue
-                    validate_product_acceptance_report(
-                        hydrated_report,
-                        spec=dict(product_acceptance.get("spec") or {}),
-                        expected={
-                            "workflow_run_id": workflow_run_id,
-                            "task_map_generation": str(
-                                identity.get("task_map_generation") or ""
-                            ),
-                            "candidate_ref": _resolve_candidate_ref(
-                                events,
-                                workflow_run_id=workflow_run_id,
-                                target_commit=str(
-                                    identity.get("candidate_head_commit") or ""
-                                ),
-                                payload=payload,
-                            ),
-                            "target_commit": str(
-                                identity.get("candidate_head_commit") or ""
-                            ),
-                            "product_acceptance_spec_ref": str(
-                                product_acceptance.get("spec_ref") or ""
-                            ),
-                            "product_acceptance_spec_digest": str(
-                                product_acceptance.get("spec_digest") or ""
-                            ),
-                        },
-                    )
+                    validate_product_acceptance_report(hydrated_report, spec=spec, expected=report_identity)
                 except (OSError, ValueError):
                     continue
                 product_report = dict(hydrated_report)
@@ -541,12 +535,6 @@ class GoalClosureBridgeMixin:
         add_historical_judge_inputs(self.state_dir, events, identity, admitted_refs, add_descriptor)
 
         planning_result_ref = str(payload.get("task_map_ref") or "").strip()
-        candidate_ref = _resolve_candidate_ref(
-            events,
-            workflow_run_id=workflow_run_id,
-            target_commit=str(identity.get("candidate_head_commit") or ""),
-            payload=payload,
-        )
         for event in reversed(events):
             body = event.payload if isinstance(event.payload, dict) else {}
             if not planning_result_ref and event.type in {"task_map.ready", "task_map.amended"}:
@@ -583,6 +571,36 @@ class GoalClosureBridgeMixin:
                     kind=kind,
                 )
         from zf.runtime.call_result_envelope import write_immutable_json_sidecar
+
+        flow_kind = payload.get("flow_kind")
+        parity = (batch and batch["discovery"] and flow_kind == "refactor"
+                  and payload.get("source") == "module_parity_scan_bridge")
+        direct = (batch and not batch["discovery"] and flow_kind in {"prd", "issue"}
+                  and payload.get("source") == "verified_flow_closure_bridge")
+        if ((parity or direct) and not product_report_descriptor and product_acceptance.get("required")
+                and spec.get("candidate_reader_assignments")):
+            from zf.runtime.candidate_reader_report import local_reader_report
+
+            by_id = {row.id: row for row in events}
+            freeze = by_id[batch["candidate_event_id"]]
+            publication = by_id[batch["publication"]]
+            try:
+                product_report = local_reader_report(
+                    self.state_dir, reader_controls, spec=spec, package_digest=package_digest, flow_kind=flow_kind,
+                    freeze_id=freeze.payload.get("candidate_snapshot_event_id") or freeze.id,
+                    fanout_id=publication.payload.get("fanout_id"),
+                    expected=report_identity,
+                )
+            except (ValueError, OSError) as exc:
+                raise JudgeAdmissionError(str(exc)) from exc
+            product_report_descriptor = write_immutable_json_sidecar(
+                self.state_dir, product_report, root="product-acceptance/reports",
+                kind="product_acceptance_report", schema_version=product_report["schema_version"],
+                created_by="refactor-parity-reader-batch" if parity else "candidate-reader-batch",
+                source_event_id=publication.id,
+            )
+            add_descriptor(ref=product_report_descriptor["ref"], digest=product_report_descriptor["sha256"],
+                           source_id="product-acceptance-report", kind="product_acceptance_report")
 
         provider_qualification = {
             "required": False,
@@ -714,6 +732,27 @@ class GoalClosureBridgeMixin:
                     "sha256": identity["closure_fact_digest"]}).payload
                 for source in fact[evidence]["read_sources"]:
                     add_descriptor(ref=source["ref"], digest=source["sha256"], source_id=source["source_id"], kind=source["kind"])
+        optional_tasks = []
+        if identity.get("has_task_verify_evidence"):
+            fact = hydrate_sidecar_ref(self.state_dir, {"ref": identity["closure_fact_ref"],
+                "sha256": identity["closure_fact_digest"]}).payload
+            for row in fact["task_verify_evidence"]:
+                member = candidate_child_authorities.get(row["task_id"], {})
+                control = row["control_result"]
+                if (member.get("verification_event_id") == row["admitted_event_id"]
+                        and row["admitted_event_id"] in batch["readers"]
+                        and row["target_commit"] == member.get("target_commit")
+                        and any(ref.get("ref") == control["ref"] and ref.get("sha256") == control["sha256"]
+                                for ref in reader_controls)):
+                    # Light's direct verification is the only detailed result for this task.
+                    add_descriptor(ref=control["ref"], digest=control["sha256"], source_id=row["source_id"],
+                                   kind="task_verification_result")
+                    continue
+                if (member.get("verification_event_id") != row["verification_event_id"]
+                        or member.get("verification_result_ref") != control["ref"]
+                        or member.get("verification_result_digest") != control["sha256"]):
+                    raise JudgeAdmissionError("Task Verify evidence no longer matches the current Candidate reader")
+                optional_tasks.append(row)
         required_reads = [
             {
                 "source_id": str(item.get("source_id") or ""),
@@ -724,6 +763,10 @@ class GoalClosureBridgeMixin:
             }
             for item in descriptors
         ]
+        # Let Judge inspect detailed QA receipts without counting a second vote.
+        for admission_id, ref in candidate_reports:
+            add_descriptor(ref=ref["ref"], digest=ref["sha256"], source_id=f"candidate-verify-{admission_id}",
+                           kind="candidate_verification_result")
         # An on-time, admitted advisory is available to cite without adding a required read or sign-off.
         for index, (ref, digest) in enumerate(available_advisory, 1):
             admitted_refs.append(ref)
@@ -731,18 +774,10 @@ class GoalClosureBridgeMixin:
         # Keep older signed results discoverable, outside both current acceptance and mandatory reads.
         for index, (ref, digest) in enumerate(history, 1):
             add_descriptor(ref=ref, digest=digest, source_id=f"historical-admission-{index}", kind="historical_call_result")
-        if identity.get("has_task_verify_evidence"):
-            fact = hydrate_sidecar_ref(self.state_dir, {"ref": identity["closure_fact_ref"],
-                "sha256": identity["closure_fact_digest"]}).payload
-            for row in fact["task_verify_evidence"]:
-                member = candidate_child_authorities.get(row["task_id"], {})
-                control = row["control_result"]
-                if (member.get("verification_event_id") != row["verification_event_id"]
-                        or member.get("verification_result_ref") != control["ref"]
-                        or member.get("verification_result_digest") != control["sha256"]):
-                    raise JudgeAdmissionError("Task Verify evidence no longer matches the current Candidate reader")
-                add_descriptor(ref=control["ref"], digest=control["sha256"], source_id=row["source_id"],
-                               kind="task_verification_result")
+        for row in optional_tasks:
+            control = row["control_result"]
+            add_descriptor(ref=control["ref"], digest=control["sha256"], source_id=row["source_id"],
+                           kind="task_verification_result")
         # The compact summary is already a required part of closure-fact.
         if detail := identity.get("candidate_lifecycle_input"):
             from zf.runtime.milestone_task_lifecycles import SOURCE
@@ -804,34 +839,6 @@ class GoalClosureBridgeMixin:
             "input_refs": descriptors,
             "required_reads": required_reads,
         }
-
-    @staticmethod
-    def _latest_goal_claim_set(
-        events: list[ZfEvent],
-        *,
-        workflow_run_id: str,
-        goal_id: str,
-        task_map_generation: str,
-    ) -> dict:
-        for event in reversed(events):
-            if event.type != "goal.claim_set.pinned" or not isinstance(event.payload, dict):
-                continue
-            body = event.payload
-            if str(body.get("workflow_run_id") or "") != workflow_run_id:
-                continue
-            if str(body.get("goal_id") or "") != goal_id:
-                continue
-            generation = str(body.get("task_map_generation") or "")
-            if generation and not same_task_map_generation(
-                generation,
-                task_map_generation,
-            ):
-                continue
-            return {
-                "goal_claim_set_ref": str(body.get("goal_claim_set_ref") or ""),
-                "goal_claim_set_digest": str(body.get("goal_claim_set_digest") or ""),
-            }
-        return {}
 
     def _pin_goal_claim_set(self, event: ZfEvent) -> bool:
         """Project accepted task-map semantics into one immutable claim set."""

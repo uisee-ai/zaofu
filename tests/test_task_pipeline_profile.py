@@ -331,7 +331,7 @@ def test_v4_controller_examples_keep_orchestrator_resident_and_lanes_on_demand(
     backend: str,
 ) -> None:
     root = Path(__file__).resolve().parents[1]
-    source = root / "examples" / "prod" / "controller" / filename
+    source = root / "tests/fixtures/legacy" / "prod" / "controller" / filename
 
     config = load_config(source)
     policy = config.workflow.flow_metadata["task_pipeline"]
@@ -402,7 +402,7 @@ def test_v4_canary_accepts_blocking_mode(
     root = Path(__file__).resolve().parents[1]
     source = (
         root
-        / "examples"
+        / "tests/fixtures/legacy"
         / "prod"
         / "controller"
         / filename
@@ -421,7 +421,7 @@ def test_v4_claude_canary_accepts_k3_context(
     root = Path(__file__).resolve().parents[1]
     source = (
         root
-        / "examples"
+        / "tests/fixtures/legacy"
         / "prod"
         / "controller"
         / "prd-task-pipeline-v4-canary-claude.yaml"
@@ -449,10 +449,10 @@ def test_v4_claude_canary_accepts_k3_context(
     )
 
 
-def test_v4_shadow_canaries_do_not_replace_v3_catalog_defaults() -> None:
-    assert flow_id_for_intent("maintain", "codex") == "issue-fanout-v3-codex"
-    assert flow_id_for_intent("build", "codex") == "prd-fanout-v3-codex"
+def test_v4_shadow_canaries_do_not_replace_production_catalog_defaults() -> None:
+    assert flow_id_for_intent("maintain", "codex") == "zaofu-issue-v5-production-codex"
+    assert flow_id_for_intent("build", "codex") == "zaofu-prd-v5-production-codex"
     assert flow_id_for_intent("refactor", "codex") == "refactor-lane-v3-codex"
-    assert flow_id_for_intent("maintain", "claude") == "issue-fanout-v3-claude"
-    assert flow_id_for_intent("build", "claude") == "prd-fanout-v3-claude"
+    assert flow_id_for_intent("maintain", "claude") == "zaofu-issue-v5-production-claude"
+    assert flow_id_for_intent("build", "claude") == "zaofu-prd-v5-production-claude"
     assert flow_id_for_intent("refactor", "claude") == "refactor-lane-v3-claude"

@@ -222,13 +222,13 @@ def sync_run_manager_cards(
     ledger: dict | None = None,
 ) -> dict:
     """Send/update Run Manager status and human-decision cards idempotently."""
-    from zf.core.events.log import EventLog
+    from zf.core.events.factory import event_log_for_state_dir
 
     state_dir = Path(state_dir)
     ledger = ledger if ledger is not None else {}
     events = []
     try:
-        events = EventLog(state_dir / "events.jsonl").read_all()
+        events = event_log_for_state_dir(state_dir).read_all()
     except Exception:
         events = []
 

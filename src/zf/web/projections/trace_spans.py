@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from zf.core.config.schema import ZfConfig
+from zf.runtime.sdlc_graph_timeline import attempt_bindings_match
 from zf.web.projections.events import _events_with_seq
 from zf.web.projections.trace_pages import (
     _bounded_limit,
@@ -55,6 +56,8 @@ def trace_span_page(
     limit: int = 50,
     cursor: str = "",
     focus_span_id: str = "",
+    focus_event_id: str = "",
+    focus_task_id: str = "",
     config: ZfConfig | None = None,
 ) -> dict[str, Any]:
     """Return a stable page of provable ZaoFu lifecycle spans."""
@@ -112,6 +115,15 @@ def trace_span_page(
         ),
         None,
     )
+    if focus_event_id:
+        matches = [
+            item for _, item in spans
+            if item["kind"] == "task.attempt"
+            and item["source_event_ids"][-1] == focus_event_id
+            and item.get("task_id") == focus_task_id
+            and (not focus_span_id or item["span_id"] == focus_span_id)
+        ]
+        focused_item = matches[0] if len(matches) == 1 else None
     eligible = spans
     if before_seq is not None:
         eligible = [item for item in eligible if item[0] < before_seq]
@@ -260,6 +272,11 @@ def _fold_lifecycle_spans(
             terminal_payload=payload,
             status=status,
         )
+        span.update(first_seq=start_seq, last_seq=seq)
+        if kind == "task.attempt":
+            role = start_payload.get("instance_id") or start_payload.get("role_instance") or start_payload.get("role")
+            if isinstance(role, str) and role:
+                span["role"] = _bounded(role)
         if span["degraded"]:
             degraded_span_count += 1
         spans.append((seq, span))
@@ -310,17 +327,8 @@ def _pair_is_proven(
             start_event, "id", None
         ):
             return False
-    if kind == "task.attempt":
-        for field in (
-            "workflow_run_id",
-            "operation_id",
-            "lease_id",
-            "dispatch_id",
-        ):
-            started = str(start_payload.get(field) or "").strip()
-            ended = str(terminal_payload.get(field) or "").strip()
-            if started and ended and started != ended:
-                return False
+    if kind == "task.attempt" and not attempt_bindings_match(start_payload, terminal_payload):
+        return False
     start_task = str(getattr(start_event, "task_id", "") or "")
     terminal_task = str(getattr(terminal_event, "task_id", "") or "")
     return not (start_task and terminal_task and start_task != terminal_task)

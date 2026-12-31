@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import json
 import re
 from dataclasses import asdict
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any
 from zf.core.config.schema import ZfConfig
 from zf.core.events import EventWriter
 from zf.core.events.model import ZfEvent
+from zf.core.workflow.flow_metadata import flow_metadata_for
 from zf.runtime.workflow_paths import PathGuardError, project_path
 from zf.core.security.redaction import redact_obj
 from zf.core.task.schema import Task, TaskContract
@@ -34,6 +36,12 @@ from zf.runtime.sidecar_refs import (
     hydrate_sidecar_ref,
     write_sidecar_json,
 )
+from zf.runtime.prd_review import (
+    APPROVED as MAIN_BOT_PRD_APPROVED_EVENT,
+    PUBLISHED as MAIN_BOT_PRD_PUBLISHED_EVENT,
+    REMATCHED,
+    prd_revisions,
+)
 from zf.runtime.task_map_mechanical_gate import recommend_prd_routing
 from zf.runtime.task_workflow_plans import (
     build_task_workflow_plan_request,
@@ -42,8 +50,6 @@ from zf.runtime.task_workflow_plans import (
 )
 from zf.runtime.workflow_route_catalog import workflow_route_catalog
 
-MAIN_BOT_PRD_PUBLISHED_EVENT = "main_bot.prd.published"
-MAIN_BOT_PRD_APPROVED_EVENT = "main_bot.prd.approved"
 MAIN_BOT_PRD_SCHEMA_VERSION = "main-bot-prd.v1"
 MAIN_BOT_PRD_PREVIEW_SCHEMA_VERSION = "main-bot-prd-preview.v1"
 
@@ -75,39 +81,76 @@ def _extract_title(markdown: str, fallback: str = "PRD") -> str:
 
 
 def _extract_acceptance_criteria(markdown: str) -> list[str]:
-    criteria: list[str] = []
-    in_section = False
+    """Keep whole AC blocks in order. Goals are a fallback for older drafts."""
+    items: list[str] = []
+    goals: list[str] = []
+    section = ""
+    block: list[str] = []
+    numbered = False
+
+    def flush() -> None:
+        if block:
+            (goals if section == "goals" else items).append("\n".join(block).strip())
+            block.clear()
+
     for line in markdown.splitlines():
-        s = line.strip()
-        if re.match(r"^#{1,4}\s+.*(验收|acceptance|success|目标|goals|criteria)", s, re.IGNORECASE):
-            in_section = True
+        text = line.strip()
+        heading = re.match(r"^#{1,6}\s+(.+)", text)
+        content = heading[1] if heading else re.sub(
+            r"^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?", "", text)
+        is_ac = bool(re.match(r"^(?:\*\*|__|\x60)?AC[-_ ]?\d+(?!\d)", content, re.I))
+        if heading and not is_ac:
+            flush()
+            section = ""
+            if re.search(r"验收|acceptance|success criteria|criteria", content, re.I):
+                section = "acceptance"
+            elif (re.search(r"目标|goals?|success", content, re.I)
+                  and not re.search(r"非目标|non[- ]?goals?", content, re.I)):
+                section = "goals"
             continue
-        if in_section and s.startswith("#"):
-            in_section = False
-        if in_section and re.match(r"^[-*+]\s+\S+|^\d+\.\s+\S+", s):
-            item = re.sub(r"^([-*+]|\d+\.)\s+(\[[ xX]\]\s*)?", "", s).strip()
-            if item:
-                criteria.append(item[:220])
-        if len(criteria) >= 6:
-            break
-    if not criteria:
-        criteria.append("Verify implementation and automated checks satisfy the approved PRD requirements.")
-    return criteria
+        if is_ac:
+            flush()
+            section = "acceptance"
+            numbered = True
+            block.append(content)
+        elif section and content != text and (not block or (not numbered and line == line.lstrip())):
+            flush()
+            numbered = False
+            block.append(content)
+        elif block:
+            block.append(line.rstrip())
+    flush()
+    return items or goals or [
+        "Verify implementation and automated checks satisfy the approved PRD requirements."
+    ]
 
 
-def _extract_summary(markdown: str, title: str) -> str:
-    paragraphs: list[str] = []
-    for line in markdown.splitlines():
-        s = line.strip()
-        if not s or s.startswith("#") or s.startswith(">") or s.startswith("```"):
-            if paragraphs:
+_PRD_ROUTING_FIELD = re.compile(
+    r"^(?:[-*]\s*)?(?:\*\*|`)?(?:change[_\s-]*surface|变更面|prd_readiness|plan_mode|"
+    r"skip_scan|plan_review|source_ref|source_digest|prd_revision)(?:\*\*|`)?\s*[:：]",
+    re.IGNORECASE,
+)
+
+
+def _extract_summary(markdown: str, title: str, supplied: str = "") -> str:
+    """Use the declared product summary, then the first prose paragraph, never routing metadata."""
+    for text in (supplied, markdown):
+        prose = re.sub(r"\A---[ \t]*\r?\n.*?^(?:---|\.\.\.)[ \t]*\r?$", "", text.strip(), count=1, flags=re.M | re.S)
+        prose = re.sub(r"(?s)```.*?```|<!--.*?-->", "", prose)
+        paragraphs: list[str] = []
+        for line in prose.splitlines():
+            s = line.strip()
+            if (not s or s.startswith(("#", ">", "```")) or s == "---" or _PRD_ROUTING_FIELD.match(s)
+                    or re.match(r"^\*\*(?:类型|状态|type|status)[:：]?\*\*(?:\s|[:：])", s, re.I)):
+                if paragraphs:
+                    break
+                continue
+            paragraphs.append(s)
+            if len(" ".join(paragraphs)) >= 220:
                 break
-            continue
-        paragraphs.append(s)
-        if len(" ".join(paragraphs)) >= 220:
-            break
-    summary = " ".join(paragraphs).strip()
-    return summary[:280] if summary else f"Deliver approved PRD: {title}"
+        if paragraphs:
+            return " ".join(paragraphs)[:280]
+    return f"Deliver approved PRD: {title}"
 
 
 def _detect_workspace_prd_files(project_root: Path | None) -> list[dict[str, Any]]:
@@ -119,6 +162,8 @@ def _detect_workspace_prd_files(project_root: Path | None) -> list[dict[str, Any
     rows: list[dict[str, Any]] = []
     for md in sorted(prd_dir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)[:12]:
         try:
+            if not md.resolve().is_relative_to(project_root.resolve()):
+                continue
             text = md.read_text(encoding="utf-8", errors="ignore")
             rel = md.relative_to(project_root).as_posix()
             rows.append({
@@ -141,72 +186,12 @@ def list_thread_prds(
     project_root: Path | None = None,
 ) -> dict[str, Any]:
     """Fold published & approved PRD events for one Main Bot thread."""
-    revisions: dict[int, dict[str, Any]] = {}
-    approvals: dict[int, dict[str, Any]] = {}
-    linked_task_ids: list[str] = []
-
-    for ev in events:
-        payload = ev.payload if isinstance(ev.payload, dict) else {}
-        ev_proj = str(payload.get("project_id") or "")
-        ev_tid = str(payload.get("thread_id") or payload.get("thread_key") or "")
-        if ev_proj and project_id and ev_proj != project_id:
-            continue
-        if ev_tid != thread_id:
-            continue
-        if ev.type == MAIN_BOT_PRD_PUBLISHED_EVENT:
-            rev = int(payload.get("revision") or 0)
-            if rev <= 0:
-                continue
-            revisions[rev] = {
-                "revision": rev,
-                "event_id": ev.id,
-                "ts": ev.ts,
-                "title": str(payload.get("title") or "PRD"),
-                "source_path": str(payload.get("source_path") or ""),
-                "artifact_ref": str(payload.get("artifact_ref") or ""),
-                "artifact_digest": str(payload.get("artifact_digest") or ""),
-                "byte_count": int(payload.get("byte_count") or 0),
-                "turn_id": str(payload.get("turn_id") or ""),
-            }
-        elif ev.type == MAIN_BOT_PRD_APPROVED_EVENT:
-            rev = int(payload.get("revision") or 0)
-            if rev <= 0:
-                continue
-            approvals[rev] = {
-                "revision": rev,
-                "approval_event_id": ev.id,
-                "ts": ev.ts,
-                "artifact_ref": str(payload.get("artifact_ref") or ""),
-                "artifact_digest": str(payload.get("artifact_digest") or ""),
-                "task_id": str(payload.get("task_id") or ""),
-                "workflow_plan_event_id": str(payload.get("workflow_plan_event_id") or ""),
-                "actor": ev.actor,
-            }
-            tid = str(payload.get("task_id") or "").strip()
-            if tid and tid not in linked_task_ids:
-                linked_task_ids.append(tid)
-
-    ordered = [revisions[k] for k in sorted(revisions.keys())]
-    latest = ordered[-1] if ordered else None
-    latest_rev = int(latest["revision"]) if latest else 0
-
-    for item in ordered:
-        rev = int(item["revision"])
-        app = approvals.get(rev)
-        if app and _clean_digest(app.get("artifact_digest")) == _clean_digest(item.get("artifact_digest")):
-            item["approval_state"] = "approved" if rev == latest_rev else "superseded"
-            item["approval"] = app
-        else:
-            item["approval_state"] = "draft" if rev == latest_rev else "superseded"
-            item["approval"] = None
-
-    approved_latest = approvals.get(latest_rev) if latest_rev else None
-    latest_approved = bool(
-        latest
-        and approved_latest
-        and _clean_digest(approved_latest.get("artifact_digest")) == _clean_digest(latest.get("artifact_digest"))
-    )
-    approval_state = "approved" if latest_approved else ("draft" if latest else "none")
+    ordered = prd_revisions(events, project_id, thread_id)
+    latest = next((row for row in reversed(ordered) if not row["withdrawn"]), None)
+    approved = [row["approval"] for row in ordered if row["approval"]]
+    linked_task_ids = list(dict.fromkeys(a["task_id"] for a in approved if a["task_id"]))
+    latest_rev = latest["revision"] if latest else 0
+    approval_state = latest["approval_state"] if latest else "none"
 
     return {
         "schema_version": "main-bot-prd-list.v1",
@@ -215,12 +200,49 @@ def list_thread_prds(
         "latest_revision": latest_rev,
         "latest": latest,
         "approval_state": approval_state,
-        "approved_revision": latest_rev if latest_approved else (max(approvals.keys()) if approvals else 0),
-        "approved_digest": str(approved_latest.get("artifact_digest") or "") if latest_approved else "",
+        "approved_revision": approved[-1]["revision"] if approved else 0,
+        "approved_digest": latest["artifact_digest"] if approval_state == "approved" else "",
         "revisions": ordered,
         "linked_task_ids": linked_task_ids,
         "detected_prd_files": _detect_workspace_prd_files(project_root),
     }
+
+
+def validate_publication(
+    events: list[ZfEvent], listing: dict[str, Any], conversation_id: str, turn_id: str,
+    key: str, fingerprint: str, revises_revision: int, revises_digest: str, source_event_id: str,
+) -> dict[str, Any] | None:
+    project_id, thread_id = listing["project_id"], listing["thread_id"]
+    latest = listing["latest"]
+    if any(r["conversation_id"] not in {"", conversation_id} for r in listing["revisions"]):
+        raise MainBotPrdError(409, "prd_origin_mismatch", "PRD conversation does not match")
+    if turn_id and not any(
+        (e.type == "kanban.agent.reply" or (e.type == "kanban.agent.turn.started" and e.id == source_event_id))
+        and e.origin in {"", "kernel"}
+        and e.payload.get("turn_id") == turn_id and e.payload.get("project_id") == project_id
+        and e.payload.get("thread_key") == thread_id and e.payload.get("conversation_id") == conversation_id
+        for e in events
+    ):
+        raise MainBotPrdError(409, "prd_origin_mismatch", "PRD turn does not belong to this conversation")
+    for event in reversed(events):
+        if event.type != MAIN_BOT_PRD_PUBLISHED_EVENT or event.origin not in {"", "kernel"}:
+            continue
+        body = event.payload
+        if (body.get("publication_key") != key or body.get("project_id") != project_id
+                or body.get("thread_id") != thread_id):
+            continue
+        # Clients predating idempotency keys can only replay the most recent identical publication.
+        if not key and (not latest or event.id != latest["event_id"] or body.get("publication_digest") != fingerprint):
+            continue
+        if body.get("publication_digest") != fingerprint:
+            raise MainBotPrdError(409, "prd_intent_conflict", "Publication already bound to a different draft")
+        previous = next(r for r in listing["revisions"] if r["event_id"] == event.id)
+        return {"ok": True, "project_id": project_id, "thread_id": thread_id, **previous}
+    if revises_revision or revises_digest:
+        if (not latest or latest["revision"] != revises_revision
+                or _clean_digest(revises_digest) != _clean_digest(latest["artifact_digest"])):
+            raise MainBotPrdError(409, "prd_revision_stale", "Refresh the PRD before revising")
+    return None
 
 
 def publish_main_bot_prd(
@@ -235,6 +257,11 @@ def publish_main_bot_prd(
     markdown: str = "",
     source_path: str = "",
     turn_id: str = "",
+    idempotency_key: str = "",
+    revises_revision: int = 0,
+    revises_digest: str = "",
+    metadata: dict[str, Any] | None = None,
+    source_event_id: str = "",
     actor: str = "web",
 ) -> dict[str, Any]:
     """Atomically store a Main Bot PRD revision as a digest-bound sidecar and emit event."""
@@ -256,11 +283,24 @@ def publish_main_bot_prd(
 
     events = writer.event_log.read_all()
     listing = list_thread_prds(
-        state_dir, events, project_id=project_id, thread_id=thread_id, project_root=project_root,
+        state_dir, events, project_id=project_id, thread_id=thread_id,
     )
-    next_rev = int(listing["latest_revision"]) + 1
+
+    fingerprint = hashlib.sha256(json.dumps(
+        [title, rel_source, raw_md, turn_id, revises_revision, revises_digest, metadata],
+        ensure_ascii=False,
+    ).encode()).hexdigest()
+    key = f"turn:{turn_id}" if turn_id else f"manual:{idempotency_key}" if idempotency_key else ""
+    replay = validate_publication(
+        events, listing, conversation_id, turn_id, key, fingerprint, revises_revision, revises_digest, source_event_id,
+    )
+    if replay:
+        return replay
+    next_rev = max((row["revision"] for row in listing["revisions"]), default=0) + 1
+    metadata = metadata or {}
+
     resolved_title = str(title or "").strip() or _extract_title(raw_md, fallback=f"PRD v{next_rev}")
-    slug = _safe_slug(thread_id)
+    slug = _safe_slug(thread_id) + "-" + hashlib.sha256(f"{project_id}:{thread_id}".encode()).hexdigest()[:16]
     rel_ref = f"artifacts/main-bot-prd/{slug}-v{next_rev}.json"
 
     body_doc = {
@@ -293,6 +333,7 @@ def publish_main_bot_prd(
     ev = writer.emit(
         MAIN_BOT_PRD_PUBLISHED_EVENT,
         actor=actor,
+        causation_id=source_event_id or None,
         payload=redact_obj({
             "schema_version": MAIN_BOT_PRD_SCHEMA_VERSION,
             "project_id": project_id,
@@ -305,6 +346,13 @@ def publish_main_bot_prd(
             "artifact_digest": artifact_digest,
             "byte_count": byte_count,
             "turn_id": turn_id,
+            "publication_key": key,
+            "publication_digest": fingerprint,
+            "revises_revision": revises_revision,
+            "summary": _extract_summary(raw_md, resolved_title, str(metadata.get("summary") or "")),
+            "acceptance": metadata.get("acceptance") or _extract_acceptance_criteria(raw_md),
+            "exclusions": metadata.get("exclusions") or [],
+            "changes": str(metadata.get("changes") or "")[:280],
         }),
     )
     return {
@@ -350,6 +398,7 @@ def _hydrate_prd_doc(
         or doc.get("schema_version") != MAIN_BOT_PRD_SCHEMA_VERSION
         or str(doc.get("project_id") or "") != project_id
         or str(doc.get("thread_id") or "") != thread_id
+        or (entry.get("conversation_id") and doc.get("conversation_id") != entry["conversation_id"])
         or int(doc.get("revision") or 0) != int(entry["revision"])
     ):
         raise MainBotPrdError(409, "prd_identity_mismatch", "PRD sidecar identity mismatch")
@@ -360,6 +409,43 @@ def _hydrate_prd_doc(
     return doc, markdown, int(hydrated.byte_count)
 
 
+def _prd_routing(markdown: str, config: ZfConfig | None, *, approved: bool, task: Task | None = None) -> dict[str, Any]:
+    policy = recommend_prd_routing(markdown, prd_approved=approved)
+    metadata = flow_metadata_for(config, "prd")
+    if metadata.get("flow_kind") == "prd" and metadata.get("topology") == "light":
+        from zf.runtime.light_prd_admission import light_prd_conflict, light_prd_limits
+
+        limits = light_prd_limits(config)
+        # A draft can be previewed before its file declaration is validated at approval.
+        declarations = _scope_declarations(markdown)
+        scope = list(dict.fromkeys(re.findall(r"`([^`]+)`", declarations[0]))) if len(declarations) == 1 else []
+        if task:
+            conflict = light_prd_conflict(limits, task.contract.acceptance_criteria, task.contract.scope)
+        else:
+            conflict = light_prd_conflict(limits, _extract_acceptance_criteria(markdown), scope)
+        if conflict:
+            # Scan and review policy belong to the registered candidate at configuration review.
+            for key in ("recommended_plan_role", "recommended_plan_review", "recommended_skip_scan"):
+                policy.pop(key, None)
+            policy.update(flow_topology="fanout", recommended_plan_mode="full",
+                          light_conflict=conflict, reason=conflict["message"])
+            return policy
+        policy.update(flow_topology="light", recommended_skip_scan=True, recommended_skip_flow_discovery=True,
+                      reason="Light PRD dispatches one task directly to implementation, Verify and Judge.")
+        for key in ("recommended_plan_mode", "recommended_plan_role", "recommended_plan_review"):
+            policy.pop(key, None)
+    elif config and policy["recommended_plan_mode"] == "full":
+        plan = next((stage for stage in config.workflow.stages if stage.id == "prd-plan"), None)
+        if plan and len(plan.roles) == 1:
+            policy["recommended_plan_role"] = plan.roles[0]
+            if metadata.get("skip_scan") and (metadata.get("plan_review") or {}).get("mode") == "none":
+                policy.update(
+                    recommended_skip_scan=True, recommended_plan_review="none",
+                    reason=f"{plan.roles[0]} reads the PRD and code directly and produces a full plan and task map.",
+                )
+    return policy
+
+
 def preview_main_bot_prd(
     state_dir: Path,
     events: list[ZfEvent],
@@ -368,6 +454,7 @@ def preview_main_bot_prd(
     thread_id: str,
     revision: int,
     digest: str = "",
+    config: ZfConfig | None = None,
 ) -> dict[str, Any]:
     """Return a digest-verified full PRD preview with Product/Engineering read views & revision diff."""
     listing = list_thread_prds(state_dir, events, project_id=project_id, thread_id=thread_id)
@@ -381,8 +468,15 @@ def preview_main_bot_prd(
         state_dir, entry, project_id=project_id, thread_id=thread_id, purpose="main-bot-prd-preview",
     )
     diff_from_previous = ""
-    if revision > 1:
-        prev_entry = next((r for r in listing["revisions"] if int(r["revision"]) == int(revision) - 1), None)
+    previous = entry["revises_revision"] or next((
+        r["revision"] for r in reversed(listing["revisions"])
+        if r["revision"] < revision and not r["withdrawn"] and not r["approval"]
+        and entry["source_path"] and entry["source_path"] == r["source_path"]
+    ), 0)
+    diff_status = "initial"
+    if previous:
+        diff_status = "unavailable"
+        prev_entry = next((r for r in listing["revisions"] if r["revision"] == previous), None)
         if prev_entry is not None:
             try:
                 _, prev_md, _ = _hydrate_prd_doc(
@@ -392,19 +486,20 @@ def preview_main_bot_prd(
                     difflib.unified_diff(
                         prev_md.splitlines(),
                         markdown.splitlines(),
-                        fromfile=f"PRD v{revision - 1}",
+                        fromfile=f"PRD v{previous}",
                         tofile=f"PRD v{revision}",
                         lineterm="",
                     )
                 )
                 diff_from_previous = "\n".join(diff_lines)
+                diff_status = "changed" if diff_lines else "unchanged"
             except MainBotPrdError:
                 diff_from_previous = ""
 
     body = doc.get("body") if isinstance(doc.get("body"), dict) else {}
     approval_state = str(entry.get("approval_state") or "draft")
-    routing_now = recommend_prd_routing(markdown, prd_approved=(approval_state == "approved"))
-    routing_if_approved = recommend_prd_routing(markdown, prd_approved=True)
+    routing_now = _prd_routing(markdown, config, approved=approval_state == "approved")
+    routing_if_approved = _prd_routing(markdown, config, approved=True)
     return {
         "schema_version": MAIN_BOT_PRD_PREVIEW_SCHEMA_VERSION,
         "project_id": project_id,
@@ -421,6 +516,10 @@ def preview_main_bot_prd(
         "markdown": markdown,
         "read_views": prd_view_index(markdown),
         "diff_from_previous": diff_from_previous,
+        "diff_status": diff_status,
+        "previous_revision": previous,
+        "withdrawn": entry["withdrawn"],
+        "withdrawable": entry["withdrawable"],
         "routing_recommendation": routing_now,
         "routing_if_approved": routing_if_approved,
         "readiness": {
@@ -445,6 +544,35 @@ def _select_owner_role(config: ZfConfig | None) -> str:
     return "planner"
 
 
+def _scope_declarations(markdown: str) -> list[str]:
+    return re.findall(
+        r"(?mi)^[ \t]*(?:[-*] )?(?:Allowed files[：:]|允许修改的文件仅为)[ \t]*(.*)$", markdown,
+    )
+
+
+def _light_write_scope(markdown: str, root: Path) -> list[str]:
+    """Honor an explicit literal file list. The source document is a read input."""
+    declarations = _scope_declarations(markdown)
+    if not declarations:
+        return []  # Inherit the approved target root, as for CLI Light requests.
+    if len(declarations) != 1 or not re.fullmatch(
+        r"`[^`]+`(?:\s*(?:、|，|,|和|and)\s*`[^`]+`)*[。.]?\s*", declarations[0],
+    ):
+        raise MainBotPrdError(422, "invalid_prd_scope", "Provide one list of literal project files")
+    paths = re.findall(r"`([^`]+)`", declarations[0])
+    for name in paths:
+        if (not re.fullmatch(r"[\w. /-]+", name) or name.strip() != name
+                or any(part in {"", ".", "..", ".git"} for part in name.split("/"))):
+            raise MainBotPrdError(422, "invalid_prd_scope", "Expected a relative project file")
+        try:
+            path = project_path(root, name, field="allowed file")
+        except PathGuardError as exc:
+            raise MainBotPrdError(422, "invalid_prd_scope", str(exc)) from exc
+        if path.is_dir():
+            raise MainBotPrdError(422, "invalid_prd_scope", "Expected a file, got a directory")
+    return list(dict.fromkeys(paths))
+
+
 def approve_main_bot_prd(
     state_dir: Path,
     project_root: Path,
@@ -459,6 +587,7 @@ def approve_main_bot_prd(
     artifact_digest: str,
     task_id: str = "",
     auto_match_workflow: bool = True,
+    rematch_event_id: str | None = None,
     actor: str = "web",
 ) -> dict[str, Any]:
     """Approve a digest-bound PRD, bind/create a strict-compliant Task, and publish a workflow route Plan.
@@ -468,8 +597,13 @@ def approve_main_bot_prd(
     events = writer.event_log.read_all()
     listing = list_thread_prds(state_dir, events, project_id=project_id, thread_id=thread_id)
     latest = listing.get("latest")
+    if rematch_event_id is not None:
+        latest = next((r for r in listing["revisions"] if r["revision"] == revision
+                       and r["approval_state"] == "approved"), None)
     if latest is None:
         raise MainBotPrdError(404, "prd_not_found", "No published PRD found for this thread")
+    if latest["conversation_id"] and latest["conversation_id"] != conversation_id:
+        raise MainBotPrdError(409, "prd_origin_mismatch", "PRD conversation does not match")
     if int(revision) != int(latest["revision"]):
         raise MainBotPrdError(
             409,
@@ -488,8 +622,15 @@ def approve_main_bot_prd(
 
     # Idempotent replay if already approved for this exact (revision, digest)
     existing_app = latest.get("approval")
-    if isinstance(existing_app, dict) and existing_app.get("approval_event_id"):
+    if rematch_event_id is not None:
+        if not existing_app or existing_app["workflow_plan_event_id"] != rematch_event_id:
+            raise MainBotPrdError(409, "stale_plan", "Review the current approved PRD and its matching plan")
+        if rematch_event_id and not existing_app["workflow_deferred"]:
+            raise MainBotPrdError(409, "active_plan", "Resume the existing workflow plan")
+        task_id = existing_app["task_id"]
+    elif existing_app:
         return {
+            **existing_app,
             "ok": True,
             "status": "already_approved",
             "project_id": project_id,
@@ -507,6 +648,7 @@ def approve_main_bot_prd(
         state_dir, latest, project_id=project_id, thread_id=thread_id, purpose="main-bot-prd-approve",
     )
     title = str(latest.get("title") or "PRD")
+    objective = _extract_summary(markdown, title, latest["summary"])
     source_path = str(latest.get("source_path") or "")
     canonical_digest = str(latest["artifact_digest"])
     canonical_ref = str(latest["artifact_ref"])
@@ -515,6 +657,13 @@ def approve_main_bot_prd(
     task_store = TaskStore(state_dir / "kanban.json")
     bound_task: Task | None = task_store.get(task_id.strip()) if task_id.strip() else None
     task_event_id = ""
+    if task_id and not existing_app and any(
+        e.type == MAIN_BOT_PRD_APPROVED_EVENT and e.payload.get("task_id") == task_id.strip()
+        and e.payload.get("artifact_digest") != canonical_digest for e in events
+    ):
+        raise MainBotPrdError(409, "prd_task_mismatch", "The task already belongs to another PRD revision")
+    if rematch_event_id is not None and not bound_task:
+        raise MainBotPrdError(409, "missing_task", "The approved PRD task is unavailable")
     if bound_task is None:
         short_id = _clean_digest(canonical_digest)[:8].upper()
         new_tid = f"TASK-PRD-{short_id}"
@@ -522,7 +671,11 @@ def approve_main_bot_prd(
         if existing is not None:
             bound_task = existing
         else:
-            scope = [source_path] if source_path else ["docs/prd/"]
+            from zf.runtime.light_flow import light_anchor_verification, light_flow_metadata
+
+            light = (light_flow_metadata(config, flow_kind="prd") or {}).get("flow_kind") == "prd"
+            scope = (_light_write_scope(markdown, project_root) if light
+                     else [source_path] if source_path else ["docs/prd/"])
             criteria = _extract_acceptance_criteria(markdown)
             bound_task = Task(
                 id=new_tid,
@@ -530,10 +683,12 @@ def approve_main_bot_prd(
                 status="todo",
                 priority=2,
                 contract=TaskContract(
-                    behavior=_extract_summary(markdown, title),
-                    verification="Verify implementation, tests, and browser/runtime checks satisfy the approved PRD.",
+                    behavior=objective,
+                    verification=(light_anchor_verification(config) if light else
+                                  "Verify implementation, tests, and browser/runtime checks satisfy the approved PRD."),
                     scope=scope,
                     acceptance="; ".join(criteria),
+                    acceptance_criteria=criteria,
                     verification_tiers=["static"],
                     owner_role=_select_owner_role(config),
                     product_contract_ref=source_path or canonical_ref,
@@ -553,7 +708,7 @@ def approve_main_bot_prd(
                 },
             )
             task_event_id = task_ev.id
-    else:
+    elif rematch_event_id is None:
         if isinstance(bound_task.contract, TaskContract):
             if not bound_task.contract.product_contract_ref:
                 bound_task.contract.product_contract_ref = source_path or canonical_ref
@@ -563,12 +718,17 @@ def approve_main_bot_prd(
     # Auto-match eligible workflow routes from zf.yaml without starting any worker
     workflow_plan_event_id = ""
     workflow_plan_warning = ""
+    workflow_preview: dict[str, Any] = {}
     matched_routes: list[str] = []
-    routing_rec = recommend_prd_routing(markdown, prd_approved=True)
-    if auto_match_workflow and config is not None:
+    route_blockers: list[str] = []
+    routing_rec = _prd_routing(markdown, config, approved=True, task=bound_task)
+    if auto_match_workflow and routing_rec.get("light_conflict"):
+        workflow_plan_warning = routing_rec["reason"]
+    elif auto_match_workflow and config is not None:
         catalog = workflow_route_catalog(config)
         routes = list(catalog.get("routes") or [])
         plan_options: list[dict[str, Any]] = []
+        delivery_options: list[dict[str, Any]] = []
         # Prefer PRD delivery route first for approved PRDs, then other eligible routes
         sorted_routes = sorted(
             routes,
@@ -582,7 +742,8 @@ def approve_main_bot_prd(
             route_id = str(route.get("route_id") or "").strip()
             if not route_id:
                 continue
-            if workflow_route_task_eligibility_error(route, bound_task):
+            if reason := workflow_route_task_eligibility_error(route, bound_task):
+                route_blockers.append(f"{route_id}: {reason}")
                 continue
             params: dict[str, Any] = {
                 "target_root": str(project_root.resolve()),
@@ -597,6 +758,7 @@ def approve_main_bot_prd(
                 params["source_ref"] = canonical_ref
             is_fast_prd = (
                 str(route.get("kind") or "") == "prd"
+                and route.get("flow_topology") != "light"
                 and str(routing_rec.get("recommended_prd_readiness") or "") == "approved"
             )
             if is_fast_prd:
@@ -610,17 +772,16 @@ def approve_main_bot_prd(
                 surface = str(routing_rec.get("detected_change_surface") or "auto")
                 if surface and surface != "auto":
                     params["change_surface"] = surface
-            objective = _extract_summary(markdown, title)
             missing = workflow_route_missing_parameters(route, objective=objective, parameters=params)
             if missing:
+                route_blockers.append(f"{route_id}: missing {', '.join(missing)}")
                 continue
-            is_recommended = len(plan_options) == 0
             label = str(route.get("label") or route_id)
             kind_label = str(route.get("kind") or "workflow")
             if is_fast_prd:
                 desc_roles = [
                     r for r in (route.get("roles") or [])
-                    if r not in {"product-scan", "tech-scan", "planner", "plan-critic"}
+                    if r not in {"orchestrator", "product-scan", "tech-scan", "planner", "plan-critic"}
                     and not (routing_rec.get("recommended_skip_flow_discovery") and r == "flow-discovery")
                 ]
                 desc = (
@@ -636,11 +797,25 @@ def approve_main_bot_prd(
                 "id": f"route-{len(plan_options) + 1}",
                 "label": f"{label} ({kind_label})",
                 "description": desc,
-                "recommended": is_recommended,
+                "recommended": False,
+                "guidance": {
+                    "source": "Approved PRD route matching",
+                    "evidence": [f"PRD v{latest['revision']} · {canonical_ref} · {canonical_digest}",
+                                 f"zf.yaml · {route_id} · {catalog['config_digest']}"],
+                    "fit": (f"Deliver the approved acceptance criteria for {bound_task.id}." if kind_label == "prd"
+                            else f"Use {label} for {objective}."),
+                    "benefit": ("Prepare a delivery plan bound to the approved PRD." if kind_label == "prd"
+                                else str(route.get("description") or desc)),
+                    "cost": desc,
+                    "steps": ["Preview this route and check its parameters.", "Review the launch proposal before starting."],
+                    "reconsider": "Recheck this route if the approved PRD, task scope or registered configuration changes.",
+                },
                 "route_id": route_id,
                 "objective": objective,
                 "parameters": params,
             })
+            if kind_label == "prd":
+                delivery_options.append(plan_options[-1])
             matched_routes.append(route_id)
             # `build_task_workflow_plan_request` strictly accepts 2..3 total options;
             # reserve 1 slot for the safe `defer` ("Hold for now") option so 3+ route
@@ -649,12 +824,21 @@ def approve_main_bot_prd(
                 break
 
         if plan_options:
+            if len(delivery_options) == 1:
+                delivery_options[0]["recommended"] = True
             plan_options.append({
                 "id": "defer-route",
                 "label": "Hold for now",
                 "description": "Keep PRD approved and Task created without selecting a Workflow route yet.",
                 "recommended": False,
                 "mode": "defer",
+                "guidance": {
+                    "fit": "The owner wants to decide later.",
+                    "benefit": "Preserve the approved requirements and existing task.",
+                    "cost": "Delivery waits for a new route selection.",
+                    "steps": ["Record the deferral.", "Reopen the approved PRD to match routes again."],
+                    "reconsider": "Return when the owner is ready to choose a workflow.",
+                },
             })
             raw_workflow_plan = {
                 "question": f"Approved PRD '{title}' ({bound_task.id}) — which Workflow route should we preview & run?",
@@ -671,9 +855,14 @@ def approve_main_bot_prd(
                     "conversation_id": conversation_id,
                     "thread_id": thread_id,
                     "originating_message_event_id": str(latest["event_id"]),
+                    "turn_id": latest["turn_id"],
                 },
             )
             if workflow_plan is not None:
+                if rematch_event_id:
+                    previous_plan = next((e for e in events if e.id == rematch_event_id), None)
+                    if previous_plan:
+                        workflow_plan["revision"] = int(previous_plan.payload["request"]["revision"]) + 1
                 workflow_plan = normalize_plan_request_revision(
                     writer.event_log.read_all(),
                     workflow_plan,
@@ -696,10 +885,16 @@ def approve_main_bot_prd(
                 }
                 writer.append(plan_event)
                 workflow_plan_event_id = plan_event.id
+                workflow_preview = redact_obj(workflow_plan["options"][0]["submit_payload"])
 
+    if auto_match_workflow and not workflow_plan_event_id:
+        workflow_plan_warning = workflow_plan_warning or " · ".join(route_blockers[:4]) or (
+            "No eligible workflow with complete inputs. Review configuration and retry matching."
+        )
     approval_ev = writer.emit(
-        MAIN_BOT_PRD_APPROVED_EVENT,
+        REMATCHED if existing_app else MAIN_BOT_PRD_APPROVED_EVENT,
         actor=actor,
+        causation_id=latest["event_id"],
         task_id=bound_task.id,
         payload=redact_obj({
             "schema_version": MAIN_BOT_PRD_SCHEMA_VERSION,
@@ -714,6 +909,8 @@ def approve_main_bot_prd(
             "task_id": bound_task.id,
             "workflow_plan_event_id": workflow_plan_event_id,
             "matched_routes": matched_routes,
+            "workflow_plan_warning": workflow_plan_warning,
+            "full_prd_recommended": bool(routing_rec.get("light_conflict") and auto_match_workflow),
         }),
     )
     return {
@@ -725,10 +922,13 @@ def approve_main_bot_prd(
         "title": title,
         "artifact_ref": canonical_ref,
         "artifact_digest": canonical_digest,
-        "approval_event_id": approval_ev.id,
+        "approval_event_id": existing_app["approval_event_id"] if existing_app else approval_ev.id,
+        "actor": existing_app["actor"] if existing_app else approval_ev.actor,
+        "ts": existing_app["ts"] if existing_app else approval_ev.ts,
         "task_id": bound_task.id,
         "workflow_plan_event_id": workflow_plan_event_id,
         "workflow_plan_warning": workflow_plan_warning,
+        "workflow_preview": workflow_preview,
         "matched_routes": matched_routes,
         "routing_recommendation": routing_rec,
     }

@@ -24,6 +24,14 @@ def _capture(store: AgentArtifactStore, data: bytes, *, child: str = "child-a") 
     )[0]
 
 
+def test_plan_preview_without_system_markdown_mapping(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("mimetypes.guess_type", lambda name: (None, None))
+    plan, _ = AgentArtifactStore(tmp_path).capture_bytes(
+        project_id="p", logical_name="plan.md", data=b"# Proposal", media_type="application/octet-stream",
+    )
+    assert plan["media_type"] == "text/markdown"
+
+
 def test_versions_are_immutable_and_publish_does_not_touch_task_state(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()

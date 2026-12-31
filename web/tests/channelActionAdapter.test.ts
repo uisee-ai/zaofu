@@ -250,6 +250,11 @@ assert(
   "Channel handoff must use the controlled Agent route",
 );
 assert(
+  submitted.every(({payload}) => payload.permission_profile === "read_only"
+    && !payload.dangerous_ack && !payload.conversation_id && payload.thread_key === "kanban:project-handoff"),
+  "planning must let the server resolve the bound chat without acknowledging elevated access",
+);
+assert(
   submitted[0]?.payload.idempotency_key === submitted[1]?.payload.idempotency_key,
   "repeated canonical handoff clicks must reach the server with one stable identity",
 );
@@ -295,3 +300,9 @@ let publicationRejected = false;
 try { await publicationAdapter.requestSynthesis("feature/api", undefined, fileSelection); }
 catch (error) { publicationRejected = String(error).includes("Source changed"); }
 assert(publicationRejected && Number(synthesisRefreshes) === 2, "rejected publication refreshes durable errors and stays actionable instead of opening an empty PRD");
+
+workflowDetail.provider_runs = [{ run_id: "pending-now", run_generation: 2, request_id: "r2", status: "pending" }];
+await adapter.cancelProviderRun("pending-now");
+const pending = submitted.at(-1);
+assert(pending?.action === "channel-drain-replies" && pending.payload.cancel_request_id === "r2"
+  && pending.payload.run_generation === 2 && pending.payload.run_id === "pending-now", "cancel the exact queued turn");

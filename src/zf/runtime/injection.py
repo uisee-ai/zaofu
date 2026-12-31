@@ -6,12 +6,13 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from zf.core.config.schema import ZfConfig, RoleConfig
+from zf.core.config.schema import RoleConfig, ZfConfig
 from zf.core.feature.schema import Feature
 from zf.core.skills.provenance import SkillLockEntry
 from zf.core.task.schema import Task
 from zf.runtime.cli_command import zf_cli_cmd
 from zf.runtime.orchestrator_agent_role import is_configured_orchestrator_role
+from zf.runtime.skill_briefing import OPTIONAL_SKILL_GUIDANCE
 
 
 @dataclass
@@ -205,13 +206,7 @@ def generate_role_instructions(
             sections.extend(auto_lines)
             sections.append("")
         if demand_lines:
-            sections.append("## Load-On-Demand Skills")
-            sections.append(
-                "These skills are available for this role as references. Load "
-                "one only when the current task needs it:"
-            )
-            sections.extend(demand_lines)
-            sections.append("")
+            sections.extend(["## Load-On-Demand Skills", *demand_lines, "", OPTIONAL_SKILL_GUIDANCE, ""])
         sections.extend(_backend_skill_discipline_lines(role))
 
     # Event commands

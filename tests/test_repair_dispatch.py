@@ -54,11 +54,21 @@ def test_branch_name_is_safe_and_attempt_tagged():
 def test_briefing_carries_scope_verification_and_skill():
     req = pending_repair_dispatches([_req_ev("fp", 1)])[0]
     briefing = build_repair_briefing(req)
-    assert "zf-self-repair" in briefing
+    assert "yoke/zf-self-repair/SKILL.md" in briefing
     assert "src/zf/**" in briefing
     assert "pytest tests/test_x.py" in briefing
     assert "never merge on red" in briefing.lower()
     assert "do not push" in briefing.lower()
+
+
+@pytest.mark.parametrize("folder", ["yoke", "skills"])
+def test_repair_targets_the_isolated_checkout_catalog(tmp_path, folder):
+    method = tmp_path / folder / "zf-self-repair/SKILL.md"
+    method.parent.mkdir(parents=True)
+    method.write_text("# repair")
+    req = pending_repair_dispatches([_req_ev("fp", 1)])[0]
+    briefing = build_repair_briefing(req, worktree=tmp_path)
+    assert f"Read {folder}/zf-self-repair/SKILL.md in this isolated checkout." in briefing
 
 
 def test_immutable_repair_contract_rejects_scope_and_plan_drift(tmp_path):

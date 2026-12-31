@@ -27,6 +27,26 @@ def test_controller_pins_local_yoke_instead_of_implicit_driver_fallback(tmp_path
     assert data["skill_sources"] == [{"name": "yoke", "path": str(tmp_path / "yoke"), "mode": "readonly"}]
 
 
+def test_legacy_controller_follows_yoke_only_experiment(tmp_path: Path):
+    (tmp_path / "yoke").mkdir()
+    data = {"skill_sources": [{"name": "zaofu-skills", "path": "/old/skills", "mode": "readonly"}]}
+    _apply_autoresearch_controller_overrides(data, cfg=AutoresearchRunConfig(worktree=tmp_path), run_id="diagnosis")
+    assert data["skill_sources"] == [{"name": "zaofu-skills", "path": str(tmp_path / "yoke"), "mode": "readonly"}]
+
+
+def test_legacy_controller_uses_consolidated_launcher_when_experiment_has_no_catalog(tmp_path, monkeypatch):
+    from zf.autoresearch import orchestrator
+
+    launcher = tmp_path / "launcher"
+    (launcher / "yoke").mkdir(parents=True)
+    (launcher / "yoke/publication.json").write_text("{}")
+    monkeypatch.setattr(orchestrator, "repo_root", lambda: launcher)
+    data = {"skill_sources": [{"name": "zaofu-skills", "path": "/old/skills"}]}
+    cfg = AutoresearchRunConfig(worktree=tmp_path / "experiment")
+    _apply_autoresearch_controller_overrides(data, cfg=cfg, run_id="diagnosis")
+    assert data["skill_sources"] == [{"name": "zaofu-skills", "path": str(launcher / "yoke")}]
+
+
 def test_explicit_zero_token_budget_survives_inner_template(tmp_path):
     data = {"workflow": {"run_limits": {"token_budget": 10_000_000}}}
     cfg = AutoresearchRunConfig(worktree=tmp_path, token_budget=0)

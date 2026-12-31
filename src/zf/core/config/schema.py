@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from zf.core.config.browser import BrowserConfig
+from zf.core.config.browser_recovery import BrowserRecoveryConfig, ReaderBrowserConfig
 from zf.core.config.durable_mailbox import DurableMailboxConfig
 from zf.core.config.host_verification import HostVerificationConfig
+from zf.core.config.execution_preflight import ExecutionPreflightConfig
 from zf.core.config.task_publication import TaskPublicationConfig
 
 from dataclasses import dataclass, field, fields
@@ -21,8 +24,14 @@ class ProjectConfig:
     # provision 后在 worktree 内执行。内容属项目语义(pnpm install /
     # uv sync ...),kernel 只负责执行、超时、幂等与失败上浮。
     setup_script: str = ""
+    setup_steps: list[str] = field(default_factory=list)
+    teardown_script: str = ""
+    teardown_timeout_seconds: int = 60
     setup_inputs: list[str] = field(default_factory=list)
     setup_scope: str = "workspace"
+    setup_trust_policy: str = "trust"  # trust | approve | local_only
+    local_setup_script: str = ""
+    python_setup_extras: list[str] = field(default_factory=lambda: ["dev"])
     terminal_providers: list[str] = field(default_factory=list)
 
 
@@ -126,7 +135,9 @@ class ExecutionProfileLimitsConfig:
     max_depth: int = 0
     timeout_seconds: float = 0.0
     max_usage_samples: int = 0
+    max_provider_turns: int = 0
     token_budget: int = 0
+    non_cache_token_budget: int = 0
     cost_budget_usd: float = 0.0
 
     def __post_init__(self) -> None:
@@ -146,9 +157,17 @@ class ExecutionProfileLimitsConfig:
             raise ValueError(
                 "execution profile max_usage_samples must be between 0 and 1000"
             )
+        if not 0 <= self.max_provider_turns <= 10_000:
+            raise ValueError(
+                "execution profile max_provider_turns must be between 0 and 10000"
+            )
         if not 0 <= self.token_budget <= 10_000_000:
             raise ValueError(
                 "execution profile token_budget must be between 0 and 10000000"
+            )
+        if not 0 <= self.non_cache_token_budget <= 10_000_000:
+            raise ValueError(
+                "execution profile non_cache_token_budget must be between 0 and 10000000"
             )
         if not 0 <= self.cost_budget_usd <= 10_000:
             raise ValueError(
@@ -345,6 +364,7 @@ class RoleConfig:
     name: str = ""
     backend: str = "python"
     role_kind: str = "auto"  # auto | writer | reader
+    reader_workspace_tier: str = "auto"  # auto | source_only | runnable | exclusive
     # Flow-generated roles are bound to their declaring route. Empty keeps
     # manually declared control-plane and legacy roles resident.
     flow_kind: str = ""  # "" | issue | prd | refactor | workflow
@@ -1000,7 +1020,10 @@ class WorkflowRunLimitsConfig:
 
     timeout_seconds: float = 0.0
     token_budget: int = 0
+    non_cache_token_budget: int = 0
     cost_budget_usd: float = 0.0
+    max_provider_turns: int = 0
+    max_diagnostic_runs: int = 0
 
     def __post_init__(self) -> None:
         if not 0 <= self.timeout_seconds <= 86_400:
@@ -1011,9 +1034,21 @@ class WorkflowRunLimitsConfig:
             raise ValueError(
                 "workflow.run_limits.token_budget must be between 0 and 100000000"
             )
+        if not 0 <= self.non_cache_token_budget <= 100_000_000:
+            raise ValueError(
+                "workflow.run_limits.non_cache_token_budget must be between 0 and 100000000"
+            )
         if not 0 <= self.cost_budget_usd <= 10_000:
             raise ValueError(
                 "workflow.run_limits.cost_budget_usd must be between 0 and 10000"
+            )
+        if not 0 <= self.max_provider_turns <= 100_000:
+            raise ValueError(
+                "workflow.run_limits.max_provider_turns must be between 0 and 100000"
+            )
+        if not 0 <= self.max_diagnostic_runs <= 1_000:
+            raise ValueError(
+                "workflow.run_limits.max_diagnostic_runs must be between 0 and 1000"
             )
 
 
@@ -1357,8 +1392,16 @@ class WorkdirConfig:
     # symlinked from project_root into every worktree so gate/verify commands
     # (run_tests.sh, tsc, npm) run natively. Missing sources are skipped.
     provision_paths: list[str] = field(default_factory=list)
+    # Isolated per-worktree copies (preferring CoW --reflink=auto) for mutable
+    # files/dirs like `.env.local` or seed data that must not mutate main checkout.
+    copy_paths: list[str] = field(default_factory=list)
+    copy_max_bytes: int = 512 * 1024 * 1024
     # Required outputs of provisioning/setup, checked before execution.
     required_paths: list[str] = field(default_factory=list)
+    # Reader workspace strategy: "role" (legacy per-role worktree) or
+    # "commit_snapshot" (ZF-SPEC-005 commit-keyed shared read-only snapshot pool).
+    reader_strategy: str = "role"  # role | commit_snapshot
+    snapshot_max_retained: int = 8
     # Content-addressed read-only input bundles (e.g. untracked PRD dirs) frozen
     # once under state_dir and symlinked into every worktree to avoid N-way copies.
     frozen_input_dirs: list[str] = field(default_factory=list)
@@ -1502,6 +1545,7 @@ class RuntimeRunManagerSourceRepairConfig:
     restart_policy: str = "never_during_active_run"
     restart_boundary: str = "terminal_or_operator_approved_checkpoint"
     replay_before_restart: bool = True
+    require_recovery_authorization: bool = False
     allow_paths: list[str] = field(default_factory=lambda: [
         "src/zf/**",
         "tests/**",
@@ -1683,10 +1727,19 @@ class RuntimeProviderHomeConfig:
 
 
 @dataclass
+class ProviderRecoveryConfig:
+    auto_resume_quota: bool = False
+    account_aliases: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class RuntimeConfig:
     durable_mailbox: DurableMailboxConfig = field(default_factory=DurableMailboxConfig)
     host_watchdog_seconds: float = 0.0  # opt-in external main-loop watchdog
     host_verification: HostVerificationConfig = field(default_factory=HostVerificationConfig)
+    reader_browser: ReaderBrowserConfig = field(default_factory=ReaderBrowserConfig)
+    browser_recovery: BrowserRecoveryConfig = field(default_factory=BrowserRecoveryConfig)
+    execution_preflight: ExecutionPreflightConfig = field(default_factory=ExecutionPreflightConfig)
     task_publication: TaskPublicationConfig = field(default_factory=TaskPublicationConfig)
     workdirs: WorkdirConfig = field(default_factory=WorkdirConfig)
     provider_home: RuntimeProviderHomeConfig = field(default_factory=RuntimeProviderHomeConfig)
@@ -1713,6 +1766,7 @@ class RuntimeConfig:
     web_terminal: RuntimeWebTerminalConfig = field(
         default_factory=RuntimeWebTerminalConfig,
     )
+    provider_recovery: ProviderRecoveryConfig = field(default_factory=ProviderRecoveryConfig)
 
 
 @dataclass
@@ -1947,8 +2001,8 @@ class ChannelConfig:
     skill_guidance_policy: str = "full"
 
     def __post_init__(self) -> None:
-        if self.skill_guidance_policy not in ("full", "phase-v1"):
-            raise ValueError("channel.skill_guidance_policy must be full or phase-v1")
+        if self.skill_guidance_policy not in ("full", "phase-v1", "phase-v2"):
+            raise ValueError("channel.skill_guidance_policy must be full, phase-v1 or phase-v2")
         if (not isinstance(self.codex_model, str) or len(self.codex_model) > 200
                 or any(char.isspace() for char in self.codex_model)):
             raise ValueError("channel.codex_model must be a model identifier without whitespace")
@@ -2152,6 +2206,7 @@ class ZfConfig:
     skill_sources: list[SkillSourceConfig] = field(default_factory=list)
     cost: CostConfig = field(default_factory=CostConfig)
     observability: ObservabilityConfig = field(default_factory=ObservabilityConfig)
+    browser: BrowserConfig = field(default_factory=BrowserConfig)
     # G-COST-BLOCK-1: global hard cost cap. None = no cap.
     global_budget_usd: float | None = None
     # Global kill switch for dispatch-time hard budget enforcement.

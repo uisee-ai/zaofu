@@ -1,5 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
+async function refreshWorkspace(page: Page) {
+  const connection = page.getByRole("button", { name: /Workspace connection/ });
+  await connection.click();
+  const panel = page.getByRole("region", { name: "Dashboard data status" });
+  await panel.getByRole("button", { name: /^(Refresh workspace|Retry connection)$/ }).click();
+  await connection.click();
+  await expect(panel).toHaveCount(0);
+}
+
 function snapshot(project: string, title = `Task ${project}`) {
   return { seq: 10, generated_at: "2026-10-26T00:00:00Z", project: { project_id: project, name: project, root: "/fixture", state_dir: "/fixture/state" },
     tasks: [{ id: `TASK-${project}`, title, status: "in_progress", assigned_to: "dev-1", retry_count: 0, priority: 2, kanban_column: "in_progress" }],
@@ -96,7 +105,7 @@ test("Board displays derived card state before the other resources without enabl
     await expect(page.locator(".board-grid")).toContainText("Stored a");
     releaseCards();
     await expect(page.locator(".board-grid")).toContainText("Derived a");
-    await expect(page.getByTestId("board-tasks-loading-details")).toContainText("任务状态");
+    await expect(page.getByTestId("board-tasks-loading-details")).toContainText(/任务状态|Task status loaded/);
     const card = await page.locator('.task-card[data-task-id="TASK-a"]').boundingBox();
     const target = await page.locator('.board-column[data-column-id="ready"]').boundingBox();
     expect(card).not.toBeNull(); expect(target).not.toBeNull();
@@ -137,7 +146,7 @@ test("Board keeps the last derived card generation through errors and refreshes 
     await page.clock.fastForward(5100);
     await expect.poll(() => reads).toBeGreaterThan(1);
     await expect(page.locator(".board-grid")).toContainText("Derived revision 1");
-    await expect(page.getByTestId("board-tasks-loading-details")).toContainText("上次结果");
+    await expect(page.getByTestId("board-tasks-loading-details")).toContainText(/上次结果|Showing the previous result/);
     fail = false; revision = 2;
     await page.clock.fastForward(5100);
     await expect(page.locator(".board-grid")).toContainText("Derived revision 2");
@@ -190,7 +199,7 @@ test("Board preserves stored tasks on projection errors and rejects late bootstr
     await page.getByRole("button", { name: "Tasks", exact: true }).click();
     await expect(page.locator(".board-grid")).toContainText("Stored b");
     release();
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refreshWorkspace(page);
     await expect(page.locator(".board-grid")).toContainText("Stored b");
     await expect(page.locator(".board-grid")).not.toContainText("Stored a");
     await expect(page.getByTestId("board-tasks-loading-details")).toBeVisible();
@@ -294,10 +303,11 @@ test("Board displays before workspace and health, and late health cannot restore
     await expect(page.getByText("Loading board…", { exact: true })).toHaveCount(0);
     releaseWorkspace();
     revision = 2;
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refreshWorkspace(page);
     await expect(page.locator(".board-grid")).toContainText("Revision 2");
     releaseHealth();
-    await expect(page.locator(".topbar-activity")).toContainText("1 active");
+    await page.getByRole("button", { name: /Workspace connection/ }).click();
+    await expect(page.getByRole("region", { name: "Dashboard data status" })).toContainText("1 active");
     await expect(page.locator(".board-grid")).toContainText("Revision 2");
     expect(snapshotPaths.every(path => path.endsWith("/snapshot/board"))).toBe(true);
   } finally { releaseWorkspace(); releaseHealth(); }
@@ -318,7 +328,7 @@ test("project switch and delayed Board refresh keep the current project's task",
     await expect(page.locator(".board-grid")).toContainText("Task a");
     await expect(page.getByLabel("Project", { exact: true })).toHaveValue("a");
     hold = true;
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refreshWorkspace(page);
     await expect.poll(() => seen).toBe(true);
     await page.getByLabel("Project", { exact: true }).selectOption("b");
     await page.getByRole("button", { name: "Tasks", exact: true }).click();
@@ -347,6 +357,8 @@ test("Overview keeps its summary cards while using the body-free task snapshot",
   page.on("request", req => { if (req.url().includes("/snapshot/")) paths.push(new URL(req.url()).pathname); });
   await page.goto("/?project=a&page=project");
   await expect(page.locator(".overview-metrics .workspace-stat")).toHaveCount(5);
+  await expect(page.locator(".workspace-tools").getByRole("button")).toHaveCount(2);
+  await expect(page.locator(".workspace-tools .lucide-refresh-cw")).toHaveCount(0);
   await expect(page.locator(".overview-metrics .workspace-stat").filter({ hasText: "Work Queue" }).locator("strong")).toHaveText("1");
   expect(paths.length).toBeGreaterThan(0);
   expect(paths.every(path => path.endsWith("/snapshot/board"))).toBe(true);
@@ -396,7 +408,9 @@ test("Observability keeps its metrics and refreshes through its scoped snapshot"
   await expect(traceCount).toHaveText("1");
   await expect(page.locator(".projection-summary-grid")).toContainText("25%");
   revision = 2;
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.locator(".workspace-tools")).not.toContainText(/synced|Workspace connected|Reconnecting/i);
+  await expect(page.locator(".workspace-tools").getByRole("button")).toHaveCount(2);
+  await refreshWorkspace(page);
   await expect(traceCount).toHaveText("2");
   await expect(page.locator(".projection-summary-card")).toHaveCount(6);
   expect(paths.length).toBeGreaterThanOrEqual(2);
@@ -507,4 +521,57 @@ test("Traces refresh the index and selected details on SSE without losing values
   await page.evaluate(() => (window as any).__pushMetricEvent(14));
   await expect(page.getByLabel("Trace summary")).toContainText("14 events");
   await expect.poll(() => spanReads).toBeGreaterThan(previousSpanReads);
+});
+
+test("Features can read local links before the full board without paging through deliveries", async ({ page }) => {
+  await mockApi(page);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const task = { ...snapshot("a").tasks[0], contract: {
+    work_item_kind: "feat", feature_id: "", source_key: "", parent_task_id: "",
+  } };
+  let deliveries = 0;
+  page.on("request", request => { if (new URL(request.url()).pathname.endsWith("/deliveries")) deliveries++; });
+  await page.route("**/projects/a/board-tasks?work_items=true", route => route.fulfill({
+    json: { ...taskBootstrap("a"), features: [], tasks: [{ ...task, title: "Stored feature" }] },
+  }));
+  await page.route("**/projects/a/snapshot/board", async route => {
+    await pending;
+    await route.fulfill({
+      json: { ...snapshot("a"), tasks: [{ ...task, title: "Updated feature" }] },
+    }).catch(() => {});
+  });
+  try {
+    await page.goto("/?project=a&page=features");
+    await expect(page.locator(".wi-results")).toContainText("Stored feature");
+    release();
+    await expect(page.locator(".wi-results")).toContainText("Updated feature");
+    expect(deliveries).toBe(0);
+  } finally { release(); }
+});
+
+test("Workflow titles precede the live list and search reaches rows beyond the first page", async ({ page }) => {
+  await mockApi(page);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const rows = Array.from({ length: 105 }, (_, index) => ({
+    request_id: "request-" + index, objective: "Live workflow " + index, status: "running",
+  }));
+  await page.route("**/projects/a/workflow-titles", route => route.fulfill({
+    json: { derived_state: "pending", items: [{ request_id: rows[0].request_id, objective: "Stored title" }] },
+  }));
+  await page.route("**/projects/a/workflow-requests?observations=true", async route => {
+    await pending;
+    await route.fulfill({ json: { items: rows } }).catch(() => {});
+  });
+  await page.route("**/projects/a/workflow-archive", route => route.fulfill({ json: snapshot("a") }));
+  try {
+    await page.goto("/?project=a&page=workflows");
+    await expect(page.locator(".wfi-row")).toContainText("Stored title");
+    release();
+    await expect(page.locator(".wfi-row")).toHaveCount(80);
+    await page.locator(".wfi input[type=search]").fill("Live workflow 104");
+    await expect(page.locator(".wfi-row")).toHaveCount(1);
+    await expect(page.locator(".wfi-row")).toContainText("Live workflow 104");
+  } finally { release(); }
 });

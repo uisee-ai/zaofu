@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from zf.core.events.writer import EventWriter
+from zf.core.skills.provenance import project_skill_path
 from zf.core.state.atomic_io import atomic_write_text
 from zf.core.state.locks import locked_path
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
@@ -42,7 +43,7 @@ def build_skill_retain_proposal(
     _assert_skill_retain_eligible(row)
     candidate = _asset_candidate(state_dir, row)
     name = str(candidate["skill_name"])
-    target = project_root / "skills" / name / "SKILL.md"
+    target = project_skill_path(project_root, name)
     current_digest = _source_digest(target, skill_name=name)
     expected = str((row.get("activation") or {}).get("previous_digest") or "")
     if expected != current_digest and not (not expected and not target.exists()):
@@ -60,7 +61,7 @@ def build_skill_retain_proposal(
         "asset_version": version,
         "expected_asset_revision": int(row["revision"]),
         "skill_name": name,
-        "target_ref": f"skills/{name}/SKILL.md",
+        "target_ref": _relative(target, project_root),
         "expected_current_digest": current_digest,
         "candidate_digest": str(candidate["content_digest"]),
         "candidate_content": str(candidate["content"]),
@@ -210,7 +211,7 @@ def apply_skill_retain_proposal(
         raise EvolutionContractError("Skill retain asset revision is stale")
     if str(row.get("digest") or "") != str(candidate["content_digest"]):
         raise EvolutionContractError("Skill retain candidate digest drift")
-    expected_target = f"skills/{name}/SKILL.md"
+    expected_target = _relative(project_skill_path(project_root, name), project_root)
     expected_parity = [
         f".codex/skills/{name}/SKILL.md",
         f".claude/skills/{name}/SKILL.md",
@@ -223,6 +224,8 @@ def apply_skill_retain_proposal(
         project_root / expected_target,
         *(project_root / item for item in expected_parity),
     ]
+    if any(not path.resolve().is_relative_to(project_root) for path in targets):
+        raise EvolutionContractError("Skill retain target escapes project")
     lock_path = state_dir / "evolution" / "skill-source-apply.lock"
     with locked_path(lock_path):
         current = _source_digest(targets[0], skill_name=name)

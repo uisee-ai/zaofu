@@ -100,6 +100,21 @@ def configured_repair_mode(config: object | None) -> str:
     return mode if mode in {"proposal_only", "bounded_repair"} else "proposal_only"
 
 
+def supervised_repair_candidates(config: object | None) -> bool:
+    """Explicitly allow isolated candidate testing with an operator-only merge."""
+    trigger = getattr(getattr(config, "autoresearch", None), "trigger_policy", None)
+    manager = getattr(getattr(config, "runtime", None), "run_manager", None)
+    policy = getattr(manager, "source_repair", None)
+    return (getattr(trigger, "enabled", False) is True
+            and getattr(trigger, "mode", None) == "supervised"
+            and configured_repair_mode(config) == "bounded_repair"
+            and getattr(policy, "enabled", False) is True
+            and getattr(policy, "publish_candidate", False) is True
+            and getattr(policy, "mode", None) == "isolated_worktree"
+            and getattr(policy, "apply_policy", None) == "proposal_only"
+            and getattr(policy, "restart_policy", None) == "never_during_active_run")
+
+
 def auto_repair_consumer_enabled(
     config: object | None = None,
     env: dict[str, str] | None = None,

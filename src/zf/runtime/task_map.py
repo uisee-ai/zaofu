@@ -200,11 +200,13 @@ def validate_task_map_payload(
             command = str(item["command"])
             for error in _verification_command_errors(command):
                 errors.append(f"{task_id}.{field_name} {error}")
-            for error in _verification_scope_errors(
+            for error in verification_command_safety.selected_test_errors(raw, command, tasks_raw):
+                errors.append(f"{task_id}.{field_name} {error}")
+            for error in verification_scope_errors(
                 raw,
                 command,
                 plan_scope_paths,
-                relative_roots=_relative_path_roots(payload),
+                payload=payload,
             ):
                 errors.append(f"{task_id}.{field_name} {error}")
         if _string_list(raw.get("allowed_paths")) and not str(
@@ -552,6 +554,8 @@ def _verification_command_errors(command: str) -> list[str]:
         ]
     early_errors = [
         *_single_quoted_bash_c_errors(text),
+        *verification_command_safety.evidence_script_errors(text),
+        *verification_command_safety.inline_python_errors(text),
         *verification_command_safety.escape_sensitive_inline_eval_errors(text),
         *_unquoted_glob_filter_errors(text),
         *_unquoted_path_glob_errors(text),
@@ -793,12 +797,12 @@ def _shared_convention_errors(
     return out
 
 
-def _verification_scope_errors(
+def verification_scope_errors(
     raw: dict[str, Any],
     command: str,
     plan_scope_paths: list[str] | None = None,
     *,
-    relative_roots: list[str] | None = None,
+    payload: dict[str, Any],
 ) -> list[str]:
     allowed_paths = _string_list(raw.get("allowed_paths"))
     if not allowed_paths:
@@ -812,6 +816,7 @@ def _verification_scope_errors(
     ]
     if not scope_paths:
         return []
+    relative_roots = _relative_path_roots(payload)
     out: list[str] = []
     for path_ref in _command_path_refs(command):
         if not _path_ref_covered(

@@ -457,6 +457,10 @@ def _normalize_receipts(
             "exit_code": int(receipt.get("exit_code", 0 if status == "passed" else 1)),
             "evidence_refs": _string_list(receipt.get("evidence_refs")),
         }
+        if status == "passed" and normalized["exit_code"] != 0:
+            raise ImplSelfCheckError(f"command receipt {receipt_id} passed with nonzero exit code")
+        if status == "passed" and receipt.get("tests_run") == 0:
+            raise ImplSelfCheckError(f"command receipt {receipt_id} selected zero tests")
         if normalized["command_digest"] != str(spec.get("command_digest") or ""):
             raise ImplSelfCheckError(f"command receipt {receipt_id} digest mismatch")
         if normalized["target_commit"] != target_commit:

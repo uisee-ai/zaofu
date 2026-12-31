@@ -92,6 +92,7 @@ def test_doctor_provider_flags_unsupported_network_namespace(monkeypatch, capsys
     assert "codex_version: codex 1.2.3" in out
     assert "sandbox: unsupported" in out
     assert "restricted sandbox preflight failed" in out
+    assert "docs/manual/quickstart.en.md" in out
 
 
 def test_doctor_uses_actual_sandbox_even_when_unshare_would_fail(monkeypatch, capsys):

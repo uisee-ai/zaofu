@@ -42,6 +42,7 @@ async function setup(page: Page, unlocked = true, consolidating = false) {
     } else await route.continue();
   });
   await page.goto(`/?page=channels&channel=${channelId}`);
+  await page.getByTestId("channel-progress-toggle").click();
   await page.getByTestId("channel-flow-discussion").click();
   const card = page.getByTestId("channel-fact-scope-control");
   await expect(card).toContainText(question);

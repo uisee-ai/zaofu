@@ -1,411 +1,292 @@
-# ZaoFu Architecture Overview
+# How ZaoFu delivers a change
 
-[中文](architecture.md) · [Concept index](concepts/README.en.md)
+[中文](architecture.md) · [Quickstart](quickstart.en.md) · [Home](../../README.md)
 
-> For operators and contributors who need runtime boundaries. First-time users
-> should begin with the
-> [first verified delivery](getting-started/first-verified-delivery.en.md).
-> This page follows current code and tests and does not generalize the
-> historical three-layer safe-team model.
+Imagine asking **Main Agent** to add **Undo** after archiving a note.
+The button works once in a demo. What happens on a second click?
+Which version passed that test? Did that version reach the target branch?
 
-## 1. Product Position
+ZaoFu keeps the answers connected across agent sessions. Agents read the
+project, propose a plan, write code and judge the result. The **runtime kernel**
+checks permissions, dispatches work and records which evidence applies to
+each version. You choose the scope of work and the delivery policy.
 
-ZaoFu is an AI Agent Delivery Control Plane and Coding Harness for long-horizon
-software delivery. It brings Goal, Task, Agent, code, tests, evidence, recovery,
-and human decisions into one observable, recoverable, auditable delivery system.
+## The system at a glance
 
-ZaoFu does not replace Codex, Claude Code, or another provider agent. Providers
-keep semantic judgment, code implementation, and tool execution. ZaoFu owns the
-deterministic runtime boundary and team delivery state.
-
-```text
-idea / PRD / issue / refactor
-  -> intake / confirmed goal
-  -> approved workflow / task map
-  -> contracted agent attempts
-  -> independent verification
-  -> goal closure / completion gate
-  -> owner delivery or bounded terminal blocker
-```
-
-![Animated overview of Project, Workflow, Delivery, and the Recovery Loop](assets/concept-delivery-control-loop.webp)
-
-## 2. Five Architecture Pillars
-
-ZaoFu is a delivery system built from five engineering mechanisms rather than
-a loose collection of Agents:
-
-| Pillar | Problem it solves | Current boundary |
-|---|---|---|
-| Goal Engineering | Fix a requirement as Goal, Claims, Acceptance, Non-goals, and completion definition | Task done does not automatically close the Goal |
-| Graph Engineering | Compile a Goal into Workflow, Task Map, dependencies, waves, fanout, barriers, and evidence producers | Agents produce the semantic graph; the Kernel executes only an admitted graph |
-| Swarm Engineering | Let roles, providers, and Workers research, implement, verify, and aggregate in parallel | Bounded fanout/fan-in; no unlimited recursive recruitment or state-machine bypass |
-| Loop Engineering | Converge through verification, rework, replan, recovery, and completion | Every loop has attempt, budget, evidence, and termination bounds |
-| Harness Engineering | Govern context, tools, worktrees, events, state, artifacts, security, and observability | Provider Agents never own canonical state |
-
-Together they answer what to build, how to decompose it, who should execute it,
-how it should converge, and what proves completion. Graph, Swarm, and Loop all
-operate inside the same Harness authority boundary rather than creating their
-own task truth.
-
-## 3. Layered Runtime Authority
-
-ZaoFu is neither pure event sourcing nor a system where one JSON file owns every
-fact.
-
-| Layer | Carrier | Authority | Legal writer |
-|---|---|---|---|
-| Control plane | `zf.yaml` | topology, roles, policy, budget, safety, and `project.state_dir` | human or controlled config tool |
-| Occurrence ledger | `events.jsonl` plus archive segments | occurrence, ordering, causation, verdict, and refs | sanctioned `EventWriter` / `EventLog` path |
-| Current state | Task, Feature, Session, RoleSession, TaskAttempt stores | current status, assignment, lease, and attempt | Kernel store/helper |
-| Complete semantics | artifacts, sidecars, accepted packages | plans, Task Maps, results, evidence, and large payloads | atomic sanctioned writer |
-| Query projection | SQLite, Trace, Graph, Loop, Web summaries | query, aggregation, visualization, and freshness | projector/read-model builder |
-| Active transport | SSE, LiveDeltaBus, provider streams | ephemeral deltas | transport/runtime |
-
-Key boundaries:
-
-- an event may prove an action occurred and reference its result while the full body lives in a sidecar;
-- TaskStore answers current Task state while EventLog proves a transition and its causation;
-- a required artifact is not a disposable projection;
-- SQLite, Graph, Trace, and Web pages are rebuildable and cannot write scheduler truth;
-- not every canonical store can currently be rebuilt from `events.jsonl` alone.
-
-## 4. Semantic Decision And Deterministic Execution Planes
-
-ZaoFu separates open-ended Agent judgment from reliable Runtime execution:
-
-```mermaid
-flowchart LR
-  subgraph control["Control Plane + Admitted Semantics"]
-    direction TB
-    CONFIG["zf.yaml<br/>topology / roles / policy / budget / state_dir"]
-    PREFLIGHT["Load / Validate / Preflight<br/>Frozen Effective Config"]
-    SURFACE["CLI / Web / Feishu / Channel / Kanban Agent"]
-    INTENT["Requirement / PRD / Issue / Refactor"]
-    SEMANTIC["Agent + Skill<br/>Goal / Plan / FlowSpec / Task Map"]
-    PROPOSAL["Typed Proposal / Artifact"]
-    HOLD{"Approval<br/>required?"}
-    OWNER["Preview / Approve / Reject"]
-    ACCEPTED["Accepted Artifact<br/>Run Contract / Generation"]
-    CONFIG --> PREFLIGHT
-    SURFACE --> INTENT --> SEMANTIC --> PROPOSAL --> HOLD
-    HOLD -- "yes" --> OWNER
-    OWNER -- "approve" --> ACCEPTED
-    HOLD -- "no" --> ACCEPTED
-  end
-
-  subgraph kernel["Deterministic Kernel Runtime"]
-    direction TB
-    EVENTS["EventWriter / EventLog<br/>append occurrence / causation / verdict / ref"]
-    WATCH["EventWatcher<br/>wake-worthy event / periodic tick"]
-    ORCH["WorkflowRuntimeCoordinator.run_once()"]
-    ROUTE["Registered Topology / Profile<br/>dependency / readiness / WIP / barrier"]
-    ADMIT["Mechanical Admission<br/>schema / identity / currentness / scope / budget"]
-    ATTEMPT["WorkflowOperation / TaskAttempt<br/>generation / lease / dispatch"]
-    TERMINAL["Completion Gate<br/>or Bounded Terminal Disposition"]
-    EVENTS --> WATCH --> ORCH --> ROUTE
-    ROUTE -- "dispatch" --> ADMIT --> ATTEMPT
-    ROUTE -- "close / block" --> TERMINAL
-  end
-  ACCEPTED -- "accepted event / ref" --> EVENTS
-  PREFLIGHT -- "effective config" --> ROUTE
-
-  subgraph edge["Provider Execution Edge"]
-    direction TB
-    TRANSPORT["tmux / stream-json / Provider Transport"]
-    WORKER["Contracted Role Worker<br/>briefing + required context"]
-    RESULT["Typed Result / Evidence<br/>zf emit -> next EventLog occurrence"]
-    TRANSPORT --> WORKER --> RESULT
-  end
-  ATTEMPT --> TRANSPORT
-
-  subgraph authority["State Authority And Rebuildable Projections"]
-    direction TB
-    STORES["Canonical Stores"]
-    ARTIFACTS["Artifacts / Sidecars"]
-    PROJECTIONS["Trace / Graph / Loop / SQLite"]
-    DELIVERY["Web / CLI / Feishu Delivery"]
-    STORES --> PROJECTIONS
-    ARTIFACTS --> PROJECTIONS
-    PROJECTIONS --> DELIVERY
-  end
-  ORCH -. "Store helpers" .-> STORES
-  RESULT -. "complete body / evidence" .-> ARTIFACTS
-  EVENTS --> PROJECTIONS
-  TERMINAL --> DELIVERY
-
-  subgraph recovery["Exception And Recovery Side Path"]
-    direction TB
-    ADVISOR["Semantic Exception<br/>Agent triage / replan proposal<br/>re-enters after next-generation admission"]
-    SUPERVISOR["Supervisor"]
-    RM["Run Manager"]
-    ACTION["ControlledActionService<br/>sanctioned event / new attempt / post-verify"]
-    AUTO["Autoresearch<br/>diagnosis / repair proposal"]
-    SUPERVISOR --> RM --> ACTION
-    RM -- "Complex diagnosis" --> AUTO
-  end
-  ROUTE -. "semantic gap" .-> ADVISOR
-  EVENTS -. "stall / operational signal" .-> SUPERVISOR
-```
-
-Human approval in this diagram is a profile/policy branch rather than a fixed
-stage in every Workflow. The deterministic runtime class is now named
-`WorkflowRuntimeCoordinator`; `Orchestrator` remains a compatibility alias for
-the same class. Current code includes two default-off
-execution extensions: configured OA semantic checkpoints and PRD/Issue/Refactor
-Task Pipeline v4 canaries. Both reuse the same Kernel, EventLog, Stores,
-Artifacts, and controlled-action boundary instead of creating another state
-machine. Worker results and approved recovery actions can re-enter the next
-EventWatcher reconciliation only through sanctioned event/artifact paths.
-
-| Actor | Current responsibility |
-|---|---|
-| Kernel / Python `WorkflowRuntimeCoordinator` | config loading, identity, mechanical dispatch, schema/gates, replay, transitions, and external effects; `Orchestrator` is a compatibility alias |
-| Worker Agents and Skills | planning, implementation, review, verification, diagnosis, and product judgment; report typed results or intent only |
-| configured `orchestrator` role Agent | defaults to `exception_advisor`; an explicit `semantic_control` profile may make shadow/blocking judgments at registered checkpoints, but it never owns dispatch, Task/Run state, or external effects |
-| Supervisor | observe, correlate, and raise attention; no direct repair |
-| Run Manager | own operational liveness, choose bounded recovery, and require post-verification |
-| Autoresearch | reproduce repeated harness fingerprints and propose isolated diagnosis/repair |
-| ControlledActionService | apply approved, auditable deterministic side effects |
-| Web / CLI / Feishu | read projections, submit intent, and request token-gated controlled actions |
-
-The deterministic Python `WorkflowRuntimeCoordinator` and an Agent role named
-`orchestrator` are different objects. Current code keeps the former as the
-Product Flow happy-path coordinator. The OA P0-P15 harness is wired, but its real canary is
-still on HOLD. Projects without explicit configuration continue to use
-`exception_advisor`; a canary blocking checkpoint is not a production default.
-
-## 5. Two Orchestration Modes
-
-### Product Flow
-
-For PRD, Issue, Refactor, Research, and long-horizon product delivery:
-
-```text
-typed event/artifact
-  -> Kernel topology/profile route
-  -> deterministic WIP/role/worker dispatch
-  -> Worker result/evidence
-  -> mechanical gate/reducer
-  -> exceptional semantic triage/replan proposal
-  -> ControlledActionService applies an approved action
-```
-
-The Kernel owns happy-path dispatch from the approved topology/profile. Agents
-decide project semantics, plans, and solutions. The Kernel does not hard-code
-acceptance, scan methods, or product judgment in Python.
-
-### Legacy Safe-Team
-
-An explicit compatibility profile may let a Layer 2 Agent decompose goals,
-synthesize contracts, and assign before Kernel validation and mechanical
-transition. This is useful for compatibility, teaching, or manual orchestration;
-it is not global Product Flow ownership.
-
-Documentation, tests, and extensions must name the mode they target.
-
-## 6. Controlled Multi-Agent And Swarm Execution
-
-ZaoFu supports swarms as a **bounded, typed, observable swarm**. Multiple
-Agents can work in parallel, verify independently, and aggregate results while
-every child, Task, and attempt retains identity, scope, budget, context, and
-evidence. The Kernel remains the only scheduling state machine.
-
-### Current Support Matrix
-
-| Capability layer | Current status | Runtime boundary |
-|---|---|---|
-| Multi-role Channel Group | Implemented | People and Agents use natural conversation or explicit `multi_lens`; Owner confirms the PRD, and discussion never auto-creates a Task or starts a Workflow |
-| Reader fanout/fan-in | Implemented | Read-only roles research or scan in parallel and aggregate through `wait_for_all` or a synth contract |
-| Writer fanout | Implemented | Independent Task Map tasks use isolated branches/worktrees; conflict, scope, and candidate admission fail closed |
-| Task Map waves and lanes (v3) | Implemented and still default | The Kernel releases work from dependencies, waves, WIP, and currentness rather than a lead Agent manually dispatching every step |
-| Static replicas and compatible role autoscaling | Implemented, configuration required | `zf.yaml` sets bounds; Runtime uses ready Tasks, cooldown, and worker health, while a dirty worktree blocks retirement |
-| On-demand Worker lifecycle | Implemented, provider resume support required | Dormant roles activate before dispatch and may suspend after settlement and idle admission |
-| Cross-provider collaboration | Implemented | Codex, Claude Code, and other configured backends can be assigned by role; independent verification does not trust implementer prose |
-| Provider-native compound children | Opt-in Research pilot | Only the root is a ZaoFu protocol actor; the current pilot is read-only, depth one, and limited to four children that cannot create canonical Tasks |
-| OA semantic checkpoints | Harness implemented, release HOLD | Only explicit profiles enable them; normal Task handoff adds no OA turn and the Kernel keeps sole dispatch authority |
-| Task-centric elastic Stage Worker Pool (v4) | Implementation complete, default off, rollout NO-GO | Canaries separate Task Pipeline identity from physical Worker Slots; only explicit PRD/Issue/Refactor shadow/blocking profiles may use it |
-| Research generation freshness | Deterministic implementation complete, real E2E pending | prompt, config, route, role, Task, and Run Contract freeze one generation; startup isolates stale generations |
-| Recovery Coordinator convergence | Candidate, not implemented | Supervisor and Run Manager remain separate components and cannot be operated as one current endpoint |
-| OpenCode Provider SPI | Candidate, not implemented | Current public Provider paths must not claim an OpenCode native session |
-
-The current topology/profile can compose the following execution shapes as a
-DAG. They are not a fixed Reader -> Writer -> Verifier pipeline that every
-Workflow must traverse:
+This guide follows a product requirements document (PRD) through **Product Flow**,
+the kernel-managed path for project work. The example illustrates one possible
+task breakdown. A small change can stay in Chat.
 
 ```mermaid
 flowchart TB
-  READY["Kernel Ready Set<br/>admitted topology + dependency + WIP"] --> SHAPE{"Registered Stage Shape"}
-
-  SHAPE --> SINGLE["Single Role Stage"]
-  SINGLE --> ONE["One Contracted Worker Attempt"]
-
-  SHAPE --> RF["Reader Fanout"]
-  RF --> R1["Read-only Child A"]
-  RF --> R2["Read-only Child B"]
-  RF --> RN["Read-only Child N"]
-  R1 --> RS["wait_for_all / Synth Contract"]
-  R2 --> RS
-  RN --> RS
-
-  SHAPE --> WF["Scoped Writer Fanout"]
-  WF --> W1["Task A<br/>scope + isolated worktree"]
-  WF --> W2["Task B<br/>scope + isolated worktree"]
-  WF --> WN["Task N<br/>scope + isolated worktree"]
-  W1 --> CANDIDATE["Candidate Assembly<br/>scope / conflict / currentness admission"]
-  W2 --> CANDIDATE
-  WN --> CANDIDATE
-
-  SHAPE --> VF["Verifier / Judge Fanout"]
-  VF --> V1["Tests on Exact Target"]
-  VF --> V2["Coverage / Parity Evidence"]
-  VF --> VN["Independent Thin Judge"]
-  V1 --> VA["Evidence Aggregate"]
-  V2 --> VA
-  VN --> VA
-
-  ONE --> OUTCOME["Typed Outcome + Artifact Refs"]
-  RS --> OUTCOME
-  CANDIDATE --> OUTCOME
-  VA --> OUTCOME
-  OUTCOME --> REDUCER["Kernel Reducer / Barrier / Gate"]
-  REDUCER -- "continue" --> NEXT["Next Ready Operation<br/>returns to Kernel Ready Set"]
-  REDUCER -- "semantic gap" --> REPLAN["Bounded Rework / Replan<br/>returns as new admitted generation"]
-  REDUCER -- "Goal Claims satisfied" --> COMPLETE["Completion Gate / Delivery"]
-  REDUCER -- "bounded terminal failure" --> BLOCKED["Owner-visible Blocker"]
+  UI["Dashboard · Main Agent"] -->|Request| API["FastAPI"]
+  API -->|Authorized action| K["Runtime kernel"]
+  C["Project · zf.yaml"] --> K
+  K -->|Dispatch| A["Agents in Git worktrees"]
+  A -->|Results and evidence| K
+  K --> D["Events, state and artifacts"]
+  D --> V["Work items · Loop · Traces"]
+  V -.-> UI
 ```
 
-One profile may feed a Reader aggregate into the next Stage or let a Candidate
-trigger exact-target verification. That ordering comes from the admitted DAG,
-not from a hard-coded global barrier in this diagram. v3 Writer fanout by itself
-does not imply persistent Task Pipeline identity. Only an explicit v4 profile
-enables the Task-local pipeline and reusable Worker Slots below:
+The workspace registers repositories. Each project has its own
+`zf.yaml` for roles, workflows, permissions, budgets and delivery policy.
+The project also chooses its runtime data directory with `project.state_dir`.
+Switching projects changes which configuration, repository and history you see.
 
-```text
-Task A: Impl -> Task Verify -> Integration Admission -> serial Candidate Integration
-              | failed -> bounded Task A rework
-              | passed -> Impl slot may serve Task C immediately
+Five engineering concerns shape the path from a request to a result.
 
-all admitted Task receipts
-  -> freeze exact Candidate
-  -> Global Candidate Verify / Discovery / Goal Closure
+| Design question | Mechanism | Example |
+| --- | --- | --- |
+| What counts as success? | Goal Engineering | Undo restores exactly one note. |
+| Which work depends on other work? | Graph Engineering | The combined test needs both storage and UI changes. |
+| Who can work in parallel? | Swarm Engineering | Two writers own separate paths. |
+| What happens when a check fails? | Loop Engineering | A failing double-click test goes back for repair. |
+| What makes the result traceable? | Harness Engineering | Each attempt has a scope, version and evidence. |
+
+## 1. Goal Engineering
+
+### Turn a request into checks
+
+A conversation can surface edge cases. In **Team**, a reviewer might
+ask whether a double click creates a copy. A **Channel** can bring the
+discussion together. Capture the answer in the requirement so that a
+later verifier can find it without reading the entire conversation.
+
+| Acceptance criterion | A check that could support it |
+| --- | --- |
+| Restore the note in its original position within ten seconds. | Archive the middle note, undo after five seconds and compare the ordered IDs. |
+| A second click creates no duplicate. | Trigger Undo twice and count occurrences of the original ID. |
+| Leave the note archived after the deadline. | Advance the clock past ten seconds, try Undo and inspect the archive. |
+
+A **goal** describes the intended outcome. A **claim** is one part of
+that outcome that needs evidence. For workflows with goal tracking, the
+runtime [pins the claims](../../src/zf/runtime/goal_claim_set.py) and checks
+that mandatory claims survive a change of plan.
+
+A **task** assigns a unit of work. Its `contract` records the expected
+behavior, permitted paths, acceptance criteria and verification requirements.
+A task that adds the button can pass while the duplicate-click claim remains open.
+
+### Keep decisions separate
+
+1. **Confirm the requirement.** Check the criteria in the chosen PRD revision.
+   **Confirm & match** connects it to a task and available routes.
+2. **Review the execution plan.** Check roles, paths and the launch impact.
+   A scope limited to `docs/prd/` cannot cover the Undo implementation.
+   Ask for a revision before starting.
+3. **Check delivery permissions.** Some routes allow automatic delivery.
+   Others require a separate merge decision or produce a report only.
+
+The [start service](../../src/zf/runtime/workflow_start.py) previews routes
+and identifies proposals by their contents. When approval is required,
+it applies to the reviewed proposal. Scheduled work uses the
+[same route and permission checks](../../src/zf/runtime/schedule_executors.py).
+
+**Home** and **Inbox** link to the original decision in Chat. **Workflows**
+lists route decisions. Check the request version, available evidence, tradeoffs
+and steps for each route. A request can offer several options without a
+recommendation. Older recommendations may lack recorded evidence.
+
+For an open question, use **Other direction** to ask for clarification or a
+revised plan. Review your answer before confirming. The agent receives it
+in the original conversation. Only an explicit choice can authorize a preset
+action. Fixed approvals keep their original options.
+
+Check **Recorded decisions** in Chat or the receipt in **Inbox** for the saved
+answer and version. Check the run separately for execution status. A failed
+turn appears under **Needs attention** unless a decision is pending.
+
+## 2. Graph Engineering
+
+### Separate the route from a single execution
+
+A **workflow** defines the available stages and their dependencies.
+A **run** is one execution with its own ID. Its
+[run contract](../../src/zf/runtime/run_contract.py) records the effective
+configuration and input references at launch. On resume, the runtime can
+detect when an input has changed.
+
+The [task map](../../src/zf/runtime/task_map.py) breaks the goal into work
+that agents can perform. It links tasks to claims, dependencies, ownership
+and verification. Here is one way to divide the Undo feature after agreeing
+on the interface between storage and the UI.
+
+```mermaid
+flowchart TB
+  P["Agree on the restore operation"] --> S["Storage · restore once"]
+  P --> U["UI · expire the button"]
+  S --> I["Combine changes into a candidate"]
+  U --> I
+  I --> T["Test Undo on the candidate"]
+  T --> R["Review all three claims"]
 ```
 
-The v4 `verify_admitted` default is a zero-Agent-turn mechanical admission.
-High-risk `risk_review` is a separate, default-off canary. Local Task success
-never replaces global acceptance of the frozen exact Candidate, and a partial
-Candidate cannot auto-ship. Available examples live under
-`examples/prod/controller/*-task-pipeline-v4-canary*.yaml` and declare
-`preferred: false`.
+The graph lets the kernel identify work that is ready. It checks
+dependencies, the current plan version, capacity limits and available
+workers. A route can run independent tasks concurrently or put them
+in successive waves. A join waits for the results required by that route.
 
-### Controlled Dynamic Workflows
+If a shared interface has to change, the team can propose a new plan.
+The kernel validates the replacement and tracks its generation so a
+late result from an earlier plan cannot silently satisfy a new obligation.
 
-Dynamic does not mean arbitrary live graph mutation. The releasable path is:
+### What drives the graph?
 
-```text
-Requirement
-  -> Agent/Skill synthesizes a typed FlowSpec
-  -> graph/config diff + preflight
-  -> exact proposal approval
-  -> frozen effective config + Run Contract
-  -> Kernel executes registered operations and typed dependencies
+[Runtime startup](../../src/zf/cli/start.py) loads the project and starts
+the configured transports, such as tmux or stream-json.
+[EventWatcher](../../src/zf/runtime/watcher.py) reads new events. If a
+[batch contains a trigger](../../src/zf/cli/watched_batch.py), the kernel
+calls `WorkflowRuntimeCoordinator.run_once()`. Periodic checks also look for
+stalled work and opportunities to resume.
+
+The Python [coordinator](../../src/zf/runtime/orchestrator.py) also has the
+compatibility name `Orchestrator`. A configured agent named `orchestrator`
+may advise on exceptions. Product Flow keeps dispatch in the kernel.
+The legacy `safe-team` profile can delegate assignment decisions to an
+agent, subject to kernel validation.
+
+## 3. Swarm Engineering
+
+### Match the team to the work
+
+**Team** and **Swarm** in Chat support direct assignments and group reviews.
+The available [provider capabilities](../../src/zf/web/main_bot_providers.py)
+can differ between Chat and Team. Workflow roles use the project's own
+provider and execution settings.
+
+| Pattern | How the team works | What the kernel checks |
+| --- | --- | --- |
+| Parallel review | Readers investigate timing and duplicate clicks independently. | Required responses, timeout and aggregation policy |
+| Parallel implementation | Writers change storage and UI in separate Git worktrees. | Base revision, allowed paths and conflicts |
+| Independent verification | Another role tests the assembled candidate and reviews coverage. | Candidate identity, required checks and evidence references |
+
+[Writer admission](../../src/zf/runtime/writer_fanout_admission.py) checks
+for overlapping paths. If one writer owns `src/notes/` and another needs
+`src/notes/archive.py`, their scopes overlap. Give the shared file one
+owner or sequence the dependent changes.
+
+Combining the results produces a **candidate**, a specific version for
+review. Storage might correctly reject duplicates while the UI still
+renders a second note. Testing the combined version can catch that defect
+even if each writer's own tests passed.
+
+## 4. Loop Engineering
+
+### Follow a failure back to its cause
+
+A failed assertion and an interrupted worker need different responses.
+In **Loop**, open the relevant attempt and check its result and source
+events. The example below starts at candidate verification.
+
+```mermaid
+flowchart TB
+  V["Verify the candidate"] --> Q{"Outcome"}
+  Q -->|Test failed| F["Send failure to writer"]
+  F -->|Limit reached| H["Report the blocker"]
+  F -->|Rework allowed| N["Build a new candidate"]
+  N --> V
+  Q -->|Pass| G["Check claims and policy"]
+  Q -->|Interrupted| M["Assess recovery options"]
+  M -->|No safe retry| O["Ask for a decision"]
+  M -->|Recovery verified| V
 ```
 
-Changes to an active Run enter through controlled replan, a new generation, or
-a registered read-only continuation. An Agent cannot hot-edit `zf.yaml`, invent
-arbitrary handlers or events, or recruit unbounded recursive Agents. Stable
-controllers serve common PRD, Issue, and Refactor flows; static-safe Generic
-Workflow serves long-tail compositions.
+**Rework.** If two clicks restore two notes, the test result tells the
+writer what to fix. A changed candidate needs evidence that applies to
+that version. If the scope itself is wrong, a revised plan may be needed.
 
-### Swarm Invariants
+**Recovery.** If the verifier stops responding, [Supervisor](../../src/zf/runtime/supervisor_inspection.py)
+reports the condition. [Run Manager](../../src/zf/runtime/run_manager.py)
+chooses a permitted response and checks the outcome. It can request a
+[controlled action](../../src/zf/runtime/control_actions.py) to resume
+eligible work. Retry limits and lack of progress can leave a blocker
+for the operator. Check **Inbox** for pending decisions.
 
-- A child cannot directly write TaskStore, EventLog files, or Run terminal state; it submits sanctioned result/evidence.
-- Fanout carries parent, Run, generation, and child identity plus aggregation, timeout, and failure contracts.
-- Writers use explicit scope and isolated workdirs; the Kernel serializes or rejects shared/exclusive path conflicts.
-- A provider-native child is not another ZaoFu Agent or Task and cannot recurse past configured budget.
-- Autoscaling changes compatible instances only inside a `zf.yaml` role policy; it never mutates canonical topology.
-- Aggregate, Verify, or Judge prose cannot bypass Completion Gate and self-declare Goal completion.
+### How can I tell two attempts apart?
 
-## 7. Current Runtime Path
+A task can go through implementation, verification and rework. First note
+the run ID. Then select an attempt in **Loop** and open **Evidence**.
 
-```text
-zf start
-  -> load zf.yaml + project.state_dir
-  -> reconcile stale Research generations before transport startup
-  -> start tmux and/or stream-json transports and sidecars
-  -> EventWatcher tails events.jsonl
-  -> wake-worthy event calls WorkflowRuntimeCoordinator.run_once()
-  -> topology/profile selects mechanical next work
-     -> v3: declared stage/fanout/barrier route
-     -> v4 blocking canary: Task-local Impl/Verify/Integration operations
-  -> briefing + contract + required inputs reach worker
-  -> worker emits facts/results/evidence
-  -> reducers/gates update sanctioned state
-```
+| Identifier | What to look up |
+| --- | --- |
+| Attempt ID | A specific attempt within the task |
+| Event ID | The event that ended that attempt |
+| Trace ID | Related events in the trace |
 
-Periodic watcher ticks also drive liveness, continuation, projection refresh,
-and recovery scans. Starting tmux without the watcher may strand a long-running
-Workflow.
+Use **Compare** to inspect the roles, elapsed time and evidence for two
+attempts on the same task.
 
-## 8. Task, Workflow, And Run
+### What counts as delivered?
 
-- A Task is a canonical work unit with one `contract` for behavior, scope, acceptance, verification, and owner.
-- A Workflow is a registered topology/route, not Kernel control logic invented from chat.
-- Task Map connects Goal Claims, Tasks, dependencies, waves, scope, and evidence producers.
-- A dynamic Workflow first becomes a typed proposal and executes only after approval freezes it into the Run Contract.
-- TaskAttempt persists identity and lease before transport; late results must pass currentness checks.
-- Run freezes proposal, effective config, goal, and generation and converges to an exclusive terminal.
-- `Task done` is not Goal closure; Closure and Completion Gate re-check mandatory Claims.
+For workflows with goal tracking, the [completion gate](../../src/zf/runtime/goal_completion_gate.py)
+checks the claim evidence and the selected delivery policy. An independent
+reviewer judges whether the tests actually exercise Undo. The kernel checks
+that the results refer to the right run and version and satisfy the required
+structure and approvals.
 
-## 9. Delivery And Recovery Loops
+- **Report only** (`report_only`) produces a report without merging code.
+- **Ship candidate** (`ship_candidate`) delivers to the configured branch
+  when policy permits. A separate approval may be required.
+- A required [post-delivery check](../../src/zf/runtime/delivery_phase.py)
+  can keep the goal open after the merge.
 
-| Loop | Shape |
-|---|---|
-| Delivery | intake -> plan -> task map -> implementation -> verification -> Thin Judge -> completion gate -> ship |
-| Quality | contract -> typed result -> evidence gate -> pass / negative handoff |
-| Recovery | failure/stall -> Supervisor -> Run Manager -> controlled action -> post-verification |
-| Harness improvement | repeated fingerprint -> Autoresearch -> isolated proposal -> verify/apply |
-| Human approval | Plan hold -> approve/reject -> execute, repair, or stop |
+In **Work items → Workflows → Artifacts**, look for the **Completion receipt**.
+For a code delivery, compare **Shipped commit** with the target branch's
+history. The [receipt](../../src/zf/runtime/goal_completion_receipt.py)
+ties a completed run to its supporting events and evidence. The candidate
+and the final merge can have different commit IDs.
 
-Run continuation selects zero or one current operation per tick. Repeated
-no-progress recovery must converge to blocked with evidence instead of remaining
-active or retrying without bound.
+## 5. Harness Engineering
 
-## 10. Safety And Constraints
+### How an agent picks up a task
 
-- Workers and Agents report facts/intent only through `zf emit`, controlled CLI, artifacts, or controlled actions.
-- Integrations and Web do not write canonical business state directly.
-- Protected paths, scope, tool closure, budget, nonce/signature, and related controls follow `zf.yaml`.
-- Provider CLIs can change code and spend budget; validate, preflight, and review scope before real execution.
-- Operator tokens do not enter provider sessions.
-- Project-specific acceptance, parity, and semantic gates belong in skills, prompts, and artifacts; the Kernel enforces mechanical boundaries.
+A role describes a responsibility. A worker is an instance of that role.
+An **attempt** records one dispatch of the task. The runtime tracks the
+attempt and its lease separately from the [provider session](../../src/zf/core/state/role_sessions.py).
+This lets a verifier resume a conversation while the kernel still checks
+which attempt owns the result.
 
-Some security controls require explicit configuration. “Supported by code” does
-not mean “enabled in every Project.”
+The [briefing](../../src/zf/runtime/injection.py) supplies the task,
+context, required skills and evidence expectations. Skills describe methods.
+Permissions come from the project and the authorized action. A Git worktree
+separates file changes. The agent process still has its host permissions
+and can consume model quota.
 
-## 11. `project.state_dir`
+### Where to look for evidence
 
-The default `.zf/` is runtime state, not source code:
+Resolve `project.state_dir` from the project's `zf.yaml`. Relative paths
+start at the project root. Different records answer different questions.
 
-| Content | Type |
-|---|---|
-| `events.jsonl` | append-only occurrence ledger |
-| `kanban.json`, `feature_list.json` | canonical current stores |
-| `task_attempts.json`, session stores | attempt, lease, and session identity |
-| `artifacts/`, sidecars, accepted packages | complete semantics and evidence |
-| `projections/`, SQLite, Trace/Graph/Loop | rebuildable read models |
-| `workdirs/` | isolated worktrees/checkouts |
-| `logs/`, transcripts | runtime logs and provider payloads |
+| Question | Record |
+| --- | --- |
+| What happened, in what order? | [EventLog](../../src/zf/core/events/log.py) reads `events.jsonl` and its archives. |
+| Who owns the task now? | [TaskStore](../../src/zf/core/task/store.py) maintains current task status and assignment. |
+| What did the agent submit? | Artifacts hold plans, results and tests. [Sidecars](../../src/zf/runtime/sidecar_refs.py) store larger payloads by reference and digest. |
+| Where did time go? | **Loop** shows attempts. **Traces** links events. Optional [provider telemetry](../../src/zf/runtime/provider_telemetry.py) helps correlate activity. |
 
-Do not edit canonical files by hand. Use Store/helpers, `zf` CLI, or controlled
-actions.
+The Dashboard builds read-only views from these records. A button that
+changes a run submits an authenticated request to the kernel. Workers
+report results through supported actions, events and artifacts. Use these
+interfaces for recovery and leave runtime files intact. Rebuilding a view
+cannot recover a lost test report, and the event log alone cannot restore
+every store.
 
-## 12. Next
+## Trace one claim through the Dashboard
 
-- [From goal to verified delivery](concepts/delivery-control-model.en.md)
-- [Harness runtime](04-harness-runtime.en.md)
-- [Plan, Task Map, and dispatch](13-plan-task-map-orchestrator-dispatch.en.md)
-- [Product fanout real E2E](18-product-fanout-real-e2e.en.md)
-- [Context, Artifacts, and Handoff](operations/context-handoff-artifacts.en.md)
-- [Observe a delivery](operations/observe-delivery.en.md)
-- [Recover a long-running Run](operations/recover-long-running-run.en.md)
+Suppose the archive contains note B and the active list is `[A, C]`.
+You want to check the duplicate-click claim on a completed code delivery.
+
+1. In **Work items → Workflows**, find the requirement and note the run ID.
+   Check the execution plan for the duplicate-click condition.
+2. Open **View loop timeline** and select the verification attempt on the
+   combined candidate. Under **Evidence**, check the **Terminal event**
+   and follow the **Source event** when available to find the test result.
+3. Check the assertion itself. The active list should be `[A, B, C]`
+   after both the first and second clicks. A test that only checks that B
+   is present would also pass for `[A, B, B, C]`.
+4. Return to **Artifacts** and check the delivery record for that run.
+   If it points to a different candidate, resolve the mismatch before
+   relying on the test.
+
+[Try the Quickstart](quickstart.en.md) · [Back to ZaoFu](../../README.md)

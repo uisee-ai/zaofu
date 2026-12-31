@@ -116,6 +116,11 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
         help=argparse.SUPPRESS,
     )
+    parser.add_argument(
+        "--host-restart",
+        action="store_true",
+        help="Mark startup as an automated host/supervisor restart (preserves blocked_human and safe-halt pause)",
+    )
     parser.set_defaults(func=run)
 
 
@@ -237,6 +242,18 @@ def _write_claude_hook_settings(state_dir: Path) -> None:
                     ),
                 }],
             }],
+            # Post-compaction SessionStart continuity anchor: re-injects Active task,
+            # contract scope, and verification gates immediately after compaction.
+            "SessionStart": [{
+                "matcher": "compact",
+                "hooks": [{
+                    "type": "command",
+                    "command": (
+                        f"{zf_cli_cmd()} hook-recv --event worker.context.postcompact "
+                        f"--backend claude-code --state-dir {state_dir_arg}"
+                    ),
+                }],
+            }],
         },
     }
     settings_path = hooks_dir / "settings.json"
@@ -271,11 +288,13 @@ def _build_event_signer(config) -> object | None:
 
 
 def _acquire_lock(lock_path: Path) -> object | None:
-    """Acquire advisory file lock. Returns file handle or None."""
+    """Acquire advisory file lock without truncating an active owner's PID."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fh = lock_path.open("w")
+    fh = lock_path.open("a+", encoding="utf-8")
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fh.seek(0)
+        fh.truncate()
         fh.write(str(os.getpid()))
         fh.flush()
         return fh
@@ -784,7 +803,7 @@ def run(args: argparse.Namespace) -> int:
     from zf.core.config.project_context import load_project_env
     load_project_env(project_root)
     from zf.integrations.controller.execution import check_project
-    check_project(project_root)
+    binding = check_project(project_root)
     config_path = project_root / "zf.yaml"
     dry_run = getattr(args, "dry_run", False)
     if not dry_run:
@@ -793,6 +812,8 @@ def run(args: argparse.Namespace) -> int:
     skip_workflow_inspect = getattr(args, "skip_workflow_inspect", False)
     simulation = getattr(args, "simulation", False)
     control_plane_only = getattr(args, "control_plane_only", False)
+    if getattr(args, "host_restart", False):
+        os.environ["ZF_HOST_AUTO_RESTART"] = "1"
     legacy_foreground = getattr(args, "foreground", False)
     if legacy_foreground:
         print(
@@ -811,6 +832,9 @@ def run(args: argparse.Namespace) -> int:
     # 2. Load config
     try:
         config = load_config(config_path)
+        if binding is not None:
+            from zf.integrations.controller.project_runtime import apply_startup_policy
+            apply_startup_policy(config, binding[0].cpa_model_policy)
     except ConfigError as e:
         write_validation_report(
             state_dir=infer_state_dir(config_path),
@@ -936,6 +960,7 @@ def run(args: argparse.Namespace) -> int:
 
         preflight_results = run_preflight_checks(
             config,
+            state_dir=state_dir,
             check_provider_auth=not dry_run,
         )
         if not preflight_ok(preflight_results):
@@ -1074,8 +1099,8 @@ def run(args: argparse.Namespace) -> int:
         # Declare source resources before tmux creates a shell whose cwd is
         # the project. That shell is correctly treated as a live holder later.
         if config.runtime.workdirs.enabled and not dry_run:
-            from zf.runtime.environment_resources import register_environment_resources
-            register_environment_resources(project_root, config.runtime.workdirs.provision_paths)
+            from zf.runtime.environment_resources import register_environment_resources, source_resource_paths
+            register_environment_resources(project_root, source_resource_paths(config.runtime.workdirs))
 
         # 6. Initialize transport (creates tmux session today)
         transport = make_transport(config, dry_run=dry_run)
@@ -1157,11 +1182,7 @@ def run(args: argparse.Namespace) -> int:
                 role.name == "orchestrator"
                 and role.transport == "stream-json"
             )
-            resume_obligation = _role_has_resume_obligation(
-                state_dir=state_dir,
-                registry=registry,
-                role=role,
-            )
+            resume_obligation = _role_has_resume_obligation(state_dir=state_dir, registry=registry, role=role)
             defer_spawn = (
                 role.lifecycle.mode == "on_demand"
                 and not headless_orchestrator
@@ -1279,6 +1300,9 @@ def run(args: argparse.Namespace) -> int:
                 else:
                     print(f"    {role.instance_id}: timeout waiting for ready (continuing)")
             elif control_plane_only:
+                from zf.runtime.restricted_worker_reconnect import restore_worker_pipe
+                if not dry_run:
+                    restore_worker_pipe(project_root, state_dir, role, transport)
                 print(f"    {role.instance_id}: preserved")
 
             # Write role instructions to .zf/instructions/ for reference
@@ -1316,9 +1340,7 @@ def run(args: argparse.Namespace) -> int:
         if control_plane_only:
             from zf.runtime.session_tailer_recovery import restore_preserved_session_tailers
 
-            restore_preserved_session_tailers(
-                registry, codex_tailer, claude_tailer, dry_run=dry_run,
-            )
+            restore_preserved_session_tailers(registry, codex_tailer, claude_tailer, dry_run=dry_run)
 
         from zf.runtime.run_manager_resident import (
             clear_resident_preserve_marker,

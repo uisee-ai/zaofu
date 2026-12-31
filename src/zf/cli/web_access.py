@@ -54,10 +54,10 @@ def configure_web_access(*, host: str, read_only: bool = False) -> LocalAccount 
     return None
 
 
-def dashboard_launch_url(host: str, port: int) -> str:
+def dashboard_launch_url(host: str, port: int, *, include_token: bool = True) -> str:
     authority = f"[{host}]" if ":" in host and not host.startswith("[") else host
     url = f"http://{authority}:{port}/"
     token = os.environ.get("ZF_WEB_ACTION_TOKEN", "").strip()
-    if token:
+    if include_token and token:
         url += "#" + urlencode({"zf-action-token": token})
     return url

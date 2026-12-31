@@ -13,6 +13,7 @@ from zf.runtime.channel_contracts import (
     normalize_permission_profile,
     permission_profile_write_policy,
 )
+from zf.runtime.channel_provider_prompt import channel_skill_selection_lines
 from zf.runtime.channel_reply_contract import (
     channel_reply_response_contract,
     emit_structured_reply_events,
@@ -492,6 +493,7 @@ def _build_channel_prompt(
         f"permission_profile: {normalize_permission_profile(member.get('permission_profile'))}",
         f"write_policy: {redact_obj(member.get('write_policy') if isinstance(member.get('write_policy'), dict) else permission_profile_write_policy(member.get('permission_profile')))}",
         f"context_pack: {redact_obj(context_pack)}",
+        *channel_skill_selection_lines(context_pack),
         f"recent_messages: {redact_obj(recent)}",
         f"response_contract: {response_contract}",
         f"repair_context: {repair_context}" if repair_context else "",

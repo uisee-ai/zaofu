@@ -17,8 +17,9 @@ present → not pending → no re-dispatch (doc 80 invariant 4).
 """
 from __future__ import annotations
 
-import subprocess
 import json
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -44,7 +45,15 @@ from zf.runtime.self_repair_lifecycle import (
     read_repair_process_result,
     repair_operation_id,
 )
+from zf.runtime.rsi_worktree_lifecycle import (
+    acquire_self_repair_workspace,
+    assert_safe_harness_target,
+    materialize_private_ref,
+    reclaim_self_repair_workspace,
+    repair_private_ref_name,
+)
 from zf.runtime.self_repair_process import LAUNCH_SCHEMA
+from zf.runtime.repair_authorization import supervised_repair_candidates
 from zf.runtime.sidecar_refs import sidecar_path
 
 CLOSEOUT_REQUIRED = "autoresearch.repair.closeout.required"
@@ -67,18 +76,66 @@ def _spawn_command(backend: str, *, worktree: Path, briefing: str,
         if model:
             command += ["--model", model]
         return [*command, "-p", briefing]
+    if backend in {"antigravity", "agy"}:
+        # Headless `agy --print` auto-denies shell `command` calls and
+        # protected-path reads (such as worktree `.git` or parent state_dir
+        # sidecars) under `--mode accept-edits` (and `--mode auto` is
+        # unavailable on Linux hosts with AppArmor userns restrictions),
+        # silently aborting the turn with rc=0. Pass session-scoped ephemeral
+        # `--settings` (never saved) matching Codex `--sandbox workspace-write`
+        # with `approval_policy="never"`: trust only the isolated worktree,
+        # scope writes to that worktree, allow reads and verification commands,
+        # and explicitly deny `git push`, retaining `--sandbox` without
+        # `--dangerously-skip-permissions`.
+        worktree_root = str(Path(worktree).resolve())
+        settings_json = json.dumps(
+            {
+                "trustedWorkspaces": [worktree_root],
+                "permissions": {
+                    "allow": [
+                        "command(*)",
+                        "read_file(*)",
+                        f"write_file({worktree_root}/**)",
+                    ],
+                    "deny": ["command(git push*)"],
+                },
+            },
+            separators=(",", ":"),
+        )
+        command = [
+            "agy",
+            "--output-format",
+            "text",
+            "--sandbox",
+            "--mode",
+            "accept-edits",
+            "--settings",
+            settings_json,
+        ]
+        if model:
+            command += ["--model", model]
+        if effort:
+            command += ["--effort", effort]
+        return [*command, "--print", briefing]
     raise ValueError("unsupported self-repair backend")
 
 
-def _repair_provider_settings(state_dir: Path) -> tuple[str, str, str]:
+def _repair_provider_settings(state_dir: Path) -> tuple[str, str, str, bool]:
     from zf.core.config.loader import ConfigError
     from zf.core.config.project_context import resolve_project_context
     try:
-        context = resolve_project_context(explicit_state_dir=state_dir, load_config_with_explicit=True)
+        cwd = state_dir.parent if (state_dir.parent / "zf.yaml").exists() else None
+        context = resolve_project_context(
+            cwd=cwd,
+            explicit_state_dir=state_dir,
+            load_config_with_explicit=True,
+        )
     except (ConfigError, OSError):
-        return "", "", ""
+        return "", "", "", False
+    if context.config is None:
+        return "", "", "", False
     config = context.config.runtime.run_manager.source_repair
-    return config.backend, config.model, config.model_reasoning_effort
+    return config.backend, config.model, config.model_reasoning_effort, supervised_repair_candidates(context.config)
 
 
 def harness_root(arg: str | None = None) -> Path:
@@ -115,14 +172,21 @@ def dispatch_pending_self_repairs(
     if not pending:
         return 0
     hroot = harness_root(root)
-    base_commit = _git_stdout(hroot, "rev-parse", "HEAD")
     state_dir = Path(writer.event_log.path).parent
-    repair_backend, model, effort = _repair_provider_settings(state_dir) if spawn else ("", "", "")
+    assert_safe_harness_target(hroot, state_dir=state_dir, runner=subprocess.run)
+    base_commit = _git_stdout(hroot, "rev-parse", "HEAD")
+    repair_backend, model, effort, supervised = _repair_provider_settings(state_dir)
     backend = repair_backend or backend
-    base = Path(tmp_root) if tmp_root else Path(tempfile.gettempdir())
+    if tmp_root:
+        base = Path(tmp_root)
+    elif os.environ.get("PYTEST_CURRENT_TEST"):
+        base = state_dir / ".tmp-rsi"
+    else:
+        base = Path(tempfile.gettempdir())
     prepared = 0
     for req in pending:
         branch = repair_branch_name(req, namespace=str(state_dir.resolve()))
+        repair_ref = repair_private_ref_name(branch)
         worktree = base / "zf-self-repair" / branch.replace("/", "_")
         try:
             repair_contract, repair_contract_ref = write_repair_contract(
@@ -131,6 +195,7 @@ def dispatch_pending_self_repairs(
                 base_commit=base_commit,
                 created_by=dispatch_actor,
                 source_root=hroot,
+                operator_approval_required=supervised,
             )
         except Exception as exc:
             writer.append(ZfEvent(
@@ -144,22 +209,27 @@ def dispatch_pending_self_repairs(
                     "source_request_id": req.event_id,
                     "error": str(exc),
                     "branch": branch,
+                    "repair_ref": repair_ref,
                     "worktree": str(worktree),
                 },
                 origin="kernel",
             ))
             continue
-        worktree.parent.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            [
-                "git", "-C", str(hroot), "worktree", "add", "-b", branch,
-                str(worktree), "HEAD",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+        acquired = acquire_self_repair_workspace(
+            hroot,
+            base_root=base,
+            branch=branch,
+            base_commit=base_commit,
+            contract_digest=str(repair_contract_ref.get("sha256") or ""),
+            candidate_id=req.candidate_id,
+            state_dir=state_dir,
+            runner=subprocess.run,
         )
-        if result.returncode != 0:
+        worktree = Path(acquired["worktree"])
+        workspace_mode = str(acquired.get("workspace_mode") or "")
+        slot_id = str(acquired.get("slot_id") or "")
+        repair_ref = str(acquired.get("repair_ref") or repair_ref)
+        if not acquired.get("ok"):
             writer.append(ZfEvent(
                 type=DISPATCH_BLOCKED,
                 actor=dispatch_actor,
@@ -169,8 +239,9 @@ def dispatch_pending_self_repairs(
                     "candidate_id": req.candidate_id,
                     "reason": "worktree_add_failed",
                     "source_request_id": req.event_id,
-                    "stderr": result.stderr or "",
+                    "stderr": str(acquired.get("stderr") or ""),
                     "branch": branch,
+                    "repair_ref": repair_ref,
                     "worktree": str(worktree),
                 },
                 origin="kernel",
@@ -178,6 +249,7 @@ def dispatch_pending_self_repairs(
             continue
         briefing = build_repair_briefing(
             req,
+            worktree=worktree,
             repair_contract=repair_contract,
             repair_contract_ref=repair_contract_ref,
             state_dir=state_dir,
@@ -199,11 +271,26 @@ def dispatch_pending_self_repairs(
                 base_commit=base_commit,
                 repair_contract=repair_contract,
                 repair_contract_ref=repair_contract_ref,
+                repair_ref=repair_ref,
+                workspace_mode=workspace_mode,
+                slot_id=slot_id,
             ),
         ))
         if spawn:
             backend = str(backend or "").strip()
             if not backend:
+                reclaim_self_repair_workspace(
+                    harness_root=hroot,
+                    worktree=worktree,
+                    outcome="blocked",
+                    state_dir=state_dir,
+                    branch=branch,
+                    repair_ref=repair_ref,
+                    base_commit=base_commit,
+                    slot_id=slot_id,
+                    reason="self_repair_backend_not_configured",
+                    runner=subprocess.run,
+                )
                 writer.append(ZfEvent(
                     type=DISPATCH_BLOCKED,
                     actor=dispatch_actor,
@@ -389,6 +476,7 @@ def emit_self_repair_closeouts(
     if not dispatched:
         return 0
     hroot = harness_root(root)
+    state_dir = Path(writer.event_log.path).parent
     root_head = _git_stdout(hroot, "rev-parse", "HEAD")
     if not root_head:
         return 0
@@ -460,6 +548,17 @@ def emit_self_repair_closeouts(
                         ),
                         process_result=process_result,
                     )
+                    reclaim_self_repair_workspace(
+                        harness_root=hroot,
+                        worktree=Path(str(payload.get("worktree") or "")),
+                        outcome=process_status if process_status in {"failed", "cancelled", "blocked"} else "failed",
+                        state_dir=state_dir,
+                        branch=str(payload.get("branch") or ""),
+                        repair_ref=str(payload.get("repair_ref") or ""),
+                        base_commit=str(payload.get("base_commit") or ""),
+                        slot_id=str(payload.get("slot_id") or ""),
+                        reason=str(process_result.get("reason") or "repair_process_failed"),
+                    )
                     continue
         worktree = Path(str(payload.get("worktree") or ""))
         if not worktree.exists():
@@ -477,17 +576,29 @@ def emit_self_repair_closeouts(
         branch_head = _git_stdout(worktree, "rev-parse", "HEAD")
         base_commit = str(payload.get("base_commit") or "").strip()
         comparison_base = base_commit or root_head
+        approval_required = bool(repair_contract.get("operator_approval_required"))
         if branch_head == comparison_base and spawned_event is not None and process_result is not None:
             from zf.runtime.repair_candidate_publish import publish_repair_candidate
             from zf.core.config.loader import ConfigError
             from zf.core.config.project_context import resolve_project_context
             try:
                 state = Path(writer.event_log.path).parent
-                context = resolve_project_context(explicit_state_dir=state, load_config_with_explicit=True)
-                published = publish_repair_candidate(writer=writer, state_dir=state, harness=hroot,
-                    root=worktree, payload=payload, contract=repair_contract,
-                    policy=context.config.runtime.run_manager.source_repair)
-                branch_head = published or branch_head
+                cwd = state.parent if (state.parent / "zf.yaml").exists() else None
+                context = resolve_project_context(
+                    cwd=cwd,
+                    explicit_state_dir=state,
+                    load_config_with_explicit=True,
+                )
+                if context.config is not None:
+                    supervised = supervised_repair_candidates(context.config)
+                    approval_required = approval_required or supervised
+                    published = publish_repair_candidate(
+                        writer=writer, state_dir=state, harness=hroot,
+                        root=worktree, payload=payload, contract=repair_contract,
+                        policy=context.config.runtime.run_manager.source_repair,
+                        supervised=supervised,
+                    )
+                    branch_head = published or branch_head
             except (ConfigError, ValueError, OSError) as exc:
                 emit_repair_terminal(writer, dispatched_event=event, spawned_event=spawned_event,
                     payload=payload, status="blocked", reason=f"candidate_publish_blocked:{exc}",
@@ -495,14 +606,31 @@ def emit_self_repair_closeouts(
                 continue
         if not branch_head or branch_head == comparison_base:
             if spawned_event is not None and process_result is not None:
+                has_uncommitted = bool(_git_lines(worktree, "status", "--porcelain"))
+                term_reason = (
+                    "repair_process_exited_with_uncommitted_patch_publish_disabled"
+                    if has_uncommitted
+                    else "repair_process_exited_without_commit"
+                )
                 emit_repair_terminal(
                     writer,
                     dispatched_event=event,
                     spawned_event=spawned_event,
                     payload=payload,
                     status="no_commit",
-                    reason="repair_process_exited_without_commit",
+                    reason=term_reason,
                     process_result=process_result,
+                )
+                reclaim_self_repair_workspace(
+                    harness_root=hroot,
+                    worktree=worktree,
+                    outcome="no_commit",
+                    state_dir=state_dir,
+                    branch=str(payload.get("branch") or ""),
+                    repair_ref=str(payload.get("repair_ref") or ""),
+                    base_commit=comparison_base,
+                    slot_id=str(payload.get("slot_id") or ""),
+                    reason=term_reason,
                 )
             continue
         ahead = _git_stdout(
@@ -527,7 +655,23 @@ def emit_self_repair_closeouts(
                     reason="repair_process_exited_without_commit",
                     process_result=process_result,
                 )
+                reclaim_self_repair_workspace(
+                    harness_root=hroot,
+                    worktree=worktree,
+                    outcome="no_commit",
+                    state_dir=state_dir,
+                    branch=str(payload.get("branch") or ""),
+                    repair_ref=str(payload.get("repair_ref") or ""),
+                    base_commit=comparison_base,
+                    slot_id=str(payload.get("slot_id") or ""),
+                    reason="repair_process_exited_without_commit",
+                )
             continue
+        repair_ref = str(
+            payload.get("repair_ref")
+            or repair_private_ref_name(str(payload.get("branch") or ""))
+        )
+        materialize_private_ref(hroot, ref_name=repair_ref, commit=branch_head)
         title = _git_stdout(worktree, "log", "-1", "--format=%s", "HEAD")
         changed_files = _git_lines(
             worktree,
@@ -581,6 +725,9 @@ def emit_self_repair_closeouts(
                 "attempt": key[1],
                 "candidate_id": str(payload.get("candidate_id") or ""),
                 "branch": str(payload.get("branch") or ""),
+                "repair_ref": repair_ref,
+                "workspace_mode": str(payload.get("workspace_mode") or ""),
+                "slot_id": str(payload.get("slot_id") or ""),
                 "worktree": str(worktree),
                 "source_commit": branch_head,
                 "repair_commit": branch_head,
@@ -605,6 +752,7 @@ def emit_self_repair_closeouts(
                 "action": "operator_merge_or_cherry_pick_then_restart_decision",
                 "restart_required": restart["restart_required"],
                 "auto_merge": False,
+                "operator_approval_required": approval_required,
                 "dispatched_event_id": str(getattr(event, "id", "") or ""),
             },
             causation_id=causation_id or None,

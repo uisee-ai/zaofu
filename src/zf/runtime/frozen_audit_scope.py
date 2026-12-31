@@ -65,3 +65,18 @@ def bind_frozen_audit_scope(
         command["frozen_candidate_only"] = True
     for key in ids:
         known[key]["frozen_candidate_only"] = True
+
+
+def initial_target_fields(evidence: Mapping[str, Any], *, scope: Any, admitted: str) -> tuple[str, ...]:
+    """Keep a downstream Candidate selector out of the initial audit's Git refs."""
+    keys = ("immutable_baseline", "continuation_checkpoint")
+    if evidence.get("candidate_target") != "frozen_candidate":
+        return ("candidate_target", *keys)
+    ids = evidence.get(FROZEN_CANDIDATE_IDS)
+    baseline = evidence.get("immutable_baseline")
+    if (scope != [] or evidence.get("runtime_only") is not True or evidence.get("write_free") is not True
+            or not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i.strip() for i in ids)
+            or not admitted or not isinstance(baseline, str) or not baseline.strip()):
+        raise ValueError("frozen_candidate requires a split read-only audit with an admitted baseline")
+    # The snapshot binds the deferred IDs to real Candidate commands and checks the consumer.
+    return keys

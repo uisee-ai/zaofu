@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from zf.core.events.log import EventLog
+from zf.core.events.factory import event_log_for_state_dir
 from zf.runtime.kanban_plan_requests import (
     PLAN_ANSWERED_EVENT,
     PLAN_REPAIR_COMPLETED_EVENT,
@@ -213,7 +213,7 @@ def sync_kanban_plan_cards(
     update_card,
     ledger: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    events = EventLog(Path(state_dir) / "events.jsonl").read_all()
+    events = event_log_for_state_dir(Path(state_dir)).read_all()
     ledger = ledger if ledger is not None else {}
     all_items = _plan_items(events)
     pending_ids = {

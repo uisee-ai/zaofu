@@ -269,3 +269,47 @@ def test_missing_git_identity_fails_before_staging_or_effect(case, monkeypatch):
         preview(service, operation_id='op-1', kind='commit', paths=['probe.py'])
     assert not git(root, 'diff', '--cached', '--name-only')
     assert not any(e.type == 'runtime.action.attempt.started' for e in service.writer.event_log.read_all())
+
+
+def test_absent_optional_provision_is_pinned_but_required_dependency_still_blocks(case):
+    from zf.runtime.task_host_manifest import dependency_digest
+
+    service, root, _ = case
+    cfg = service.config.runtime.workdirs
+    cfg.provision_paths = ["optional"]
+    before = dependency_digest(service, root)
+    cfg.required_paths = ["optional"]
+    with pytest.raises(ValueError, match="declared dependency is missing"):
+        dependency_digest(service, root)
+    cfg.required_paths = []
+    (root / "optional").mkdir()
+    assert before != dependency_digest(service, root)
+
+
+def test_host_probe_python_bytecode_is_outside_reviewed_worktree(case):
+    from zf.runtime.task_host_actions import _verify
+
+    service, root, _ = case
+    approve(service, preview(service, operation_id="op-1", kind="commit", paths=["probe.py"]))
+    manifest = preview(service, operation_id="op-1", kind="verify", command_id="contract-verification")
+    manifest["command"]["command"] = "python3 -m py_compile probe.py"
+    result, output = _verify(root, manifest)
+    assert result["exit_code"] == 0 and result["source_stable"], output
+    assert not (root / "__pycache__").exists()
+
+
+def test_reader_rebuild_web_requires_operator_and_exact_failure(tmp_path, monkeypatch):
+    from tests.test_web_workflow_proposals import _client, _action_body
+
+    client, _ = _client(tmp_path, monkeypatch)
+    monkeypatch.setenv("ZF_WEB_TRUSTED_SESSION", "1")
+    path = "/api/projects/default/actions/child-rebuild"
+    headers = {"X-ZF-Web-Token": "test-token"}
+    generic = _action_body("generic", {"task_id": "T1"})
+    assert client.post(path, json=generic).status_code == 403
+    assert client.post(path, json=generic, headers=headers).status_code == 422
+    exact = _action_body("retry", dict(workflow_run_id="R", target_operation_id="op", fanout_id="f",
+                        fanout_child_id="c", active_attempt_id="a", source_event_id="never", reason="host probe"))
+    refused = client.post(path, json=exact, headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert "not dispatchable" in refused.json()["reason"]

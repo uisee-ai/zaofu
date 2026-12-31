@@ -19,7 +19,10 @@ def register(sub):
     parser = sub.add_parser(
         "schedule", help="Inspect persistent job history or run a configured inspection"
     )
-    parser.add_argument("id")
+    parser.add_argument("id", nargs="?")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tick", action="store_true", help="Reconcile authorized project schedules once")
+    mode.add_argument("--serve", action="store_true", help="Run the resident project timer")
     parser.add_argument("--state-dir")
     parser.add_argument(
         "--run-now", metavar="REQUEST_ID", help="Stable ID for this manual trigger"
@@ -37,6 +40,36 @@ def run(args: argparse.Namespace) -> int:
         ctx = resolve_project_context(
             explicit_state_dir=args.state_dir, load_config_with_explicit=True
         )
+        if getattr(args, "serve", False) or getattr(args, "tick", False):
+            from threading import Event
+            from zf.core.workspace import stable_project_id
+            from zf.runtime.schedule_worker import ProjectSchedules, serve
+
+            if args.id or args.run_now or not ctx.config:
+                raise ValueError(
+                    "use a configured project without manual trigger options"
+                )
+            pid = stable_project_id(name=ctx.config.project.name, root=ctx.project_root)
+            if args.serve:
+
+                def resolve(_):
+                    return resolve_project_context(
+                        explicit_state_dir=args.state_dir,
+                        load_config_with_explicit=True,
+                    )
+
+                serve(lambda: [pid], resolve, Event())
+            else:
+                service = ProjectSchedules(
+                    ctx.project_root, ctx.state_dir, ctx.config, pid
+                )
+                try:
+                    result = service.tick()
+                    print(json.dumps(result, ensure_ascii=False))
+                    return int(bool(result["errors"]))
+                finally:
+                    service.close()
+            return 0
         log = event_log_from_project(ctx.state_dir, config=ctx.config)
         job = next((d for d in definitions(ctx.config) if d["id"] == args.id), None)
         if job is None:

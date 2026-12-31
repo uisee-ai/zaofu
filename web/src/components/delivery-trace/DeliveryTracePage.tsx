@@ -1,8 +1,9 @@
+import { useUiPreferences } from "../../app/UiPreferences";
 // Read-only Delivery workspace over the view-scoped delivery-trace.v2 API.
 // Overview, Runs, and Graph request bounded projections for one feature;
 // selection changes never mutate runtime state.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ListTodo, PlayCircle, Radio, Route } from "lucide-react";
+import { ArrowLeft, ListTodo, PlayCircle, Radio, Route } from "lucide-react";
 
 import { getDeliveryTrace } from "../../api/client";
 import type {
@@ -15,6 +16,7 @@ import type {
 } from "../../api/types";
 import { LatestRequestGate } from "../../app/latestRequestGate";
 import type { LiveState, PageId } from "../../app/sharedTypes";
+import { deliveryShipStatus, deliveryVerdict } from "./DeliveryTraceViewUtils";
 import { DeliveryMapView } from "./DeliveryMapView";
 import { DeliveryOverview } from "./DeliveryOverview";
 import {
@@ -36,17 +38,6 @@ interface DeliveryTracePageProps {
   liveState: LiveState;
   mode?: "overview" | "trace" | "graph";
   totalUsd?: number;
-}
-
-// PM 快赢(2026-07-11):hero 需要一眼判决 + 时长 + 成本。
-function heroVerdict(trace: DeliveryTrace): { label: string; tone: "ok" | "err" | "info" | "warn" } {
-  const ship = trace.ship.status;
-  if (["blocked", "failed", "error"].includes(ship)) return { label: "🔴 Blocked", tone: "err" };
-  if (["done", "shipped"].includes(trace.status) && ["ready", "shipped"].includes(ship)) {
-    return { label: ship === "shipped" ? "✅ Shipped" : "✅ Ready to ship", tone: "ok" };
-  }
-  if (["in_progress", "running"].includes(trace.status)) return { label: "▶ Running", tone: "info" };
-  return { label: trace.status || "unknown", tone: "warn" };
 }
 
 function heroDuration(trace: DeliveryTrace): string {
@@ -203,16 +194,17 @@ export function DeliveryTracePage({
   mode = "overview",
   totalUsd = 0,
 }: DeliveryTracePageProps) {
+  const { t: uiText, language } = useUiPreferences();
   const primaryFeatures = features.filter((f) => !AUX_SOURCES.has(f.source || ""));
   const auxAll = features.filter((f) => AUX_SOURCES.has(f.source || ""));
   const auxTraces = auxAll.filter((f) => !isRepairTrace(f.id));
   const repairCount = auxAll.length - auxTraces.length;
-  const [selected, setSelected] = useState<string>(() => {
-    const deepLink = deliveryFeatureDeepLink();
-    return features.some((feature) => feature.id === deepLink)
-      ? deepLink
-      : primaryFeatures[0]?.id ?? features[0]?.id ?? "";
-  });
+  const [requested, setSelected] = useState(deliveryFeatureDeepLink);
+  // A board snapshot can arrive before the full delivery index. Do not substitute
+  // an unrelated feature while a scoped link is resolving.
+  const selected = requested
+    ? features.find(feature => feature.id === requested)?.id ?? ""
+    : primaryFeatures[0]?.id ?? features[0]?.id ?? "";
   const selectFeature = useCallback((featureId: string) => {
     setSelected(featureId);
     if (typeof window === "undefined") return;
@@ -316,16 +308,6 @@ export function DeliveryTracePage({
   }, [applyTrace, mode, projectId, selected]);
   refreshTraceRef.current = refreshTrace;
 
-  useEffect(() => {
-    if (features.length && !features.some((f) => f.id === selected)) {
-      const deepLink = deliveryFeatureDeepLink();
-      selectFeature(
-        features.some((feature) => feature.id === deepLink)
-          ? deepLink
-          : primaryFeatures[0]?.id ?? features[0].id,
-      );
-    }
-  }, [features, primaryFeatures, selectFeature, selected]);
 
   useEffect(() => {
     if (!selected || !projectId) {
@@ -443,18 +425,28 @@ export function DeliveryTracePage({
     <div className={`delivery-trace-page mode-${mode}`} data-testid="delivery-trace-page">
       <div className="section-heading">
         <div>
-          <h2>{pageTitle}</h2>
-          <span className="muted">{pageSubtitle}</span>
+          <button type="button" className="icon-button" onClick={() => onOpenPage?.("issues")}>
+            <ArrowLeft size={14} /> {uiText("Work items")}
+          </button>
+          <h2>{uiText(pageTitle)}</h2>
+          <span className="muted">{language === "zh-CN"
+            ? mode === "trace" ? "运行状态、任务生命周期和证据" : mode === "graph" ? "目标、验收条件与任务覆盖" : "交付状态、进度和最近运行"
+            : pageSubtitle}</span>
         </div>
       </div>
 
+      {requested && features.length > 0 && !selected && (
+        <p role="status" className="muted">
+          {language === "zh-CN" ? "当前项目的交付列表没有此记录" : "Unavailable in this project's delivery index"} · {requested}
+        </p>
+      )}
       {features.length === 0 ? (
         <DeliveryEmptyCockpit onOpenPage={onOpenPage} />
-      ) : (primaryFeatures.length >= 2 || selectedIsAux || auxTraces.length > 0) && (
-        <div className="tab-row compact-tabs dt-feature-selector" aria-label="Feature selector">
+      ) : (primaryFeatures.length >= 2 || !selectedFeature || selectedIsAux || auxTraces.length > 0) && (
+        <div className="tab-row compact-tabs dt-feature-selector" aria-label={uiText("Feature selector")}>
           {/* 单 feature 且未落在辅助 trace 上时不渲染 chip(标题在 hero);
               多 feature 或当前选中辅助 trace 时渲染,保证有路回真 feature。 */}
-          {(primaryFeatures.length >= 2 || selectedIsAux) && primaryFeatures.map((feature) => (
+          {(primaryFeatures.length >= 2 || !selectedFeature || selectedIsAux) && primaryFeatures.map((feature) => (
             <button
               key={feature.id}
               type="button"
@@ -492,10 +484,10 @@ export function DeliveryTracePage({
         </div>
       )}
 
-      {loading && <p className="muted">Loading…</p>}
+      {loading && <p className="muted">{uiText("Loading…")}</p>}
       {error && <p className="error" data-testid="dt-error">{error}</p>}
 
-      {trace && (() => {
+      {trace && trace.feature_id === selected && (() => {
         const phase = currentPhase(trace);
         const cycle = currentCycle(trace);
         const cycles = traceCycles(trace);
@@ -515,7 +507,8 @@ export function DeliveryTracePage({
         const driftLabel = driftParts.length ? driftParts.join(" · ") : "ok";
         const driftTone = driftErr ? "error" : driftWarn ? "warn" : dtTone(trace.drift_report.status);
         const flow = flowRollup(trace.flow_metrics);
-        const shipEvaluated = !["", "unknown", "summary_only", "not_evaluated"].includes(trace.ship.status);
+        const shipStatus = deliveryShipStatus(trace.ship);
+        const shipEvaluated = !["", "unknown", "summary_only", "not_evaluated"].includes(shipStatus);
         return (
         <div className="delivery-trace-body">
           <section className="delivery-cockpit-hero" data-testid="delivery-cockpit-hero">
@@ -539,7 +532,7 @@ export function DeliveryTracePage({
                   <button
                     type="button"
                     className="dt-trace-chip"
-                    title="copy legacy delivery trace id"
+                    title={uiText("copy legacy delivery trace id")}
                     onClick={() => { void navigator.clipboard?.writeText(trace.trace_id); }}
                   >
                     {trace.trace_id} ⧉
@@ -547,61 +540,67 @@ export function DeliveryTracePage({
                 ) : null}
               </div>
             </div>
-            <div className="delivery-cockpit-metrics" aria-label="Delivery status summary">
-              {(() => { const v = heroVerdict(trace); return (
-                <div className={`dt-verdict tone-${v.tone}`} data-testid="dt-verdict">{v.label}</div>
+            <div className="delivery-cockpit-metrics" aria-label={uiText("Delivery status summary")}>
+              {(() => { const v = deliveryVerdict(trace.status, shipStatus); return (
+                <div className={`dt-verdict tone-${v.tone}`} data-testid="dt-verdict">{uiText(v.label)}</div>
               ); })()}
               <div className="delivery-cockpit-metric">
-                <span>Status</span>
+                <span>{uiText("Status")}</span>
                 {metricValue(trace.status, dtTone(trace.status))}
               </div>
               <div className="delivery-cockpit-metric">
-                <span>{["done", "shipped"].includes(trace.status) ? "Last cycle" : "Cycle"}</span>
+                <span>{["done", "shipped"].includes(trace.status) ? uiText("Last cycle") : uiText("Cycle")}</span>
                 <strong>{cycle ? cycleName(cycle) : (totalCycles ? `${totalCycles} cycles` : "trace")}</strong>
               </div>
               {/* Gate 与 Ship 同值时只渲染 Ship(GATE ship:blocked + SHIP blocked
                   一屏两报,2026-07-11 Playwright 评审;同数据不二渲染)。 */}
               {activeGate !== `ship:${trace.ship.status}` && (
                 <div className="delivery-cockpit-metric">
-                  <span>Gate</span>
+                  <span>{uiText("Gate")}</span>
                   {metricValue(activeGate, dtTone(activeGate))}
                 </div>
               )}
               {shipEvaluated ? (
                 <div className="delivery-cockpit-metric">
-                  <span>Ship</span>
-                  {metricValue(trace.ship.status, dtTone(trace.ship.status))}
+                  <span>{shipStatus === "ready" ? uiText("Task readiness") : uiText("Ship")}</span>
+                  {shipStatus === "shipped" && trace.ship.merge_ref ? (
+                    <strong title={trace.ship.merge_ref}>
+                      {/^[a-f0-9]{40,64}$/i.test(trace.ship.merge_ref)
+                        ? trace.ship.merge_ref.slice(0, 8)
+                        : shipStatus}
+                    </strong>
+                  ) : metricValue(shipStatus, dtTone(shipStatus))}
                 </div>
               ) : null}
               {heroDuration(trace) && (
                 <div className="delivery-cockpit-metric" data-testid="dt-duration">
-                  <span>Duration</span>
+                  <span>{uiText("Duration")}</span>
                   <strong>{heroDuration(trace)}</strong>
                 </div>
               )}
               {heroUsd > 0 && (
                 <div className="delivery-cockpit-metric" data-testid="dt-cost">
-                  <span title="project run cost (usage_by_role / workflow_graph total)">Cost</span>
+                  <span title="project run cost (usage_by_role / workflow_graph total)">{uiText("Cost")}</span>
                   <strong>${heroUsd.toFixed(2)}</strong>
                 </div>
               )}
               <div className="delivery-cockpit-metric">
-                <span title="operator-actionable (err) vs developer-info (info)">Drift</span>
+                <span title="operator-actionable (err) vs developer-info (info)">{uiText("Drift")}</span>
                 {metricValue(driftLabel, driftTone)}
               </div>
               <div className="delivery-cockpit-metric">
-                <span>Cursor</span>
+                <span>{uiText("Cursor")}</span>
                 {metricValue(cursorStatus, trace.cursor?.degraded ? "err" : "info")}
               </div>
               {flow.hasData && (
                 <div className="delivery-cockpit-metric" data-testid="dt-flow-backedges">
-                  <span>Backedges</span>
+                  <span>{uiText("Backedges")}</span>
                   {metricValue(String(flow.backedges), flow.backedges > 0 ? "warn" : "ok")}
                 </div>
               )}
               {flow.hasData && (
                 <div className="delivery-cockpit-metric" data-testid="dt-flow-rework">
-                  <span>Rework</span>
+                  <span>{uiText("Rework")}</span>
                   <span title="Σrework / Σ(wait+active+rework)">
                     {metricValue(
                       flow.reworkRatio === null ? "—" : `${Math.round(flow.reworkRatio * 100)}%`,
@@ -612,7 +611,7 @@ export function DeliveryTracePage({
               )}
               {(trace.score_summary?.scored_cycle_count ?? 0) > 0 && (
                 <div className="delivery-cockpit-metric" data-testid="dt-score-summary">
-                  <span>Score</span>
+                  <span>{uiText("Score")}</span>
                   <strong className={`badge badge-${(trace.score_summary?.latest?.score_delta ?? 0) >= 0 ? "ok" : "err"}`}>
                     {formatScoreDelta(trace.score_summary?.latest?.score_delta)}
                   </strong>
@@ -620,7 +619,7 @@ export function DeliveryTracePage({
               )}
               {trace.deposition_summary && trace.deposition_summary.replan_gate_status !== "none" && (
                 <div className="delivery-cockpit-metric" data-testid="dt-deposition-summary">
-                  <span>Replan</span>
+                  <span>{uiText("Replan")}</span>
                   <strong className={`badge badge-${trace.deposition_summary.owner_decision_required ? "err" : dtTone(trace.deposition_summary.replan_gate_status)}`}>
                     {trace.deposition_summary.replan_gate_status}
                     {trace.deposition_summary.owner_decision_required ? " · owner" : ""}
@@ -634,14 +633,14 @@ export function DeliveryTracePage({
               cockpit-metrics 的 Status/Ship/Drift,同数据不二渲染。 */}
           {/* 2026-07-11 operator 决定(A 案):三导航项收敛为页内 mode tab。
               tab 切换走 onOpenPage 保留 page id 路由与深链。 */}
-          <div className="tab-row compact-tabs" aria-label="Delivery mode" data-testid="dt-mode-tabs">
+          <div className="tab-row compact-tabs" aria-label={uiText("Delivery mode")} data-testid="dt-mode-tabs">
             {([["delivery", "overview", "Overview"], ["delivery-trace", "trace", "Runs"], ["delivery-graph", "graph", "Graph"]] as const).map(([pid, m, label]) => (
               <button
                 key={m}
                 type="button"
                 className={`tab-button ${mode === m ? "active" : ""}`}
                 data-testid={`dt-mode-tab-${m}`}
-                onClick={() => onOpenPage?.(pid)}
+                onClick={() => { selectFeature(selected); onOpenPage?.(pid); }}
               >
                 {label}
               </button>
@@ -678,6 +677,7 @@ export function DeliveryTracePage({
 }
 
 function DeliveryEmptyCockpit({ onOpenPage }: { onOpenPage?: DeliveryTracePageProps["onOpenPage"] }) {
+  const { t: uiText } = useUiPreferences();
   const emptyStages = [
     ["Plan", "waiting"],
     ["Impl", "waiting"],
@@ -689,31 +689,31 @@ function DeliveryEmptyCockpit({ onOpenPage }: { onOpenPage?: DeliveryTracePagePr
     <section className="delivery-empty-cockpit delivery-empty-state" data-testid="delivery-empty-cockpit">
       <div className="delivery-empty-cockpit-head">
         <div>
-          <span className="eyebrow">Delivery Cockpit</span>
-          <h3>No delivery trace yet</h3>
+          <span className="eyebrow">{uiText("Delivery Cockpit")}</span>
+          <h3>{uiText("No delivery trace yet")}</h3>
           <p className="muted">
-            Feature traces appear after features, task execution, workflow spine events, or ship readiness records are written.
+            {uiText("Feature traces appear after features, task execution, workflow spine events, or ship readiness records are written.")}
           </p>
         </div>
         <div className="projection-empty-actions">
           <button className="icon-button" type="button" onClick={() => onOpenPage?.("board")} disabled={!onOpenPage}>
             <ListTodo size={14} strokeWidth={1.8} aria-hidden="true" />
-            Open Tasks
+            {uiText("Open Tasks")}
           </button>
           <button className="icon-button" type="button" onClick={() => onOpenPage?.("runs")} disabled={!onOpenPage}>
             <PlayCircle size={14} strokeWidth={1.8} aria-hidden="true" />
-            Open Runs
+            {uiText("Open Runs")}
           </button>
           <button className="icon-button" type="button" onClick={() => onOpenPage?.("events")} disabled={!onOpenPage}>
             <Radio size={14} strokeWidth={1.8} aria-hidden="true" />
-            Open Events
+            {uiText("Open Events")}
           </button>
         </div>
       </div>
       <div className="delivery-main-tabs delivery-empty-tabs" aria-hidden="true">
         <span className="delivery-main-tab active">
-          <span>Run</span>
-          <small>pending</small>
+          <span>{uiText("Run")}</span>
+          <small>{uiText("pending")}</small>
         </span>
       </div>
       <div className="delivery-flow-workbench delivery-flow-layout-empty" aria-hidden="true">
@@ -732,28 +732,28 @@ function DeliveryEmptyCockpit({ onOpenPage }: { onOpenPage?: DeliveryTracePagePr
           <section className="delivery-flow-stage-panel">
             <div className="delivery-stage-panel-head">
               <div>
-                <span className="eyebrow">Selected Stage</span>
-                <h3>Impl</h3>
+                <span className="eyebrow">{uiText("Selected Stage")}</span>
+                <h3>{uiText("Impl")}</h3>
               </div>
               <div className="delivery-stage-panel-badges">
-                <span className="badge badge-warn">waiting</span>
-                <span className="badge">stage</span>
+                <span className="badge badge-warn">{uiText("waiting")}</span>
+                <span className="badge">{uiText("stage")}</span>
               </div>
             </div>
             <div className="delivery-stage-empty-lane">
               <Route size={16} strokeWidth={1.8} aria-hidden="true" />
               <div>
-                <strong>No stage runs projected</strong>
-                <p className="muted">Delivery will show run groups, fanout lanes, gates, and agent runs here.</p>
+                <strong>{uiText("No stage runs projected")}</strong>
+                <p className="muted">{uiText("Delivery will show run groups, fanout lanes, gates, and agent runs here.")}</p>
               </div>
             </div>
           </section>
           <aside className="delivery-flow-inspector">
             <div className="inline-heading">
-              <h3 className="section-title">Inspector</h3>
-              <span className="badge">empty</span>
+              <h3 className="section-title">{uiText("Inspector")}</h3>
+              <span className="badge">{uiText("empty")}</span>
             </div>
-            <p className="muted">Select a feature after runtime writes delivery trace evidence.</p>
+            <p className="muted">{uiText("Select a feature after runtime writes delivery trace evidence.")}</p>
           </aside>
         </div>
       </div>

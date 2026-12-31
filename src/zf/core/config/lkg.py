@@ -22,17 +22,17 @@ VALIDATION_REPORT = "validation-report.json"
 
 def infer_state_dir(config_path: Path) -> Path:
     try:
-        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        docs = [d for d in yaml.safe_load_all(config_path.read_text(encoding="utf-8")) if isinstance(d, dict)]
     except Exception:
         return config_path.parent / ".zf"
-    if not isinstance(raw, dict):
-        return config_path.parent / ".zf"
-    project = raw.get("project")
-    if isinstance(project, dict) and project.get("state_dir"):
-        state_dir = Path(str(project["state_dir"]))
-        if state_dir.is_absolute():
-            return state_dir
-        return config_path.parent / state_dir
+    for raw in docs:
+        spec = raw.get("spec") if isinstance(raw.get("spec"), dict) else {}
+        project = raw.get("project") if isinstance(raw.get("project"), dict) else spec.get("project")
+        if isinstance(project, dict) and project.get("state_dir"):
+            state_dir = Path(str(project["state_dir"]))
+            if state_dir.is_absolute():
+                return state_dir
+            return config_path.parent / state_dir
     return config_path.parent / ".zf"
 
 

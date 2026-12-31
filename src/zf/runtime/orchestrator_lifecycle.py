@@ -44,6 +44,7 @@ from zf.runtime.recovery_sufficiency import run_recovery_sufficiency_gate
 from zf.runtime.repair_action_fanout_runtime import RepairActionFanoutRuntimeMixin
 from zf.runtime.workflow_runtime_types import WorkflowRuntimeDecision
 from zf.runtime.orchestrator_agent_role import is_configured_orchestrator_role
+from zf.runtime.provider_gate_projection import waiting_workers
 from zf.runtime.task_attempt_continuation import claim_completion_nudge
 
 if TYPE_CHECKING:
@@ -156,6 +157,7 @@ class LifecycleManagerMixin(
         from zf.runtime.run_admission import task_workflow_run_id
 
         pause_events = self.event_log.read_all()
+        provider_dispatches = set(waiting_workers(pause_events).values())
         owner_waits = CandidateAnchorWaits(pause_events)
         try:
             latest_dispatched = self._latest_dispatched_per_task()
@@ -168,6 +170,8 @@ class LifecycleManagerMixin(
                 # fresh clock.
                 self._orphan_warned.discard(task.id)
                 self._orphan_owner_waits.discard(task.id)
+                continue
+            if getattr(task, "active_dispatch_id", "") in provider_dispatches:
                 continue
             if self._task_has_admitted_writer_completion(task.id):
                 self._dispatch_epoch.pop(task.id, None)
@@ -250,9 +254,11 @@ class LifecycleManagerMixin(
                 created_at=datetime.fromtimestamp(epoch, timezone.utc),
                 now=datetime.fromtimestamp(now, timezone.utc), run_id=task_run)
             was_waiting = task.id in self._orphan_owner_waits
-            if was_waiting or (not assignee and elapsed >= role.orphan_warning_seconds):
-                waiting = (not assignee and self.config.runtime.run_manager.resident_agent.enabled
-                           and owner_waits.holds(task_run, task.id))
+            if was_waiting or elapsed >= role.orphan_warning_seconds:
+                # A settled discovery failure can retain its previous assignee.
+                waiting = (owner_waits.discovery_holds(task_run, task.id)
+                           or (not assignee and self.config.runtime.run_manager.resident_agent.enabled
+                               and owner_waits.holds(task_run, task.id)))
                 if waiting:
                     self._orphan_owner_waits.add(task.id)
                 else:
@@ -485,9 +491,11 @@ class LifecycleManagerMixin(
                     )
                     stale, stale_basis = self._worker_liveness_stale(role)
                     if not stale and (active_task is not None or active_fanout is not None):
-                        from zf.runtime.provider_exit_evidence import active_provider_exit_confirmed
-                        if active_provider_exit_confirmed(self, role):
-                            stale, stale_basis = True, "registered_provider_exited_workspace_idle"
+                        from zf.runtime.liveness_guards import dead_startup_basis
+
+                        evidence = dead_startup_basis(self, role, active_task, active_fanout, stale_basis)
+                        if evidence:
+                            stale, stale_basis = True, evidence
                     instance_state = getattr(self, "_instance_state", {})
                     # Fast adoption is for a restarted watcher with no local
                     # recycle marker. Local recycle failures retain the
@@ -1234,6 +1242,7 @@ class LifecycleManagerMixin(
             if force_fresh_session:
                 self._instance_state[role.instance_id] = "healthy"
                 self._hard_cap_exceeded.pop(role.instance_id, None)
+                self._hard_cap_sessions.pop(role.instance_id, None)
                 self._context_compact_attempts().discard(role.instance_id)
             self._set_worker_state(
                 role.instance_id,
@@ -1375,6 +1384,8 @@ class LifecycleManagerMixin(
           2. Recycle decisions: skipped for orchestrator (can't hot-swap
              Layer 2 mid-flight) and for mock/python backends.
         """
+        from zf.runtime.backend_session_reader import CodexSessionReader, read_role_usage
+
         self._rescue_orphan_pending_recycles()
         for role in self._runtime_active_role_configs():
             reader = self._session_readers.get(role.backend)
@@ -1393,12 +1404,9 @@ class LifecycleManagerMixin(
             except Exception:
                 pass
             session_id_str = str(cached_uuid) if cached_uuid else ""
-            if role.backend == "codex" and not session_id_str and cached_path is None:
+            if role.backend == "codex" and not session_id_str:
                 continue
-            # claude-code workers run in per-role worktrees; their session
-            # lives under the WORKTREE cwd, not the repo root, so resolve the
-            # path from the worktree. (Codex sessions are date-bucketed and
-            # cwd-independent, which is why only claude-code was untracked.)
+            # Claude sessions are scoped to the worker cwd; Codex lanes may share it.
             usage_cwd = str(self.project_root)
             wk = self.config.runtime.workdirs
             if (
@@ -1410,11 +1418,11 @@ class LifecycleManagerMixin(
                 if wt.exists():
                     usage_cwd = str(wt)
             try:
-                path = reader.session_path(  # type: ignore[attr-defined]
-                    usage_cwd,
-                    session_id_str,
-                    cached_path=cached_path,
-                )
+                if isinstance(reader, CodexSessionReader):
+                    path = reader.session_path(usage_cwd, session_id_str, cached_path=cached_path,
+                                               allow_project_fallback=False)
+                else:
+                    path = reader.session_path(usage_cwd, session_id_str, cached_path=cached_path)
             except Exception:
                 path = None
             if path is None:
@@ -1428,12 +1436,12 @@ class LifecycleManagerMixin(
             # Captured → clear any pending miss streak for this instance.
             self._usage_capture_misses.pop(role.instance_id, None)
             try:
-                from zf.runtime.backend_session_reader import read_role_usage
                 usage = read_role_usage(reader, path, state=self.state_dir, role=role,
                                         session=session_id_str, cached=cached_path)
             except Exception:
                 continue
-            if usage is None:
+            if usage is None or (isinstance(reader, CodexSessionReader)
+                                 and usage.provider_session_id != session_id_str):
                 continue
             # G-RECYCLE-8: synthesize agent.usage event so tmux-hosted
             # workers feed the cost tracker. Dedup via (instance, ts).
@@ -1447,11 +1455,13 @@ class LifecycleManagerMixin(
             # distinct. Warning checkpoints recovery facts; compact and
             # recycle are held until the compact threshold.
             # Drives _find_available_role skip + force-recycle path.
-            if usage.ratio >= role.context_hard_cap:
-                if role.instance_id not in self._hard_cap_exceeded:
+            if sample_is_new and usage.ratio >= role.context_hard_cap:
+                if self._hard_cap_sessions.get(role.instance_id) != session_id_str:
                     self._hard_cap_exceeded[role.instance_id] = self._now()
-            elif usage.ratio < role.context_warning_threshold:
+                    self._hard_cap_sessions[role.instance_id] = session_id_str
+            elif sample_is_new and usage.ratio < role.context_warning_threshold:
                 self._hard_cap_exceeded.pop(role.instance_id, None)
+                self._hard_cap_sessions.pop(role.instance_id, None)
             if usage.ratio < role.context_compact_threshold:
                 self._context_compact_attempts().discard(role.instance_id)
             if usage.ratio < role.context_warning_threshold:
@@ -2223,6 +2233,9 @@ class LifecycleManagerMixin(
         if on_demand_work_obligation(self, role) is False:
             return WorkflowRuntimeDecision(action="noop", role=role.instance_id,
                                            reason="on-demand worker has no active work obligation")
+        if (hasattr(self, "event_log") and role.instance_id in waiting_workers(self.event_log.read_all())
+                and self.transport.is_alive(role.instance_id)):
+            return WorkflowRuntimeDecision(action="wait", role=role.instance_id, reason="provider failure pending")
         blocker = live_provider_interactive_prompt_marker(self.transport, role.instance_id)
         if blocker:
             return WorkflowRuntimeDecision(
@@ -2571,6 +2584,9 @@ class LifecycleManagerMixin(
             payload = dispatch.payload if dispatch is not None else {}
             if isinstance(payload, dict):
                 dispatch_id = str(payload.get("dispatch_id") or "")
+        if (hasattr(self, "event_log")
+                and waiting_workers(self.event_log.read_all()).get(role.instance_id) == dispatch_id):
+            return None
         expected_event = self._expected_terminal_event_for_role(role)
         if not expected_event:
             return None
@@ -2742,6 +2758,9 @@ class LifecycleManagerMixin(
         """
         if task is None:
             return None
+        if (reason != "provider_recheck" and hasattr(self, "event_log")
+                and waiting_workers(self.event_log.read_all()).get(role.instance_id) == dispatch_id):
+            return None
         expected_event = self._expected_terminal_event_for_role(role)
         if not expected_event:
             return None
@@ -2846,22 +2865,3 @@ class LifecycleManagerMixin(
         from zf.runtime.continuation_delivery import inject_completion_prompt
         return inject_completion_prompt(self, role=role, task=task, dispatch_id=dispatch_id,
             expected_event=expected_event, claim_id=claim_id)
-
-    def _rejected_artifact_manifest_event_ids(
-        self,
-        events: list[ZfEvent],
-        task_id: str,
-    ) -> set[str]:
-        rejected: set[str] = set()
-        for event in events:
-            if event.task_id != task_id or event.type != "artifact.manifest.rejected":
-                continue
-            payload = event.payload if isinstance(event.payload, dict) else {}
-            origin_id = str(
-                payload.get("trigger_event_id")
-                or payload.get("origin_event_id")
-                or "",
-            )
-            if origin_id:
-                rejected.add(origin_id)
-        return rejected

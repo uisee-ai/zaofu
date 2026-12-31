@@ -204,6 +204,15 @@ def plan_candidate_rework(
     }
     events = [event for event in events if event.id not in projection_ids
               and (event.payload or {}).get("rework_of") not in projection_ids]
+    from zf.runtime.light_goal_rework import light_gap_tasks
+
+    light_gaps = light_gap_tasks(events, config)
+    if light_gaps:
+        # A legacy marker without a planner is only an intent. A later task map or escalation
+        # remains the authoritative receipt for the original rejection.
+        events = [e for e in events if not (
+            e.type == REPLAN_EVENT and e.origin == "kernel" and e.payload.get("source") == "goal_closure_semantic_router"
+            and e.causation_id in light_gaps and e.payload.get("rework_of") == e.causation_id)]
     infra_failure_ids = _infra_only_candidate_failure_ids(events)
     budget_failure_ids = budget_candidate_failure_ids(events, CANDIDATE_FAIL_EVENTS)
     protocol_repair_ids = {
@@ -447,7 +456,7 @@ def plan_candidate_rework(
                 ):
                     continue
                 rejections.append(event)
-        elif etype in CANDIDATE_FAIL_EVENTS and classify_recovery_scope(event) == "candidate":
+        elif event_id in light_gaps or (etype in CANDIDATE_FAIL_EVENTS and classify_recovery_scope(event) == "candidate"):
             if event_id in infra_failure_ids:
                 continue
             if event_id not in failed_continuations and _candidate_generation_stale(
@@ -602,6 +611,11 @@ def plan_candidate_rework(
             if continuation_records_for_event
             else {}
         )
+        if event.id in light_gaps:
+            target_ref = payload["candidate_ref"]
+            feedback_source = [payload["goal_closure_result"]["summary"]]
+            failed_source = [light_gaps[event.id]]
+            gap_source = path_source = []
         feedback_lines = list(feedback_source)
         continuation_reason = str(
             latest_continuation_payload.get("reason") or ""
@@ -640,7 +654,9 @@ def plan_candidate_rework(
         )
         ineffective_rejection = False
         current_fp = _rejection_fingerprint(payload)
-        if fingerprint_on or task_contract_blocker or candidate_worktree_drift:
+        # A fresh Light Judge envelope has a different ref even for the same unresolved gap.
+        # Count retries against the single task's budget across candidate heads.
+        if event.id not in light_gaps and (fingerprint_on or task_contract_blocker or candidate_worktree_drift):
             # U2:同 findings 指纹才计满(doom-loop 形态);findings 在
             # 前进 → 新预算,不误报 escalate(r6.1 续跑 6 次误报实弹)。
             # Task-contract blockers always use this rule, even when the

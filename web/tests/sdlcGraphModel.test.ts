@@ -6,7 +6,25 @@ const assert = {
     if (JSON.stringify([...a]) !== JSON.stringify([...b])) throw new Error("Collections differ");
   },
 };
-import { workflowNodeLabel, isWaitingAuxiliaryStage, workflowSummaryEdges, workflowSummaryIds, workflowSummaryPositions, expandedNodeIds, GraphLayoutCache, graphPositions, relatedNodes, type SdlcNode, type SdlcEdge } from "../src/components/workflow/sdlcGraphModel.js";
+import { workflowActivitySummary, workflowNodeLabel, isWaitingAuxiliaryStage, workflowSummaryEdges, workflowSummaryIds, workflowSummaryPositions, expandedNodeIds, GraphLayoutCache, graphPositions, relatedNodes, type SdlcNode, type SdlcEdge } from "../src/components/workflow/sdlcGraphModel.js";
+
+test("current activity wins over an independent failure and survives cursor replay", () => {
+  const summary = (phase: string, active: string[], blocked: string[], cases: string[], historical = false) =>
+    workflowActivitySummary({ historical, activity: { phase, active_operation_ids: active,
+      blocked_operation_ids: blocked, recovery_case_ids: cases } });
+  assert.equal(summary("running", ["live"], ["failed"], []), "执行中 · 1 个操作 · 1 个操作待处理");
+  assert.equal(summary("running", ["a", "b"], [], [], true), "回放时 执行中 · 2 个操作");
+  assert.equal(summary("recovering", [], [], ["retry"]), "正在恢复 · 1 项恢复进行中");
+  assert.equal(summary("waiting_human", [], ["check"], ["retry"]), "等待人工决策 · 1 个操作待处理");
+  assert.equal(workflowActivitySummary({historical: false, activity: {phase: "waiting_human",
+    active_operation_ids: [], blocked_operation_ids: [], recovery_case_ids: ["retry"]}}, (_, en) => en),
+    "Waiting for your input");
+  assert.equal(summary("blocked", [], ["failed"], []), "已阻塞 · 1 个操作待处理");
+  assert.equal(summary("paused", [], [], []), "已暂停");
+  assert.equal(summary("waiting", [], [], []), "等待执行");
+  assert.equal(summary("completed", [], [], []), "");
+  assert.equal(workflowActivitySummary({historical: false}), "");
+});
 
 const nodes: SdlcNode[] = ["A", "B", "C"].map(id => ({ id, kind: "task", label: id, status: "pending", views: ["modules"], data: {} }));
 const edges: SdlcEdge[] = ["A", "B"].map(id => ({ id, source: id, target: "C", relation: "depends_on", views: ["modules"] }));

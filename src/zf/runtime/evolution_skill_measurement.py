@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -12,6 +13,21 @@ from zf.runtime.evolution_skill_trajectory import (
     BEHAVIOR_VERDICT_SCHEMA,
     evaluate_trajectory_behavior,
 )
+
+
+def summarize_usage(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """Only sum a metric when every observation reports a valid value."""
+    totals = {}
+    for key in ("input_tokens", "output_tokens", "cost_usd"):
+        values = [
+            usage.get(key) if isinstance(usage := row.get("usage"), Mapping) else None
+            for row in rows
+        ]
+        if values and all(type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in values):
+            totals[key] = sum(values)
+    if "input_tokens" in totals and "output_tokens" in totals:
+        totals["tokens"] = totals["input_tokens"] + totals["output_tokens"]
+    return totals
 
 
 def score_provider_outputs(

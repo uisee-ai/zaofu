@@ -7,13 +7,12 @@ from pathlib import Path
 
 from zf.core.events import EventWriter
 from zf.core.events.log import EventLog
+from zf.runtime.channel_contract_artifacts import persist_channel_prd, persist_channel_prd_readiness
 from zf.runtime.control_actions import ControlledActionService
 
 
 CHANNEL_ID = "ch-product-contract-e2e"
 THREAD_ID = "main"
-PRD_REF = f"channels/{CHANNEL_ID}/prd/r1.json"
-PRD_DIGEST = "a" * 64
 
 
 def _execute(
@@ -127,7 +126,7 @@ def seed(state_dir: Path) -> None:
             "text": "The canonical PRD revision is ready for Owner review.",
         },
     )
-    writer.emit(
+    start = writer.emit(
         "channel.discussion.started",
         actor="product-pm",
         correlation_id=CHANNEL_ID,
@@ -142,19 +141,35 @@ def seed(state_dir: Path) -> None:
             "source": "channel-product-e2e",
         },
     )
+    binding = dict(channel_id=CHANNEL_ID, thread_id=THREAD_ID, revision=1,
+                   created_by="product-pm", source_event_id=start.id)
+    readiness = persist_channel_prd_readiness(state_dir, **binding, body={
+        "verdict": "ready", "implementation_start": True,
+        "reason": "Owner review is the remaining step.", "gaps": [], "risks": [],
+    })
+    prd = persist_channel_prd(state_dir, **binding, previous_ref="", previous_digest="",
+        readiness_descriptor=readiness, body={
+            "title": "Durable Channel decisions",
+            "markdown": "# Durable Channel decisions\n\n## Acceptance\nReplies and pins survive reload.",
+        })
+    revision = {
+        "channel_id": CHANNEL_ID, "thread_id": THREAD_ID,
+        "artifact_ref": prd["ref"], "artifact_digest": prd["sha256"],
+        "prd_ref": prd["ref"], "prd_digest": prd["sha256"], "prd_revision": 1,
+        "readiness_ref": readiness["ref"], "readiness_digest": readiness["sha256"],
+        "readiness_verdict": "ready", "implementation_start": True,
+    }
+    proposal = writer.emit(
+        "channel.synthesis.proposed", actor="product-pm", correlation_id=CHANNEL_ID,
+        causation_id=start.id, payload=revision,
+    )
     writer.emit(
         "channel.consensus.proposed",
         actor="product-pm",
         correlation_id=CHANNEL_ID,
+        causation_id=proposal.id,
         payload={
-            "channel_id": CHANNEL_ID,
-            "thread_id": THREAD_ID,
-            "artifact_ref": PRD_REF,
-            "artifact_digest": PRD_DIGEST,
-            "prd_ref": PRD_REF,
-            "prd_digest": PRD_DIGEST,
-            "prd_revision": 1,
-            "readiness_verdict": "ready",
+            **revision,
             "owner_actor_ref": "web",
             "proposed_by": "product-pm",
             "product_mode": "conversation",

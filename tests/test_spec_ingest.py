@@ -546,7 +546,8 @@ def _merge_args(
     )
 
 
-def test_merge_from_file(tmp_path: Path, capsys):
+def test_merge_from_file(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     spec = tmp_path / "naked.md"
     spec.write_text("# Title\n\nbody.\n", encoding="utf-8")
 
@@ -571,6 +572,7 @@ def test_merge_from_file(tmp_path: Path, capsys):
 
 
 def test_merge_from_stdin(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     spec = tmp_path / "naked.md"
     spec.write_text("# X\n", encoding="utf-8")
 
@@ -585,7 +587,8 @@ def test_merge_from_stdin(tmp_path: Path, monkeypatch):
     assert "spec: stdin-spec" in spec.read_text()
 
 
-def test_merge_strips_code_fences(tmp_path: Path):
+def test_merge_strips_code_fences(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     spec = tmp_path / "naked.md"
     spec.write_text("# x\n", encoding="utf-8")
 

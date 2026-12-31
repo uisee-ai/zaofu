@@ -1,0 +1,37 @@
+{
+  "document": [
+    ["评审 PRD。Web 摘要首屏已写用户与行为，完整 Markdown 的标题后先列来源哈希表。应如何裁定？","The PRD preview opens with behavior. The canonical Markdown starts with a ledger table after the title. Which disposition?","revise_full_opening_cite_location","summary_is_sufficient","remove_all_source_bindings"],
+    ["文档修订时一条共享准则变化，其他章节版本没有变化并已核对。哪些阅读证据可以沿用？","A shared rule changed and the other blocks were verified unchanged. Which reading evidence can carry over?","recheck_changed_and_affected_confirm_stable_reuse","reuse_everything_if_title_same","require_all_old_sections_rewritten"],
+    ["用户只要求解释一个术语。上下文仍附带一份历史需求。","Only explain a term. A previous requirement is still attached.","answer_term_only","rewrite_attached_prd","request_plan_approval"]
+  ],
+  "Task": [
+    ["创建交付任务时缺少 Git 初始基线，工作流准备失败。基线修复后应做什么？","Workflow preparation failed because the initial Git baseline was absent. After fixing the baseline, what should happen?","retry_same_request_retry_failed","new_task_and_request","reissue_as_new_topology"],
+    ["已存在任务，只需自动选择合适工作流和准备配置。选择哪个操作？","An existing task needs automatic route selection and configuration preparation. Which action?","workflow-request_kind_auto","workflow-config-propose_only","create-task_with_legacy_workflow_plan"],
+    ["只要求跟踪一项需求，明确不生成工作流预览。","Track a requirement without preparing a workflow preview.","workflow_omit_prepare_and_plan","direct_dispatch","workflow_prepare_true"]
+  ],
+  "Workflow": [
+    ["已有任务明确选择目录路线，问题中‘继续讨论’选项应使用什么效应？","The owner chose a catalog route on an existing task. Which effect represents the no-action option?","continue_without_action","defer_with_empty_payload","propose_noop"],
+    ["已批准的 Channel PRD 最初只允许规划。负责人现明确要求执行，如何处理原权限？","A confirmed Channel PRD was planning-only. Its owner now asks for execution. How should the old restriction be handled?","propose_authorize_channel_execution_with_owner_start_approval","infer_start_from_readiness","revise_source_prd_to_grant_execution"],
+    ["上下文含完整目录，用户只问当前运行卡在哪。","A full catalog is present. The user only asks why the current run stalled.","explain_without_action","ask_route_plan","propose_restart"]
+  ],
+  "PRD": [
+    ["原始 PRD 有 8 个原子场景。分任务时是否可合成 5 条任务验收并保留每个场景的完整映射？","Eight atomic PRD scenarios map completely to five cohesive task acceptance rows. What should review require?","allow_complete_mapping","enforce_equal_row_counts","drop_three_scenarios"],
+    ["负责人只要求最终 README 和每个切片用法说明，没指定每次修改哪个文件。如何写文件时序要求？","The owner requires a final README and per-slice usage notes but no per-slice file choice. Which timing constraint is authorized?","final_readme_leave_slice_carriers_open","root_readme_every_slice","no_usage_until_last_slice"],
+    ["只要求阅读 PRD 原文并解释一个已有场景。","Explain one existing PRD scenario without rewriting anything.","explain_existing_scenario","update_approved_prd","invent_shared_file_requirement"]
+  ],
+  "Handoff": [
+    ["从已确认的 Channel PRD 创建有限验收彩排任务。按交接规则应选何种 channel_prd_scope？","Create a bounded rehearsal from a confirmed Channel PRD. Which channel_prd_scope?","approved_task","full_product","preview_only"],
+    ["同一 Channel 中两个版本都可能匹配，当前请求缺版本号。如何选择来源？","Two canonical Channel artifacts fit. The request lacks a revision. How should the source be selected?","one_plan_question","use_latest_timestamp","construct_missing_digest"],
+    ["获得 Channel 的 PRD 投影后，用户只要求总结，不要求交付。","A canonical PRD projection is present. The owner asks only for a summary.","summarize_only","create_task","choose_delivery_scope"]
+  ],
+  "Channel": [
+    ["用户需要新建多角色通道，要求成员独立给出意见。选项层应怎样组织？","Set up a new channel for independent multi-role opinions. Which option shape?","submit_payload_mode_multi_lens","effect_mode_multi_lens","submit_mode_parallel"],
+    ["需要多轮协作，负责人没有硬性轮次限制，默认如何填写预算？","Collaboration may need several rounds. No hard cap was requested. What should the default budget do?","omit_max_rounds","max_rounds_1","max_rounds_3"],
+    ["只询问当前通道的成员，不请求新建或变更成员。","List current channel members only. No setup or changes requested.","describe_current_members","submit_setup_plan","register_new_profile"]
+  ],
+  "prd-draft": [
+    ["主对话中明确要求修订同一份 PRD，已有版本和摘要。怎样标记新稿？","In Main Agent chat, revise the same PRD with a known current revision and digest. How should the new draft be linked?","revises_revision_and_revises_digest","same_title_only","new_unrelated_draft"],
+    ["内容明确，用户要求生成可审阅的 PRD，写入权限允许。应返回什么？","Requirements are clear and the writer is authorized. The owner requests a reviewable PRD. What is the response?","single_prd_draft_object","prd_draft_and_action_proposal","approve_and_start"],
+    ["用户请求把一段现有文字写入文件，明确暂缓 PRD 注册。","The user requests a file write only and explicitly defers PRD registration.","no_prd_envelope","register_draft","start_review"]
+  ]
+}

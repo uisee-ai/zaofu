@@ -1,17 +1,7 @@
-"""恢复手术动词(RM agent 裁决闭环 Phase 2,2026-07-17)。
+"""Bounded operator recovery actions.
 
-四个确定性动词,对应两轮 PRD E2E 里监工人肉做过 15+ 次的流程手术。
-**裁决归 agent,执行归内核**:每个动词自带前置条件——条件不成立即
-拒绝(agent 裁决错了也不伤真相);全部留痕、幂等、有界。
-
-- task-requeue:  kanban WIP 与 fanout child 脱节时送回可派队列
-  (前置:in_progress + 承接 child 已终局 + worker 非 busy)
-- child-rebuild: 为死 child 走 rework 路由重建承接
-  (前置:child 终局 + 任务未 done;代际由内核 rework 机器铸)
-- stage-retrigger: 原样重发未消费/消费已败的推进事件,自动代际
-  (前置:无同源 redrive;rework_of=源事件 id)
-- rescan-grant:  goal idle 驱动器弹尽后追加一轮预算
-  (前置:确有弹尽升级 + 距上次 grant 过冷却)
+Agents select the remedy. The kernel checks prerequisites, records the request,
+and prevents duplicate transitions. Each action retains its own recovery guard.
 """
 
 from __future__ import annotations
@@ -19,6 +9,7 @@ from __future__ import annotations
 import json
 
 from zf.core.events.model import ZfEvent
+from zf.core.events.module_parity import is_module_parity_scan_completed_event
 
 RECOVERY_ACTIONS = (
     "task-requeue",
@@ -167,6 +158,7 @@ class RecoveryActionsMixin:
             from zf.runtime.reader_rebuild_admission import reader_rebuild_error, reader_rebuild_key
             events = self.writer.event_log.read_all()
             error = reader_rebuild_error(self.state_dir, events, payload,
+                                         web_request_id=requested.id if self.actor == "web" else "",
                                          config=self.config if self.actor == "run-manager" else None)
             if error:
                 return self._recovery_failed(requested, action, requested_action, error, 409)
@@ -180,9 +172,11 @@ class RecoveryActionsMixin:
                 correlation_id=payload["workflow_run_id"], causation_id=requested.id,
                 payload={**{k: payload[k] for k in (
                     "fanout_id", "fanout_child_id", "workflow_run_id",
-                    "target_operation_id", "active_attempt_id", "source_event_id", "reader_method_digest") if k in payload},
+                    "target_operation_id", "first_wait_event_id", "active_attempt_id", "source_event_id",
+                    "reader_method_digest") if k in payload},
                     "action_id": action_id, "kind": "rerun_fanout_child",
                     "recovery_action": action,
+                    **({"browser_probe_id": payload["browser_probe_id"]} if payload.get("browser_probe_id") else {}),
                     "idempotency_key": key,
                     **({k: payload[k] for k in ("retry_after_rejection_event_id", "approval_ref")}
                        if payload.get("retry_after_rejection_event_id") else {}),
@@ -695,23 +689,12 @@ class RecoveryActionsMixin:
         aggregate_event = source
         if source.type == "goal.closure.identity.invalid":
             invalid_event = source
-            invalid_payload = (
-                source.payload if isinstance(source.payload, dict) else {}
-            )
-            aggregate_event_id = str(
-                invalid_payload.get("source_event_id") or ""
-            ).strip()
-            aggregate_event = next(
-                (event for event in events if event.id == aggregate_event_id),
-                None,
-            )
+            invalid_payload = source.payload if isinstance(source.payload, dict) else {}
+            aggregate_event_id = str(invalid_payload.get("source_event_id") or "").strip()
+            aggregate_event = next((e for e in events if e.id == aggregate_event_id), None)
         elif source.type == "discriminator.failed":
-            source_payload = (
-                source.payload if isinstance(source.payload, dict) else {}
-            )
-            blocked_event_type = str(
-                source_payload.get("blocked_event_type") or ""
-            ).strip()
+            source_payload = source.payload if isinstance(source.payload, dict) else {}
+            blocked_event_type = str(source_payload.get("blocked_event_type") or "").strip()
             blocked_payload = source_payload.get("blocked_event_payload")
             if (
                 blocked_event_type == "goal.closure.synthesized"
@@ -719,10 +702,17 @@ class RecoveryActionsMixin:
             ):
                 schema_failure_event = source
                 aggregate_event = source
+        from zf.runtime.fanout_aggregate_recovery import direct_closure_source
+
+        direct = direct_closure_source(events, invalid_event, aggregate_event)
         if (
             aggregate_event is None
             or (
                 aggregate_event.type not in {"flow.discovery.completed", "flow.discovery.failed"}
+                and not direct
+                and not (is_module_parity_scan_completed_event(aggregate_event.type)
+                         and aggregate_event.origin == "kernel" and invalid_event is not None
+                         and invalid_event.origin == "kernel")
                 and schema_failure_event is None
             )
         ):
@@ -731,7 +721,7 @@ class RecoveryActionsMixin:
                 action,
                 requested_action,
                 "aggregate rebuild only accepts flow.discovery.completed/failed, "
-                "its goal.closure.identity.invalid event, or a discriminator "
+                "a goal.closure.identity.invalid event for current verification, discovery or module parity, or a discriminator "
                 "that blocked goal.closure.synthesized",
                 409,
             )
@@ -778,13 +768,15 @@ class RecoveryActionsMixin:
             if schema_failure_event is not None
             else "source_aggregate"
         )
+        if direct:
+            rebuild_scope = "verified_flow_closure"
         invalid_payload = (
             invalid_event.payload
             if invalid_event is not None
             and isinstance(invalid_event.payload, dict)
             else {}
         )
-        if str(invalid_payload.get("reason") or "") in _UPSTREAM_LINEAGE_REBUILD_REASONS:
+        if not direct and str(invalid_payload.get("reason") or "") in _UPSTREAM_LINEAGE_REBUILD_REASONS:
             trigger_payload = (
                 manifest.get("trigger_payload")
                 if isinstance(manifest.get("trigger_payload"), dict)
@@ -859,7 +851,9 @@ class RecoveryActionsMixin:
             if aggregate_event.type == "flow.discovery.failed"
             else expected_success_event
         )
-        if aggregate_config and expected_source_event != observed_success_event:
+        if (aggregate_config or is_module_parity_scan_completed_event(aggregate_event.type)) and (
+            expected_source_event != observed_success_event
+        ):
             return self._recovery_failed(
                 requested,
                 action,

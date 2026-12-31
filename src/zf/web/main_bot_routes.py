@@ -5,6 +5,7 @@ workspace diff/files, MEMORY.md, zero-transcript secrets, and safe HTML preview.
 
 from __future__ import annotations
 
+from asyncio import get_running_loop
 import os
 import uuid
 from collections.abc import Callable
@@ -13,13 +14,16 @@ from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from zf.core.events import EventWriter
 from zf.core.events.factory import event_log_from_project
 from zf.core.security.redaction import redact_obj
-from zf.core.task.store import TaskStore
-from zf.web.agent_child_activity import build_child_activity_projection
-from zf.web.agent_turn_contract import TURN_ACTIVE_STATES
+from zf.web.chat_checkout import CheckoutError, checkout_catalog, resolve_checkout, select_branch
+from zf.integrations.controller.access import request_authority
+from zf.web.main_bot_permissions import install_permissions
+from zf.web.main_bot_skills import skill_catalog
+from zf.web.main_bot_workers import dispatch_worker_followup, main_bot_activities
 from zf.web.agent_turn_store import AgentTurnNotFound, AgentTurnStore
 from zf.web.main_bot_checkpoints import (
     capture_turn_checkpoint,
@@ -36,23 +40,26 @@ from zf.web.main_bot_memory import (
     sanitize_inline_html_prologue,
 )
 from zf.web.main_bot_runtime import (
-    QUEUE_EDIT_LEASES,
+    TOOL_APPROVAL_BROKER,
     build_turn_diagnostics,
+    lease_queued_item,
     provider_model_catalog,
     reorder_queued_items,
     update_queued_item,
 )
 from zf.web.main_bot_threads import (
     MainBotThreadMetaStore,
+    derive_thread_bucket,
     execute_thread_clear,
     execute_thread_compact,
+    overview_task_attention,
 )
 from zf.web.projections.request_util import _request_json
 
 _BUILTIN_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
     {"name": "/plan", "kind": "builtin", "description": "Switch to Plan / read-only analysis mode"},
     {"name": "/compact", "kind": "builtin", "description": "Summarize history & reset provider context window"},
-    {"name": "/clear", "kind": "builtin", "description": "Start a fresh native session above a visual divider"},
+    {"name": "/clear", "kind": "builtin", "description": "Clear conversation context and keep visible history and pinned goals"},
     {"name": "/btw", "kind": "builtin", "description": "Ask a side question in Right Panel without polluting context"},
     {"name": "/goal", "kind": "builtin", "description": "Set or clear an autonomous objective banner for this thread"},
     {"name": "/model", "kind": "builtin", "description": "Switch provider model or reasoning effort"},
@@ -61,61 +68,52 @@ _BUILTIN_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
 )
 
 
-def _derive_thread_bucket(
-    *,
-    meta: dict[str, Any],
-    turns: list[dict[str, Any]],
-    pending_interactions: list[dict[str, Any]],
-) -> tuple[str, int]:
-    """Derive Paseo/T3-aligned priority bucket: needs_you > failed > working > waiting > pinned/active > settled."""
-    if meta.get("archived"):
-        return ("archived", 99)
-    if pending_interactions:
-        return ("needs_you", 0)
-    latest = turns[-1] if turns else None
-    latest_state = str((latest or {}).get("state") or "")
-    if latest_state in {"waiting_input", "waiting_user", "waiting_approval"}:
-        return ("needs_you", 0)
-    if latest_state in {"failed", "interrupted"}:
-        return ("needs_you", 1)
-    if latest_state in TURN_ACTIVE_STATES:
-        return ("working", 2)
-    if meta.get("settled"):
-        return ("settled", 5)
-    if meta.get("pinned"):
-        return ("pinned", 3)
-    return ("active", 4)
-
-
-def _discover_skills(project_root: Path) -> list[dict[str, Any]]:
-    skills_root = Path(project_root) / "skills"
-    if not skills_root.is_dir():
-        return []
-    rows: list[dict[str, Any]] = []
-    for skill_md in sorted(skills_root.glob("*/SKILL.md")):
-        name = skill_md.parent.name
-        desc = ""
-        try:
-            text = skill_md.read_text(encoding="utf-8", errors="ignore")[:1500]
-            for line in text.splitlines():
-                stripped = line.strip()
-                if stripped.lower().startswith("description:"):
-                    desc = stripped.split(":", 1)[1].strip().strip('"').strip("'")
-                    break
-        except OSError:
-            pass
-        rows.append({"name": f"${name}", "id": name, "kind": "skill", "description": desc[:180], "source": f"skills/{name}/SKILL.md"})
-    return rows
-
-
 def build_main_bot_router(
     *,
     resolve_ctx: Callable[[str], Any],
     mutation_auth_error: Callable[..., dict | None],
     session_cookie: Callable[[Request], str | None],
     default_project_id: str = "",
+    web_action: Callable[..., dict[str, Any]] | None = None,
+    dispatch_queue: Callable[[Any, dict[str, Any]], dict[str, Any] | None] | None = None,
 ) -> APIRouter:
+    from zf.web.main_bot_delivery_routes import build_delivery_router
+    from zf.web.main_bot_evidence import build_project_evidence_router
+    from zf.web.main_bot_operations import build_operations_router
+    from zf.web.main_bot_browser import build_browser_router
+    from zf.web.main_bot_team import build_team_router, team_parents
+    from zf.web.main_bot_page_review import build_page_review_router
+    from zf.web.main_bot_recovery import build_recovery_router
+    from zf.web.main_bot_review_routes import build_main_bot_review_router
+    from zf.web.main_bot_service_routes import build_main_bot_service_router
+    from zf.web.main_bot_receipts import bind_receipt, build_receipt_router
+
     router = APIRouter()
+    router.include_router(build_browser_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+    ))
+    router.include_router(build_team_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+        web_action=web_action,
+    ))
+    router.include_router(build_delivery_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+        web_action=web_action,
+    ))
+    router.include_router(build_project_evidence_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+    ))
+    router.include_router(build_receipt_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+    ))
+    for build_router in (build_operations_router, build_main_bot_review_router, build_main_bot_service_router, build_page_review_router):
+        router.include_router(build_router(
+            resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+        ))
+
+    router.include_router(build_recovery_router(
+        resolve_ctx=resolve_ctx, mutation_auth_error=mutation_auth_error, session_cookie=session_cookie,
+    ))
 
     def alias_project_id(project_id: str) -> str:
         """Return peer project_id alias ('default' <-> default_project_id) if distinct."""
@@ -140,17 +138,92 @@ def build_main_bot_router(
         body = dict(error)
         return JSONResponse(body, status_code=int(body.pop("_status_code", 403)))
 
+    install_permissions(router, resolve_ctx, auth)
+
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/revoke-directories")
+    def revoke_directories(project_id: str, thread_id: str, request: Request,
+                           authorization: str | None = Header(None), x_zf_web_token: str | None = Header(None)):
+        denied = auth("main-bot-revoke-directories", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        return {"revoked": TOOL_APPROVAL_BROKER.revoke_directories(resolve_ctx(project_id).state_dir, thread_id)}
+
     def emit(ctx: Any, event_type: str, payload: dict[str, Any]) -> None:
         EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).emit(
             event_type, actor="web", payload=redact_obj(payload),
         )
 
-    @router.get("/api/projects/{project_id}/main-bot/overview")
-    def overview(project_id: str, include_archived: bool = False) -> JSONResponse:
+    def checkout_path(root: Path, checkout_id: str) -> Path:
+        try:
+            return resolve_checkout(root, checkout_id)
+        except CheckoutError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.get("/api/projects/{project_id}/main-bot/checkouts")
+    def get_checkouts(project_id: str, checkout_id: str = "") -> dict:
+        root = resolve_ctx(project_id).project_root
+        try:
+            resolve_checkout(root, checkout_id)
+            return checkout_catalog(root)
+        except CheckoutError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post("/api/projects/{project_id}/main-bot/checkouts")
+    async def choose_checkout(
+        project_id: str, request: Request, authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
         ctx = resolve_ctx(project_id)
-        conversation_id = f"kanban-agent:{project_id}"
+        body = await _request_json(request)
+        try:
+            selected = await run_in_threadpool(
+                select_branch, ctx.project_root, ctx.state_dir, source=str(body.get("source") or ""),
+                branch=str(body.get("branch") or ""), create=body.get("create") is True,
+            )
+            emit(ctx, "web.action.completed", {
+                "action": "chat-select-branch", "project_id": project_id, "checkout_id": selected,
+                "branch": str(body.get("branch") or ""), "created_branch": body.get("create") is True,
+            })
+            return JSONResponse({"selected_id": selected, **await run_in_threadpool(checkout_catalog, ctx.project_root)})
+        except CheckoutError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post("/api/projects/{project_id}/main-bot/worker-reports/{report_id}/follow-ups")
+    async def worker_followup(
+        project_id: str, report_id: str, request: Request,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
+        if web_action is None:
+            raise HTTPException(503, "Web actions are unavailable.")
+        ctx = resolve_ctx(project_id)
+
+        def tracked_action(state, action, **kwargs):
+            # Bind the exact, already validated action passed to the existing idempotency journal.
+            fields = kwargs["payload"]
+            bind_receipt(request, state, project_id, "worker-followup", kwargs["x_idempotency_key"],
+                         fields, thread=fields["thread_key"])
+            return web_action(state, action, **kwargs)
+
+        result = await run_in_threadpool(
+            dispatch_worker_followup, ctx, project_id, report_id,
+            await _request_json(request), web_action=tracked_action, authorization=authorization,
+            token=x_zf_web_token, session=session_cookie(request),
+        )
+        return JSONResponse(result, status_code=result.pop("_status_code", 200))
+
+    @router.get("/api/projects/{project_id}/main-bot/overview")
+    def overview(project_id: str, include_archived: bool = False, include_needs_you: bool = True) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
         meta_store = MainBotThreadMetaStore(ctx.state_dir)
         default_tid = f"kanban:{project_id}"
+        conversation_id = meta_store.conversation_for_thread(project_id, default_tid)
         meta_store.ensure_thread(
             project_id=project_id,
             conversation_id=conversation_id,
@@ -161,48 +234,70 @@ def build_main_bot_router(
         threads = meta_store.list_threads(
             project_id=project_id,
             conversation_id=conversation_id,
-            include_archived=include_archived,
+            include_archived=True,
         )
         turns_store = AgentTurnStore(ctx.state_dir)
-        all_turns = turns_store.list_turns(project_id=project_id, conversation_id=conversation_id, limit=240)
+        heads: dict[str, dict[str, Any]] = {}
+
+        def recent_turns(pid: str, conv: str) -> list[dict[str, Any]]:
+            rows = turns_store.list_turns(project_id=pid, conversation_id=conv, limit=240, visible_only=True)
+            if len(rows) == 240:
+                heads.update(meta_store.visible_turn_heads(pid, conv))
+            return rows
+
+        all_turns = recent_turns(project_id, conversation_id)
         all_interactions = turns_store.list_interactions(project_id=project_id, conversation_id=conversation_id, limit=200)
         peer_pid = alias_project_id(project_id)
+        additional_scopes = []
+        if conversation_id != f"kanban-agent:{project_id}":
+            additional_scopes.append((project_id, f"kanban-agent:{project_id}"))
         if peer_pid:
-            peer_conv = f"kanban-agent:{peer_pid}"
-            peer_placeholder = f"kanban:{peer_pid}"
+            additional_scopes.append((peer_pid, f"kanban-agent:{peer_pid}"))
+        for other_pid, other_conv in additional_scopes:
+            peer_placeholder = f"kanban:{other_pid}"
             seen_tids = {str(t.get("thread_id") or "") for t in threads}
             for peer_thread in meta_store.list_threads(
-                project_id=peer_pid,
-                conversation_id=peer_conv,
-                include_archived=include_archived,
+                project_id=other_pid,
+                conversation_id=other_conv,
+                include_archived=True,
             ):
                 ptid = str(peer_thread.get("thread_id") or "")
                 if ptid and ptid != peer_placeholder and ptid not in seen_tids:
                     threads.append(peer_thread)
                     seen_tids.add(ptid)
             seen_turn_ids = {str(t.get("turn_id") or "") for t in all_turns}
-            for pt in turns_store.list_turns(project_id=peer_pid, conversation_id=peer_conv, limit=240):
+            for pt in recent_turns(other_pid, other_conv):
                 if str(pt.get("turn_id") or "") not in seen_turn_ids:
                     all_turns.append(pt)
             seen_inter_ids = {str(i.get("interaction_id") or "") for i in all_interactions}
-            for pi in turns_store.list_interactions(project_id=peer_pid, conversation_id=peer_conv, limit=200):
+            for pi in turns_store.list_interactions(project_id=other_pid, conversation_id=other_conv, limit=200):
                 if str(pi.get("interaction_id") or "") not in seen_inter_ids:
                     all_interactions.append(pi)
 
+        team_links = team_parents(ctx.state_dir, project_id)
+        if peer_pid:
+            team_links.update(team_parents(ctx.state_dir, peer_pid))
+        from zf.web.main_bot_compare import group_parents
+
+        parents = set(team_links.values()) | group_parents(ctx.state_dir, project_id)
+        team_pending: dict[str, list[dict]] = {}
         turns_by_thread: dict[str, list[dict[str, Any]]] = {}
         for t in all_turns:
             turns_by_thread.setdefault(str(t.get("thread_id") or ""), []).append(t)
         pending_by_turn: dict[str, list[dict[str, Any]]] = {}
         for inter in all_interactions:
             if str(inter.get("status") or "") == "pending":
-                pending_by_turn.setdefault(str(inter.get("turn_id") or ""), []).append(inter)
+                if parent := team_links.get(inter["turn_id"]):
+                    team_pending.setdefault(parent, []).append(inter)
+                else:
+                    pending_by_turn.setdefault(str(inter.get("turn_id") or ""), []).append(inter)
 
         # Read ledger once for pending kernel proposals/plans + passive child activity.
         try:
             from zf.runtime.kanban_plan_requests import pending_kanban_plan_requests
             from zf.runtime.kanban_proposals import pending_kanban_proposals
 
-            events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+            events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
             pending_proposals = pending_kanban_proposals(events)
             pending_plans = pending_kanban_plan_requests(events)
         except Exception:
@@ -220,13 +315,16 @@ def build_main_bot_router(
             plans_by_thread.setdefault(plan_tid, []).append(plan)
 
         enriched: list[dict[str, Any]] = []
-        counts = {"needs_you": 0, "working": 0, "pinned": 0, "active": 0, "settled": 0, "archived": 0}
+        counts = {"needs_you": 0, "attention": 0, "working": 0, "pinned": 0, "active": 0, "settled": 0, "archived": 0}
         for meta in threads:
             if meta.get("scope_kind") in {"subagent", "side_chat"}:
                 continue
+            if not include_archived and meta.get("archived"):
+                counts["archived"] += 1
+                continue
             tid = meta["thread_id"]
             t_turns = turns_by_thread.get(tid, [])
-            t_pending: list[dict[str, Any]] = []
+            t_pending: list[dict[str, Any]] = list(team_pending.get(tid, []))
             seen_proposal_events: set[str] = set()
             seen_plan_events: set[str] = set()
             for turn in t_turns:
@@ -249,9 +347,10 @@ def build_main_bot_router(
                 if reid and reid in seen_plan_events:
                     continue
                 t_pending.append(plan)
-            bucket, priority = _derive_thread_bucket(meta=meta, turns=t_turns, pending_interactions=t_pending)
+            # AgentTurnStore returns the newest turn first.
+            latest = heads.get(tid) or (t_turns[0] if t_turns else {})
+            bucket, priority = derive_thread_bucket(meta=meta, latest=latest, pending_interactions=t_pending)
             counts[bucket] = counts.get(bucket, 0) + 1
-            latest = t_turns[-1] if t_turns else None
             from zf.runtime.control_actions_workbench import get_l1_thread_lock
 
             l1_lock = get_l1_thread_lock(ctx.state_dir, tid)
@@ -259,27 +358,18 @@ def build_main_bot_router(
                 **meta,
                 "bucket": bucket,
                 "priority": priority,
-                "turn_count": len(t_turns),
+                "turn_count": latest.get("turn_count", len(t_turns)),
+                "latest_turn_id": str(latest.get("turn_id") or ""),
                 "pending_count": len(t_pending),
-                "latest_state": str((latest or {}).get("state") or "idle"),
-                "latest_backend": str((latest or {}).get("backend") or ""),
-                "latest_updated_at": str((latest or {}).get("updated_at") or meta.get("updated_at") or ""),
+                "has_team": tid in parents,
+                "latest_state": str(latest.get("state") or "idle"),
+                "latest_backend": str(latest.get("backend") or ""),
+                "latest_updated_at": str(latest.get("updated_at") or meta.get("updated_at") or ""),
                 "l1_read_only_lock": l1_lock,
             })
         enriched.sort(key=lambda item: (item["priority"], item["pin_order"], item["latest_updated_at"]))
 
-        # Passive child activity & tasks summary (solves Activity drawer 0-badge blindspot).
-        try:
-            tasks = TaskStore(ctx.state_dir / "kanban.json").list_tasks() if (ctx.state_dir / "kanban.json").is_file() else []
-            child_proj = build_child_activity_projection(
-                events,
-                tasks=tasks,
-                project_id=project_id,
-                turns=all_turns,
-            )
-            child_items = list(child_proj.get("items") or [])[:40]
-        except Exception:
-            child_items = []
+        child_items = main_bot_activities(ctx, project_id, events, all_turns)
 
         from zf.web.claude_sdk_headless import sdk_available as claude_sdk_available
         from zf.web.codex_app_server_pool import CODEX_APP_SERVER_POOL, codex_pool_enabled
@@ -301,21 +391,16 @@ def build_main_bot_router(
             "qoder-headless": {"effective_driver": "acp"},
         }
 
-        try:
-            from zf.web.projections.workbench_cache import WorkbenchProjectionCache
-
-            l3_needs_you = WorkbenchProjectionCache(ctx.state_dir).query_needs_you(limit=30)
-        except Exception:
-            l3_needs_you = {"view": "needs_you", "total_count": 0, "needs_you_task_ids": [], "items": []}
-
         return JSONResponse({
             "schema_version": "main-bot-overview.v1",
+            "thread_permissions": request_authority.get() is True,
             "project_id": project_id,
             "conversation_id": conversation_id,
             "default_thread_id": default_tid,
+            "browser_enabled": bool(getattr(getattr(ctx.config, "browser", None), "enabled", False)),
             "counts": counts,
             "threads": enriched,
-            "l3_needs_you": l3_needs_you,
+            **({"l3_needs_you": overview_task_attention(ctx.state_dir)} if include_needs_you else {}),
             "child_activities": child_items,
             "pending_plan_requests": pending_plans[:20],
             "provider_drivers": provider_drivers,
@@ -363,17 +448,22 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
-        conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
+        conversation_id = str(payload.get("conversation_id") or
+                              MainBotThreadMetaStore(ctx.state_dir).conversation_for_thread(project_id, thread_id))
         # Support scratch promotion (`promote: true`) -> scope_kind='project'.
         patch = dict(payload)
         if patch.pop("promote", False):
             patch["scope_kind"] = "project"
-        updated = MainBotThreadMetaStore(ctx.state_dir).update_thread(
-            project_id=project_id,
-            conversation_id=conversation_id,
-            thread_id=thread_id,
-            patch=patch,
-        )
+        from zf.web.main_bot_threads import IssueLinkChanged
+        try:
+            updated = MainBotThreadMetaStore(ctx.state_dir).update_thread(
+                project_id=project_id,
+                conversation_id=conversation_id,
+                thread_id=thread_id,
+                patch=patch,
+            )
+        except IssueLinkChanged as exc:
+            raise HTTPException(status_code=409, detail="Thread link changed. Refresh before replacing.") from exc
         return JSONResponse({"ok": True, "thread": updated})
 
     @router.get("/api/projects/{project_id}/main-bot/search")
@@ -385,7 +475,7 @@ def build_main_bot_router(
     ) -> JSONResponse:
         ctx = resolve_ctx(project_id)
         meta = MainBotThreadMetaStore(ctx.state_dir)
-        items = meta.search_fts(
+        items = meta.search_threads(
             project_id=project_id,
             query=q,
             thread_id=thread_id,
@@ -394,7 +484,7 @@ def build_main_bot_router(
         peer_pid = alias_project_id(project_id)
         if peer_pid and len(items) < limit:
             seen = {(i.get("message_id"), i.get("thread_id")) for i in items}
-            for item in meta.search_fts(
+            for item in meta.search_threads(
                 project_id=peer_pid,
                 query=q,
                 thread_id=thread_id,
@@ -408,25 +498,43 @@ def build_main_bot_router(
                         break
         return JSONResponse({"query": q, "items": items, "engine": "sqlite_fts5"})
 
+    @router.get("/api/projects/{project_id}/main-bot/providers")
+    def chat_providers(project_id: str) -> JSONResponse:
+        from zf.core.config.provider_registry import canonical_headless_backend_id, target_headless_backends
+        from zf.web.main_bot_providers import providers
+
+        config = resolve_ctx(project_id).config
+        # Project init binds the primary to the orchestrator, even in mixed teams.
+        primary = canonical_headless_backend_id(config.orchestrator.backend) if config else ""
+        return JSONResponse({
+            "default_backend": primary if primary in target_headless_backends() else "",
+            "providers": providers(),
+        }, headers={"Cache-Control": "no-store"})
+
     @router.get("/api/projects/{project_id}/main-bot/model-catalog")
     def cached_model_catalog(
-        project_id: str,
-        backend: str = "codex-headless",
-        thread_key: str = "",
-        task_id: str = "",
-        refresh: bool = False,
+        project_id: str, request: Request, backend: str = "codex-headless",
+        thread_key: str = "", task_id: str = "", refresh: bool = False,
+        authorization: str | None = Header(default=None),
+        x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
+        from zf.integrations.controller.binding import ManagedDenied
+        from zf.integrations.controller.model_catalog import ModelAccessError
+
+        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
+        if denied is not None:
+            return denied
         ctx = resolve_ctx(project_id)
-        return JSONResponse(
-            provider_model_catalog(
-                ctx.project_root,
-                backend=backend,
-                state_dir=ctx.state_dir,
-                thread_key=thread_key,
-                task_id=task_id,
-                refresh=refresh,
+        try:
+            catalog = provider_model_catalog(
+                ctx.project_root, backend=backend, state_dir=ctx.state_dir,
+                thread_key=thread_key, task_id=task_id, refresh=refresh,
             )
-        )
+        except ModelAccessError as exc:
+            return JSONResponse({"error": exc.code, "last_success": exc.last_success}, status_code=exc.status)
+        except ManagedDenied:
+            raise HTTPException(403, "workspace_model_access_denied") from None
+        return JSONResponse(catalog, headers={"Cache-Control": "no-store"})
 
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/compact")
     async def compact_thread(
@@ -441,7 +549,8 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
-        conversation_id = str(payload.get("conversation_id") or f"kanban-agent:{project_id}")
+        conversation_id = str(payload.get("conversation_id") or
+                              MainBotThreadMetaStore(ctx.state_dir).conversation_for_thread(project_id, thread_id))
         res = execute_thread_compact(
             ctx.state_dir,
             ctx.project_root,
@@ -452,6 +561,7 @@ def build_main_bot_router(
             instructions=str(payload.get("instructions") or ""),
         )
         emit(ctx, "agent.session.compacted", {
+            "conversation_id": conversation_id,
             "project_id": project_id,
             "thread_id": thread_id,
             "summary_id": res["summary_id"],
@@ -474,11 +584,16 @@ def build_main_bot_router(
         ctx = resolve_ctx(project_id)
         res = execute_thread_clear(ctx.state_dir, ctx.project_root, thread_id=thread_id)
         emit(ctx, "agent.session.cleared", {
+            "conversation_id": MainBotThreadMetaStore(ctx.state_dir).conversation_for_thread(project_id, thread_id),
             "project_id": project_id,
             "thread_id": thread_id,
             "reset_backends": res["reset_backends"],
         })
         return JSONResponse(res)
+
+    def wake_after_edit(ctx: Any, project_id: str, queue_id: str) -> None:
+        if dispatch_queue and (source := AgentTurnStore(ctx.state_dir).queue_source(project_id, queue_id)):
+            dispatch_queue(ctx, source)
 
     @router.post("/api/projects/{project_id}/main-bot/queue/{queue_id}/edit-lease")
     async def lease_queue_item(
@@ -492,10 +607,24 @@ def build_main_bot_router(
         if denied is not None:
             return denied
         payload = await _request_json(request)
-        if payload.get("release") is True:
-            QUEUE_EDIT_LEASES.release(queue_id)
-            return JSONResponse({"ok": True, "queue_id": queue_id, "leased": False})
-        lease = QUEUE_EDIT_LEASES.acquire(queue_id, owner=str(payload.get("owner") or "web"))
+        ctx = resolve_ctx(project_id)
+        try:
+            lease = lease_queued_item(
+                ctx.state_dir, project_id=project_id, queue_id=queue_id,
+                owner=str(payload.get("owner") or "web"), release=payload.get("release") is True,
+            )
+        except KeyError:
+            raise HTTPException(404, "queued item not found") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if lease["leased"] and dispatch_queue:
+            # An editor can disappear without releasing. Recheck the stored item and the
+            # current lease at admission, even if the source turn finished long ago.
+            loop = get_running_loop()
+            loop.call_later(lease["ttl_seconds"] + 0.1, loop.run_in_executor, None,
+                            wake_after_edit, ctx, project_id, queue_id)
+        elif not lease["leased"]:
+            await run_in_threadpool(wake_after_edit, ctx, project_id, queue_id)
         return JSONResponse({"ok": True, **lease})
 
     @router.patch("/api/projects/{project_id}/main-bot/queue/{queue_id}")
@@ -512,11 +641,15 @@ def build_main_bot_router(
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
         try:
-            item = update_queued_item(ctx.state_dir, project_id=project_id, queue_id=queue_id, message=str(payload.get("message") or ""))
+            item = update_queued_item(
+                ctx.state_dir, project_id=project_id, queue_id=queue_id,
+                message=str(payload.get("message") or ""), owner=str(payload.get("owner") or "web"),
+            )
         except KeyError:
             raise HTTPException(404, "queued item not found") from None
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+        await run_in_threadpool(wake_after_edit, ctx, project_id, queue_id)
         return JSONResponse({"ok": True, "item": item})
 
     @router.post("/api/projects/{project_id}/main-bot/queue/reorder")
@@ -531,12 +664,13 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
-        ordered = reorder_queued_items(
-            ctx.state_dir,
-            project_id=project_id,
-            thread_id=str(payload.get("thread_id") or ""),
-            queue_ids=list(payload.get("queue_ids") or []),
-        )
+        try:
+            ordered = reorder_queued_items(
+                ctx.state_dir, project_id=project_id, thread_id=str(payload.get("thread_id") or ""),
+                conversation_id=str(payload.get("conversation_id") or ""), queue_ids=list(payload.get("queue_ids") or []),
+            )
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(409, str(exc)) from exc
         return JSONResponse({"ok": True, "queue_ids": ordered})
 
     @router.get("/api/projects/{project_id}/main-bot/turns/{turn_id}/diagnostics")
@@ -550,7 +684,8 @@ def build_main_bot_router(
             parts = turns.replay_parts(turn_id, after_seq=0, limit=100).get("items") or []
         except AgentTurnNotFound:
             raise HTTPException(404, "turn not found") from None
-        return JSONResponse(build_turn_diagnostics(turn, parts=parts))
+        events = event_log_from_project(ctx.state_dir, config=ctx.config).read_all()
+        return JSONResponse(build_turn_diagnostics(turn, parts=parts, events=events))
 
     @router.get("/api/projects/{project_id}/main-bot/threads/{thread_id}/checkpoints")
     def get_checkpoints(project_id: str, thread_id: str) -> JSONResponse:
@@ -571,9 +706,11 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
+        checkout_id = str(payload.get("checkout_id") or "")
         chk = capture_turn_checkpoint(
             ctx.state_dir,
-            ctx.project_root,
+            checkout_path(ctx.project_root, checkout_id),
+            checkout_id=checkout_id,
             project_id=project_id,
             thread_id=thread_id,
             turn_id=str(payload.get("turn_id") or f"manual-{uuid.uuid4().hex[:8]}"),
@@ -583,6 +720,7 @@ def build_main_bot_router(
             raise HTTPException(409, "unable to capture git checkpoint in project root")
         return JSONResponse({"ok": True, "checkpoint": chk}, status_code=201)
 
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/rewind/preview")
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id}/rewind")
     async def rewind_thread(
         project_id: str,
@@ -596,19 +734,28 @@ def build_main_bot_router(
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
+        preview_only = request.url.path.endswith("/preview")
+        if not isinstance(payload.get("restore_files", False), bool):
+            raise HTTPException(422, "restore_files must be a boolean")
         try:
-            res = rewind_to_checkpoint(
+            res = await run_in_threadpool(
+                rewind_to_checkpoint,
                 ctx.state_dir,
                 ctx.project_root,
                 project_id=project_id,
                 thread_id=thread_id,
                 checkpoint_id=str(payload.get("checkpoint_id") or ""),
-                restore_files=bool(payload.get("restore_files")),
+                restore_files=payload.get("restore_files") is True,
+                checkout_id=str(payload.get("checkout_id") or ""),
+                preview_only=preview_only,
+                preview_version=str(payload.get("preview_version") or ""),
             )
         except KeyError:
             raise HTTPException(404, "checkpoint not found") from None
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
+        if preview_only:
+            return JSONResponse(res)
         emit(ctx, "agent.session.rewound", {
             "project_id": project_id,
             "thread_id": thread_id,
@@ -619,25 +766,29 @@ def build_main_bot_router(
         return JSONResponse(res)
 
     @router.get("/api/projects/{project_id}/main-bot/diff")
-    def get_diff(project_id: str, base_ref: str = "") -> JSONResponse:
+    def get_diff(project_id: str, base_ref: str = "", checkout_id: str = "") -> JSONResponse:
         ctx = resolve_ctx(project_id)
         try:
             rel_state = ctx.state_dir.resolve().relative_to(ctx.project_root.resolve()).as_posix().rstrip("/") + "/"
             excludes = (rel_state, ".zf/")
         except ValueError:
             excludes = (".zf/",)
-        return JSONResponse(workspace_git_diff(ctx.project_root, base_ref=base_ref, exclude_prefixes=excludes))
+        return JSONResponse(workspace_git_diff(checkout_path(ctx.project_root, checkout_id), base_ref=base_ref, exclude_prefixes=excludes))
 
     @router.get("/api/projects/{project_id}/main-bot/files")
-    def get_files(project_id: str, q: str = "", limit: int = 80) -> JSONResponse:
+    def get_files(project_id: str, q: str = "", limit: int = 80, checkout_id: str = "") -> JSONResponse:
         ctx = resolve_ctx(project_id)
-        return JSONResponse({"items": list_workspace_files(ctx.project_root, query=q, limit=limit)})
+        return JSONResponse({"items": list_workspace_files(
+            checkout_path(ctx.project_root, checkout_id), query=q, limit=limit, state_dir=ctx.state_dir,
+        )})
 
     @router.get("/api/projects/{project_id}/main-bot/file")
-    def get_file(project_id: str, path: str = "") -> JSONResponse:
+    def get_file(project_id: str, path: str = "", checkout_id: str = "") -> JSONResponse:
         ctx = resolve_ctx(project_id)
         try:
-            return JSONResponse(read_workspace_file(ctx.project_root, path))
+            return JSONResponse(read_workspace_file(
+                checkout_path(ctx.project_root, checkout_id), path, state_dir=ctx.state_dir,
+            ))
         except FileNotFoundError:
             raise HTTPException(404, "file not found") from None
 
@@ -717,11 +868,21 @@ def build_main_bot_router(
         return JSONResponse(res, status_code=201)
 
     @router.get("/api/projects/{project_id}/main-bot/skills-commands")
-    def skills_and_commands(project_id: str) -> JSONResponse:
-        ctx = resolve_ctx(project_id)
+    def skills_and_commands(project_id: str, checkout_id: str = "", provider: str = "") -> JSONResponse:
+        root = checkout_path(resolve_ctx(project_id).project_root, checkout_id)
+        error = ""
+        try:
+            skills = skill_catalog(root, provider, include_delivery=True)
+        except (OSError, ValueError, RuntimeError):
+            # A broken project catalog must not disable the built-in slash commands.
+            skills = []
+            error = "catalog_unavailable"
         return JSONResponse({
             "commands": list(_BUILTIN_SLASH_COMMANDS),
-            "skills": _discover_skills(ctx.project_root),
+            "checkout_id": checkout_id,
+            "provider": provider,
+            "skills": skills,
+            "skill_error": error,
         })
 
     @router.post("/api/projects/{project_id}/main-bot/html-preview")
@@ -736,7 +897,9 @@ def build_main_bot_router(
             return denied
         payload = await _request_json(request)
         try:
-            return JSONResponse(sanitize_inline_html_prologue(str(payload.get("html") or "")))
+            return JSONResponse(sanitize_inline_html_prologue(
+                str(payload.get("html") or ""), fixed_viewport=payload.get("viewport") == "fixed",
+            ))
         except (PermissionError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -751,7 +914,7 @@ def build_main_bot_router(
         from zf.web.main_bot_prd import MainBotPrdError, preview_main_bot_prd
 
         ctx = resolve_ctx(project_id)
-        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
         try:
             return JSONResponse(
                 preview_main_bot_prd(
@@ -761,6 +924,7 @@ def build_main_bot_router(
                     thread_id=thread_id,
                     revision=revision,
                     digest=digest,
+                    config=ctx.config,
                 )
             )
         except MainBotPrdError as exc:
@@ -771,7 +935,7 @@ def build_main_bot_router(
         from zf.web.main_bot_prd import list_thread_prds
 
         ctx = resolve_ctx(project_id)
-        events = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config)).event_log.read_all()
+        events = list(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly())
         return JSONResponse(
             list_thread_prds(
                 ctx.state_dir,
@@ -783,70 +947,31 @@ def build_main_bot_router(
         )
 
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/publish")
-    async def thread_prd_publish(
-        project_id: str,
-        thread_id: str,
-        request: Request,
-        authorization: str | None = Header(default=None),
-        x_zf_web_token: str | None = Header(default=None),
-    ) -> JSONResponse:
-        from zf.web.main_bot_prd import MainBotPrdError, publish_main_bot_prd
-
-        denied = auth("chat-orchestrator", request, authorization, x_zf_web_token)
-        if denied is not None:
-            return denied
-        ctx = resolve_ctx(project_id)
-        payload = await _request_json(request)
-        writer = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config))
-        try:
-            res = publish_main_bot_prd(
-                ctx.state_dir,
-                ctx.project_root,
-                writer,
-                project_id=project_id,
-                conversation_id=str(payload.get("conversation_id") or f"kanban-agent:{project_id}"),
-                thread_id=thread_id,
-                title=str(payload.get("title") or ""),
-                markdown=str(payload.get("markdown") or ""),
-                source_path=str(payload.get("source_path") or ""),
-                turn_id=str(payload.get("turn_id") or ""),
-            )
-            return JSONResponse(res, status_code=201)
-        except MainBotPrdError as exc:
-            raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
-
     @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/approve")
-    async def thread_prd_approve(
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/withdraw")
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/defer")
+    @router.post("/api/projects/{project_id}/main-bot/threads/{thread_id:path}/prd/rematch")
+    async def thread_prd_action(
         project_id: str,
         thread_id: str,
         request: Request,
         authorization: str | None = Header(default=None),
         x_zf_web_token: str | None = Header(default=None),
     ) -> JSONResponse:
-        from zf.web.main_bot_prd import MainBotPrdError, approve_main_bot_prd
+        from zf.web.main_bot_prd import MainBotPrdError
+        from zf.web.main_bot_prd_actions import apply_prd_action
 
-        denied = auth("create-task", request, authorization, x_zf_web_token)
+        action = request.url.path.rsplit("/", 1)[-1]
+        permission = "chat-orchestrator" if action in {"publish", "withdraw"} else "create-task"
+        denied = auth(permission, request, authorization, x_zf_web_token)
         if denied is not None:
             return denied
         ctx = resolve_ctx(project_id)
         payload = await _request_json(request)
         writer = EventWriter(event_log_from_project(ctx.state_dir, config=ctx.config))
         try:
-            res = approve_main_bot_prd(
-                ctx.state_dir,
-                ctx.project_root,
-                ctx.config,
-                writer,
-                project_id=project_id,
-                conversation_id=str(payload.get("conversation_id") or f"kanban-agent:{project_id}"),
-                thread_id=thread_id,
-                revision=int(payload.get("revision") or 0),
-                artifact_ref=str(payload.get("artifact_ref") or ""),
-                artifact_digest=str(payload.get("artifact_digest") or ""),
-                task_id=str(payload.get("task_id") or ""),
-                auto_match_workflow=bool(payload.get("auto_match_workflow", True)),
-            )
-            return JSONResponse(res)
+            res = apply_prd_action(action, ctx, writer, project_id, thread_id, payload)
+            return JSONResponse(res, status_code=201 if action == "publish" else 200)
         except MainBotPrdError as exc:
             raise HTTPException(exc.status_code, {"code": exc.code, "reason": str(exc)}) from exc
 

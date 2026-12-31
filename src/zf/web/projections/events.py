@@ -404,7 +404,7 @@ def _enforce_cache_budget() -> None:
                 cache.pop(key)
 
 
-def _derived_cached(state_dir, kind: str, config, build, fold=None):
+def _derived_cached(state_dir, kind: str, config, build, fold=None, *, pinned=None):
     """Entries are (fingerprint, epoch, n_events, value).
 
     ``fold(old_value, tail_rows)`` — optional incremental path (R6-1): when the
@@ -417,8 +417,11 @@ def _derived_cached(state_dir, kind: str, config, build, fold=None):
     fingerprint = _event_log_fingerprint(state_dir, config)
     cached = _DERIVED_CACHE.get(key)
     if cached is not None and cached["fp"] == fingerprint:
-        return cached["value"]
+        if pinned is None or _EVENTS_WITH_SEQ_CACHE.get(str(state_dir), {}).get("events") is pinned:
+            return cached["value"]
     events, epoch, fp = _events_state(state_dir, config=config)
+    if pinned is not None and pinned is not events:
+        return build()
     if (
         fold is not None
         and cached is not None
@@ -515,7 +518,7 @@ def event_topology_kv(state_dir: Path, config: ZfConfig | None = None) -> dict:
 
 
 def fanout_seq_maps(
-    state_dir: Path, config: ZfConfig | None = None,
+    state_dir: Path, config: ZfConfig | None = None, *, rows: list[tuple[int, ZfEvent]] | None = None,
 ) -> tuple[dict, dict]:
     """(last_seq_by_fanout, started_seq_by_fanout) — task-independent maps.
 
@@ -536,7 +539,7 @@ def fanout_seq_maps(
     def build() -> tuple[dict, dict]:
         last: dict[str, int] = {}
         started: dict[str, int] = {}
-        _apply(last, started, _events_with_seq(state_dir, config=config))
+        _apply(last, started, rows if rows is not None else _events_with_seq(state_dir, config=config))
         return (last, started)
 
     def fold(old: tuple[dict, dict], tail) -> tuple[dict, dict]:
@@ -544,7 +547,8 @@ def fanout_seq_maps(
         _apply(last, started, tail)
         return (last, started)
 
-    return _derived_cached(state_dir, "fanout_seq_maps", config, build, fold=fold)
+    # A caller-supplied snapshot must neither refresh nor reuse the independent event cache.
+    return build() if rows is not None else _derived_cached(state_dir, "fanout_seq_maps", config, build, fold=fold)
 
 
 def payload_search_texts(state_dir, config=None) -> list[str]:

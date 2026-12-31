@@ -11,9 +11,20 @@ from zf.web.projections.workflow_workbench_cache import (
 def build_workbench_router(*, resolve, detail):
     router = APIRouter()
 
+    @router.get("/api/projects/{project_id}/workflow-requests/{request_id}/graph/tasks")
+    def task_canvas(project_id: str, request_id: str):
+        from zf.web.projections.workflow_task_canvas import read_task_canvas
+
+        headers = {"Cache-Control": "no-store"}
+        try:
+            canvas = read_task_canvas(resolve(project_id), project_id, request_id)
+        except (OSError, ValueError):
+            canvas = None
+        return JSONResponse(canvas, headers=headers) if canvas else Response(status_code=204, headers=headers)
+
     @router.get("/api/projects/{project_id}/workflow-requests/{request_id}/graph")
     def graph(project_id: str, request_id: str, as_of: int = Query(0, ge=0),
-              if_none_match: str | None = Header(default=None),
+              view: str = "", if_none_match: str | None = Header(default=None),
               structure_version: str | None = Header(default=None, alias="X-ZF-Structure-Generation")):
         try:
             context = resolve(project_id)
@@ -21,9 +32,11 @@ def build_workbench_router(*, resolve, detail):
             if structure_version and snapshot is None:
                 return JSONResponse({"ok": False, "status": "structure_changed"}, status_code=409,
                                     headers={"Cache-Control": "no-store"})
+            studio = view == "studio" and not as_of and not structure_version
             result = read_workbench_projection(context, project_id, request_id, as_of,
-                lambda pid, rid, **kwargs: detail(pid, rid, context=context, as_mapping=True, **kwargs),
-                if_none_match=if_none_match, event_snapshot=snapshot)
+                lambda pid, rid, **kwargs: detail(pid, rid, context=context, as_mapping=True,
+                                                 **({"studio": True} if studio else {}), **kwargs),
+                if_none_match=if_none_match, event_snapshot=snapshot, studio=studio)
             if snapshot is not None and not structure_snapshot_is_current(context, request_id, snapshot):
                 return JSONResponse({"ok": False, "status": "structure_changed"}, status_code=409,
                                     headers={"Cache-Control": "no-store"})

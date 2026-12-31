@@ -584,3 +584,83 @@ def test_dispatch_freezes_checkout_relative_contract_and_absolute_evidence_locat
     briefing = Path(dispatched.payload['briefing_path']).read_text()
     assert str(tmp_path / dispatched.payload['repair_contract_ref']['ref']) in briefing
     assert 'kernel dispatch authorization' in briefing
+
+
+def test_codex_spawn_command_keeps_strict_workspace_write_sandbox(tmp_path):
+    from zf.runtime.self_repair_runner import _spawn_command
+
+    _root, worktree, _base = _repair_worktree(tmp_path)
+    cmd = _spawn_command("codex", worktree=worktree, briefing="fix bug")
+    assert cmd[:4] == ["codex", "exec", "--sandbox", "workspace-write"]
+    assert "--add-dir" not in cmd
+    assert "--dangerously-bypass-approvals-and-sandbox" not in cmd
+
+
+def test_closeout_distinguishes_uncommitted_patch_when_publish_candidate_disabled(
+    tmp_path, monkeypatch,
+):
+    from types import SimpleNamespace
+    from zf.core.config.schema import ZfConfig
+
+    root, worktree, base = _repair_worktree(tmp_path)
+    log, writer = _writer(tmp_path)
+    dispatched, spawned = _repair_process_events(
+        tmp_path, worktree=worktree, base_commit=base, status="completed", returncode=0,
+    )
+    dispatched.payload["branch"] = "self-repair/test"
+    config = ZfConfig()
+    config.runtime.run_manager.source_repair.enabled = True
+    config.runtime.run_manager.source_repair.publish_candidate = False
+    monkeypatch.setattr(
+        "zf.core.config.project_context.resolve_project_context",
+        lambda **kwargs: SimpleNamespace(config=config),
+    )
+    (worktree / "src/zf").mkdir(parents=True)
+    (worktree / "src/zf/fixed.py").write_text("fixed = True\n", encoding="utf-8")
+
+    assert emit_self_repair_closeouts([dispatched, spawned], writer, root=str(root)) == 0
+    terminated = next(e for e in log.read_all() if e.type == REPAIR_TERMINATED)
+    assert terminated.payload["status"] == "no_commit"
+    assert (
+        terminated.payload["reason"]
+        == "repair_process_exited_with_uncommitted_patch_publish_disabled"
+    )
+
+
+def test_closeout_loads_owning_project_zf_yaml_from_state_dir_parent(tmp_path, monkeypatch):
+    """When invoked from another cwd, closeout must load state_dir.parent/zf.yaml."""
+    root, worktree, base = _repair_worktree(tmp_path)
+    other_cwd = tmp_path / "elsewhere"
+    other_cwd.mkdir()
+    proj = tmp_path / "target-project"
+    state_dir = proj / ".zf"
+    state_dir.mkdir(parents=True)
+    (proj / "zf.yaml").write_text(
+        "version: '1.0'\n"
+        "project: {name: target-proj, state_dir: .zf}\n"
+        "runtime:\n"
+        "  run_manager:\n"
+        "    backend: codex\n"
+        "    source_repair:\n"
+        "      enabled: true\n"
+        "      publish_candidate: true\n"
+        "      apply_policy: verified_checkpoint_apply\n"
+        "      allow_paths: ['src/zf/**', 'tasks/**']\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(other_cwd)
+    log, writer = _writer(state_dir)
+    dispatched, spawned = _repair_process_events(
+        state_dir, worktree=worktree, base_commit=base, status="completed", returncode=0,
+    )
+    dispatched.payload["branch"] = "self-repair/test"
+    (worktree / "src/zf").mkdir(parents=True)
+    (worktree / "src/zf/fixed.py").write_text("fixed = True\n", encoding="utf-8")
+
+    assert emit_self_repair_closeouts([dispatched, spawned], writer, root=str(root)) == 1
+    closeout = next(e for e in log.read_all() if e.type == CLOSEOUT_REQUIRED)
+    assert closeout.payload["repair_commit"] != base
+    assert "src/zf/fixed.py" in closeout.payload["changed_files"]
+
+
+

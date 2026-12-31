@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+from zf.core.skills.provenance import project_skill_path
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.sidecar_refs import SidecarRefError, hydrate_sidecar_ref
 
@@ -155,8 +156,11 @@ def write_repair_contract(
     base_commit: str,
     created_by: str,
     source_root: Path | None = None,
+    operator_approval_required: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     contract = build_repair_contract(req, base_commit=base_commit)
+    if operator_approval_required:
+        contract["operator_approval_required"] = True
     if source_root is not None:
         from zf.runtime.repair_checkout_contract import bind_checkout_contract
 
@@ -254,6 +258,8 @@ def validate_repair_contract_action(
     """Prove a validation/apply action still implements the frozen contract."""
 
     contract = assert_repair_contract_binding(state_dir, action_payload)
+    if contract.get("operator_approval_required") and action_payload.get("action") == "repair-closeout-apply":
+        raise RepairContractError("operator_approval_required", "Supervised candidates require operator review")
     plan = action_payload.get("verification_plan")
     plan = plan if isinstance(plan, list) else []
     plan_commands = {
@@ -322,6 +328,7 @@ def validate_repair_contract_action(
 def build_repair_briefing(
     req: RepairRequest,
     *,
+    worktree: Path | None = None,
     repair_contract: Mapping[str, Any] | None = None,
     repair_contract_ref: Mapping[str, Any] | None = None,
     state_dir: Path | None = None,
@@ -342,10 +349,13 @@ def build_repair_briefing(
     contract_ref = str((repair_contract_ref or {}).get("ref") or "")
     if state_dir is not None and contract_ref:
         contract_ref = str(state_dir / contract_ref)
+    method = Path("yoke/zf-self-repair/SKILL.md")
+    if worktree is not None:
+        method = project_skill_path(worktree, "zf-self-repair").relative_to(worktree)
     return (
         f"# Authorized self-repair — {req.candidate_id}\n\n"
         "Follow the **zf-self-repair** skill exactly: write backlog → fix → "
-        "verify → candidate handoff. Read skills/zf-self-repair/SKILL.md in this isolated checkout.\n"
+        f"verify → candidate handoff. Read {method.as_posix()} in this isolated checkout.\n"
         "Scope paths and verification cwd refer to THIS checkout, never the source harness.\n"
         "The bound contract's source_event_id identifies the kernel dispatch authorization; "
         "verify that grant in the parent ZF_STATE_DIR ledger. Do not infer authorization "
@@ -359,9 +369,11 @@ def build_repair_briefing(
         "Steps: ① write the backlog FIRST (`> 状态: active`) ② make the surgical "
         "fix within scope ③ run verification ④ on GREEN keep the audit record active for "
         "independent validation/apply and hand off one clean candidate; never modify it after commit "
-        "to invent a done/hash receipt. If sandbox denies Git metadata, leave the verified patch "
-        "uncommitted and report the exact denial; the separately authorized runtime publisher "
-        "may commit it after exit. Never disable sandbox or request broader filesystem access. "
+        "to invent a done/hash receipt. Under `--sandbox workspace-write`, Git metadata (`.git`) is "
+        "read-only by design: do NOT retry `git add`/`git commit` after a read-only `.git` denial; "
+        "leave the verified patch uncommitted, report the exact verification output, and exit cleanly "
+        "so ZaoFu's authorized kernel `repair-candidate-publish` gate commits it after exit. "
+        "Never disable sandbox or request broader filesystem access. "
         "On RED or over the attempt cap leave it "
         "un-merged, mark `blocked`, escalate. Never touch runtime truth "
         "(events.jsonl/kanban.json/...) or credentials. Do not push to any remote.\n"
@@ -377,12 +389,22 @@ def dispatched_event_payload(
     base_commit: str = "",
     repair_contract: Mapping[str, Any] | None = None,
     repair_contract_ref: Mapping[str, Any] | None = None,
+    repair_ref: str = "",
+    workspace_mode: str = "",
+    slot_id: str = "",
 ) -> dict[str, Any]:
     continuation = (
         repair_contract.get("continuation")
         if isinstance(repair_contract, Mapping)
         else req.repair_task_payload.get("continuation")
     )
+    extra: dict[str, Any] = {}
+    if repair_ref:
+        extra["repair_ref"] = str(repair_ref)
+    if workspace_mode:
+        extra["workspace_mode"] = str(workspace_mode)
+    if slot_id:
+        extra["slot_id"] = str(slot_id)
     return {
         "fingerprint": req.fingerprint,
         "attempt": req.attempt,
@@ -397,6 +419,7 @@ def dispatched_event_payload(
             (repair_contract_ref or {}).get("sha256") or ""
         ),
         "skill": "zf-self-repair",
+        **extra,
     }
 
 

@@ -1,6 +1,7 @@
 ---
 name: zf-dynamic-workflow
-description: "Use when an external coding agent (Codex, Claude Code, Antigravity, or operator CLI) needs to decide whether to launch a ZaoFu workflow dynamically, invoke `zf workflow run` with saved packages, adaptive `--wait`, or pre-run failure context slices (`--context-file` / `--context-from-events`), or author statically compiled `program.py` workflows (`run.phase`, `run.map`, `run.pipeline`, `run.session`, inline `schema=`, and zero-token `host.*` read-only tools). Do not use to bypass operator `--apply` authorization or mutate `.zf/` canonical state directly."
+description: "Author or preview a ZaoFu dynamic workflow with typed stages, session inputs and bounded execution."
+disable-model-invocation: true
 ---
 
 # ZaoFu Dynamic Workflow Launcher & Authoring Guide

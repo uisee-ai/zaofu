@@ -34,6 +34,11 @@ assert(
   sanitizeAssistantControlReply(jsonOnlyProposal) === "Structured confirmation options are ready below.",
   "Pure control JSON should yield concise confirmation cue",
 );
+const cue = "请在下方确认选项。";
+assert(sanitizeAssistantControlReply('{"plan_request":{"subject_type":"channel_setup"}}', cue) === cue,
+  "A Channel card without prose should use the localized confirmation cue");
+assert(sanitizeAssistantControlReply(proseWithPlan, cue) === "Matched the best workflow route for TASK-001.",
+  "Localization must not replace assistant prose");
 
 const regularCodeBlock = "Here is sample JSON:\n```json\n{\"hello\": \"world\"}\n```";
 assert(

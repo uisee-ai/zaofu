@@ -16,7 +16,6 @@ import json
 import os
 from collections.abc import Collection
 from copy import deepcopy
-from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
@@ -45,6 +44,33 @@ _READ_ALL_FOLD: dict[tuple, dict] = {}
 _READ_ACTIVE_FOLD: dict[tuple, dict] = {}
 
 
+def _fast_copy_json(value):
+    """Fast deep copy for JSON-shaped payload trees, falling back to deepcopy."""
+    value_type = type(value)
+    if value_type is str or value_type is int or value_type is float or value_type is bool or value is None:
+        return value
+    if value_type is dict:
+        return {k: _fast_copy_json(v) for k, v in value.items()}
+    if value_type is list:
+        return [_fast_copy_json(item) for item in value]
+    return deepcopy(value)
+
+
+def _clone_event(event: ZfEvent) -> ZfEvent:
+    payload = event.payload
+    return ZfEvent(
+        type=event.type,
+        id=event.id,
+        ts=event.ts,
+        actor=event.actor,
+        task_id=event.task_id,
+        payload=_fast_copy_json(payload) if type(payload) is dict else deepcopy(payload),
+        causation_id=event.causation_id,
+        correlation_id=event.correlation_id,
+        origin=event.origin,
+    )
+
+
 def _copy_events(
     events: tuple[ZfEvent, ...] | list[ZfEvent],
     event_types: Collection[str] | None = None,
@@ -58,21 +84,36 @@ def _copy_events(
     ]
     if limit is not None:
         selected = selected[-limit:] if limit else []
-    return [replace(event, payload=deepcopy(event.payload)) for event in selected]
+    return [_clone_event(event) for event in selected]
 
 
 def _boundary_marker(path: Path, offset: int) -> bytes | None:
     """Remember the old complete-line boundary across truncate-and-regrow."""
+    import hashlib
+
     if offset <= 0:
         return b""
-    length = min(offset, 128)
     try:
         with path.open("rb") as handle:
-            handle.seek(offset - length)
-            marker = handle.read(length)
+            if offset <= 8 * 1024 * 1024:
+                data = handle.read(offset)
+                if len(data) != offset:
+                    return None
+                return hashlib.blake2b(data, digest_size=16).digest()
+            head = handle.read(65536)
+            handle.seek(max(0, offset // 2 - 32768))
+            mid = handle.read(65536)
+            handle.seek(max(0, offset - 65536))
+            tail = handle.read(65536)
     except OSError:
         return None
-    return marker if len(marker) == length else None
+    if len(tail) != 65536:
+        return None
+    h = hashlib.blake2b(digest_size=16)
+    h.update(head)
+    h.update(mid)
+    h.update(tail)
+    return h.digest()
 
 
 class EventLedgerAdvanced(ValueError):
@@ -96,7 +137,25 @@ class EventLog:
         # project explicitly opted in to legacy tolerance. Without this,
         # appending one unsigned line bypasses signing entirely (I1).
         self.allow_unsigned = allow_unsigned
+        self._index_synced_stat: tuple[int, int, int, int] | None = None
         self.index = self._build_index()
+
+    def _log_stat_signature(self) -> tuple[int, int, int, int] | None:
+        try:
+            st = self.path.stat()
+        except FileNotFoundError:
+            return (0, 0, 0, 0)
+        except OSError:
+            return None
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+    def index_is_fresh(self) -> bool:
+        """Return True only when the in-process EventIndex matches on-disk events.jsonl."""
+        if self.index is None or self.signer is not None:
+            return False
+        if self._index_synced_stat is None:
+            return False
+        return self._log_stat_signature() == self._index_synced_stat
 
     def _build_index(self):
         # Lazy import to avoid a hard dependency cycle during minimal
@@ -121,6 +180,7 @@ class EventLog:
     def append(self, event: ZfEvent, *, expected_offset: EventOffset | None = None,
                allow_intervening: frozenset[str] = frozenset()) -> None:
         with locked_path(self.path):
+            pre_stat = self._log_stat_signature()
             if expected_offset is not None:
                 actual = self.current_offset()
                 if actual != expected_offset or actual.identity != expected_offset.identity:
@@ -161,9 +221,18 @@ class EventLog:
                 # Required configured observation is not a best-effort diagnostic projector.
                 # A failed queue append leaves the occurrence replayable and propagates failure.
                 self.durable_observer(event)
+            post_stat = self._log_stat_signature()
         if self.index is not None:
             try:
+                was_synced = (
+                    self._index_synced_stat is not None
+                    and pre_stat == self._index_synced_stat
+                ) or (self._index_synced_stat is None and pre_stat == (0, 0, 0, 0))
                 self.index.observe(event)
+                if was_synced and post_stat is not None:
+                    self._index_synced_stat = post_stat
+                else:
+                    self._index_synced_stat = None
                 # Flush at coarse cadence — every 5 observes — to keep
                 # append latency low while still surfacing the index
                 # file early enough that short-lived runs (e.g. tests,
@@ -225,18 +294,23 @@ class EventLog:
         if isinstance(obj, dict) and "event" in obj and "sig" in obj:
             # Signed envelope. Verify if we have a signer; else accept as-is.
             event_dict = obj["event"]
+            sig = obj["sig"]
+            if not isinstance(event_dict, dict) or (
+                self.signer is not None and not isinstance(sig, str)
+            ):
+                return self._malformed(line, ValueError("malformed signed event envelope"))
             event_json = json.dumps(event_dict, ensure_ascii=False, sort_keys=False)
-            if self.signer is not None and not self.signer.verify(event_json, obj["sig"]):
+            if self.signer is not None and not self.signer.verify(event_json, sig):
                 # Try the canonical encoding the signer would produce
                 try:
                     fresh_json = ZfEvent.from_dict(event_dict).to_json()
-                except (TypeError, KeyError, ValueError) as exc:
+                except (TypeError, KeyError, ValueError, AttributeError) as exc:
                     return self._malformed(line, exc)
-                if not self.signer.verify(fresh_json, obj["sig"]):
+                if not self.signer.verify(fresh_json, sig):
                     return self._malformed(line, ValueError("event signature verification failed"))
             try:
                 return ZfEvent.from_dict(event_dict)
-            except (TypeError, KeyError) as e:
+            except (TypeError, KeyError, ValueError, AttributeError) as e:
                 return self._malformed(line, e)
         # Legacy plain event — schema validation before constructing ZfEvent.
         if self.signer is not None and not self.allow_unsigned:
@@ -372,42 +446,43 @@ class EventLog:
                 events.append(ev)
         return events, len(data)
 
-    def read_all(self) -> list[ZfEvent]:
-        """Read archives (oldest first) + today's active file.
+    def _read_all_cached(self) -> tuple[tuple[ZfEvent, ...] | list[ZfEvent], bool]:
+        """Return (events, needs_copy) backed by the process-wide fold cache.
 
-        Process-wide mtime+size cache: snapshot composition fans out into
-        30+ projections that each construct an EventLog and re-read the same
-        append-only file (2026-06-11 profile: 15 full reads / 91k json.loads
-        per snapshot). events.jsonl is append-only, so (mtime_ns, size) is a
-        sound freshness key. Signer identity joins the key because _decode
-        verifies with a specific key; otherwise one signer can poison another
-        signer's read cache for the same file. Returns a fresh shallow copy so
-        callers may mutate the list.
+        Signed logs always re-read and re-verify bytes on disk and return freshly
+        parsed objects (`needs_copy=False`). Unsigned logs reuse the cached tuple
+        (`needs_copy=True`) so read-only callers can skip copying entirely.
         """
+        # Signed reads must reverify actual bytes on disk so in-place tampering
+        # that preserves size/mtime cannot hide behind the fold cache.
+        if self.signer is not None:
+            events: list[ZfEvent] = []
+            for f in list_archives(self._archive_dir, suffix=".jsonl"):
+                events.extend(self._parse_file(f))
+            active_events, _ = self._parse_file_consumed(self.path)
+            events.extend(active_events)
+            return events, False
         try:
             stat = self.path.stat()
-            if self.signer is None:
-                signer_cache_key = "unsigned"
-            else:
-                fingerprint = getattr(self.signer, "cache_fingerprint", None)
-                signer_cache_key = (
-                    fingerprint()
-                    if callable(fingerprint)
-                    else f"signer:{id(self.signer)}"
-                )
+            identity = (stat.st_dev, stat.st_ino)
+            file_marker = _boundary_marker(self.path, stat.st_size)
             key = (
                 str(self.path.resolve()),
+                identity,
                 stat.st_mtime_ns,
+                stat.st_ctime_ns,
                 stat.st_size,
-                signer_cache_key,
+                file_marker,
+                "unsigned",
                 self.allow_unsigned,
             )
         except OSError:
+            identity = None
             key = None
         if key is not None:
             cached = _READ_ALL_CACHE.get(key)
             if cached is not None:
-                return list(cached)
+                return cached, True
         try:
             archive_inventory = tuple(
                 (str(f), f.stat().st_size)
@@ -415,7 +490,7 @@ class EventLog:
             )
         except OSError:
             archive_inventory = None
-        fold_key = None if key is None else (key[0], key[3], key[4])
+        fold_key = None if key is None else (key[0], key[1], key[6], key[7])
         if (
             fold_key is not None
             and archive_inventory is not None
@@ -424,27 +499,27 @@ class EventLog:
             if (
                 entry is not None
                 and entry["archives"] == archive_inventory
-                and key[2] >= entry["consumed"]
+                and key[4] >= entry["consumed"]
+                and _boundary_marker(self.path, entry["consumed"]) == entry.get("marker")
             ):
                 # Append-only tail: decode just the new bytes.
                 tail, tail_bytes = self._parse_tail(
-                    self.path, entry["consumed"], key[2],
+                    self.path, entry["consumed"], key[4],
                 )
                 folded = entry["events"] + tuple(tail) if tail else entry["events"]
-                # Replace the entry wholesale (single dict assignment) instead
-                # of mutating in place — a concurrent reader must never see
-                # events updated but consumed not yet (it would re-fold the
-                # same tail and duplicate rows).
-                _READ_ALL_FOLD[fold_key] = {
-                    "archives": entry["archives"],
-                    "consumed": entry["consumed"] + tail_bytes,
-                    "events": folded,
-                }
-                if len(_READ_ALL_CACHE) > 8:
-                    _READ_ALL_CACHE.clear()
-                _READ_ALL_CACHE[key] = folded
-                return list(folded)
-        events: list[ZfEvent] = []
+                marker = _boundary_marker(self.path, entry["consumed"] + tail_bytes)
+                if marker is not None:
+                    _READ_ALL_FOLD[fold_key] = {
+                        "archives": entry["archives"],
+                        "consumed": entry["consumed"] + tail_bytes,
+                        "events": folded,
+                        "marker": marker,
+                    }
+                    if len(_READ_ALL_CACHE) > 8:
+                        _READ_ALL_CACHE.clear()
+                    _READ_ALL_CACHE[key] = folded
+                return folded, True
+        events = []
         # Archives in chronological order (oldest first)
         for f in list_archives(self._archive_dir, suffix=".jsonl"):
             events.extend(self._parse_file(f))
@@ -456,15 +531,43 @@ class EventLog:
                 _READ_ALL_CACHE.clear()
             events_tuple = tuple(events)
             _READ_ALL_CACHE[key] = events_tuple
-            if archive_inventory is not None:
+            marker = _boundary_marker(self.path, consumed)
+            if archive_inventory is not None and marker is not None:
                 while len(_READ_ALL_FOLD) > 8:
                     _READ_ALL_FOLD.pop(next(iter(_READ_ALL_FOLD)))
                 _READ_ALL_FOLD[fold_key] = {
                     "archives": archive_inventory,
                     "consumed": consumed,
                     "events": events_tuple,
+                    "marker": marker,
                 }
-        return events
+            return events_tuple, True
+        return events, False
+
+    def read_all_readonly(self) -> tuple[ZfEvent, ...]:
+        """Return a read-only snapshot of all events without per-event cloning.
+
+        Callers MUST NOT mutate any returned ZfEvent or its payload dict.
+        """
+        events, _needs_copy = self._read_all_cached()
+        return events if isinstance(events, tuple) else tuple(events)
+
+    def read_all(self) -> list[ZfEvent]:
+        """Read archives (oldest first) + today's active file.
+
+        Process-wide mtime+size cache: snapshot composition fans out into
+        30+ projections that each construct an EventLog and re-read the same
+        append-only file (2026-06-11 profile: 15 full reads / 91k json.loads
+        per snapshot). events.jsonl is append-only, so (mtime_ns, size) is a
+        sound freshness key. Signer identity joins the key because _decode
+        verifies with a specific key; otherwise one signer can poison another
+        signer's read cache for the same file. Returns freshly copied events so
+        callers may mutate the list or payloads safely.
+        """
+        events, needs_copy = self._read_all_cached()
+        if not needs_copy:
+            return list(events)
+        return _copy_events(events, None)
 
     def events_for_task(self, task_id: str, *, limit: int | None = None) -> list[ZfEvent]:
         """Return events for one task using the task index when complete.
@@ -474,17 +577,17 @@ class EventLog:
         whole event log; fallback preserves correctness whenever the cache is
         missing, stale, or incomplete.
         """
-        if self.index is not None:
+        if self.index_is_fresh():
             try:
                 cached = self.index.events_for_task(task_id, limit=limit)
             except Exception:
                 cached = None
             if cached is not None:
                 return cached
-        events = [event for event in self.read_all() if event.task_id == task_id]
+        events = [event for event in self.read_all_readonly() if event.task_id == task_id]
         if limit is not None:
-            return events[-limit:]
-        return events
+            events = events[-limit:] if limit else []
+        return _copy_events(events, None)
 
     def read_days(
         self, last_days: int = 1, *, event_types: Collection[str] | None = None,
@@ -599,7 +702,7 @@ class EventLog:
         Returns an empty list if event_id is not found. Has a cycle
         guard: self-references or loops are truncated safely.
         """
-        all_events = self.read_all()
+        all_events = self.read_all_readonly()
         by_id = {e.id: e for e in all_events}
         if event_id not in by_id:
             return []
@@ -610,7 +713,7 @@ class EventLog:
             seen_ids.add(current_id)
             chain.append(by_id[current_id])
             current_id = by_id[current_id].causation_id
-        return list(reversed(chain))
+        return _copy_events(list(reversed(chain)), None)
 
     def query(
         self,
@@ -626,15 +729,17 @@ class EventLog:
         effective_type = type if type is not None else event_type
         if task_id is not None:
             events = self.events_for_task(task_id)
+            already_copied = True
         else:
-            events = self.read_all()
+            events = list(self.read_all_readonly())
+            already_copied = False
         if effective_type is not None:
             events = [e for e in events if e.type == effective_type]
         if actor is not None:
             events = [e for e in events if e.actor == actor]
         if last is not None:
-            events = events[-last:]
-        return events
+            events = events[-last:] if last else []
+        return events if already_copied else _copy_events(events, None)
 
     def count(self) -> int:
-        return len(self.read_all())
+        return len(self.read_all_readonly())

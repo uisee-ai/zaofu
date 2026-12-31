@@ -126,6 +126,27 @@ def test_admission_blocks_invalid_config_and_partial_state(tmp_path: Path) -> No
     assert partial_result["missing_truth_files"] == ["kanban.json"]
 
 
+@pytest.mark.parametrize("primary,verify", [("dsh", "qoder"), ("qoder", "antigravity"), ("antigravity", "codex")])
+def test_wizard_provider_pair_reaches_project_roles(tmp_path, monkeypatch, primary, verify):
+    client = _client(tmp_path, monkeypatch)
+    headers = {"x-zf-web-token": "test-token"}
+    url = "/api/workspace/onboarding"
+    payload = {"action": "complete", "primary_backend": primary, "mixed_enabled": True, "verify_backend": verify}
+    assert client.post(url, json=payload, headers=headers).status_code == 200
+    assert client.get(url).json()["verify_backend"] == verify
+    invalid = {**payload, "verify_backend": primary}
+    assert client.post(url, json=invalid, headers=headers).status_code == 400
+    root = tmp_path / "provider-project"
+    response = client.post("/api/workspace/projects/init", headers=headers, json={
+        "root": str(root), "stack": "python", "name": "provider-project",
+    })
+    assert response.status_code == 201, response.text
+    config = load_config(root / "zf.yaml")
+    assert config.orchestrator.backend == config.runtime.run_manager.backend == primary
+    assert {role.backend for role in config.roles if "verify-lane" in role.name} == {verify}
+    assert {role.backend for role in config.roles if role.role_kind == "writer"} == {primary}
+
+
 def test_implicit_init_generates_v5_config_without_workflow_request(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -220,6 +241,36 @@ def test_implicit_init_generates_v5_config_without_workflow_request(
     }
     assert "workflow.invoke.requested" not in event_types
     assert not any(event_type.startswith("workflow.intake.") for event_type in event_types)
+
+
+def test_main_agent_inherits_each_project_primary_after_init(tmp_path, monkeypatch):
+    from zf.web import main_bot_providers
+
+    monkeypatch.setattr(main_bot_providers, "_inventory", lambda backend: {"available": False})
+    apply_action("complete", backend="codex", mixed_enabled=False)
+    client = _client(tmp_path, monkeypatch)
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    (existing / "README.md").write_text("Existing project\n", encoding="utf-8")
+    projects = {}
+    for root, primary, verifier, expected in [
+        (tmp_path / "new", "claude-code", "codex", "claude-headless"),
+        (existing, "codex", "claude-code", "codex-headless"),
+    ]:
+        response = client.post(
+            "/api/workspace/projects/init", headers={"x-zf-web-token": "test-token"},
+            json={"root": str(root), "backend": primary, "mixed_enabled": True,
+                  "verify_backend": verifier, "skip_instruction_docs": True},
+        )
+        assert response.status_code == 201, response.text
+        assert load_config(root / "zf.yaml").orchestrator.backend == primary
+        projects[response.json()["project"]["project_id"]] = expected
+
+    assert len(projects) == 2
+    for project_id, expected in projects.items():
+        result = client.get(f"/api/projects/{project_id}/main-bot/providers")
+        assert result.status_code == 200, result.text
+        assert result.json()["default_backend"] == expected
 
 
 def test_implicit_init_does_not_take_git_ownership_of_existing_code(
@@ -332,3 +383,67 @@ def test_implicit_init_rejects_invalid_project_metadata_before_writing(
     assert response.json()["status"] == "invalid_payload"
     assert reason in response.json()["reason"]
     assert not target.exists()
+
+
+def test_cloud_start_requires_bound_workspace_detected_backend_and_checks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from zf.core.workspace import onboarding
+    from zf.integrations.controller import binding
+    from zf.runtime import env_preflight
+    from zf.web import cloud_preflight
+
+    monkeypatch.setenv("ZF_MANAGED_DEFAULT_ASSISTANT", "codex")
+    monkeypatch.setenv("ZF_MANAGED_MAIN_AGENT_TOOLS", "reviewed-files-v1")
+    monkeypatch.setattr(onboarding, "detect_backends", lambda: [
+        {"id": "codex", "detected": True}, {"id": "claude-code", "detected": True},
+    ])
+    monkeypatch.setattr(env_preflight, "check_tmux", lambda: SimpleNamespace(name="tmux", ok=True, detail=""))
+    checks = [{"name": "Codex sandbox", "ok": False, "optional": True}, {"name": "pytest", "ok": True}]
+    monkeypatch.setattr(cloud_preflight, "cloud_preflight", lambda _: checks)
+    with _client(tmp_path, monkeypatch) as client:
+        def status():
+            response = client.get("/api/workspace/onboarding")
+            assert response.status_code == 200
+            return response.json()
+
+        assert "cloud_start" not in status()
+        managed = SimpleNamespace(hosting="external", project_root=tmp_path)
+        monkeypatch.setattr(binding, "managed_config", lambda: managed)
+        assert "cloud_start" not in status()
+        managed.hosting = "cloud"
+        start = status()
+        assert start["cloud_start"] == {"ready": True, "assistant": "codex", "reviewed_files": True}
+        assert start["show_welcome"] and not onboarding.read_onboarding().backend
+        checks[-1]["ok"] = False
+        assert not status()["cloud_start"]["ready"]
+        checks[-1]["ok"] = True
+        monkeypatch.delenv("ZF_MANAGED_DEFAULT_ASSISTANT")
+        monkeypatch.setenv("ZF_CPA_CODEX_URL", "https://codex.invalid")
+        monkeypatch.delenv("ZF_CPA_CLAUDE_URL", raising=False)
+        assert status()["cloud_start"]["assistant"] == "codex"
+        monkeypatch.setenv("ZF_CPA_CLAUDE_URL", "https://claude.invalid")
+        assert not status()["cloud_start"]["ready"]
+        monkeypatch.setenv("ZF_MANAGED_DEFAULT_ASSISTANT", "codex")
+        monkeypatch.setattr(onboarding, "read_onboarding", lambda: onboarding.OnboardingState(backend="claude-code"))
+        assert status()["cloud_start"]["assistant"] == "claude-code"
+        monkeypatch.setattr(onboarding, "detect_backends", lambda: [{"id": "codex", "detected": True}])
+        assert not status()["cloud_start"]["ready"]
+
+
+def test_first_project_refuses_existing_directory_after_inspection(tmp_path, monkeypatch):
+    root = tmp_path / "duck"
+    headers = {"x-zf-web-token": "test-token"}
+    payload = {"root": str(root), "backend": "codex", "name": "duck", "create_only": True}
+    with _client(tmp_path, monkeypatch) as client:
+        check = client.post("/api/workspace/projects/validate-path", headers=headers, json={"root": str(root)})
+        assert check.status_code == 200 and not check.json()["root_exists"]
+        assert check.json()["root_resolved"] == str(root)
+        root.mkdir()
+        conflict = client.post("/api/workspace/projects/init", headers=headers, json=payload)
+        assert conflict.status_code == 409
+        assert not list(root.iterdir())
+        root.rmdir()
+        result = client.post("/api/workspace/projects/init", headers=headers, json=payload)
+        assert result.status_code == 201 and result.json()["project"]["project_id"]
+        assert (root / "zf.yaml").exists() and (root / ".git").exists()

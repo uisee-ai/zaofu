@@ -203,6 +203,47 @@ def test_impl_self_check_round_trip_and_exact_target_reuse(tmp_path: Path) -> No
     ) == []
 
 
+@pytest.mark.parametrize("later", ["human", "candidate_verify"])
+def test_writer_reports_local_receipts_before_independent_acceptance(tmp_path, later):
+    from zf.runtime.writer_completion_briefing import writer_completion_discipline_lines
+
+    contract, target = _snapshots(tmp_path)
+    contract["verification_commands"].append({
+        **contract["verification_commands"][0], "command_id": "verify-local", "owner": "task_verify",
+    })
+    contract["acceptance_criteria"][0]["verification_command_ids"].append("verify-local")
+    contract["acceptance_criteria"].append({
+        "acceptance_id": "AC-LATER", "verification_owner": later, "mandatory": True,
+    })
+    template = completion_payload_template(
+        contract_snapshot=contract, task_item={"attempt_id": "attempt-1", **target},
+        task_id=contract["task_id"], run_id=contract["workflow_run_id"], child_id="child-1",
+    )["impl_self_check"]
+    briefing = "\n".join(writer_completion_discipline_lines(
+        completion_command="submit", blocked_command="block", self_check=template,
+    ))
+    assert "Local receipt IDs for AC-1: receipt-unit-focused, receipt-verify-local" in briefing
+    assert "Keep blocked for later verification: AC-LATER" in briefing
+    payload = _payload(contract, target)
+    body = payload["impl_self_check"]
+    body["acceptance_results"].append(template["acceptance_results"][1])
+
+    def validate():
+        return normalize_impl_self_check(payload, contract_snapshot=contract, target_snapshot=target,
+                                         expected_attempt_id="attempt-1")
+
+    with pytest.raises(ImplSelfCheckError, match="verify-local"):
+        validate()
+    body["command_receipts"].append({
+        **body["command_receipts"][0], "receipt_id": "receipt-verify-local", "command_id": "verify-local",
+    })
+    body["acceptance_results"][0]["command_receipt_ids"].append("receipt-verify-local")
+    assert [r["status"] for r in validate()["acceptance_results"]] == ["passed", "blocked"]
+    body["acceptance_results"][1]["status"] = "passed"
+    with pytest.raises(ImplSelfCheckError, match="later verification"):
+        validate()
+
+
 def test_impl_self_check_requires_current_stage_command_subset(
     tmp_path: Path,
 ) -> None:
@@ -289,7 +330,7 @@ def test_impl_self_check_defers_command_to_declared_producer_task(
 @pytest.mark.parametrize("owner", ["impl_self_check", "task_verify"])
 @pytest.mark.parametrize(
     "mutation",
-    ["missing_ac", "failed_ac", "missing_receipt", "failed_receipt", "bad_digest", "bad_target"],
+    ["missing_ac", "failed_ac", "missing_receipt", "failed_receipt", "zero_tests", "bad_digest", "bad_target"],
 )
 def test_impl_self_check_rejects_incomplete_or_stale_evidence(
     tmp_path: Path,
@@ -307,6 +348,8 @@ def test_impl_self_check_rejects_incomplete_or_stale_evidence(
     elif mutation == "missing_receipt":
         body["command_receipts"] = []
         body["acceptance_results"][0]["command_receipt_ids"] = []
+    elif mutation == "zero_tests":
+        body["command_receipts"][0]["tests_run"] = 0
     elif mutation == "failed_receipt":
         body["command_receipts"][0]["status"] = "failed"
         body["command_receipts"][0]["exit_code"] = 1

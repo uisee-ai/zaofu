@@ -80,6 +80,7 @@ class EvaluationHistory:
         self.actions = defaultdict(list)
         self.role_keys = defaultdict(set)
         self.dirty = set()
+        self.pending_dispatches: dict[str, str] = {}
         self.missing = {}
 
     def ready_sidecars(self) -> set[tuple]:
@@ -128,6 +129,11 @@ class EvaluationHistory:
                 )
             return
         if event.origin != "kernel" or not artifact_access_allowed(p.get("access_scope")):
+            return
+        if event.type == "fanout.child.dispatched":
+            task = p.get("task_id")
+            if isinstance(task, str) and task:
+                self.pending_dispatches.setdefault(task, "fanout")
             return
         if event.type == REVIEW_EVENT:
             key = tuple(p.get(k) for k in IDENTITY)
@@ -207,6 +213,7 @@ class EvaluationHistory:
             if material.get("task_id") != p["task_id"] or material.get("instance_id") != p["role_instance"]:
                 material_id, material = None, {}
             self.dispatches[key] = (event.id, dispatch, (material_id, material))
+            self.pending_dispatches[p["task_id"]] = "task-verify"
             self.current[op] = key
             self.role_keys[p["role_instance"]].add(key)
             self.dirty.add(key)
@@ -419,11 +426,14 @@ class EvaluationHistory:
             applies=outcome != "passed",
         )
         probes = probe_agreement(reader, d, result)
+        verified = sum(ok is True for _, ok in probes)
+        conflicts_count = sum(ok is False for _, ok in probes)
+        unknown = len(probes) - verified - conflicts_count
         criterion(
             "archived_probe_claims_match",
-            all(ok for _, ok in probes) if probes else None,
+            False if conflicts_count else None if unknown or not probes else True,
             [ref for ref, _ in probes],
-            f"{sum(ok for _, ok in probes)}/{len(probes)} 条归档探针与声明一致"
+            f"归档探针中 {verified} 条一致，{conflicts_count} 条冲突，{unknown} 条缺少完整的宿主证据"
             if probes
             else "缺少绑定到本任务的可核对探针",
             critical=True,

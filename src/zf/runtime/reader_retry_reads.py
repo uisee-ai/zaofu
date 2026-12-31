@@ -2,6 +2,7 @@
 from zf.runtime.artifact_input_index import load_attempt_source_manifest
 from zf.runtime.artifact_read_ledger import canonical_required_reads
 from zf.runtime.call_result_envelope import canonical_json_sha256
+from zf.runtime.reader_handoff import SOURCE_ID as READER_HANDOFF
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.workflow_operation import reduce_workflow_operations
 
@@ -9,8 +10,8 @@ from zf.runtime.workflow_operation import reduce_workflow_operations
 def explicit_retry_reads(runtime, payload: dict, predecessor: str) -> list[dict]:
     """Only remove exact derived consumer-binding rows from authenticated predecessors.
 
-    A new consumer binding has new bytes. Its required reads must be derived
-    from the new manifest. Walk the same Reader lineage to handle already
+    Both host execution and historical handoff bodies bind the consumer.
+    Their digests must be derived from the new manifest. Walk the same Reader lineage to handle already
     persisted pre-fix retries that retained an ancestor's obsolete digest.
     Custom selections and stricter constraints remain explicit and fail closed
     if their pinned source is unavailable in the new attempt.
@@ -34,7 +35,7 @@ def explicit_retry_reads(runtime, payload: dict, predecessor: str) -> list[dict]
             raise ValueError('Reader retry predecessor manifest changed')
         derived = [row for row in canonical_required_reads(
             manifest, output_profile_id=request['output_profile_id'])
-            if row['source_id'] == 'candidate-host-execution']
+            if row['source_id'] in {'candidate-host-execution', READER_HANDOFF}]
         remaining = [row for row in remaining if row not in derived]
         predecessor = str(operation.get('parent_operation_id') or '')
         parent = operations.get(predecessor, {})

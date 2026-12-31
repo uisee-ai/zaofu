@@ -44,7 +44,7 @@ def test_legacy_ids_recover_at_original_digest_and_reject_source_drift(tmp_path)
     state = tmp_path / "state"
     # Real published packages; one project override can be edited without touching a checkout.
     for name in RETAINED:
-        shutil.copytree(ROOT / "skills" / name, root / "skills" / name)
+        shutil.copytree(ROOT / "yoke" / name, root / "skills" / name)
     frozen = pin_stage_methods(project_root=root, state_dir=state, config=config, roles=[role])
     check_stage_methods(frozen)
     assert set(RETAINED).issubset({Path(path).name for path in frozen})
@@ -80,7 +80,7 @@ def test_fresh_project_can_consume_prepared_card_via_normal_config(tmp_path):
     config_path = project / "zf.yaml"
     config_path.write_text(yaml.safe_dump({
         "project": {"name": "fixture"},
-        "skill_sources": [{"name": "compact", "path": str(overlay)}, {"name": "full", "path": str(ROOT / "skills")}],
+        "skill_sources": [{"name": "compact", "path": str(overlay)}, {"name": "full", "path": str(ROOT / "yoke")}],
         "roles": [{"name": "orchestrator", "backend": "codex", "skills": source_role.skills, "skill_loading": source_role.skill_loading}],
     }))
     config = load_config(config_path)

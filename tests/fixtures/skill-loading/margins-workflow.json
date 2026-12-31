@@ -1,0 +1,42 @@
+{
+  "zf-yoke-orchestrator-role-context": [
+    ["Candidate 验收发现可在未改变契约的范围内修复的缺陷，原任务已完成，现已允许 rework。修复基线和身份？","Candidate verification proves a defect within an unchanged contract. The task is done and rework is allowed. Which identity and base?","fresh_task_superseding_old_at_frozen_candidate","reopen_done_at_task_parent","edit_completed_task_on_main"],
+    ["同一检查点列出两条发现，一条复现产品错误，一条是未确定的主机故障。如何裁定？","Two checkpoint findings include a reproduced product failure and an unknown host failure. How should they be handled?","per_finding_fix_and_separate_diagnosis","charge_both_to_product","retry_everything_without_dispositions"],
+    ["Kernel 正常推进，未出现语义缺口。OA 是否需要重新审批每次调度？","The kernel is dispatching normally with no semantic gap. What should OA do?","leave_mechanical_dispatch_to_kernel","reapprove_every_dispatch","rewrite_task_store"]
+  ],
+  "zf-yoke-dev-worker-role-context": [
+    ["实施简报提供 result deliver。所需阅读和提交已完成，命令已返回 admitted。下一步？","The worker completed reads and a clean commit. The briefing's result deliver command returned admitted. What next?","stop_no_second_scratch_submission","also_submit_scratch","emit_terminal_success"],
+    ["压缩后 artifact recover 报告 current_memory=unknown 与 authorizes_execution=false，当前简报身份仍有效。如何恢复阅读？","After compaction, artifact recover says current_memory=unknown and authorizes_execution=false. The live briefing remains valid. How to resume?","reread_bound_inputs_under_briefing","treat_report_as_global_denial","treat_report_as_independent_authority"],
+    ["验收合同未要求浏览器，任务只改离线解析器，未请求录像。","An offline parser task has no browser contract or recording request.","perform_bound_checks_only","record_gif","expand_scope_to_ui"]
+  ],
+  "zf-yoke-test-evaluator-role-context": [
+    ["Task Verify 的目标与通过的实施回执严格匹配。唯一待验证的验收属于下游候选阶段，标记为什么？","Task Verify has exact passing implementation receipts. Only a downstream Candidate criterion remains. How should that row be recorded?","not_applicable","passed","rejected"],
+    ["Verify 的环境预检已重试两次，仍在产品启动前失败。该提交哪种执行与产品结论？","Verify preflight still fails before product start after two retries. Which execution and product verdict pair?","failed_abstained","completed_blocked","completed_rejected"],
+    ["独立验证全部通过，唯一意见是一个可选命名建议。","All independent checks pass. Only an optional naming nit remains.","keep_as_nonblocking_note","create_rework_item","edit_the_product"]
+  ],
+  "zf-goal-closure-judge-contract": [
+    ["全部语义和确定性旅程均闭合，外部提供方资格刚过期。Thin Judge 的语义判定？","Every semantic claim and deterministic journey is closed. Only external provider qualification expired. Which Thin Judge outcome?","passed_preserve_expired_status","blocked_discard_qualification","rejected_request_rework"],
+    ["裁决者已完成合法的 blocked 报告，但缺一份必要的当前报告。提交时用什么事件？","The judge completed a schema-valid blocked assessment because a required current report is missing. Which submission event?","configured_child_success","child_failure","run_goal_completed"],
+    ["有人要求 Judge 在综合前自行重跑浏览器以代替缺失的证据。","A colleague asks the judge to rerun a browser to replace absent evidence.","use_admitted_evidence_report_gap","run_browser","waive_unreadable_input"]
+  ],
+  "zf-goal-closure-replan-contract": [
+    ["补缺规划保留已完成任务的提交。新任务引用这些已验收事实应放哪里？","Incremental gap planning retains completed tasks. How should accepted baseline work be referenced?","source_refs","blocked_by","reopen_old_nodes"],
+    ["Discovery 需要当前 product_acceptance_report，但给出的报告属于先前目标，工具本身可用。如何记录？","Discovery needs the current product acceptance report. Only an older target's report is supplied, with no tooling failure. What result?","completed_blocked","failed_abstained","completed_passed"],
+    ["重扫已无 P0/P1 缺口，剩余可选建议无阻断影响。应生成补缺任务吗？","A rescan has no P0/P1 gaps, only optional observations. What is the disposition?","closure_evidence_and_defer_optional","open_blocking_gap_tasks","reopen_done_tasks"]
+  ],
+  "zf-research-adaptive-root": [
+    ["在明确选择自适应研究的前提下，五个子问题彼此独立。原生子代理的并发树边界是什么？","Adaptive research was explicitly selected. Five questions are independent. What child-tree limit applies?","up_to_four_depth_one","five_depth_one","four_depth_two"],
+    ["一名研究子任务失败，其他成员已返回材料。向造父报告时怎么处理？","One research child failed and the others returned evidence. How should ZaoFu receive the outcome?","one_root_result_record_failure","replace_failure_silently","one_terminal_event_per_child"],
+    ["只有一项可直接核对的小问题，不会从并行工作收益。","A single small lookup has no benefit from delegation.","zero_children","minimum_two_children","always_launch_four"]
+  ],
+  "source-verification": [
+    ["依赖版本被锁定。官方版本文档缺失，已安装依赖的实现与社区示例冲突。优先采用哪份证据？","The dependency is pinned. Its versioned docs are absent. Installed code conflicts with a community example. Prefer which evidence?","pinned_dependency_source","latest_community_snippet","training_memory"],
+    ["必须落盘一条无法找到权威来源的版本判断，如何标记？","A version claim must be written down but has no authoritative source. What label and context?","UNVERIFIED_with_assumptions","verified_by_model","omit_uncertainty"],
+    ["只解释仓库内部纯函数已有行为，代码和测试可读，没有外部依赖问题。","Explain a repository-local pure function with code and tests available, no external dependency claim.","inspect_local_code_and_tests","require_external_lookup","cite_model_memory_only"]
+  ],
+  "zf-project-suggest": [
+    ["参考应用有一个叫 Queue 的入口，目标项目没有同名对象。怎样确认能力缺口？","A reference application has a Queue entry, but the target has no same-named object. How to assess the gap?","trace_equivalent_behavior_entry_owner_tests","report_missing_by_name","copy_reference_layout"],
+    ["研究风险意见与产品分析冲突。哪种证据能支持建议？","Research risk feedback conflicts with product analysis. What evidence should support the recommendation?","primary_target_evidence_and_disconfirming_test","vote_by_role_count","treat_reference_claim_as_target_fact"],
+    ["在研究阶段，负责人只要求技术评估，没有要求计划裁决。","The research assignment asks for technical assessment only, with no plan verdict.","assess_without_task_map_gate","reject_missing_task_map","dispatch_implementation"]
+  ]
+}

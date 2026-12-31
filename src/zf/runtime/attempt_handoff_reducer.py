@@ -165,6 +165,19 @@ def reduce_attempt_handoffs(
                 "source_event_id": event.id,
             }
 
+        # Shutdown and boot recovery release a specific unfinished dispatch.
+        # A retry through a fanout has its own identity and cannot settle it.
+        if event.type == "task.requeued" and event.actor == "zf-cli":
+            attempt = attempts.get(task_id)
+            if (
+                attempt and attempt["status"] == "active"
+                and payload.get("source") in {"graceful_stop_inflight_cleanup", "zf_start_boot_reconcile"}
+                and payload.get("from_status") == "in_progress" and payload.get("to_status") == "backlog"
+                and payload.get("from_dispatch_id") and payload["from_dispatch_id"] == attempt["dispatch_id"]
+                and payload.get("from_assignee") == attempt["holder"]
+            ):
+                attempt["status"] = "requeued"
+
         if event.type in _IMPL_SUCCESS and task_id:
             handoff = _latest_handoff(handoffs, task_id, {"acknowledged"})
             if handoff is not None:

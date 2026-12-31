@@ -80,7 +80,7 @@ class HeadlessDeltaEmitter:
                 self._pending_text.append(content)
             self._flush_first_content_or_due()
             for control_kind in batch.preparing:
-                self.flush()
+                self._flush_visible()
                 self._emit_one(HeadlessMessage(
                     type="status",
                     content=(
@@ -105,7 +105,13 @@ class HeadlessDeltaEmitter:
         drained = self._control_stream.flush()
         for chunk in drained.visible_text:
             if chunk:
+                if self.agent_session_emitter is not None:
+                    self.agent_session_emitter.emit_message(HeadlessMessage(type="text", content=chunk))
                 self._pending_text.append(chunk)
+        self._flush_visible()
+
+    def _flush_visible(self) -> None:
+        # Timed flushes must not publish a partial plan/action envelope.
         if self.agent_session_emitter is not None:
             self.agent_session_emitter.flush()
         if self._pending_thinking:
@@ -120,12 +126,12 @@ class HeadlessDeltaEmitter:
 
     def _flush_if_due(self) -> None:
         if time.monotonic() - self._last_flush_at >= self.flush_interval_s:
-            self.flush()
+            self._flush_visible()
 
     def _flush_first_content_or_due(self) -> None:
         if not self._content_started:
             self._content_started = True
-            self.flush()
+            self._flush_visible()
             return
         self._flush_if_due()
 
@@ -213,9 +219,14 @@ def _message_event_payload(message: HeadlessMessage) -> dict[str, Any]:
     tool_outcome = message.raw.get("tool_outcome")
     if message.type == "tool_result" and isinstance(tool_outcome, str) and tool_outcome in {"completed", "failed", "cancelled", "unknown"}:
         payload["status"] = tool_outcome
+        from zf.web.project_tool_results import feedback_fields
+
+        payload.update(feedback_fields(message))
     call_id = message.raw.get("call_id")
     if message.type in {"tool_use", "tool_result"} and isinstance(call_id, str) and 0 < len(call_id) <= 256:
         payload["tool_call_id"] = call_id
+    if message.type == "status" and message.raw.get("public_commentary_id"):
+        payload["commentary_id"] = str(message.raw["public_commentary_id"])[:256]
     control_state = str(message.raw.get("control_state") or "")
     if control_state:
         payload["control_state"] = control_state

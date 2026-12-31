@@ -36,6 +36,7 @@ def test_impl_output_contract_exposes_structured_scope_blockers(tmp_path) -> Non
             encoding="utf-8"
         )
     )
+    assert "truthy numbers and strings" in "\n".join(lines)
     assert result["failure_class"] == "none"
     assert result["blocker_kind"] == "none"
     assert "upstream_contract_gap" in "\n".join(lines)
@@ -66,6 +67,12 @@ def test_verify_output_contract_forbids_invented_command_ids(tmp_path, profile) 
     if profile == "candidate-verify":
         assert "every mandatory product journey/assertion" in "\n".join(lines)
         assert "exact ref and sha256" in "\n".join(lines)
+        assert "work_record_publish" in "\n".join(lines)
+        assert "returned `work_record_ref`" in "\n".join(lines)
+        assert "raw bytes, native receipts" in "\n".join(lines)
+        assert "Abstain if required evidence" in "\n".join(lines)
+    else:
+        assert "work_record_publish" not in "\n".join(lines)
 
 
 def test_task_base_recovery_reviews_target_not_previous_candidate() -> None:
@@ -289,3 +296,12 @@ def test_acceptance_template_pins_independent_verify_evidence() -> None:
     assert result["evidence_refs"] == ["artifacts/verify/TASK-A.json"]
     assert result["feedback"] == []
     assert result["delta_intent"] == {}
+
+@pytest.mark.parametrize("profile,expected", [("candidate-verify", True), ("plan-synth", False)])
+def test_fanout_boolean_check_is_scoped_to_verification(profile, expected):
+    from zf.runtime.stage_execution_card import prepare_fanout_result_guidance
+
+    lines, _, _ = prepare_fanout_result_guidance(
+        child_payload={"output_profile_id": profile}, has_contract_snapshot=True,
+    )
+    assert ("truthy numbers and strings" in "\n".join(lines)) is expected

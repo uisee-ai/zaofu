@@ -219,6 +219,7 @@ class TerminalService:
         value = self.registry.read()
         records = [TerminalSessionRecord.from_mapping(item) for item in self._records(value)]
         records.sort(key=lambda item: (item.created_at, item.session_id))
+        from zf.integrations.controller.cpa_client import model_clients
         live = self._live_agents(records)
         records = self._refresh_pending_usage_bindings(records, live)
         return {
@@ -227,6 +228,7 @@ class TerminalService:
             "backend": self.config.backend,
             "allowed_providers": list(self.allowed_providers),
             "providers": self._provider_availability_list(),
+            "model_clients": model_clients(),
             "allow_takeover": self.config.allow_takeover,
             "capability": self.capability().projection(),
             "sessions": [
@@ -418,8 +420,18 @@ class TerminalService:
         stage: str = "",
         resume_native: bool = False,
         resume_provider_session_id: str = "",
+        checkout_id: str = "",
+        model: str = "",
+        model_grant: str = "",
+        direct_cpa: bool = False,
     ) -> TerminalSessionRecord:
         self._require_capability()
+        from zf.web.chat_checkout import CheckoutError, resolve_checkout
+
+        try:
+            chat_cwd = resolve_checkout(self.project_root, checkout_id)
+        except CheckoutError as exc:
+            raise TerminalRuntimeError("checkout_changed", str(exc)) from exc
         clean_link_mode = str(link_mode or "standalone").strip().lower() or "standalone"
         if clean_link_mode not in {"standalone", "takeover", "resume"}:
             raise TerminalRuntimeError(
@@ -463,7 +475,7 @@ class TerminalService:
             )
             resume_args = tuple(argv[1:]) if len(argv) >= 2 else ()
             resume_plan = TerminalNativeResumePlan(
-                cwd=self.project_root,
+                cwd=chat_cwd,
                 provider_args=resume_args,
                 provider_session_id=clean_resume_sid,
                 native_history_path="",
@@ -533,6 +545,11 @@ class TerminalService:
                         "terminal_slot_conflict",
                         f"slot {slot!r} already runs {active.get('provider')!r}",
                     )
+                if checkout_id and active.get("project_root") != str(chat_cwd):
+                    raise TerminalRuntimeError(
+                        "terminal_slot_conflict",
+                        f"slot {slot!r} is already open in another worktree",
+                    )
                 return TerminalSessionRecord.from_mapping(active)
             active_count = sum(item.get("state") == "active" for item in sessions)
             if active_count >= self.config.max_sessions:
@@ -547,7 +564,7 @@ class TerminalService:
             ) + 1
             session_id = f"term-{uuid4().hex[:16]}"
             agent_name = f"zf{session_id.removeprefix('term-')[:14]}"
-            target_cwd = resume_plan.cwd if resume_plan is not None else self.project_root
+            target_cwd = resume_plan.cwd if resume_plan is not None else chat_cwd
             launch = self.usage.prepare_launch(provider, target_cwd)
             effective_args = (
                 resume_plan.provider_args
@@ -557,6 +574,12 @@ class TerminalService:
             runtime = self.backend.ensure_project_runtime(self.herdr_session_name)
             runtime_state = self._runtime(value)
             registered_workspace = str(runtime_state.get("workspace_id") or "")
+            if model and not (model_grant or direct_cpa):
+                raise TerminalRuntimeError("model_policy_not_configured", "Model selection requires a managed Profile", status_code=422)
+            if direct_cpa:
+                effective_args = (*effective_args, "--model", model)
+            elif model_grant:
+                effective_args = (*effective_args, "--zf-cpa-grant", model_grant, "--model", model)
             try:
                 resource = self.backend.create_terminal(
                     runtime=runtime,
@@ -612,6 +635,7 @@ class TerminalService:
                 session_id=session_id,
                 slot=slot,
                 title=_clean_title(title, f"{provider} · {slot}"),
+                model=model,
                 provider=provider,
                 provider_kind=provider_kind,
                 project_id=self.project_id,

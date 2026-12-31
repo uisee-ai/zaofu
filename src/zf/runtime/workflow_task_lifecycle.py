@@ -11,10 +11,13 @@ from zf.core.task.schema import Task
 from zf.core.task.store import TERMINAL_STATES, TaskStore
 from zf.runtime.task_workflow_plans import task_workflow_binding_digest
 from zf.runtime.workflow_anchor import (
+    is_workflow_dispatch_managed_task,
+    is_workflow_fanout_anchor_task,
     is_workflow_managed_task,
     mark_workflow_managed_task,
     workflow_task_request_binding,
 )
+from zf.runtime.workflow_lineage import WorkflowLineageError, WorkflowRunLineage, resolve_workflow_run_lineage
 from zf.runtime.workflow_task_request_rotation import (
     accepted_task_request_rotation_event,
 )
@@ -110,7 +113,7 @@ def activate_workflow_managed_task(
         )
         if rotation_event is None:
             return None
-    elif task.status != "backlog":
+    elif task.status not in {"backlog", "ready"}:
         return None
 
     existing = _lifecycle_event(
@@ -269,6 +272,83 @@ def complete_standalone_research_task(
     )
 
 
+def _completed_parent(
+    store: TaskStore, events: list[ZfEvent], goal: ZfEvent, run: str,
+) -> Task | None:
+    """Use only the parent admitted before this goal, even during restart."""
+    legacy_goal = not goal.origin and goal.actor == "zf-cli"
+    if not run or (goal.origin != "kernel" and not legacy_goal):
+        return None
+    before = []
+    for event in events:
+        if event.id == goal.id:
+            break
+        if event.origin == "kernel" or (not event.origin and event.actor == "zf-cli"):
+            before.append(event)
+    try:
+        lineage = resolve_workflow_run_lineage(before, run)
+    except WorkflowLineageError:
+        return None
+    task_id = lineage.parent_task_id
+    if not task_id and legacy_goal:
+        # Legacy pre-admission ledgers identified one container by the Run key.
+        legacy = [
+            task for task in store.list_all()
+            if (is_workflow_fanout_anchor_task(task) and task.id == run
+                and not task.contract.evidence_contract.get("workflow_run_id"))
+            or (is_workflow_managed_task(task)
+                and task.contract.evidence_contract.get("workflow_request_id") == run
+                and not workflow_task_request_binding(task))
+        ]
+        if len(legacy) == 1:
+            task_id = legacy[0].id
+    task = store.get(task_id) if task_id else None
+    if task is None or task.status in TERMINAL_STATES:
+        return None
+    return task if completed_parent_binding(task, goal, lineage, before) is not None else None
+
+
+def completed_parent_binding(
+    task: Task, goal: ZfEvent, lineage: WorkflowRunLineage, before: list[ZfEvent],
+) -> Mapping | None:
+    """Validate the same Run, parent and Request pins on write and projection."""
+    from zf.runtime.goal_terminal_settlement import goal_terminal_matches_current_task
+
+    run = lineage.workflow_run_id
+    payload = goal.payload
+    if (not is_workflow_dispatch_managed_task(task)
+            or (lineage.parent_task_id and lineage.parent_task_id != task.id)
+            or any(value and value != task.id for value in (goal.task_id, payload.get("parent_task_id")))
+            or task.execution_binding.workflow_run_id not in {"", run}
+            or not goal_terminal_matches_current_task(task, payload)):
+        return None
+    binding = workflow_task_request_binding(task)
+    anchor = is_workflow_fanout_anchor_task(task)
+    if anchor:
+        evidence = task.contract.evidence_contract
+        if evidence.get("workflow_run_id") not in (None, "", run):
+            return None
+        binding = binding or evidence
+
+    accepted = [e for e in before if e.id in lineage.source_event_ids and e.type == "workflow.invoke.accepted"]
+    if anchor and (goal.origin or binding.get("workflow_run_id")) and not accepted:
+        return None
+    for event in accepted:
+        if event.payload.get("task_id") not in (None, "", task.id):
+            return None
+        if anchor and binding.get("request_id") and (
+            event.origin != "kernel" or goal.origin != "kernel"
+            or event.payload.get("request_id") != binding["request_id"]
+            or (binding.get("request_revision") and not event.payload.get("request_revision"))
+        ):
+            return None
+    for key in ("request_id", "request_revision"):
+        values = [binding.get(key), payload.get(key), *(e.payload.get(key) for e in accepted)]
+        if len({str(value) for value in values if value}) > 1:
+            return None
+    return binding
+
+
 def settle_workflow_managed_task_from_run_terminal(
     *,
     task_store: TaskStore,
@@ -297,40 +377,25 @@ def settle_workflow_managed_task_from_run_terminal(
     task_id = str(
         terminal_event.task_id or payload.get("parent_task_id") or ""
     ).strip()
-    if not task_id and workflow_run_id:
-        from zf.runtime.workflow_lineage import resolve_workflow_run_lineage
-
-        task_id = resolve_workflow_run_lineage(
-            event_writer.event_log.read_all(),
-            workflow_run_id,
-        ).parent_task_id
+    completed = terminal_event.type == "run.goal.completed"
+    if completed:
+        task = _completed_parent(task_store, event_writer.event_log.read_all(), terminal_event, workflow_run_id)
+    else:
+        if not task_id and workflow_run_id:
+            task_id = resolve_workflow_run_lineage(
+                event_writer.event_log.read_all(), workflow_run_id,
+            ).parent_task_id
+        task = task_store.get(task_id) if task_id else None
+        if task is not None and not is_workflow_managed_task(task):
+            return None
     if terminal_event.type == "run.goal.blocked" and _blocked_goal_was_recovered(
         event_writer, terminal_event, workflow_run_id,
     ):
         return None
-    if terminal_event.type == "run.goal.completed" and workflow_run_id:
-        try:
-            from zf.runtime.session_archival import archive_terminal_run_sessions
-
-            state_dir = Path(task_store.path).parent
-            archive_terminal_run_sessions(
-                state_dir,
-                state_dir.parent,
-                workflow_run_id=workflow_run_id,
-                reason="run_goal_completed",
-            )
-        except Exception:
-            pass
-    task = task_store.get(task_id) if task_id else None
-    if (
-        task is None
-        or task.status in TERMINAL_STATES
-        or not is_workflow_managed_task(task)
-    ):
+    if task is None or task.status in TERMINAL_STATES:
         return None
-    target_status = (
-        "done" if terminal_event.type == "run.goal.completed" else "blocked"
-    )
+    task_id = task.id
+    target_status = "done" if completed else "blocked"
     status_event = _lifecycle_event(
         event_writer,
         event_type="task.status_changed",
@@ -357,20 +422,25 @@ def settle_workflow_managed_task_from_run_terminal(
             causation_id=terminal_event.id,
             correlation_id=workflow_run_id or terminal_event.correlation_id,
         ))
-    if target_status == "done" and _lifecycle_event(
+    if (status_event.type != "task.status_changed" or status_event.causation_id != terminal_event.id
+            or status_event.payload.get("to") != target_status
+            or status_event.payload.get("workflow_run_id") != workflow_run_id):
+        return None
+    receipt = _lifecycle_event(
         event_writer,
         event_type="task.done.evidence",
         task_id=task_id,
         source=WORKFLOW_TASK_TERMINAL_SOURCE,
         trigger_event_id=terminal_event.id,
-    ) is None:
+    ) if completed else None
+    if completed and receipt is None:
         evidence_refs = [terminal_event.id]
         evidence_refs.extend(
             str(item)
             for item in payload.get("evidence_refs") or []
             if str(item).strip()
         )
-        event_writer.append(ZfEvent(
+        receipt = event_writer.append(ZfEvent(
             type="task.done.evidence",
             actor="zf-cli",
             task_id=task_id,
@@ -384,6 +454,12 @@ def settle_workflow_managed_task_from_run_terminal(
             causation_id=status_event.id,
             correlation_id=workflow_run_id or terminal_event.correlation_id,
         ))
+    if completed and (
+        receipt is None or receipt.type != "task.done.evidence" or receipt.causation_id != status_event.id
+        or receipt.payload.get("workflow_run_id") != workflow_run_id
+        or terminal_event.id not in receipt.payload.get("evidence_refs", [])
+    ):
+        return None
     updates = {
         "status": target_status,
         "assigned_to": "",
@@ -456,8 +532,6 @@ def reopen_workflow_managed_task_from_run_recovery(
         recovery_event.task_id or payload.get("parent_task_id") or ""
     ).strip()
     if not task_id and workflow_run_id:
-        from zf.runtime.workflow_lineage import resolve_workflow_run_lineage
-
         task_id = resolve_workflow_run_lineage(
             event_writer.event_log.read_all(),
             workflow_run_id,
@@ -582,6 +656,7 @@ def _lifecycle_event(
             event
             for event in reversed(event_writer.event_log.read_all())
             if event.type == event_type
+            and event.origin in {"kernel", ""}
             and event.task_id == task_id
             and str((event.payload or {}).get("source") or "") == source
             and str(
@@ -600,6 +675,7 @@ __all__ = [
     "WORKFLOW_TASK_TERMINAL_SOURCE",
     "activate_workflow_managed_task",
     "complete_standalone_research_task",
+    "completed_parent_binding",
     "reopen_workflow_managed_task_from_run_recovery",
     "settle_workflow_managed_task_from_run_terminal",
 ]

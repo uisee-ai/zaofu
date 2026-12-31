@@ -8,6 +8,19 @@ const legacy = buildPlanReview({ task_map: { tasks: [task], owner_decision_items
 assert.equal(legacy.modules[0].specification, "");
 assert.equal(legacy.modules[0].scenarios.length, 0);
 assert.equal(legacy.modules[0].criteria[0].statement, "只扣差额");
+assert.equal(legacy.modules[0].criteria[0].readers, null);
+const assignedReview = buildPlanReview({
+  task_map: { tasks: [task, { ...task, task_id: "T2" }, { ...task, task_id: "T3" }] },
+  product_acceptance_spec: { candidate_reader_assignments: [
+    { role_instance: "verify-lane-0", acceptance: [{ task_id: "T1", acceptance_id: "AC1" }] },
+    { role_instance: "verify-lane-1", acceptance: [{ task_id: "T2", acceptance_id: "AC1" }] },
+    { role_instance: "verify-lane-2", acceptance: [{ task_id: "T2", acceptance_id: "AC1" }] },
+  ] },
+});
+assert.equal(assignedReview.modules[0].criteria[0].readers?.join(), "verify-lane-0");
+assert.equal(assignedReview.modules[1].criteria[0].readers?.join(), "verify-lane-1,verify-lane-2");
+assert.equal(assignedReview.modules[2].criteria[0].readers?.length, 0);
+assert.equal(assignedReview.warnings.join(), "T3 / AC1 尚未分配独立验收人");
 assert.equal(legacy.modules[0].decisions.length, 1);
 assert.equal(legacy.pageCount, 1);
 assert.equal(legacy.formCount, 0);

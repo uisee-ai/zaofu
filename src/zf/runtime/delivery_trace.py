@@ -256,9 +256,8 @@ def _ship_readiness(
     else:
         readiness = "ready"
 
-    # Consume real ship/candidate events (S-e). Conservative attribution:
-    # only events tied to one of the feature's tasks or carrying feature_id —
-    # avoids cross-feature contamination (under-reports rather than mislead).
+    # A workflow-level ship can carry only the PDD identity. Never use it
+    # to override an explicit feature or task binding.
     shipped, ship_status, merge_ref, candidate_status = False, "", "", ""
     blockers: list[dict[str, Any]] = []
     for _seq, e in events:
@@ -267,6 +266,8 @@ def _ship_readiness(
         p = e.payload if isinstance(e.payload, dict) else {}
         tid = str(e.task_id or p.get("task_id") or "")
         fid = str(p.get("feature_id") or "")
+        if not tid and not fid and e.origin == "kernel" and e.type.startswith("ship."):
+            fid = str(p.get("pdd_id") or "")
         if tid not in node_ids and not (feature_id and fid == feature_id):
             continue  # not this feature
         if e.type in ("ship.completed", "ship.done"):

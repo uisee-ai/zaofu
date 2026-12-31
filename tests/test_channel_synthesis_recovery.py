@@ -96,3 +96,20 @@ def test_unknown_provider_delivery_rejects_new_synthesis_before_enqueue(tmp_path
     assert len(channel['synthesis_requests']) == len(channel['reply_requests']) == 1
     assert channel['reply_requests'][0]['failure_status'] == 'delivery_unknown'
     assert not channel['discussion_attention']['main']['can_synthesize']
+
+
+@pytest.mark.parametrize("outcome", ["current", "newer", "published", "repair"])
+def test_timeout_only_rearms_current_unpublished_synthesis(tmp_path, outcome):
+    from zf.runtime.channel_reply_remediation import remediate_channel_replies
+    state, writer, emit = seed(tmp_path, exhausted_generation=None)
+    if outcome == "newer":
+        emit("channel.synthesis.requested", request_id="new", target_member_id="synth", discussion_revision=2)
+    if outcome == "published":
+        emit("channel.synthesis.proposed", request_id="synth-old", summary="Already delivered")
+    if outcome == "repair":
+        emit("channel.synthesis.repair.requested", request_id="synth-old", repair_id="repair-new",
+             target_member_id="synth", repair_revision=1)
+    result = remediate_channel_replies(writer, events=writer.event_log.read_all(), max_generation=4)
+    assert result["redispatched"] == (["reply-old"] if outcome == "current" else [])
+    if outcome == "current":
+        assert project_channel(state, "ch-recovery")["reply_requests"][0]["run_generation"] == 4

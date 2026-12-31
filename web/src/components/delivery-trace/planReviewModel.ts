@@ -3,6 +3,19 @@ import { taskCommandReferences } from "./planCommandView.js";
 /** Read-only views of admitted Plan ports. No inferred business rules or verdicts. */
 import type { OperatorInboxItem, PlanPreview } from "../../api/types";
 
+export function planEvidenceIncomplete(preview: PlanPreview): boolean {
+  if (preview.artifacts_error || preview.content_kind === "unavailable") return true;
+  if (preview.content_state === "deferred") {
+    // Chapter readers need not fetch an entire document. A task map alone
+    // must be loaded and checked before it can stand in for the document.
+    return !preview.refs?.plan_artifact_ref || preview.content_profile === "derived_plan_full";
+  }
+  const map = preview.task_map_summary;
+  return preview.content_kind === "digest_only" && (
+    preview.digest_source !== "bound_task_map" || !map?.ok || Boolean(map.truncated) || !map.tasks?.length
+  );
+}
+
 export function resolvePlanPreviewItem(preview: Pick<PlanPreview, "plan_id"> | null, items: OperatorInboxItem[], selected: OperatorInboxItem | null = null): OperatorInboxItem | null {
   if (!preview) return null;
   return items.find(item => item.plan_id === preview.plan_id)
@@ -20,6 +33,28 @@ export const strings = (value: unknown): string[] => Array.isArray(value) ? valu
 export const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
 export const portRows = (port: unknown, field: string) => rows(object(port)[field] ?? object(port).rows);
 export const relatedTasks = (row: Row) => unique([text(row.task_id), ...strings(row.task_ids)]);
+
+export function requirementIndex(port: unknown): boolean {
+  const index = object(port);
+  return !("traceability" in index || "rows" in index) && Array.isArray(index.requirements);
+}
+
+export function groupedSourceIndex(port: unknown): boolean {
+  const index = object(port);
+  return !("traceability" in index || "rows" in index || "requirements" in index)
+    && rows(index.sources).some(row => text(row.source_key) && Array.isArray(row.acceptance_ids));
+}
+
+export function sourceRows(port: unknown): Row[] {
+  const index = object(port);
+  if (groupedSourceIndex(port)) {
+    return rows(index.sources).map(row => ({ ...row, source_id: text(row.source_key),
+      statement: text(row.source_excerpt || row.statement) }));
+  }
+  const source = requirementIndex(port) ? index.requirements
+    : "traceability" in index ? index.traceability : index.rows;
+  return rows(source).map(row => ({ ...row, source_id: text(row.source_id || row.trace_id || row.id) }));
+}
 
 export function decisionStatusDistribution(decisions: Row[]): string {
   const counts = new Map<string, number>();
@@ -48,10 +83,14 @@ export function buildPlanReview(artifacts: ReviewArtifacts) {
     if (!knownTasks.has(text(partition.task_id))) warnings.push(`执行规格引用未知任务：${text(partition.task_id)}`);
   }
   const decisions = rows(map.owner_decision_items);
-  const sources = portRows(artifacts.source_index, "traceability");
+  const sources = sourceRows(artifacts.source_index);
   const coverage = portRows(artifacts.coverage_ledger, "entries");
   const acceptanceSources = (taskId: string, ac: Row): string[] => {
+    const grouped = groupedSourceIndex(artifacts.source_index) && !artifacts.coverage_ledger
+      ? sources.filter(row => relatedTasks(row).includes(taskId) && strings(row.acceptance_ids).includes(text(ac.id)))
+      : [];
     const ids = unique([...strings(ac.source_acceptance_ids), ...strings(ac.source_ids),
+      ...grouped.map(row => text(row.source_id)),
       ...coverage.filter(row => relatedTasks(row).includes(taskId) && strings(row.acceptance_ids).includes(text(ac.id)))
         .map(row => text(row.source_id))]);
     if (!artifacts.source_index) return []; // The source port may still be lazy-loaded.
@@ -65,6 +104,21 @@ export function buildPlanReview(artifacts: ReviewArtifacts) {
       return [text(matches[0].source_ref)];
     });
   };
+  // An absent roster permits an unscoped Verify. An explicitly scoped plan
+  // must map every task-qualified AC, including task-local verification.
+  const roster = object(artifacts.product_acceptance_spec).candidate_reader_assignments;
+  const owners = new Map<string, Set<string>>();
+  for (const reader of rows(roster)) {
+    const role = text(reader.role_instance);
+    if (!role.trim()) continue;
+    for (const ac of rows(reader.acceptance)) {
+      if (!text(ac.task_id) || !text(ac.acceptance_id)) continue;
+      const key = JSON.stringify([ac.task_id, ac.acceptance_id]);
+      const assigned = owners.get(key) ?? new Set<string>();
+      assigned.add(role);
+      owners.set(key, assigned);
+    }
+  }
   const matrix = object(artifacts.test_matrix);
   const formal = rows(matrix.formal_acceptance_scenarios);
   const tests = rows(matrix.tests);
@@ -74,7 +128,7 @@ export function buildPlanReview(artifacts: ReviewArtifacts) {
     if (matches.length > 1) warnings.push(`${id} 存在重复执行规格，未采用其人工补充。`);
     const body = object(matches.length === 1 ? matches[0].body : undefined);
     const review = object(body.human_review);
-    const criteria = rows(task.acceptance_criteria);
+    const criteria = rows(task.acceptance_criteria ?? task.acceptance);
     const acceptanceIds = new Set(criteria.map(ac => text(ac.id)));
     // Prefer the module's explicit human review; otherwise use the admitted
     // test-matrix contract. Task identity wins over reused AC identifiers.
@@ -128,7 +182,20 @@ export function buildPlanReview(artifacts: ReviewArtifacts) {
       allowedPaths: strings(task.allowed_paths),
       commands: rows(object(task.validation).commands),
       commandReferences: taskCommandReferences(tasks, task),
-      criteria: criteria.map(ac => ({ id: text(ac.id), statement: text(ac.statement), sourceRefs: unique([text(ac.source_ref), ...strings(ac.source_refs), ...acceptanceSources(id, ac), ...sources.filter(s => relatedTasks(s).includes(id) && (strings(s.acceptance_ids).includes(text(ac.id)) || s.acceptance_id === ac.id)).map(s => text(s.source_ref))]), commandIds: strings(ac.verification_command_ids), commandReferences: taskCommandReferences(tasks, task, strings(ac.verification_command_ids)), tier: text(ac.verification_tier) })),
+      criteria: criteria.map(ac => {
+        const acId = text(ac.id || ac.acceptance_id);
+        const readers = roster === undefined ? null : Array.from(owners.get(JSON.stringify([id, acId])) ?? []);
+        if (readers && !readers.length) warnings.push(`${id} / ${acId} 尚未分配独立验收人`);
+        return {
+          id: acId, readers, statement: text(ac.statement),
+          sourceRefs: unique([text(ac.source_ref), ...strings(ac.source_refs), ...acceptanceSources(id, ac),
+            ...sources.filter(s => relatedTasks(s).includes(id) && (strings(s.acceptance_ids).includes(acId)
+              || s.acceptance_id === acId)).map(s => text(s.source_ref))]),
+          commandIds: strings(ac.verification_command_ids),
+          commandReferences: taskCommandReferences(tasks, task, strings(ac.verification_command_ids)),
+          tier: text(ac.verification_tier),
+        };
+      }),
       pages: rows(inventory.pages).filter(p => relatedTasks(p).includes(id)),
       forms: rows(inventory.forms).filter(p => relatedTasks(p).includes(id)),
       decisions: decisions.filter(d => d.producer_task_id === id || strings(d.affected_task_ids).includes(id) || unique([...strings(task.prerequisite_decision_ids), ...strings(task.decision_ids)]).includes(text(d.decision_id || d.id))),

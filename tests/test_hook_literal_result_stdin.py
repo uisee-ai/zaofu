@@ -63,6 +63,10 @@ def test_generated_failure_stdin_reaches_controlled_cli(
     command = _command(tmp_path / ".zf", quote, include_runtime_ref, cli=cli)
     code, events = _hook(tmp_path, monkeypatch, command, backend)
     assert code == 0
+    hook = next(e for e in events if e.type.endswith("hook.pre_tool_use"))
+    stored = hook.payload["tool_input"]
+    assert stored["_tool_input_truncated"] is True
+    assert len(stored["command"]) < len(command)
     assert not any(e.type.endswith("write.rejected") for e in events)
     # Hook approval is not result admission, completion, or filesystem execution.
     assert not any(e.type in {"workflow.call.result.admitted", "task.done"} for e in events)

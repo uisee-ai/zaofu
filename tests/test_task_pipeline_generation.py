@@ -572,10 +572,13 @@ def test_stage_dispatch_carries_admitted_plan_package_identity(
         skills=["base-worker"],
         backend="claude-code",
     )
+    method = project_root / "skills/can-domain/SKILL.md"
+    method.parent.mkdir(parents=True)
+    method.write_text("---\nname: can-domain\ndescription: Test method\n---\n")
     runtime = SimpleNamespace(
         state_dir=tmp_path / ".zf",
         project_root=project_root,
-        config=SimpleNamespace(),
+        config=SimpleNamespace(skill_sources=[]),
         task_store=store,
         event_writer=EventWriter(log),
         event_log=log,

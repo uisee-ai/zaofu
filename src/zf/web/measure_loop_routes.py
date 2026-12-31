@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Any, Callable
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -12,10 +14,12 @@ from zf.core.events.factory import event_log_from_project
 from zf.runtime.dispatch_diagnostics import build_dispatch_diagnostics
 from zf.runtime.loop_projection import build_loop_projection
 from zf.runtime.measure_loop_projection import build_measure_loop_projection
+from zf.runtime.run_scope import run_aliases
 from zf.runtime.stage_loop_projection import (
     LOOP_VIEW_CACHE_REVISION,
     build_loop_view,
 )
+from zf.web.projections.loop_evidence import attach_loop_evidence
 from zf.web.projections.loop_view_source import (
     LOOP_VIEW_SOURCE_FIELD,
     loop_view_source_fingerprint,
@@ -48,7 +52,7 @@ def build_measure_loop_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter
                 return JSONResponse(cached)
         except Exception:
             source_seq = 0
-        events = list(enumerate(event_log_from_project(ctx.state_dir, config=ctx.config).read_all()))
+        events = list(enumerate(event_log_from_project(ctx.state_dir, config=ctx.config).read_all_readonly()))
         generated_at = _now()
         loop_projection = build_loop_projection(events=events, generated_at=generated_at, project_id=project_id)
         dispatch = build_dispatch_diagnostics(
@@ -83,10 +87,7 @@ def build_measure_loop_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter
                 pass
         return JSONResponse(projection)
 
-    @router.get("/api/projects/{project_id}/loop-view")
-    def loop_view(project_id: str) -> JSONResponse:
-        ctx = resolve_ctx(project_id)
-        cache_key = f"loop-view:{LOOP_VIEW_CACHE_REVISION}:{project_id}"
+    def cached_loop_view(ctx: Any, cache_key: str) -> JSONResponse | None:
         source_fingerprint = loop_view_source_fingerprint(
             ctx.state_dir,
             config=ctx.config,
@@ -111,6 +112,9 @@ def build_measure_loop_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter
                         return JSONResponse(cached)
             except Exception:
                 pass
+        return None
+
+    def rebuild_loop_view(ctx: Any, project_id: str, cache_key: str) -> JSONResponse:
         source = read_stable_loop_view_source(
             ctx.state_dir,
             config=ctx.config,
@@ -118,14 +122,17 @@ def build_measure_loop_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter
         )
         if not source.cacheable:
             raise HTTPException(status_code=503, detail="Loop sources unavailable or changing; retry")
+        aliases = run_aliases(event for _, event in source.events)
         projection = build_loop_view(
             ctx.state_dir,
             config=ctx.config,
             project_root=ctx.project_root,
             project_id=project_id,
             events=source.events,
+            aliases=aliases,
             generated_at=_now(),
         )
+        attach_loop_evidence(projection, source.events, aliases=aliases)
         if source.cacheable:
             try:
                 from zf.web.projections import read_model
@@ -152,5 +159,25 @@ def build_measure_loop_router(*, resolve_ctx: Callable[[str], Any]) -> APIRouter
             except Exception:
                 pass
         return JSONResponse(projection)
+
+    # Only cold reads for the same state directory should wait on each other.
+    # Waiters revalidate the cache with their own context (including signer).
+    builds = WeakValueDictionary()
+    guard = Lock()
+
+    @router.get("/api/projects/{project_id}/loop-view")
+    def loop_view(project_id: str) -> JSONResponse:
+        ctx = resolve_ctx(project_id)
+        cache_key = f"loop-view:{LOOP_VIEW_CACHE_REVISION}:{project_id}"
+        cached = cached_loop_view(ctx, cache_key)
+        if cached is not None:
+            return cached
+        with guard:
+            build_lock = builds.setdefault(ctx.state_dir, Lock())
+        with build_lock:
+            cached = cached_loop_view(ctx, cache_key)
+            if cached is not None:
+                return cached
+            return rebuild_loop_view(ctx, project_id, cache_key)
 
     return router

@@ -85,6 +85,11 @@ def maybe_emit_goal_idle_rescan(
     if has_pending_plan_approval(events, workflow_run_id=run_id):
         state.goal_idle_ticks = 0
         return ""
+    from zf.runtime.delivery_phase import has_pending_pre_delivery_approval
+
+    if has_pending_pre_delivery_approval(events, run_id=run_id):
+        state.goal_idle_ticks = 0
+        return ""
     operations = reduce_workflow_operations(
         events,
         workflow_run_id=run_id,

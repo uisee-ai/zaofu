@@ -16,6 +16,9 @@ def latest_flow_verification_for_candidate(
     """Return one unconsumed verification bound to the candidate identity."""
 
     payload = _payload(candidate_event)
+    if payload.get("repaired_failure_event_id"):
+        # A fixed-input retry needs its own terminal vote, even at the same SHA.
+        return None
     workflow_run_id = _text(payload, "workflow_run_id", "run_id")
     goal_id = _text(payload, "pdd_id", "feature_id")
     task_map_generation = _text(payload, "task_map_generation")

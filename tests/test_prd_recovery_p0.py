@@ -7,7 +7,7 @@ def test_busy_reader_waits_and_resumes_same_fanout_after_controller_restart(tmp_
     from zf.runtime.orchestrator import Orchestrator
     head, state, log, transport, runtime = _state(tmp_path, workdirs=True)
     pin = WorkdirManager.pin_reader_target
-    monkeypatch.setattr(WorkdirManager, 'pin_reader_target', lambda *_: (_ for _ in ()).throw(EnvironmentInUse('busy')))
+    monkeypatch.setattr(WorkdirManager, 'pin_reader_target', lambda *_, operation_id='', untrusted_source=False: (_ for _ in ()).throw(EnvironmentInUse('busy')))
     _trigger(runtime, log, target_ref=head)
     events = log.read_all()
     deferred = next(e for e in events if e.type == 'fanout.child.dispatch_deferred')

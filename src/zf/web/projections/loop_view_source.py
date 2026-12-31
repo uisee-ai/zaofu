@@ -153,6 +153,8 @@ def _read_metric_events(state_dir: Path, config=None) -> list[tuple[int, ZfEvent
         # Compact metric rows omit identity, origin and admission payloads.
         # Hydrate only the canonical records needed for the timeline contract.
         full = dict(events(state_dir, full=True, config=config, types=(
+            "task.superseded", "flow.discovery.child.failed", "dev.blocked",
+            "run.goal.started", "run.goal.completed",
             "task.attempt.started", "task.attempt.succeeded", "task.attempt.failed",
             "task.attempt.deadlettered", "task.attempt.superseded", "task_map.admitted",
         )))

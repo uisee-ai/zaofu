@@ -12,8 +12,10 @@ import json
 import os
 import stat
 from dataclasses import asdict, dataclass
+from itertools import groupby
+from operator import itemgetter
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable
+from typing import TYPE_CHECKING, BinaryIO, Iterable
 
 from zf.core.config.schema import ZfConfig
 from zf.core.events.factory import event_log_from_project
@@ -372,12 +374,10 @@ def count_event_records(state_dir: Path) -> int:
     return count
 
 
-def _indexed_event_line(state_dir: Path, segment: str, offset: int, length: int) -> str | None:
-    path = Path(state_dir) / segment
+def _indexed_event_line(fh: BinaryIO, offset: int, length: int) -> str | None:
     try:
-        with path.open("rb") as fh:
-            fh.seek(max(0, int(offset)))
-            raw = fh.read(max(0, int(length)))
+        fh.seek(max(0, int(offset)))
+        raw = fh.read(max(0, int(length)))
     except OSError:
         return None
     return raw.decode("utf-8", "replace").strip()
@@ -393,7 +393,11 @@ def hydrate_event_at(
     event_log: EventLog | None = None,
 ) -> ZfEvent | None:
     """Decode one indexed event, optionally reusing a caller-owned decoder."""
-    line = _indexed_event_line(state_dir, segment, offset, length)
+    try:
+        with (Path(state_dir) / segment).open("rb") as fh:
+            line = _indexed_event_line(fh, offset, length)
+    except OSError:
+        return None
     if not line:
         return None
     decoder = event_log or event_log_from_project(state_dir, config=config)
@@ -406,13 +410,21 @@ def hydrate_indexed_events(
     """Decode a query in index order, resolving its signing policy at the first readable row."""
     decoder = None
     events = []
-    for segment, offset, length in positions:
-        line = _indexed_event_line(state_dir, segment, offset, length)
-        if not line:
+    # Keep at most one descriptor, local to this query. Do not reorder slices
+    # or cache a handle across rotations, queries or project changes.
+    for segment, rows in groupby(positions, key=itemgetter(0)):
+        try:
+            handle = (Path(state_dir) / segment).open("rb")
+        except OSError:
             continue
-        if decoder is None:
-            decoder = event_log_from_project(state_dir, config=config)
-        event = decoder.decode_line(line)
-        if event is not None:
-            events.append(event)
+        with handle:
+            for _, offset, length in rows:
+                line = _indexed_event_line(handle, offset, length)
+                if not line:
+                    continue
+                if decoder is None:
+                    decoder = event_log_from_project(state_dir, config=config)
+                event = decoder.decode_line(line)
+                if event is not None:
+                    events.append(event)
     return events

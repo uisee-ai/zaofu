@@ -132,3 +132,15 @@ def rebind_copied_acceptance_owners(spec: dict[str, Any], copied_task_owners: Ma
             rebind(item, "task_id")
     for check in spec.get("integration_checks", []):
         check["task_ids"] = [copied_task_owners.get(task, task) for task in check["task_ids"]]
+
+    # Keep each boundary probe bound to the same criterion under its verified successor.
+    # Invalid shapes are left intact for the independent policy validator.
+    policy = spec.get("independent_checks")
+    cases = policy.get("boundary_cases") if isinstance(policy, dict) else None
+    if isinstance(cases, list):
+        for case in cases:
+            refs = case.get("acceptance_refs") if isinstance(case, dict) else None
+            if isinstance(refs, list):
+                for ref in refs:
+                    if isinstance(ref, dict):
+                        rebind(ref, "task_id")

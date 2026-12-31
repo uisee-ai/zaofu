@@ -40,6 +40,9 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     assert config.runtime.run_manager.source_repair.model_reasoning_effort == "high"
     assert config.runtime.evolution.model == "gpt-6.2-sol"
     assert config.runtime.evolution.model_reasoning_effort == "high"
+    assert config.channel.skill_guidance_policy == "phase-v2"
+    for role_id in ("product_analyst", "technical_analyst", "risk_critic", "synthesizer"):
+        assert next(role.skills for role in config.roles if role.instance_id == role_id) == ["zf-project-suggest"]
     assert config.channel.codex_model == "gpt-6.2-sol"
     assert config.channel.codex_reasoning_effort == "high"
     assert {
@@ -97,9 +100,9 @@ def test_versioned_prd_v5_production_config_loads_the_blocking_pipeline(
     assert config.workflow.run_limits.timeout_seconds == 0
     assert config.workflow.execution_profiles["bounded-direct-v1"].limits.token_budget == 0
     assert config.workflow.run_limits.token_budget == 0
-    assert config.workflow.execution_profiles["bounded-direct-v1"].limits.cost_budget_usd == 8
+    assert config.workflow.execution_profiles["bounded-direct-v1"].limits.cost_budget_usd == 0
     assert config.workflow.execution_profiles["bounded-direct-v1"].limits.max_usage_samples == 0
-    assert config.workflow.run_limits.cost_budget_usd == 40
+    assert config.workflow.run_limits.cost_budget_usd == 0
     assert task_pipeline["worker_lifecycle"]["idle_seconds"] == 600
     for role in config.roles:
         if role.flow_kind != "prd" and role.instance_id != "orchestrator":
@@ -122,7 +125,7 @@ def test_v5_preview_resolves_profile_sources_and_inherited_skills():
     assert fields["config.0.roleSkillBundles.planner"]["value"] == roles["planner"]
 
 
-def test_v5_runtime_does_not_block_on_previous_token_or_time_caps(tmp_path):
+def test_v5_runtime_does_not_block_on_previous_budget_caps(tmp_path):
     from tests.test_workflow_budget_guard import _runtime, _start_operation, _epoch
     from zf.runtime.workflow_budget_guard import enforce_active_workflow_budgets
     from zf.runtime.workflow_operation import load_workflow_operation
@@ -137,7 +140,7 @@ def test_v5_runtime_does_not_block_on_previous_token_or_time_caps(tmp_path):
     operation = load_workflow_operation(runtime.event_log, operation_id)
     runtime.cost_tracker.record_usage(
         "dev", 100_000, 1000, cache_read_tokens=10_000_000,
-        instance_id="dev", source_event_id="v5-unlimited-usage",
+        instance_id="dev", source_event_id="v5-unlimited-usage", provider_cost_usd=50,
     )
     emitted = enforce_active_workflow_budgets(
         runtime, now_epoch=_epoch(operation["started_at"]) + 86_400,

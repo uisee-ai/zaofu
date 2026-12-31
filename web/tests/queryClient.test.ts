@@ -232,6 +232,28 @@ async function testOtherUnavailableResponsesRemainErrors(): Promise<void> {
   }
 }
 
+async function testProjectionChurnHasOneScopedRetry(): Promise<void> {
+  for (const [path, detail, code, limit, recovery] of [
+    ["/api/projects/p/loop-view?subject=t", "Loop sources unavailable or changing; retry", 503, 2, true],
+    ["/api/projects/p/delivery-traces/F?contract=v2&view=graph", "Delivery sources changed; retry", 503, 1, false],
+    ["/api/projects/p/loop-view", "Loop sources changed; retry", 503, 2, false],
+    ["/api/projects/p/loop-view", "Loop sources changed; retry", 403, 1, false],
+    ["/api/projects/p/loop-view", "Unrelated", 503, 1, false],
+    ["/api/projects/p/tasks/F", "Loop sources changed; retry", 503, 1, false],
+  ] as const) {
+    clearGetCache();
+    let calls = 0;
+    globalThis.fetch = async () => ++calls === 2 && recovery
+      ? new Response(JSON.stringify({ complete: true }))
+      : new Response(JSON.stringify({ detail }), { status: code });
+    const result = await cachedGetJson<{complete: boolean}>(path).then(
+      value => value.complete, () => false,
+    );
+    assert(result === recovery && calls === limit, `wrong retry policy for ${path} ${code}`);
+  }
+}
+
+await testProjectionChurnHasOneScopedRetry();
 await testUnavailableProjectionRetriesWithoutCachingPlaceholder();
 await testUnavailableProjectionAbortAndDeadline();
 await testOtherUnavailableResponsesRemainErrors();

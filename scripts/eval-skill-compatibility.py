@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from zf.core.config.loader import load_config
-from zf.core.config.schema import RoleConfig, ZfConfig
+from zf.core.config.schema import RoleConfig
 from zf.core.skills.materialize import materialize_role_skills
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,13 +21,17 @@ def audit(args, config, role, backend, project_root):
         raise ValueError("invalid role instance path component")
     destination = args.output / role.instance_id / backend
     destination.mkdir(parents=True)
+    # project_shared entries point into the entire source catalog. Give the
+    # checker an isolated provider directory containing only this role's set.
+    home = ".codex" if backend == "codex" else ".claude"
     material = materialize_role_skills(
         config=config,
         role=replace(role, backend=backend),
         project_root=project_root,
         state_dir=destination / "state",
+        provider_skill_root=destination / home / "skills",
     )
-    if not material.skills:
+    if not material or not material.skills:
         return []
     client = {"codex": "codex", "claude-code": "claude"}[backend]
     version = subprocess.check_output([client, "--version"], text=True).strip()
@@ -73,11 +77,14 @@ def audit(args, config, role, backend, project_root):
     return [
         {
             "role": role.name,
+            "instance_id": role.instance_id,
             "name": s.name,
             "digest": s.sha256,
             "client": version,
             "backend": backend,
             "materialization": s.status,
+            "catalog_scope": "role_projection",
+            "catalog_count": len(resolved),
             "static_status": reports.get(s.name, {}).get("status", "unmeasured"),
             "verified_version": reports.get(s.name, {}).get("verified_version"),
             "rules": [
@@ -102,7 +109,7 @@ def main():
     parser.add_argument(
         "--config",
         type=Path,
-        help="Project zf.yaml; by default examine the frozen pilot roles",
+        help="Project zf.yaml; defaults to PRD v5 planning, verification and roles using changed skills",
     )
     parser.add_argument(
         "--role", action="append", help="Configured role name or instance"
@@ -115,23 +122,15 @@ def main():
         else Path(tempfile.mkdtemp(prefix="zf-harness-check-")) / "results"
     )
     args.output.mkdir(parents=True, exist_ok=False)
-    if args.config:
-        config = load_config(args.config)
-        project = args.config.resolve().parent
-        roles = config.roles
-    else:
-        root = ROOT / "tests/fixtures/skill-loading"
-        v = json.loads((root / "task-verify-v2.json").read_text())
-        roles = [
-            RoleConfig(
-                name="planner",
-                skills=json.loads((root / "planner-manifest.json").read_text())[
-                    "skills"
-                ],
-            ),
-            RoleConfig(name="verify", skills=v["support"] + [v["skill"]]),
-        ]
-        config, project = ZfConfig(roles=roles), ROOT
+    config_path = (args.config or ROOT / "zf-prd-v5.yaml").resolve()
+    config, project = load_config(config_path), config_path.parent
+    roles = config.roles
+    if not args.config and not args.role:
+        # Historical trial manifests refer to retired packages. Check the deployed roles instead.
+        pilots = {"planner", "verify-lane-0"}
+        roles = [r for r in roles if r.instance_id in pilots or set(args.changed_skill).intersection(r.skills)]
+        if not pilots.issubset({r.instance_id for r in roles}):
+            parser.error("PRD v5 planning or verification pilot role missing")
     covered = {name for r in roles for name in r.skills}
     for n, name in enumerate(sorted(set(args.changed_skill) - covered)):
         if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", name):
