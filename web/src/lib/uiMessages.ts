@@ -72,6 +72,7 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "Waiting to resume": "等待继续",
   "Waiting to retry": "等待重试",
   "Waiting for your input": "等待你的回复",
+  "Waiting for workspace": "等待工作区释放",
   "Waiting for your approval": "等待你的确认",
   "Interrupted": "已中断",
   "Stopped": "已停止",

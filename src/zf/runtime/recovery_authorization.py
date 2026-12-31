@@ -39,6 +39,9 @@ def run_grant_fields(config: ZfConfig | None) -> dict:
         "budget_fail_closed": config.budget_fail_closed,
         "global_budget_usd": config.global_budget_usd,
     }
+    # An upgrade must not invalidate existing Reader-only admission digests.
+    if "reader_browser" in authority and not authority["reader_browser"]["impl_preflight"]:
+        authority["reader_browser"].pop("impl_preflight")
     return {"recovery_authorization": {**asdict(grant), "policy_digest": digest(authority)}}
 
 

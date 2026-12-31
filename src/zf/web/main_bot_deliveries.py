@@ -13,6 +13,7 @@ from zf.runtime.goal_completion_receipt import build_goal_completion_receipt
 from zf.runtime.goal_dossier import build_goal_delivery_card
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
 from zf.runtime.workflow_activity import project_workflow_activity
 from zf.runtime.thread_pipeline_retry import thread_runs
 from zf.runtime.workflow_operation import OPERATION_EVENT_TYPES
@@ -217,6 +218,52 @@ def _inline_progress(row: dict, operations: list[dict], events: list[ZfEvent], i
     row.update(steps=steps[-24:], steps_total=len(steps), active_roles=sorted(roles))
 
 
+def _workspace_waits(events: list[ZfEvent]) -> list[dict]:
+    """Project current workspace holds from one Run without exposing process details."""
+    if not any(e.type == "task.pipeline.stage.waiting" for e in events):
+        return []
+    contexts = task_pipeline_generation_contexts(e for e in events if e.origin == "kernel")
+    pending: dict[str, ZfEvent] = {}
+    for event in events:
+        task = event.task_id
+        if event.origin != "kernel" or not task or task not in contexts:
+            continue
+        payload = event.payload
+        context = contexts[task]
+        if context.get("completion_reuse_ref") or not context.get("task_map_generation"):
+            continue
+        if event.type in {"task.done", "task.cancelled", "task.superseded"}:
+            if payload.get("task_map_generation", context["task_map_generation"]) == context["task_map_generation"]:
+                pending.pop(task, None)
+            continue
+        if event.type not in {"task.pipeline.stage.waiting", "task.pipeline.stage.dispatched",
+                              "task.pipeline.stage.dispatch_deferred"}:
+            continue
+        stage = payload.get("task_pipeline_stage")
+        generation = payload.get("operation_generation")
+        if (event.actor != "orchestrator" or task != payload.get("task_id")
+                or not isinstance(stage, str) or not stage or type(generation) is not int or generation < 1
+                or event.causation_id != context["generation_admitted_event_id"]
+                or any(not payload.get(k) or payload[k] != context.get(k)
+                       for k in ("workflow_run_id", "task_map_generation"))):
+            continue
+        waiting = event.type == "task.pipeline.stage.waiting"
+        prior = pending.get(task)
+        if prior:
+            previous = prior.payload
+            if generation < previous["operation_generation"]:
+                continue
+            if generation == previous["operation_generation"] and stage != previous["task_pipeline_stage"] and not waiting:
+                continue
+        if waiting and payload.get("reason") == "waiting_for_worker_exit":
+            pending[task] = event
+        else:
+            pending.pop(task, None)
+    return [{"task_id": _text(task), "stage": _text(event.payload["task_pipeline_stage"]),
+             "reason": "waiting_for_worker_exit", "created_at": event.ts, "event_id": event.id}
+            for task, event in pending.items()][:10]
+
+
 def _in_progress(ctx, log, events, project, row, operations, indexes) -> None:
     rows = [_operation(ctx, log, project, row["thread_id"], events, op, {}) for op in operations]
     row["files"] = list(dict.fromkeys(f for worker in rows for f in worker["files"]))[:50]
@@ -354,6 +401,8 @@ def delivery_feed(ctx, log, project: str, *, thread: str = "", selected_run: str
                            reason="无法核实同一运行的完成凭据或验证材料，请核对原始记录。")
         else:
             _in_progress(ctx, log, events, project, row, operations, indexes)
+            if status == "running" and (waits := _workspace_waits(run_events[run])):
+                row["workspace_waits"] = waits
             if terminal and terminal.origin == "kernel" and status in {"cancelled", "failed"}:
                 candidate = next((event for event in reversed(events[:indexes[terminal.id]])
                                   if event.type == "candidate.ready" and _event_run(event) == run), None)

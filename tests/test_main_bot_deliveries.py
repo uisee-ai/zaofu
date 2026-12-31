@@ -664,3 +664,69 @@ def test_background_delivery_keeps_its_identity_without_verifying_another_thread
     assert feed(web, detail_thread_id="orders") == full
     assert checked == ["orders"]
     assert feed(web, thread_id="other", detail_thread_id="orders")["items"] == []
+
+
+def test_workspace_wait_is_scoped_to_live_kernel_handoff_and_clears_at_dispatch(tmp_path):
+    from zf.runtime.task_pipeline_dispatch_events import emit_task_pipeline_waiting_once
+
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    writer = EventWriter(log)
+    writer.append(ZfEvent(type="workflow.invoke.accepted", origin="kernel", payload={
+        "workflow_run_id": "run", "request_id": "request", "origin_binding": _binding("orders")}))
+    scope = {"workflow_run_id": "run", "task_map_generation": "map1"}
+    admission = ZfEvent(type="task.pipeline.generation.admitted", origin="kernel", actor="orchestrator", payload={
+        **scope, "task_ids": ["ATTENTION"], "schema_version": "task-pipeline-generation.v1"})
+    writer.append(admission)
+    web = app(state)
+
+    def wait(stage="verify", generation=1):
+        emit_task_pipeline_waiting_once(
+            SimpleNamespace(event_log=log, event_writer=writer), task_id="ATTENTION", stage=stage,
+            operation_generation=generation, context={**scope, "generation_admitted_event_id": admission.id},
+            reason="waiting_for_worker_exit", detail="sensitive path must not reach Chat",
+        )
+        return log.query(type="task.pipeline.stage.waiting")[-1]
+
+    def current():
+        row, = feed(web, detail_thread_id="orders")["items"]
+        return row.get("workspace_waits", [])
+
+    task = {**scope, "task_id": "ATTENTION", "task_pipeline_stage": "verify", "operation_generation": 1}
+
+    def emit(kind, *, actor="orchestrator", origin="kernel", **extra):
+        writer.append(ZfEvent(type="task.pipeline.stage." + kind, origin=origin, actor=actor, task_id="ATTENTION",
+                              payload={**task, "reason": "waiting_for_worker_exit", **extra},
+                              causation_id=admission.id))
+
+    emit("waiting", origin="worker")
+    emit("waiting", actor="foreign")
+    emit("waiting", workflow_run_id="foreign")
+    emit("waiting", task_map_generation="old")
+    assert not current()
+    original = wait()
+    wait()
+    emit("dispatched", task_pipeline_stage="impl")
+    emit("dispatched", origin="worker")
+    emit("dispatched", task_map_generation="old")
+    emit("dispatched", workflow_run_id="foreign")
+    before = log.path.read_bytes()
+    assert not feed(web, thread_id="other")["items"]
+    assert current() == [{"task_id": "ATTENTION", "stage": "verify", "created_at": original.ts,
+                          "reason": "waiting_for_worker_exit", "event_id": original.id}]
+    assert log.path.read_bytes() == before
+    emit("dispatched")
+    assert not current()
+    wait("impl", 2)
+    assert current()[0]["stage"] == "impl"
+    emit("dispatched", operation_generation=1, task_pipeline_stage="impl")
+    assert current()
+    emit("dispatched", operation_generation=3, task_pipeline_stage="impl")
+    assert not current()
+    wait("verify", 3)
+    assert current()
+    writer.append(ZfEvent(type=admission.type, origin="kernel", payload={
+        **admission.payload, "task_map_generation": "map2"}))
+    assert not current()

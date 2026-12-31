@@ -1,3 +1,4 @@
+import { workflowWaitLabel } from "./mainBotWorkflowModel";
 import { useChatAccess } from "../../app/navigationReads";
 import type { AgentTeam } from "./useAgentTeam";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
@@ -25,6 +26,7 @@ export interface Delivery {
   history?: Array<{operation_id: string; event_id: string; ts: string; state: string; reason: string; task_id: string; attempt_id: string}>;
   steps?: Array<{ attempt_id?: string; generation?: number; reason?: string; operation_id: string; event_id: string; stage: string; role: string; task_id: string; status: string }>;
   activity?: {phase: string; owner_waits?: WorkflowWait[]};
+  workspace_waits?: Array<{ event_id: string; task_id: string; stage: string; created_at: string; reason: "waiting_for_worker_exit" }>;
   blockers?: Array<{operation_id: string; task_id: string; reason: string}>;
   steps_total?: number; active_roles?: string[];
   retry?: Retry; can_continue: boolean;
@@ -42,7 +44,8 @@ const labels = {
 
 export function deliveryLabel(item: Delivery) {
   if (item.detail_deferred) return "Workflow update";
-  if (item.activity?.phase === "waiting_human") return "Waiting for your input";
+  const waiting = workflowWaitLabel(item.activity?.phase, !!item.workspace_waits?.length);
+  if (waiting) return waiting;
   if (item.status === "running" && item.operation_status === "repair_requested") return "Correction requested";
   if (item.activity?.phase === "running" && item.blockers?.length) return "Running with blockers";
   if (item.stage !== "retry_requested" && item.activity?.phase === "recovering") return "Recovering";

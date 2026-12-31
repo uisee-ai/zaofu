@@ -189,8 +189,9 @@ def test_dispatch_rejects_canonical_contract_changed_since_selection(dispatch_fi
     assert prepared == []
 
 
+@pytest.mark.parametrize("browser", [True, False])
 def test_transport_receives_fresh_capsule_and_real_briefing(
-    dispatch_fixture, monkeypatch
+    dispatch_fixture, monkeypatch, browser
 ):
     import hashlib
     import json
@@ -228,7 +229,13 @@ def test_transport_receives_fresh_capsule_and_real_briefing(
         lambda *a, **kw: None,
     )
     runtime._set_worker_state = lambda *a, **kw: None
-    runtime._find_role_by_instance("dev-0").skills = ["tdd-evidence"]
+    role = runtime._find_role_by_instance("dev-0")
+    role.skills = ["tdd-evidence"]
+    role.role_kind = "writer"
+    role.stages = ["impl"]
+    runtime.config.runtime = SimpleNamespace(
+        reader_browser=SimpleNamespace(enabled=True, impl_preflight=browser)
+    )
     sent = []
 
     def send(role, briefing, prompt, context):
@@ -241,6 +248,8 @@ def test_transport_receives_fresh_capsule_and_real_briefing(
         assert metrics["actually_invoked_skills"] == "unobserved"
         assert briefing.read_text().startswith("Active task: TASK-1")
         assert "task_context_stale" in briefing.read_text()
+        assert ("$AGENT_BROWSER_BIN" in briefing.read_text()) == browser
+        assert ("--init-script" in briefing.read_text()) == browser
         assert "## Read Order (authoritative)" in briefing.read_text()
         assert str(task_doc_path(runtime.state_dir, task.id).resolve()) in briefing.read_text()
         assert "Controlled Artifact Inputs" in briefing.read_text()

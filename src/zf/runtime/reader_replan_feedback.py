@@ -54,15 +54,25 @@ def input_task_ids(payload: Mapping[str, Any]) -> list[str]:
     return sorted({item.strip() for item in value})
 
 
-def operator_feedback(payload: Mapping[str, Any]) -> list[str]:
-    if 'operator_feedback' not in payload:
-        return []
-    value = payload['operator_feedback']
+def _feedback_list(payload: Mapping[str, Any]) -> list[str]:
+    value = payload.get('operator_feedback', [])
     if not isinstance(value, list) or any(
         not isinstance(item, str) or not item.strip() for item in value
     ):
         raise ValueError('operator_feedback must be a list of non-empty strings')
-    return [item.strip() for item in value]
+    return value
+
+
+def operator_feedback(payload: Mapping[str, Any]) -> list[str]:
+    return [item.strip() for item in _feedback_list(payload)]
+
+
+def diagnosis_feedback(source: Mapping[str, Any], *copies: Mapping[str, Any]) -> list[str]:
+    """Preserve signed text exactly. Older empty diagnoses omitted the field."""
+    value = _feedback_list(source)
+    if any(copy.get('operator_feedback', []) != value for copy in copies):
+        raise ValueError('operator_feedback differs from the signed diagnosis')
+    return list(value)
 
 
 def bind_operator_feedback(trigger: ZfEvent, feedback: list[str], *, request_id: str) -> None:
