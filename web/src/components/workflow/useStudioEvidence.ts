@@ -3,7 +3,7 @@ import { getEventsPage, getLoopView, getTraceEventRaw, getTraceSpans } from "../
 import type { EventRecord, TraceLifecycleSpan } from "../../api/types";
 import { activeStatus, type StudioGraph } from "./sdlcGraphModel";
 import {
-  extraAdmission, loopAttempts, planHistory, record, studioTaskId, text, unique, type AttemptRef, type PlanHistory,
+  attemptEnd, extraAdmission, loopAttempts, planHistory, record, studioTaskId, text, unique, type AttemptRef, type PlanHistory,
 } from "./studioModel";
 
 async function eventsOfType(project: string, type: string, first: number, signal: AbortSignal) {
@@ -45,7 +45,7 @@ const empty: { spans: AttemptRef[]; endings: EventRecord[]; loading: boolean; li
 // Never infer attempt identity from timestamps or task order. Incomplete
 // snapshots and older servers still use the independent Loop/trace readers.
 function pairedAttempts(
-  events: StudioGraph["timeline"], graph: StudioGraph, parent: string | undefined,
+  events: StudioGraph["timeline"], graph: StudioGraph, parent: string, hasChildren: boolean,
 ): typeof empty | undefined {
   const run = graph.scope.run_id;
   const latestByTask = new Map<string, string>();
@@ -79,7 +79,7 @@ function pairedAttempts(
   const statuses = new Map(graph.nodes.filter(n => n.kind === "task").map(n =>
     [studioTaskId(n), text(record(n.data.actual).status) || n.status],
   ));
-  // Parallel reviews share a parent task that can stay in todo. Each open
+  // The root may stay in todo during planning and parallel reviews. Each open
   // attempt needs its own kernel-bound, still-running operation in this run.
   const reviews = new Set(graph.nodes.filter(n => n.kind === "operation" && n.status === "running"
     && n.data.workflow_run_id === run && n.data.task_id === parent).map(n => text(n.data.started_event_id)));
@@ -88,12 +88,13 @@ function pairedAttempts(
   limited ||= open.some(e => {
     if (!e.task_id) return true;
     const status = statuses.get(e.task_id);
+    if (status === undefined && (!hasChildren || e.task_id !== parent)) return true;
     if (e.task_id === parent && (parallel || e.running_operation_start_id)) {
       return !e.running_operation_start_id || (status !== undefined && status !== "todo" && !activeStatus(status))
         || !reviews.delete(e.running_operation_start_id);
     }
     if (latestByTask.get(e.task_id) !== e.id) return true;
-    return status === undefined ? e.task_id !== parent : !activeStatus(status);
+    return status !== undefined && !activeStatus(status);
   });
   return { spans, endings, loading: false, limited };
 }
@@ -110,10 +111,10 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
   const run = graph.scope.run_id;
   const first = timeline[0]?.seq || 0;
   const { latest, childStarts, terminalTypes, paired, requireTrace, conflicts } = useMemo(() => {
-    const attempts = timeline.filter(e => /^task\.attempt\.(started|succeeded|failed|cancelled|completed)$/.test(e.type));
+    const attempts = timeline.filter(e => e.type === "task.attempt.started" || attemptEnd(e.type));
     const hasChildren = attempts.some(e => e.task_id !== root);
     return {
-      paired: pairedAttempts(attempts, graph, hasChildren ? root : undefined),
+      paired: pairedAttempts(attempts, graph, root, hasChildren),
       // Older Studio headers carried attempt IDs but no binding proof. A
       // timestamp-only Loop entry cannot independently verify their leases.
       requireTrace: attempts.some(e => e.attempt_id || e.attempt_conflict),

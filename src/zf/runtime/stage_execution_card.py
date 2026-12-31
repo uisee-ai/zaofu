@@ -544,6 +544,7 @@ def prepare_profiled_stage_result(
     }
     is_discovery = (profile_id == "workflow-read"
                     and child_payload.get("canonical_success_event") == "flow.discovery.child.completed")
+    preview_lines = []
     if is_discovery and not child_payload.get("judge_specialist_obligation"):
         from zf.runtime.product_acceptance import product_acceptance_binding_from_package, product_acceptance_report_template
 
@@ -562,6 +563,9 @@ def prepare_profiled_stage_result(
                 from zf.core.config.product_acceptance_agent import PRODUCT_AGENT
                 if child_payload.get("role_instance") == PRODUCT_AGENT:
                     from zf.runtime.product_acceptance_agent import check_template
+                    from zf.runtime.product_preview import preview_guidance
+
+                    preview_lines = preview_guidance(binding["spec"])
                     semantic_body["product_acceptance_report"]["independent_checks"] = check_template(
                         binding["spec"], child_payload["operation_id"], child_payload.get("attempt_id", ""))
     output_names = [
@@ -617,6 +621,7 @@ def prepare_profiled_stage_result(
         "- For file-based submission only, update the prefilled scratch in place. With apply_patch use "
         "`*** Update File`; never delete, add, move, or recreate the scratch path.",
         failure_guidance,
+        *preview_lines,
         "- Complete authoring contract: this briefing, prefilled result, and skills. "
         "Do not inspect ZaoFu runtime source/tests/examples/package for hidden fields.",
         "- Submit authorization is transport-owned; do not print or inspect it.",

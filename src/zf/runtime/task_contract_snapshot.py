@@ -274,6 +274,21 @@ def current_task_contract_identity(
     return identity
 
 
+def bind_default_verification_commands(criteria: list[dict], commands: list[dict]) -> None:
+    """Complete legacy AC links on normalized rows before projecting Candidate scope."""
+    all_command_ids = [str(item["id"]) for item in commands]
+    for criterion in criteria:
+        if criterion["verification_command_ids"]:
+            continue
+        acceptance_id = str(criterion["acceptance_id"])
+        mapped = [
+            str(item["id"])
+            for item in commands
+            if not item["acceptance_ids"] or acceptance_id in item["acceptance_ids"]
+        ]
+        criterion["verification_command_ids"] = mapped or list(all_command_ids)
+
+
 def build_task_contract_snapshot(
     task: Task,
     *,
@@ -347,17 +362,7 @@ def build_task_contract_snapshot(
     verification_owner, verification_tier = snapshot_verification_route(
         criteria, commands=commands, task_id=identity["task_id"],
     )
-    all_command_ids = [str(item["id"]) for item in commands]
-    for criterion in criteria:
-        if criterion["verification_command_ids"]:
-            continue
-        acceptance_id = str(criterion["acceptance_id"])
-        mapped = [
-            str(item["id"])
-            for item in commands
-            if not item["acceptance_ids"] or acceptance_id in item["acceptance_ids"]
-        ]
-        criterion["verification_command_ids"] = mapped or list(all_command_ids)
+    bind_default_verification_commands(criteria, commands)
     return {
         "schema_version": SCHEMA_VERSION,
         **identity,

@@ -251,3 +251,79 @@ def settle_diagnosis_review(runtime: Any, event: ZfEvent, manifest: dict) -> Non
         )
     )
     runtime._consume_durable_fanout_aggregate_result(receipt)
+
+
+def settle_direct_diagnosis(runtime: Any, manifest: dict) -> bool:
+    """Close only the Planner operation. Independent Reader obligations remain open."""
+    from zf.runtime.diagnosis_critic_handoff import admitted_unissued_planner
+    from zf.runtime.plan_candidate_owner_review import diagnosis_review_preflight
+
+    trigger = manifest.get("trigger_payload") or {}
+    if trigger.get("resume_scope") != "candidate_diagnosis_only" and not any(
+        isinstance(report := child.get("report"), Mapping) and report.get("candidate_kind") == "diagnosis_review"
+        for child in manifest["children"] if isinstance(child, Mapping)
+    ):
+        return False
+
+    events = runtime.event_log.read_all()
+    run = manifest.get("workflow_run_id") or manifest["trace_id"]
+    fanout = manifest["fanout_id"]
+    source = manifest["trigger_event_id"]
+    related = [
+        e for e in events if e.origin == "kernel" and e.actor == "zf-cli"
+        and e.payload.get("fanout_id") == fanout and e.payload.get("workflow_run_id") == run
+    ]
+    previous = next((e for e in related if e.type == "fanout.aggregate.completed"), None)
+    if previous:
+        runtime._consume_durable_fanout_aggregate_result(previous)
+        return True
+
+    try:
+        binding = admitted_unissued_planner(
+            runtime.state_dir, events, fanout_id=fanout, trigger_event_id=source, direct_manifest=manifest,
+        )
+        if binding:
+            report = hydrate_sidecar_ref(runtime.state_dir, binding["planner_result_ref"]).payload
+            result = diagnosis_review_preflight(
+                [report], trigger=trigger, state_dir=runtime.state_dir, project_root=runtime.project_root,
+            )
+            if not result or result["status"] != "passed" or report.get("verdict") != "passed":
+                binding = None
+    except (OSError, ValueError, TypeError, KeyError):
+        binding = None
+
+    payload: dict[str, Any] = {
+        "fanout_id": fanout, "workflow_run_id": run, "trace_id": manifest["trace_id"],
+        "stage_id": manifest["stage_id"], "pdd_id": trigger.get("pdd_id", ""),
+        "resume_scope": "candidate_diagnosis_only", "recommendation": "abstain",
+        "success_event": "", "failure_event": "",
+    }
+    hold = next((e for e in related if e.type == "human.escalate" and e.causation_id == source), None)
+    if binding and not hold:
+        cause = binding["planner_admitted_event_id"]
+        payload.update(status="completed", candidate_diagnosis={
+            **binding, "execution_ready": False, "candidate_event_id": trigger["candidate_event_id"],
+            "source_commit": trigger["source_commit"], "candidate_failure_id": trigger["rework_of"],
+        })
+    else:
+        # Write the Owner hold first. Replay after an interrupted append must preserve it.
+        reason = "The frozen diagnosis requires Owner review. Check the Planner admission and original evidence."
+        payload.update(status="failed", reason=reason, failure_class="plan_admission_failed")
+        if not hold:
+            hold = runtime.event_writer.append(ZfEvent(
+                type="human.escalate", actor="zf-cli", origin="kernel", correlation_id=run,
+                causation_id=source, task_id=payload["pdd_id"] or None, payload={
+                    **payload, "source_event_id": source, "recovery_owner": "operator",
+                    "source_commit": trigger.get("source_commit", ""),
+                    "allowed_actions": ["operator_review", "start_new_generation"],
+                    "max_auto_attempts": 0, "max_rescans": 0, "terminalization_condition": "immediate",
+                    "operator_required": True, "recoverable": False,
+                },
+            ))
+        cause = hold.id
+    receipt = runtime.event_writer.append(ZfEvent(
+        type="fanout.aggregate.completed", actor="zf-cli", origin="kernel",
+        causation_id=cause, correlation_id=run, payload=payload,
+    ))
+    runtime._consume_durable_fanout_aggregate_result(receipt)
+    return True

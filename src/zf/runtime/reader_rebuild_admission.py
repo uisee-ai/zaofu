@@ -143,23 +143,28 @@ def _settled_execution_failure(state_dir: Path, events: list[ZfEvent],
                                operation: dict[str, Any], failed: ZfEvent, *, web_request_id: str = "") -> bool:
     """Retry an admitted inability to evaluate, never a product verdict."""
     ref = operation.get("admitted_control_result_ref") or {}
-    if (operation.get("status") != "settled" or operation.get("semantic_verdict") != "abstained"
+    verdict = operation.get("semantic_verdict")
+    if (operation.get("status") != "settled" or verdict not in ("abstained", "blocked")
             or not ref or failed.payload.get("control_result_ref") != ref):
         return False
     admitted = next((e for e in reversed(events) if e.type == "workflow.call.result.admitted"
         and e.origin == "kernel" and e.payload.get("operation_id") == operation.get("operation_id")
         and e.payload.get("request_hash") == operation.get("request_hash")
-        and e.payload.get("semantic_verdict") == "abstained" and e.payload.get("control_result_ref") == ref), None)
+        and e.payload.get("semantic_verdict") == verdict and e.payload.get("control_result_ref") == ref), None)
     if admitted is None:
         return False
     try:
         result = hydrate_sidecar_ref(state_dir, ref).payload
         schema = result.get("schema_version")
-        if schema == "workflow-read-result.v1":
-            if web_request_id and result.get("failure_class") == "reader_abstained":
-                from zf.runtime.product_acceptance_recovery import blocked_product_retry
+        if schema == "workflow-read-result.v1" and web_request_id and result.get("failure_class") in (
+            "reader_abstained", "dependency_blocked"
+        ):
+            from zf.runtime.product_acceptance_recovery import blocked_product_retry
 
-                return blocked_product_retry(state_dir, events, operation, failed, web_request_id, result)
+            return blocked_product_retry(state_dir, events, operation, failed, web_request_id, result)
+        if verdict != "abstained":
+            return False
+        if schema == "workflow-read-result.v1":
             if not _abstaining_plan_author(state_dir, operation, failed, result):
                 return False
         elif schema != "verification-result.v1":

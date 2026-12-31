@@ -596,3 +596,44 @@ test("parallel parent reviews need distinct running operations in the same run",
   await page.reload();
   await expect(retry).toBeVisible();
 });
+
+test("a lone planning root needs live proof for a todo task", async ({ page }) => {
+  const fixture = projectedStudio();
+  const { graph, run } = fixture;
+  const root = { id: "task:ROOT", label: "Plan", kind: "task", status: "todo", views: [], data: {} };
+  const op = { id: "operation:plan", kind: "operation", label: "Planner", status: "running", views: [],
+    data: { workflow_run_id: run, task_id: "ROOT", started_event_id: "op-plan" } };
+  graph.nodes = [root, op];
+  graph.versions = [];
+  graph.timeline = [graph.timeline[0]];
+  const first = graph.timeline[0];
+  first.running_operation_start_id = "op-plan";
+  await openStudio(page, { fixture });
+  const retry = page.getByTitle("Incomplete data, retry");
+  await expect(page.getByTestId("workflow-studio")).toBeVisible();
+  await expect(page.getByText("Loading evidence")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  op.data.workflow_run_id = "foreign";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  op.data.workflow_run_id = run;
+  op.status = "settled";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  op.status = "running";
+  delete first.running_operation_start_id;
+  await page.reload();
+  await expect(retry).toBeVisible();
+});
+
+for (const terminal of ["superseded", "deadlettered"]) {
+  test("a matched attempt closes on " + terminal, async ({ page }) => {
+    const fixture = projectedStudio();
+    fixture.graph.timeline.find(e => e.id === fixture.ending.id)!.type = "task.attempt." + terminal;
+    await openStudio(page, { fixture });
+    await page.locator('.ws-node [data-task="C-R1"]').click();
+    await expect(page.locator(".ws-dots i")).toHaveAttribute("title", terminal);
+    await expect(page.locator(".ws-failure-history")).toHaveCount(terminal === "deadlettered" ? 1 : 0);
+    await expect(page.getByTitle("Incomplete data, retry")).toHaveCount(0);
+  });
+}

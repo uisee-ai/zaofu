@@ -826,3 +826,89 @@ def test_studio_parallel_reviews_require_the_current_running_operation():
     pending = {row["id"]: row["running_operation_start_id"] for row in timeline if "running_operation_start_id" in row}
     assert pending == {"start-a": "running-a", "start-b": "running-b"}
     assert "private-" not in repr(timeline)
+
+
+@pytest.mark.parametrize("ending", ["superseded", "deadlettered"])
+@pytest.mark.parametrize("changed_lease", [False, True])
+def test_studio_pairs_single_attempt_terminal_only_with_matching_bindings(ending, changed_lease):
+    binding = dict(attempt_id="A", workflow_run_id="run-a", lease_id="private-1",
+                   operation_id="private-op", dispatch_id="private-dispatch")
+    final = {**binding, "lease_id": "private-2"} if changed_lease else binding
+    events = [ZfEvent(id=key, type=f"task.attempt.{key}", task_id="T", origin="kernel", payload=data)
+              for key, data in [("started", binding), (ending, final)]]
+    timeline = build_sdlc_graph(sources(events=list(enumerate(events, 1))), studio=True)["timeline"]
+    assert len(timeline) == 2
+    assert "private-" not in repr(timeline)
+    if changed_lease:
+        assert all(row["attempt_conflict"] and "attempt_start_id" not in row for row in timeline)
+    else:
+        assert timeline[1]["attempt_start_id"] == "started"
+        assert all(row["attempt_id"] == "A" and not row.get("attempt_conflict") for row in timeline)
+
+
+@pytest.fixture
+def exhausted_attempt(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from zf.core.events.log import EventLog
+    from zf.core.events.writer import EventWriter
+    from zf.runtime import task_attempt_runtime as attempts
+
+    row = dict(task_id="T", attempt_id="A", run_id="run-a", ordinal=3,
+               operation_id="private-op", dispatch_id="private-dispatch", lease_id="private-lease")
+    log = EventLog(tmp_path / "events.jsonl")
+    writer = EventWriter(log, default_origin="kernel")
+    workflow = SimpleNamespace(task_attempt=SimpleNamespace(mode="enforce", max_attempts=3))
+    runtime = SimpleNamespace(event_log=log, event_writer=writer, config=SimpleNamespace(workflow=workflow))
+    monkeypatch.setattr(attempts, "task_attempt_store", lambda _: SimpleNamespace(update=lambda *a, **kw: None))
+    writer.append(ZfEvent(type="task.attempt.started", actor="orchestrator", task_id="T",
+                          correlation_id="run-a", payload=attempts.task_attempt_identity(row)))
+    attempts._emit_attempt_failure(runtime, row, reason="lease_expired")
+    return log.read_all()
+
+
+def test_studio_keeps_failed_attempt_and_raw_evidence_after_enforced_deadletter(exhausted_attempt):
+    start, failure, deadletter = exhausted_attempt
+    inputs = sources(events=list(enumerate(exhausted_attempt, 1)))
+    studio = build_sdlc_graph(inputs, studio=True)["timeline"]
+    assert [row["id"] for row in studio] == [start.id, failure.id]
+    assert studio[1]["type"] == "task.attempt.failed" and studio[1]["seq"] == 2
+    assert studio[1]["attempt_start_id"] == start.id
+    assert studio[1]["deadletter_event_id"] == deadletter.id
+    assert "private-" not in repr(studio) and not any(row.get("attempt_conflict") for row in studio)
+    full = build_sdlc_graph(inputs)["timeline"]
+    assert [row["id"] for row in full] == [start.id, failure.id, deadletter.id]
+    assert "deadletter_event_id" not in full[1]
+
+
+@pytest.mark.parametrize("fault", [
+    "lease_id", "operation_id", "dispatch_id", "workflow_run_id", "task_id",
+    "missing", "retryable", "shadow", "actor", "origin", "owner", "reversed", "duplicate",
+    "cause", "failure_class", "placement_epoch",
+])
+def test_studio_does_not_fold_a_conflicting_deadletter(exhausted_attempt, fault):
+    start, failure, deadletter = exhausted_attempt
+    if fault == "missing":
+        start.payload.pop("lease_id")
+    elif fault == "retryable":
+        failure.payload["retryable"] = True
+    elif fault == "shadow":
+        failure.payload["mode"] = "shadow"
+    elif fault == "actor":
+        deadletter.actor = "other"
+    elif fault == "origin":
+        deadletter.origin = "worker"
+    elif fault == "cause":
+        deadletter.causation_id = start.id
+    elif fault == "owner":
+        deadletter.payload["recovery_owner"] = "scheduler"
+    elif fault == "reversed":
+        exhausted_attempt.reverse()
+    elif fault == "duplicate":
+        exhausted_attempt.append(deepcopy(deadletter))
+    else:
+        deadletter.payload[fault] = "different"
+    studio = build_sdlc_graph(sources(events=list(enumerate(exhausted_attempt, 1))), studio=True)["timeline"]
+    assert len(studio) == len(exhausted_attempt)
+    assert any(row.get("attempt_conflict") for row in studio)
+    assert all("deadletter_event_id" not in row for row in studio)

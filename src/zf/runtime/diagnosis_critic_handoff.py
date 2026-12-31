@@ -35,13 +35,26 @@ def admitted_unissued_planner(
     *,
     fanout_id: str,
     trigger_event_id: str,
+    direct_manifest: dict | None = None,
 ) -> dict[str, Any] | None:
-    """Only a signed, settled diagnosis for this frozen fanout may wait for its first Critic."""
+    """Bind a signed, settled Planner before either direct closure or the first Critic."""
     by_id = {e.id: e for e in events}
     trigger = by_id.get(trigger_event_id)
-    if not fanout_id or trigger is None or not bound_candidate_diagnosis(trigger.payload):
+    if not fanout_id or trigger is None:
         return None
-    run = trigger.payload["workflow_run_id"]
+    source = trigger.payload
+    if direct_manifest is not None:
+        if trigger.origin != "kernel" or trigger.actor != "zf-cli":
+            return None
+        # Older OA requests only persisted the Run as a correlated trace.
+        if "workflow_run_id" not in source:
+            if (not trigger.correlation_id or source.get("trace_id") != trigger.correlation_id
+                    or direct_manifest.get("trace_id") != trigger.correlation_id):
+                return None
+            source = {**source, "workflow_run_id": trigger.correlation_id}
+    if not bound_candidate_diagnosis(source):
+        return None
+    run = source["workflow_run_id"]
     frozen = frozen_candidate_for_payload(events, run, payload={})
     if (
         not frozen
@@ -107,6 +120,31 @@ def admitted_unissued_planner(
         or (pinned.get("trigger_payload") or {}).get("candidate_event_id") != frozen.id
     ):
         return None
+    if direct_manifest is not None:
+        from zf.runtime.plan_candidate_owner_review import diagnosis_request_matches
+
+        projected, = direct_manifest["children"]
+        if (
+            not diagnosis_request_matches(req, "workflow-read")
+            or req["workflow_run_id"] != run
+            or start.payload.get("trigger_event_id", trigger.id) != trigger.id
+            or direct_manifest.get("workflow_run_id", direct_manifest.get("trace_id")) != run
+            or direct_manifest["stage_id"] != req["stage_id"]
+            or projected.get("result_event_id") != child.causation_id
+            or any(projected.get(k) != child.payload.get(k) for k in (
+                "child_id", "operation_id", "attempt_id", "request_hash", "control_result_ref", "role_instance",
+            ))
+            or any(
+                pinned["trigger_payload"].get(k) != source.get(k)
+                or direct_manifest["trigger_payload"].get(k) != source.get(k)
+                for k in (
+                    "workflow_run_id", "resume_scope", "replan_classification", "pdd_id", "rework_of",
+                    "orchestrator_decision_ref", "candidate_event_id", "source_commit", "task_map_generation",
+                    "plan_artifact_package_digest", "rework_summary",
+                )
+            )
+        ):
+            return None
     ref = admitted.payload["control_result_ref"]
     body = hydrate_sidecar_ref(state, ref).payload
     try:

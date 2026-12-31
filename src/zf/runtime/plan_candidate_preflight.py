@@ -138,6 +138,7 @@ def evaluate_plan_candidate_preflight(
             )
 
     plan_input_diagnostics: dict[str, dict[str, str]] = {}
+    task_items: list[dict[str, Any]] = []
     if task_map:
         from zf.runtime.plan_candidate_input_lineage import validate_input_body_partitions
 
@@ -227,7 +228,6 @@ def evaluate_plan_candidate_preflight(
         except ValueError as exc:
             _error(errors, "candidate_regression_scope_unassigned", "task_map.tasks", str(exc))
         if validation.passed:
-            task_items: list[dict[str, Any]] = []
             try:
                 task_items = writer_task_items(dict(task_map))
             except (RuntimeError, ValueError) as exc:
@@ -351,6 +351,14 @@ def evaluate_plan_candidate_preflight(
             flow_kind=flow_kind,
             flow_metadata=metadata or {},
             port_bodies=port_bodies,
+        ))
+
+    if task_items and not errors:
+        from zf.runtime.plan_candidate_commands import review_candidate_container_coverage
+
+        errors.extend(review_candidate_container_coverage(
+            task_items, spec=product_acceptance or {}, policy=writer_policy or {},
+            trigger=trigger, state_dir=state_dir, warnings=warnings,
         ))
 
     if not _has_plan_markdown(

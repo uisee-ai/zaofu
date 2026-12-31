@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from zf.runtime.sdlc_graph_timeline import STUDIO_ATTEMPT_EVENTS
+
 
 _HIDDEN = re.compile(r"heartbeat|observed|worker\.state|shadow|\.sent|\.delivery_claimed")
 
@@ -51,11 +53,12 @@ def studio_graph(scope: dict, nodes: dict, edges: dict, timeline: list[dict], ve
     links = [edge for edge in edges.values() if edge["relation"] in {"depends_on", "implemented_by"}
              and edge["source"] in cards and edge["target"] in cards]
     # Preserve the original cursor even when the first event belongs to the run.
+    # Link the dead letter from the original failure so Studio counts one terminal.
     headers = [row for i, row in enumerate(timeline)
+               if not row.get("supplements_failure")
                if not i or row["id"] in references or row["type"] == "task_map.admitted"
                or (row["task_id"] and not _HIDDEN.search(row["type"]))
-               or row["type"] in {"task.attempt.started", "task.attempt.succeeded", "task.attempt.failed",
-                                  "task.attempt.cancelled", "task.attempt.completed"}]
+               or row["type"] in STUDIO_ATTEMPT_EVENTS]
     return {
         "schema_version": "sdlc-workbench-studio.v1", "scope": scope, "nodes": list(cards.values()),
         "edges": links, "timeline": headers, "diagnostics": [], "plans": [], "capabilities": {},

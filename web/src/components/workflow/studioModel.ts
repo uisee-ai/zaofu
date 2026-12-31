@@ -9,9 +9,11 @@ export const record = (v: unknown): Row => (v && typeof v === "object" && !Array
 export const strings = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s) : []);
 export const text = (v: unknown) => (typeof v === "string" ? v : "");
 export const studioTaskId = (n: SdlcNode) => text(n.data.task_id) || n.id.replace(/^task:/, "");
+export const attemptEnd = (type: string) =>
+  /^task\.attempt\.(failed|cancelled|succeeded|completed|superseded|deadlettered)$/.test(type);
 export const stamp = (v: unknown) => Date.parse(text(v)) || 0;
 export const short = (id: string) => id.replace(/^TASK-(?=[a-zA-Z])/, "");
-export const bad = (s: string) => ["failed", "blocked", "rejected", "error"].includes(s);
+export const bad = (s: string) => ["failed", "blocked", "rejected", "error", "deadlettered"].includes(s);
 export const done = (s: string) => ["passed", "completed", "done", "succeeded", "settled", "closed", "approved"].includes(s);
 export const unique = <T>(values: T[]) => Array.from(new Set(values));
 export type Translator = (zh: string, en: string) => string;
@@ -85,7 +87,7 @@ export function loopAttempts(graph: StudioGraph, loop: LoopViewProjection): Atte
         end.ts !== last.ts ||
         last.type !== end.type ||
         last.seq <= first[0].seq ||
-        !/^task\.attempt\.(failed|cancelled|succeeded|completed)$/.test(last.type)
+        !attemptEnd(last.type)
       )
         continue;
       rows.push({
@@ -195,7 +197,7 @@ export function buildStudio(
     if (!task || s.trace_id !== run || s.kind !== "task.attempt") continue;
     const refs = s.source_event_ids.map((id) => byId.get(id)).filter((e): e is StudioEvent => !!e && e.task_id === task.id);
     const first = refs.find((e) => e.type === "task.attempt.started");
-    const last = refs.find((e) => /^task\.attempt\.(failed|cancelled|succeeded|completed)$/.test(e.type));
+    const last = refs.find((e) => attemptEnd(e.type));
     if (!first || (s.ended_at && !last) || (last && first.seq > last.seq)) continue;
     // An interval may enclose integration as well as verification. Only the
     // terminal event's cause can attribute the operation to this attempt.
@@ -485,6 +487,7 @@ export function statusText(status: string, t: Translator) {
     rejected: "驳回",
     settled: "已结束",
     superseded: "已替代",
+    deadlettered: "已转入死信队列",
     ready: "就绪",
   };
   return t(zh[status] || status, status.replaceAll("_", " "));

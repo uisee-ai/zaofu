@@ -161,3 +161,32 @@ Keep the standard optional dependency list for the authorized browser run.
 A fresh run that does not enter a negative branch cannot prove recovery from that
 branch. Report recorded-event replay, simulated process interruption, browser
 fixtures and real-model delivery separately. Keep the original blocked runs.
+
+## PRD review and delivery recovery
+
+1. Replay a Plan with a container-only browser command and bound task checks
+   outside the host allowlist for the same Candidate Reader. Expect
+   `candidate_container_coverage_incomplete` before approval. Check that the
+   response names the Reader and missing command IDs. Retest with complete
+   authorization and with a valid split across independent Readers. If a
+   short-lived container also backs an independent local preview, check for
+   `independent_preview_owner_unconfirmed` until the entrypoint identifies
+   its approved `start_owner`. This warning grants no permission to start
+   services.
+2. Freeze the candidate. Replay a diagnosis-only Plan with one admitted
+   Planner and no Critic twice. Expect a single diagnostic aggregate, no
+   Writer dispatch, and a live independent reassessment. Reject an unbound
+   trigger or changed admission. Keep the ordinary Plan and Critic paths.
+3. Use a declared loopback browser URL for the independent product check.
+   After dispatch, test both a stopped preview and a delayed QA-owned service.
+   Run the bounded listener check from the Reader card. Inspect the actual
+   interaction and downloaded output with agent-browser even when the port
+   responds. A blocked dependency requires evidence. Restore the service and
+   request an authenticated child rebuild on the same frozen target. Reject
+   a stale attempt, changed Plan package or unresolved product finding.
+4. In Workflow Studio, check an active planning root with a matching operation
+   before any child starts. Check supersession and dead-letter terminals with
+   distinct outcomes. A causal failure followed by a matching kernel
+   dead-letter escalation should display one failure. Preserve the
+   incomplete-data warning on conflicting
+   leases, reused terminals or an unproven pending root.

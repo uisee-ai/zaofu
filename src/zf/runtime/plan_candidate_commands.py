@@ -2,7 +2,102 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from pathlib import Path
 from typing import Any
+
+
+def _container_commands(policy: Mapping, trigger: Mapping, state_dir: Path) -> list[str]:
+    """Older validation requests pinned the route only in the approved config snapshot."""
+    execution = policy.get("execution") or {}
+    if "container_commands" in execution:
+        return execution["container_commands"]
+    ref = trigger.get("effective_config_ref")
+    if not ref:
+        return []
+    from zf.runtime.sidecar_refs import hydrate_sidecar_ref
+
+    if not isinstance(ref, dict) or not ref.get("sha256") or ref["sha256"] != trigger.get("effective_config_digest"):
+        raise ValueError("Candidate routing requires the bound effective configuration digest")
+    resolved = hydrate_sidecar_ref(state_dir, ref)
+    snapshot = resolved.payload
+    if (not resolved.ok or not isinstance(snapshot, dict)
+            or snapshot.get("schema_version") != "effective-config-snapshot.v1"):
+        raise ValueError("Candidate routing requires a valid effective configuration snapshot")
+    runtime = snapshot["config"]["runtime"]
+    if not isinstance(runtime, dict) or not isinstance(runtime.get("execution_preflight", {}), dict):
+        raise ValueError("Invalid execution preflight policy in the effective configuration")
+    commands = runtime.get("execution_preflight", {}).get("container_commands", [])
+    if not isinstance(commands, list) or any(not isinstance(cmd, str) for cmd in commands):
+        raise ValueError("Invalid container command list in the effective configuration")
+    return commands
+
+
+def review_candidate_container_coverage(
+    tasks: list[dict], *, spec: Mapping, policy: Mapping, trigger: Mapping, state_dir: Path,
+    warnings: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """Check the exact command set of each Reader requiring a container handoff."""
+    host = policy.get("host_verification_commands")
+    if not host or not policy.get("frozen_candidate_reader"):
+        return []
+    from zf.runtime.candidate_reader_assignments import candidate_acceptance_id
+    from zf.runtime.candidate_verification_authority import candidate_verification_rows
+    from zf.runtime.execution_preflight import reader_container_coverage
+    from zf.runtime.task_contract_snapshot import bind_default_verification_commands, normalize_acceptance_criteria
+    from zf.runtime.verification_commands import task_map_verification_commands
+
+    errors: list[dict[str, str]] = []
+    try:
+        container = _container_commands(policy, trigger, state_dir)
+        if not container:
+            return []
+        snapshots = []
+        sources: dict[tuple[str, str], list[str]] = {}
+        for task in tasks:
+            task_id = task["task_id"]
+            commands = task_map_verification_commands(task)
+            criteria = normalize_acceptance_criteria(
+                task["acceptance_criteria"], task_id=task_id, contract_revision="plan-preflight",
+                verification_tiers=task["verification_tiers"],
+            )
+            bind_default_verification_commands(criteria, commands)
+            for cmd in commands:
+                cmd["command_id"] = cmd["id"]
+                if cmd["owner"] != "human":
+                    sources.setdefault((cmd["command_digest"], cmd["tier"]), []).append(f"{task_id}/{cmd['id']}")
+            snapshots.append({"task_id": task_id, "acceptance_criteria": criteria, "verification_commands": commands})
+        _, aggregate = candidate_verification_rows(snapshots)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        _error(errors, "candidate_container_scope_invalid", "task_map.tasks", str(exc))
+        return errors
+
+    def describe(rows: list[dict]) -> str:
+        return ", ".join(name for cmd in rows for name in sources[cmd["command_digest"], cmd["tier"]])
+
+    needs_container = False
+    for reader in spec.get("candidate_reader_assignments") or [None]:
+        required = aggregate
+        role = "full Candidate"
+        if reader:
+            role = reader["role_instance"]
+            ids = {candidate_acceptance_id(ac["task_id"], ac["acceptance_id"]) for ac in reader["acceptance"]}
+            required = [cmd for cmd in aggregate if ids.intersection(cmd["acceptance_ids"])]
+        routed, missing = reader_container_coverage(required, container_commands=container, host_commands=host)
+        needs_container |= bool(routed)
+        if routed and missing:
+            _error(errors, "candidate_container_coverage_incomplete", "task_map.tasks",
+                   f"Reader {role} needs container-only checks [{describe(routed)}]. Its frozen Candidate "
+                   f"also requires [{describe(missing)}] outside runtime.host_verification.commands. "
+                   "Host handoff requires the full Reader command set, including bound task checks. "
+                   "Keep every criterion and check. Assign local criteria to a separate eligible Reader "
+                   "if permitted, or request explicit owner authorization for the exact missing commands.")
+    if needs_container and not errors:
+        from zf.runtime.product_preview import preview_owner_warning
+
+        if warning := preview_owner_warning(spec):
+            _error(warnings, "independent_preview_owner_unconfirmed", "plan_ports.product_acceptance_spec.entrypoints",
+                   warning)
+    return errors
 
 
 def _claim_acceptance_command_errors(
