@@ -123,7 +123,6 @@ export function ProjectWriteApproval({ input, projectId, workspace, backend, bus
 }) {
   const { t } = useUiPreferences();
   const [review, setReview] = useState<Promise<string | null>>();
-  const [words, setWords] = useState("");
   const [declining, setDeclining] = useState(false);
   const [verified, setVerified] = useState<boolean | null>();
   const { content, path, before_sha256, sha256 } = input;
@@ -150,7 +149,7 @@ export function ProjectWriteApproval({ input, projectId, workspace, backend, bus
   const lines = content.split("\n").length - Number(!content || content.endsWith("\n"));
   const bytes = new TextEncoder().encode(content).byteLength;
   const size = bytes >= 1024 ? (bytes / 1024).toFixed(1) + " KB" : bytes + " B";
-  const submit = (decline: boolean) => {
+  const submit = (decline: boolean, words?: string) => {
     if (busy) return;
     setDeclining(decline);
     if (decline) void onDecision("decline", words);
@@ -183,6 +182,8 @@ export function ProjectWriteApproval({ input, projectId, workspace, backend, bus
         </button>
       </div>
       <div>
+        {create && path.startsWith("docs/") && path.endsWith(".md") &&
+          <span>{t("Approval also creates any missing folders for this document.")} </span>}
         {!create && <strong className="mb-write-warning">{content
           ? t("This will replace the entire file.") : t("This will erase all content in the file.")} </strong>}
         {html && verified && /<script[\s>]/i.test(content)
@@ -192,25 +193,40 @@ export function ProjectWriteApproval({ input, projectId, workspace, backend, bus
       {verified === false && <div role="alert">{t("The preview differs from the proposed file. Decline and request a new preview.")}</div>}
       {verified === null && <div role="alert">{t("This browser could not verify the file preview.")}</div>}
       {error && <div role="alert">{t("Could not submit your decision. Check that the request is still current.")} {error}</div>}
-      <div className="mb-write-actions">
-        <input type="text" className="mb-inline-input" data-testid="mb-decline-words-input"
-          placeholder={t("Instructions if declining (optional)")} aria-label={t("Instructions if declining (optional)")}
-          disabled={busy} value={words} onChange={event => setWords(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              submit(true);
-            }
-          }} />
-        <button type="button" className="mb-btn-ghost" data-testid="mb-decline-btn"
-          disabled={busy} onClick={() => submit(true)}>{t("Decline")}</button>
-        <button type="button" className={create ? "mb-btn-primary" : "mb-btn-danger-ghost"}
-          data-testid="mb-approve-once-btn" disabled={busy || verified === undefined || verified === false}
-          onClick={() => submit(false)}>
-          <Check size={15} />{create ? t("Allow creation") : t("Allow overwrite")}
-        </button>
-      </div>
+      <FileDecisionActions busy={busy} canApprove={verified !== undefined && verified !== false}
+        label={create ? t("Allow creation") : t("Allow overwrite")} destructive={!create} submit={submit} />
       {review && <FileReview input={input} backend={backend} original={review} onClose={() => setReview(undefined)} />}
+    </div>
+  );
+}
+
+export function FileDecisionActions({ busy, canApprove, label, destructive, submit }: {
+  busy: boolean;
+  canApprove: boolean;
+  label: string;
+  destructive?: boolean;
+  submit: (decline: boolean, words?: string) => void;
+}) {
+  const { t } = useUiPreferences();
+  const [words, setWords] = useState("");
+  return (
+    <div className="mb-write-actions">
+      <input type="text" className="mb-inline-input" data-testid="mb-decline-words-input"
+        placeholder={t("Instructions if declining (optional)")} aria-label={t("Instructions if declining (optional)")}
+        disabled={busy} value={words} onChange={event => setWords(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            submit(true, words);
+          }
+        }} />
+      <button type="button" className="mb-btn-ghost" data-testid="mb-decline-btn"
+        disabled={busy} onClick={() => submit(true, words)}>{t("Decline")}</button>
+      <button type="button" className={destructive ? "mb-btn-danger-ghost" : "mb-btn-primary"}
+        data-testid="mb-approve-once-btn" disabled={busy || !canApprove}
+        onClick={() => submit(false)}>
+        <Check size={15} />{label}
+      </button>
     </div>
   );
 }

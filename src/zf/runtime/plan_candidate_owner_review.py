@@ -12,9 +12,16 @@ from typing import Any
 
 from zf.runtime.plan_candidate_ports import check_plan_port_size, read_plan_port_bytes
 from zf.runtime.plan_synth_feedback import normalize_plan_synth_owner_decision_items
+from zf.runtime.reader_replan_feedback import diagnosis_feedback
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_map import resolve_artifact_file, validate_source_index_payload
 from zf.runtime.workflow_read_result import workflow_read_finding_issues
+
+
+DIAGNOSIS_FEEDBACK_GUIDANCE = (
+    "Copy operator_feedback exactly from the current plan-rework-context. "
+    "If absent or empty, use operator_feedback=[]. Never send null or substitute rework_feedback or historical guidance."
+)
 
 
 def bound_candidate_diagnosis(trigger: object) -> bool:
@@ -39,7 +46,7 @@ def diagnosis_only_writer_error(task_count: int) -> dict[str, str]:
             f"candidate_diagnosis_only: submitted tasks={task_count}, authorized Writers=0. "
             "Blocker: candidate_kind=owner_review, owner_decision_items"
             "[{decision_id,question,blocking:true}]. Otherwise candidate_kind=diagnosis_review, "
-            "finding_results, exact operator_feedback. Both: execution_status=completed, "
+            "finding_results, exact operator_feedback ([] if absent). Both: execution_status=completed, "
             "result_semantics=artifact_production, recommendation=abstain, summary, "
             "review_draft={markdown,source_index} or "
             "plan_artifact_ref + plan_artifact_sha256, source_index_ref + source_index_sha256. "
@@ -237,10 +244,10 @@ def diagnosis_review_preflight(
                       "plan_ports", "backlog_ref", "output_artifacts", "execution_ready"):
             if candidate.get(field):
                 issues.append((field, "diagnosis_review cannot supply dispatchable work or an execution package"))
-        feedback = trigger.get("operator_feedback", [])
-        if (not isinstance(feedback, list) or not all(isinstance(v, str) and v.strip() for v in feedback)
-                or candidate.get("operator_feedback", []) != feedback):
-            issues.append(("operator_feedback", "must preserve the exact feedback from this signed diagnosis"))
+        try:
+            diagnosis_feedback(trigger, candidate)
+        except ValueError as exc:
+            issues.append(("operator_feedback", f"{exc}. {DIAGNOSIS_FEEDBACK_GUIDANCE}"))
         for err in workflow_read_finding_issues(candidate.get("findings", [])):
             issues.append((err["field"], err["message"]))
         issues.extend(_diagnosis_finding_issues(candidate, trigger, state_dir))

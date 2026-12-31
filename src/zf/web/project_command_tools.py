@@ -17,6 +17,7 @@ from zf.web.project_sandbox import check_directory, directory_id, pinned, run_is
 
 MODE = "project-shell-v1"
 SKILL_MODE = "project-shell-v3"
+EDIT_MODE = "project-shell-v4"
 GUIDANCE = (
     "Use project_shell for local work. Only the selected checkout and system runtime are visible. "
     "The shell has private temporary storage and no network. Check project manifests, local node_modules "
@@ -76,7 +77,8 @@ class ProjectCommandTools(ProjectTools):
     """Reuse the validated Codex call envelope and the in-process Claude MCP bridge."""
 
     def __init__(self, root: Path, state: Path, approve: Any, thread: str, *,
-                 project_id: str = "", project_root: Path | None = None) -> None:
+                 project_id: str = "", project_root: Path | None = None,
+                 reviewed_edits: bool = False) -> None:
         super().__init__(root, state, approve)
         self.skills = None
         self.thread = thread
@@ -84,6 +86,12 @@ class ProjectCommandTools(ProjectTools):
         self.project_root = project_root
         self.writable = approve.profile in {"workspace_writer", "dangerous_full", "isolated_writer"}
         self.review = approve.profile == "project_writer"
+        self.create_doc_parents = self.review
+        self.reviewed_edits = bool(
+            reviewed_edits and self.review and project_id and project_root
+            and approve.turn_id and approve.attempt_id and not os.environ.get("ZF_PROJECT_SANDBOX")
+        )
+        self.edit_declined = False
 
     def guidance(self) -> str:
         context = (" Use workflow_status for current holds, rejection feedback and workflow ownership "
@@ -110,8 +118,14 @@ class ProjectCommandTools(ProjectTools):
                 "For requested code changes, use project_shell to edit files on disk, verify the saved files "
                 "and run the relevant tests. If a write fails, report the actual tool error."
             )
+        if self.reviewed_edits:
+            return GUIDANCE + context + (
+                " Shell commands are read-only. Use project_write for allowed documents and project_edit "
+                "for a small source change. Each opens a separate review card."
+                " Missing Markdown doc folders are created after approval."
+            )
         return GUIDANCE + context + " Shell commands are read-only." + (
-            " Use project_write for allowed edits, each subject to approval." if self.review else "")
+            " Use project_write for allowed edits, each subject to approval. Missing Markdown doc folders are created after approval." if self.review else "")
 
     def specs(self) -> list[dict]:
         shell = ("Run Bash to read and write files and run tests in the isolated current project."
@@ -136,7 +150,17 @@ class ProjectCommandTools(ProjectTools):
         if self.project_id and self.project_root:
             specs.append(_spec("workflow_status", "Read workflow progress and blockers for this thread only.", []))
         if self.review:
-            specs.extend(s for s in super().specs() if s["name"] == "project_write")
+            specs.append(_spec(
+                "project_write", "Propose the full contents of one file in an allowed documentation path. "
+                "Operator approval required.", ["path", "content"],
+            ))
+        if self.reviewed_edits:
+            specs.append(_spec(
+                "project_edit", "Request approval for one exact replacement in an existing UTF-8 source "
+                "or test file (32 KiB max). Supply a unique nonempty literal old_text and its replacement. "
+                "Keep the changed lines small (80 lines and 8 KiB combined). No config or generated files.",
+                ["path", "old_text", "new_text"],
+            ))
         return specs
 
     def _external(self, path: Path, command: str) -> tuple[bool, str]:
@@ -185,6 +209,10 @@ class ProjectCommandTools(ProjectTools):
                 from zf.web.headless_methods import read_builtin_guide
 
                 return True, read_builtin_guide(args["name"], skills=self.skills)
+            if name == "project_edit" and self.reviewed_edits:
+                from zf.web.project_edit import review_edit
+
+                return review_edit(self, args)
             if name == "project_write" and self.review:
                 paths = permission_profile_write_policy(self.approve.profile)["allowed_write_paths"]
                 if not args.get("path", "").startswith(tuple(paths)):

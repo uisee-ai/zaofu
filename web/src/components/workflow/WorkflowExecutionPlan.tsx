@@ -209,7 +209,7 @@ export function WorkflowPlanActions({ detail, disabled, busy, onStart, onAdjust,
   return <div className="wf-launch">
     <div>{onAdjust && ["IssueFlow", "PrdFlow"].includes(textValue(detail.proposal.flow_family))
         && asRecord(detail.proposal.completion_profile).delivery_policy === "report_only" &&
-        <strong data-testid="workflow-report-only">{t("仅报告，不交付到目标分支", "Report only. No delivery to the target branch.")} · </strong>}
+        <strong data-testid="workflow-report-only">{t("仅报告，不合入应用改动", "Report only. No application changes will be merged.")} · </strong>}
       {asRecord(detail.proposal.completion_profile).delivery_approval === "before_delivery" &&
         <strong>{t("启动后，合并还需另行批准", "Merge requires separate approval after startup")} · </strong>}
       <strong>{t("版本","Revision")} {String(detail.result.revision || "—")}</strong>

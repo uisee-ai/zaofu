@@ -44,6 +44,8 @@ def test_planner_reads_only_authorized_cited_basis_and_matching_independent_read
     refs = build_plan_handoff_input_refs(state_dir=runtime.state_dir, project_root=runtime.project_root, payload=payload)
     sources = {r["source_id"]: r for r in refs}
     rework = hydrate_sidecar_ref(runtime.state_dir, sources["plan-rework-context"]).payload
+    assert "operator_feedback" not in payload
+    assert rework["operator_feedback"] == []
     index = rework["candidate_diagnosis_evidence"]
     assert index["candidate_event_id"] == bound["candidate_event_id"] and index["failure_event_id"] == payload["rework_of"]
     assert index["basis"] == [{"source_id": "replan-evidence-effective-config", "status": "available"}]
@@ -65,6 +67,16 @@ def test_planner_reads_only_authorized_cited_basis_and_matching_independent_read
     assert not any("candidate-host-" in key for key in sources)
     assert select_writer_task_items({}, [{"task_id": "TASK-2"}], payload)[0] == []
     assert payload.get("task_ids", []) == []
+
+
+@pytest.mark.parametrize("feedback", [None, ["from a different attempt"]])
+def test_diagnosis_context_rejects_feedback_overrides(tmp_path, feedback):
+    runtime, trigger, _ = _diagnosis(tmp_path)
+    with pytest.raises(ValueError, match="operator_feedback"):
+        build_plan_handoff_input_refs(
+            state_dir=runtime.state_dir, project_root=runtime.project_root,
+            payload={"trigger_payload": trigger, "operator_feedback": feedback},
+        )
 
 
 @pytest.mark.parametrize("change", [{"pdd_id": "other"}, {"candidate_event_id": "other"},

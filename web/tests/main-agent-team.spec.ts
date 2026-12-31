@@ -3,6 +3,30 @@ import { installUiFixture } from "./ui-alignment.fixture";
 
 test.use({viewport: {width: 1440, height: 960}, locale: "en-US"});
 
+test("a single reviewer inherits the primary checkout and a writer needs a linked worktree", async ({page})=>{
+  const {errors}=await installUiFixture(page);
+  await page.route("**/main-bot/checkouts*",r=>r.fulfill({json:{host:"local",default_id:"primary",branches:["main"],
+    worktrees:[{id:"primary",name:"main",branch:"main",path:"/sample",linked:false,head:"1234567"}]}}));
+  await page.route("**/main-bot/providers",r=>r.fulfill({json:{providers:[
+    {id:"codex-headless",available:true,reasons:{team:""}},
+  ]}}));
+  await page.goto("/?project=ui-review&page=chat");
+  await page.getByTestId("mb-composer-textarea").fill("/assign Check undo");
+  await page.getByTestId("mb-send-btn").click();
+  const form=page.getByTestId("single-launch");
+  const send=page.getByTestId("single-confirm");
+  await expect(send).toBeEnabled();
+  await expect(form.locator("summary")).toContainText("main");
+  await form.getByLabel("Role").selectOption("develop");
+  await expect(send).toBeDisabled();
+  await expect(form.locator('[name="checkout"]')).toHaveCount(0);
+  await expect(form.getByRole("alert")).toContainText("chat branch menu");
+  await form.getByLabel("Role").selectOption("review");
+  await expect(send).toBeEnabled();
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("team approvals survive refresh and only the current delivery can be accepted", async ({page}) => {
   const {errors} = await installUiFixture(page);
   const address = "/?project=ui-review&page=chat";
@@ -76,7 +100,8 @@ test("team approvals survive refresh and only the current delivery can be accept
   await card.getByRole("button", {name:"Cancel"}).click();
   await expect(page.getByTestId("team-summary")).toContainText("Lin");
   await expect(page.getByTestId("mb-start-project")).toHaveCount(0);
-  await page.getByTestId("team-open").click();
+  await expect(page.getByTestId("active-agents")).toHaveAccessibleName("1 pending");
+  await page.getByTestId("active-agents").click();
   await expect(page.getByTestId("team-panel")).toContainText("1 pending");
   await page.getByRole("button",{name:/Show approval/}).click();
   await expect(card).toBeFocused();
@@ -85,6 +110,7 @@ test("team approvals survive refresh and only the current delivery can be accept
   expect(submitted).toBe(false);
   await card.getByTestId("mb-approve-once-btn").click();
   await expect(card).toHaveCount(0);
+  await expect(page.getByTestId("active-agents")).toHaveCount(0);
   await page.getByTestId("open-walkthrough").click();
   const dialog=page.getByTestId("walkthrough");
   await dialog.getByRole("button",{name:"v1",exact:true}).click();
@@ -136,7 +162,9 @@ test("schedule binds checkout and the message board only inserts an editable quo
       armed:true,runs:[],delay:15,message:"Check orders",checkout_id:tree.id,branch:tree.branch}]:[]}});
   });
   await page.goto("/?project=ui-review&page=chat");
-  await id("team-open").click();
+  await id("mb-header-more-btn").click();
+  await id("mb-menu-team").click();
+  await id("team-more").click();
   await id("agenda-open").click();
   await id("agenda-interview").click();
   await id("agenda-message").fill("Clarify filters");
@@ -152,10 +180,10 @@ test("schedule binds checkout and the message board only inserts an editable quo
   await id("agenda-cancel").click();
   await expect(id("agenda-job")).toHaveAttribute("data-phase","cancelled");
   expect(actions[1]).toMatchObject({id:"planned",checkout_id:"linked",action:"agenda_cancel"});
-  await id("team-panel").getByRole("button",{name:"Board",exact:true}).click();
+  await id("team-panel").getByRole("button",{name:"Activity",exact:true}).click();
   await id("feed-recipient").selectOption("B");
   await id("feed-forward").click();
-  await expect(id("team-panel").locator(".zt-message textarea")).toHaveValue(/turn-A.*\nReply from A/);
+  await expect(id("member-composer").locator("textarea")).toHaveValue(/turn-A.*\nReply from A/);
   expect(actions).toHaveLength(2);
   expect(errors).toEqual([]);
 });
@@ -185,24 +213,41 @@ test("a plan or board entry opens the exact turn and drafts stay with each recip
   await summary.getByText("Show 3 more").click();
   await expect(summary.locator("article")).toHaveCount(6);
   await summary.getByText("Show less").click();
-  await id("team-open").click();
+  await id("mb-header-more-btn").click();
+  await id("mb-menu-team").click();
   const panel=id("team-panel");
   const member=(name:string)=>id("team-member").filter({hasText:"qa/"+name});
-  const input=panel.locator(".zt-message textarea");
+  const input=id("member-composer").locator("textarea");
+  await expect(panel.locator("textarea:visible")).toHaveCount(0);
+  await id("mb-composer-textarea").fill("Draft for Main Agent");
   await id("team-search").fill("Interview");
   await expect(id("team-member")).toHaveCount(1);
   await expect(id("team-member")).toContainText("qa/Mo");
   await id("team-search").fill("qa/Yi");
   await expect(id("team-member")).toHaveCount(1);
   await member("Yi").click();
+  await id("member-address").click();
   await input.fill("Private draft for Yi");
   await member("Lin").click();
+  await id("member-address").click();
   await expect(input).toHaveValue("");
   await input.fill("Draft for Lin");
   await member("Yi").click();
+  await id("member-address").click();
   await expect(input).toHaveValue("Private draft for Yi");
+  await expect(id("mb-composer-textarea")).toHaveCount(0);
+  await id("member-quote").click();
+  await expect(id("mb-composer-textarea")).toHaveValue("Draft for Main Agent\n\nQuote @Yi · v2\n> Yi reply 1");
+  await id("mb-composer-textarea").fill("@Lin");
+  await id("mb-composer-textarea").press("Enter");
+  await expect(input).toHaveValue("Draft for Lin");
+  await id("member-back").click();
   await page.setViewportSize({width:390,height:700});
-  if (!await panel.isVisible()) await id("team-open").click();
+  if (!await panel.isVisible()) {
+    await id("mb-header-more-btn").click();
+    await id("mb-menu-team").click();
+  }
+  await id("team-more").click();
   await id("agenda-open").click();
   await id("agenda-run").click();
   const turn=panel.locator("article[aria-current=true]");
@@ -216,4 +261,55 @@ test("a plan or board entry opens the exact turn and drafts stay with each recip
   expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
   expect(writes).toBe(0);
   expect(errors).toEqual([]);
+});
+
+test("main chat proposes assignments without dispatching a draft",async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  await page.goto("/?project=ui-review&page=chat");
+  for (const [message,goal,field] of [
+    ["请一位成员评审邀请提示","请一位成员评审邀请提示","single-goal"],
+    ["请团队一起优化邀请弹窗","请团队一起优化邀请弹窗","launch-goal"],
+    ["/assign review the permissions","review the permissions","single-goal"],
+    ["/team review in parallel","review in parallel","launch-goal"],
+    ["/swarm review the dialog","review the dialog","launch-goal"],
+  ]){
+    await id("mb-composer-textarea").fill(message);
+    await id("mb-composer-textarea").press("Enter");
+    await expect(id(field)).toHaveValue(goal);
+    await id("swarm-back").click();
+  }
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test("agent commands are discoverable without permanent controls and never submit a draft", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  await page.goto("/?project=ui-review&page=chat");
+  const input=id("mb-composer-textarea");
+  await input.fill("/");
+  await expect(page.getByRole("option",{name:/^\/assign/})).toBeVisible();
+  await expect(id("team-open")).toHaveCount(0);
+  await expect(id("active-agents")).toHaveCount(0);
+  await expect(page.getByRole("option",{name:/^\/swarm lite /})).toBeVisible();
+  await page.getByRole("option",{name:/^\/swarm Coordinate/}).click();
+  await expect(input).toHaveValue("/swarm ");
+  await input.fill("/swarm");
+  await input.press("Enter");
+  await expect(id("mb-surface-tab-team")).toHaveText("Swarm");
+  await expect(id("launch-destination")).toHaveValue("chat");
+  await expect(id("launch-destination")).toBeHidden();
+  await id("launch-settings").locator("summary").first().click();
+  await expect(id("swarm-launch").getByLabel("Review checkout")).toHaveCount(0);
+  await id("launch-destination").selectOption("existing");
+  await expect(id("launch-channel")).toBeVisible();
+  await expect(id("launch-confirm")).toBeDisabled();
+  await id("swarm-back").click();
+  await input.fill("/assign");
+  await input.press("Enter");
+  await expect(id("single-goal")).toBeVisible();
+  await expect(id("mb-surface-tab-team")).toHaveText("Subagents");
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
 });

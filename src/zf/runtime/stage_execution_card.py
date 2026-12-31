@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import tempfile
 from zf.runtime.result_workspace_guidance import result_workspace_guidance
 
 from pathlib import Path
@@ -438,7 +439,7 @@ def _render_plan_candidate_policy(
     candidate = candidate if isinstance(candidate, Mapping) else {}
 
     policy_rows: list[str] = []
-    from zf.runtime.plan_candidate_owner_review import bound_candidate_diagnosis
+    from zf.runtime.plan_candidate_owner_review import DIAGNOSIS_FEEDBACK_GUIDANCE, bound_candidate_diagnosis
     from zf.runtime.plan_artifact_package import required_plan_ports
 
     manifest = validation.get("manifest")
@@ -447,8 +448,8 @@ def _render_plan_candidate_policy(
                            "Retain findings and source refs. Only a genuine blocking Owner decision warrants an "
                            "owner_review draft for independent Critic review. With no remaining Owner question submit "
                            "candidate_kind=diagnosis_review, execution_status=completed, result_semantics=artifact_production, "
-                           "recommendation=abstain, summary, owner_decision_items=[], exact signed operator_feedback, "
-                           "and one finding_results "
+                           "recommendation=abstain, summary, owner_decision_items=[]. "
+                           f"{DIAGNOSIS_FEEDBACK_GUIDANCE} Include one finding_results "
                            "row per signed candidate_obligations finding_id: outcome (supported/refuted/unknown), explanation, "
                            "evidence_refs=[control_result_ref.ref]. Clear executable task_map_ref, backlog_ref and plan_ports "
                            "from the draft. For either draft kind use review_draft={markdown: nonempty Markdown text, "
@@ -626,6 +627,18 @@ def prepare_profiled_stage_result(
         lines.append("- Semantic progress checkpoint: `artifact recover` (role skill).")
     if profile_id in {"task-verify", "candidate-verify"}:
         from zf.runtime.reader_submission_guidance import verifier_failure_schema_guidance
+
+        # Keep outputs outside the checkout, signed result and any prior attempt.
+        output = Path(tempfile.mkdtemp(prefix="probe-", dir=scratch.parent))
+        lines.extend([
+            "- Local verification output only: before a permitted local probe that declares "
+            "ZF_EVIDENCE_DIR, run this export in the same shell as the unchanged command. "
+            "Use this fresh directory only for the declared outputs. Retain exact evidence references. "
+            "It does not authorize a host command, replace container evidence, or change the input contract.",
+            "```bash",
+            "export ZF_EVIDENCE_DIR=" + shlex.quote(str(output)),
+            "```",
+        ])
         lines.append(verifier_failure_schema_guidance(
             owner=str(semantic_body.get("verification_owner") or "task_verify"),
             tier=str(semantic_body.get("verification_tier") or "runtime"),

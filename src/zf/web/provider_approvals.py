@@ -61,6 +61,7 @@ class ProviderApprovals:
         self.timeout_s = min(timeout_s, 300.0)
         self.boundary = [str(state_dir.resolve()), project_id, thread_id, backend,
                          checkout_id, str(cwd.resolve()), profile]
+        self.checkout_id = checkout_id
         self.workspace = cwd.name
         self.profile = profile
         self.project_tools = None
@@ -90,6 +91,9 @@ class ProviderApprovals:
             session_scope=scope, tool_name=str(title or "tool"), tool_input=data,
             timeout_s=self.timeout_s, backend=self.backend, workspace=self.workspace,
         )
+        if title == "project_edit" and self.project_tools is not None and response["decision"] == "deny":
+            # Only a durable operator answer counts as a decline. Do not infer intent from free text.
+            return {"behavior": "deny", "reason": response.get("reason") or "declined"}
         return {
             "behavior": response["decision"],
             "message": str(response.get("decline_words") or response.get("reason") or "Declined by operator"),

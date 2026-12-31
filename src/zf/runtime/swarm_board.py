@@ -33,7 +33,7 @@ def progress(run: dict) -> dict:
     """Project only counters and team activity, never private member history."""
     posts = run["posts"]
     return dict(
-        turns_left=MAX_POSTS - len(posts),
+        turns_left=MAX_POSTS - len(posts) - sum(len(p.get("attempts", [])) for p in posts),
         questions_left=MAX_QUESTIONS - sum(p["stage"] in ("peer", "coordinate") for p in posts),
         authors={run["names"][a]: dict(
             verified=a in run["verified"],
@@ -66,7 +66,7 @@ def _object(raw: str) -> dict:
 
 def enqueue(run: dict, stage: str, sender: str, target: str, body: str, *, ref: int = 0) -> dict:
     posts = run["posts"]
-    if len(posts) >= MAX_POSTS:
+    if len(posts) + sum(len(p.get("attempts", [])) for p in posts) >= MAX_POSTS:
         raise ValueError("Board turn budget exhausted.")
     item = dict(number=len(posts) + 1, stage=stage, sender=sender, target=target,
                 body=body, ref=ref, state="queued")
@@ -118,7 +118,12 @@ def prompt(run: dict, post: dict) -> str:
                    'preserve concrete examples. Avoid a recap of assignments or review activity. Include '
                    'evidence limits and risks. Never claim acceptance, merge or execution without evidence.',
     }[stage]
-    if stage == "work" and run.get("mode") == "ask":
+    if run.get("lite"):
+        rule = ("Synthesize the supplied independent notes. Resolve differences, state uncertainty and "
+                "deliver the requested result. No independent QA or tests ran. Do not claim verification."
+                if stage == "summary" else
+                "Read only. Answer directly for your assigned perspective. Do not delegate or use @ mentions.")
+    elif stage == "work" and run.get("mode") == "ask":
         rule += (" If waiting for another contribution with no work possible, reply with "
                  "'@standby ' followed by the missing input. Do not use this for a finished delivery.")
     if stage == "coordinate" and post.get("repair"):
@@ -336,7 +341,12 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
     stage = row["stage"]
     target = row["target"]
     body = _text(raw, 2400)
-    if stage == "plan":
+    if run.get("lite"):
+        if stage == "summary" and target == run["coordinator"]:
+            run.update(phase="summarized", summary=body)
+        elif stage != "work" or target not in run["authors"]:
+            raise ValueError("Invalid lightweight role.")
+    elif stage == "plan":
         try:
             plan = _object(body)
         except ValueError:
@@ -445,10 +455,38 @@ def answer_post(run: dict, row: dict, raw: str) -> None:
     transition(run, row, "answered")
 
 
+def lite_assign(run: dict) -> None:
+    """Read-only fan-out without planning or QA turns. Each author gets a distinct lens."""
+    lenses = ("primary user journey and proposed solution", "edge cases and acceptance criteria",
+              "accessibility", "technical feasibility", "failure recovery", "alternative approach")
+    for author, lens in zip(run["authors"], lenses, strict=False):
+        enqueue(run, "work", "", author, f"Focus on {lens}. Prioritize explicit instructions for your role.")
+
+
+def _lite_join(run: dict) -> None:
+    active = [p for p in run["posts"] if not p.get("superseded")]
+    if any(p["state"] != "answered" for p in active):
+        return
+    if run.pop("replan", None):
+        lite_assign(run)
+        return
+    if not active or any(p["stage"] != "work" for p in active):
+        return
+    if {p["target"] for p in active} != set(run["authors"]):
+        raise ValueError("Missing Lite contribution.")
+    # Keep the serialized input below the normal prompt limit, including JSON escapes.
+    share = min(1100, 1800 // len(active))
+    lines = [f"{run['names'][p['target']]}: {p['answer'][:share]}" for p in active]
+    enqueue(run, "summary", active[0]["target"], run["coordinator"], "\n".join(lines))
+
+
 def advance(run: dict) -> None:
     """Advance each delivery once its own dependencies settle. Join only at summary."""
     posts = run["posts"]
     if run["phase"] != "pending" or run.get("pause") or run.get("clarification"):
+        return
+    if run.get("lite"):
+        _lite_join(run)
         return
     if run.get("replan"):
         if any(p["state"] in ("running", "reserved") for p in posts):

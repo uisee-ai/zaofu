@@ -3,6 +3,22 @@ from zf.runtime.workflow_read_result import normalize_workflow_read_result
 import pytest
 
 
+@pytest.mark.parametrize("fields,valid", [
+    ({}, True), ({"operator_feedback": []}, True), ({"operator_feedback": None}, False),
+    ({"report": {"operator_feedback": None}}, False),
+    ({"operator_feedback": ["unbound"], "report": {"operator_feedback": []}}, False),
+])
+def test_diagnosis_feedback_is_not_lost_in_reader_projection(fields, valid):
+    result, issues = normalize_workflow_read_result(ZfEvent(
+        type="prd.plan.child.completed",
+        payload={"candidate_kind": "diagnosis_review", "summary": "Diagnosis only", **fields},
+    ))
+    if valid:
+        assert not issues and result["operator_feedback"] == []
+    else:
+        assert any(issue["field"] == "control_result.operator_feedback" for issue in issues)
+
+
 @pytest.mark.parametrize("recommendation,expected", [
     ("abstain", "abstained"), ("blocked", "blocked"),
     ("reject", "rejected"), ("needs_rework", "rejected"), ("", "blocked"),

@@ -114,15 +114,17 @@ git status --short
 1. Refresh the Dashboard and open **Notes → Chat**. Check that the branch is `main`, choose an available Codex model and select **Plan**.
 2. Type `@READ` and select `README.md`. Ask “How should Undo work? Summarize the rules in one line. Leave the files unchanged.”
 3. Check the answer against the file. Undo restores the note to its original position before ten seconds, never duplicates it and expires at exactly ten seconds.
-4. Open **Team → Assign**. Select **Review · Read only**, **Codex** and the primary worktree. Dispatch each assignment below. You can start the second as soon as you click **Dispatch** for the first.
+4. Type `/assign` followed by the question in Chat. Select **Review · Read only**. The review uses the current chat worktree. Check that **Settings** shows **Codex**. Dispatch each assignment below. You can start the second as soon as you click **Dispatch** for the first.
 
 | Name | Question |
 | --- | --- |
 | Edge cases | Read README.md. How would you test a double click on Undo? |
 | Timing | Read README.md. Where should the note be at exactly ten seconds? |
 
-Wait for both members to show **Replied** under **Team progress** in Chat. Check the answers and **Net file changes: 0**.
+Wait for both members to show **Replied** under **Subagents** in Chat. Check the answers and **Net file changes: 0**.
 Expect one restored note at most, with expired notes staying archived. The implementation still lies ahead.
+
+Alternatively, send `/swarm lite Review the Undo rules in README.md with two workers`. Confirm the read-only scope and open the board. Lite combines both answers without independent QA. Use `/swarm` for a separate review. After accepting the delivery, type “Use the accepted plan” to see the removable quote in the same chat and checkout.
 
 ## 4. Review and start the workflow
 
@@ -149,6 +151,8 @@ You can also find the prepared plan under **Work items → Workflows**. Developm
   If Codex asks you to trust a folder, check that it belongs to this example first.
 
 ## 5. Verify the delivery
+
+If Main Agent returns HTML, select **Preview** on the card to interact with it. Use **Source** to copy or download the original. Choose **Edit copy → Preview changes** to compare versions. Copies last only until you reload or switch conversations or worktrees. **Feedback** adds a reference to your draft for review before sending. Downloaded files open outside the preview sandbox.
 
 In **Work items → Workflows**, open the matching run. Follow **Activity** and select **View loop timeline** to open **Loop**.
 Check the implementation and verification of the child task, then inspect candidate verification and final review for the parent `PRD-UNDO`.

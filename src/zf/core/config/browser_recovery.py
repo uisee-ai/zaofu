@@ -34,6 +34,8 @@ class ReaderBrowserConfig:
     enabled: bool = False
     approval_ref: str = ""
     runner_sha256: str = ""
+    # Separately authorize development to exercise the same tool before freezing.
+    impl_preflight: bool = False
 
 
 def parse_reader_browser(raw: object) -> ReaderBrowserConfig:
@@ -42,6 +44,8 @@ def parse_reader_browser(raw: object) -> ReaderBrowserConfig:
     if not isinstance(raw, dict) or set(raw) - set(ReaderBrowserConfig.__dataclass_fields__):
         raise ValueError("runtime.reader_browser requires a known policy mapping")
     policy = ReaderBrowserConfig(**raw)
+    if type(policy.impl_preflight) is not bool or (policy.impl_preflight and not policy.enabled):
+        raise ValueError("runtime.reader_browser.impl_preflight requires an enabled Reader browser")
     if (type(policy.enabled) is not bool or not isinstance(policy.approval_ref, str)
             or not isinstance(policy.runner_sha256, str)
             or policy.enabled and (not policy.approval_ref.strip()

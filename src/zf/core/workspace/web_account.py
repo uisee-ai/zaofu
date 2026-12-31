@@ -78,7 +78,11 @@ class LocalAccount:
             return token
 
     def valid(self, token: str) -> bool:
-        return bool(token and self.read()["sessions"].get(session_key(token), 0) > time.time())
+        return bool(token and self.active_session(session_key(token)))
+
+    def active_session(self, binding: str) -> bool:
+        """Check an existing binding without retaining its bearer credential."""
+        return self.read()["sessions"].get(binding, 0) > time.time()
 
     def logout(self, token: str) -> None:
         with locked_path(self.path):

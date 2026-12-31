@@ -188,12 +188,6 @@
   color: var(--shiki-dark) !important;
 }
 
-.mb-html-preview-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 /* Sticky-bottom floating Jump-to-latest pill */
 .mb-jump-latest-btn {
   position: absolute;

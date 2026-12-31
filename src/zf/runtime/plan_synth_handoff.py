@@ -337,6 +337,14 @@ def build_plan_handoff_input_refs(
             value = trigger.get(key)
         if value not in (None, "", [], {}):
             rework_context[key] = value
+    if rework_context.get("resume_scope") == "candidate_diagnosis_only":
+        from zf.runtime.reader_replan_feedback import diagnosis_feedback
+
+        # Make the absence of current feedback explicit without reviving historical grants.
+        pinned = trigger or payload
+        rework_context["operator_feedback"] = diagnosis_feedback(
+            pinned, payload if "operator_feedback" in payload else pinned,
+        )
     if len(rework_context) > 1:
         from zf.runtime.plan_replan_authority_inputs import replan_authority_sources
         from zf.runtime.plan_rejected_review import rejected_review_source

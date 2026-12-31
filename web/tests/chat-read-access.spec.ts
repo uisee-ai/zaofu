@@ -1,5 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { installUiFixture } from "./ui-alignment.fixture";
+
+async function openSubagents(page: Page) {
+  await page.getByTestId("mb-header-more-btn").click();
+  await page.getByTestId("mb-menu-team").click();
+}
 
 test("guest chat waits for authorization and resumes without a reload", async ({ page }) => {
   const { errors } = await installUiFixture(page, { locked: true });
@@ -10,7 +15,7 @@ test("guest chat waits for authorization and resumes without a reload", async ({
   });
   await page.route("**/main-bot/threads/*/team", r => r.fulfill({json: {members: []}}));
   await page.goto("/?project=ui-review&page=chat");
-  await page.getByTestId("team-open").click();
+  await openSubagents(page);
   const locked = page.getByTestId("chat-access-required");
   await expect(locked).toContainText("Authorization required");
   await expect(page.getByTestId("team-panel")).toHaveCount(0);
@@ -26,7 +31,7 @@ test("guest chat waits for authorization and resumes without a reload", async ({
     document.dispatchEvent(new Event("visibilitychange"));
   });
   expect(reads).toEqual([]);
-  await page.getByTestId("team-open").click();
+  await openSubagents(page);
   await page.evaluate(() => {
     localStorage.setItem("zf.webActionToken", "fixture-credential");
     window.dispatchEvent(new StorageEvent("storage", { key: "zf.webActionToken" }));
@@ -87,7 +92,7 @@ test("denied reads stop for this credential and retry on credential change", asy
     return route.fulfill({ status: 403, json: { detail: "Permission denied" } });
   });
   await page.goto("/?project=ui-review&page=chat");
-  await page.getByTestId("team-open").click();
+  await openSubagents(page);
   await expect(page.getByTestId("chat-access-required")).toBeVisible();
   await expect.poll(() => reads.size).toBe(4);
   const initial = new Map(reads);
@@ -100,7 +105,7 @@ test("denied reads stop for this credential and retry on credential change", asy
   await page.getByTestId("mb-header-diff-pill").click();
   await expect(page.getByTestId("chat-access-required")).toBeVisible();
   expect(reads).toEqual(initial);
-  await page.getByTestId("team-open").click();
+  await openSubagents(page);
   await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "zf.webActionToken" })));
   await expect.poll(() => [...initial].every(([key, count]) => reads.get(key)! > count)).toBe(true);
 });
@@ -152,7 +157,7 @@ test("changing credentials drops team data and cannot advance the previous user'
     await route.fulfill({ json: { members: [] } });
   });
   await page.goto("/?project=ui-review&page=chat");
-  await page.getByTestId("team-open").click();
+  await openSubagents(page);
   await expect(page.getByTestId("chat-access-required")).toBeVisible();
   await credentials("first-user");
   await expect(page.getByTestId("team-summary")).toContainText("Private reviewer");

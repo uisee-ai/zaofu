@@ -34,6 +34,7 @@ def write_task_pipeline_briefing(
     commit = ""
     if stage == "impl":
         from zf.runtime.impl_self_check import completion_payload_template
+        from zf.runtime.reader_evidence_environment import implementation_browser_guidance
         from zf.runtime.implementation_commit import published_retry_commit
 
         publication_error = ""
@@ -81,6 +82,7 @@ def write_task_pipeline_briefing(
             "Set target_commit and every self-check target to the exact HEAD.",
             "Do not update candidate/main refs or runtime truth directly.",
         ]
+        stage_instructions.extend(implementation_browser_guidance(role, getattr(runtime, "config", None)))
         publication = getattr(getattr(getattr(runtime, "config", None), "runtime", None), "task_publication", None)
         if publication and publication.enabled and not commit and not publication_error:
             stage_instructions.append(

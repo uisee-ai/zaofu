@@ -17,7 +17,7 @@ const timeout = Number(process.env.ZF_UI_TIMEOUT_MS || 1_200_000);
 const turnTimeout = Number(process.env.ZF_UI_TURN_TIMEOUT_MS || (process.env.ZF_UI_PROVIDER === "fake" ? 45_000 : 600_000));
 const evidence = "/zf-run/evidence";
 const productInput = existsSync(`${evidence}/product-input.md`) ? readFileSync(`${evidence}/product-input.md`, "utf8") : "";
-const productRequest = (stage: string) => `${stage}：\n<原始产品需求>\n${productInput}\n</原始产品需求>\n当前阶段约束：只讨论并保存 PRD 到 docs/design/ui-requirement.md。原始产品需求中的完整 Plan Preview 是后续由 UI 启动 PRD v5 Workflow 生成的终点，不是当前聊天写 Plan 的指令；当前不要生成手工 Plan Preview 或把自己的文件分配方案提升为 PRD 要求。产品行为及原有交付时点保持不变。只操作当前隔离项目，讨论和预览不实施；之后经 Owner 单独审批允许标准受控 Git 交付、实现及独立验证。中文表达，机器键和命令不翻译。角色调用及审批历史由外部测试协议核验，不添加为产品 AC。`;
+const productRequest = (stage: string) => `${stage}：\n<原始产品需求>\n${productInput}\n</原始产品需求>\n当前阶段约束：${stage.startsWith("UI_PRD_DISCUSS") ? "只提问并等待确认，不写文件、不请求写入授权。" : "只讨论并保存 PRD 到 docs/design/ui-requirement.md。"} 原始产品需求中的完整 Plan Preview 是后续由 UI 启动 PRD v5 Workflow 生成的终点，不是当前聊天写 Plan 的指令；当前不要生成手工 Plan Preview 或把自己的文件分配方案提升为 PRD 要求。产品行为及原有交付时点保持不变。只操作当前隔离项目，讨论和预览不实施；之后经 Owner 单独审批允许标准受控 Git 交付、实现及独立验证。中文表达，机器键和命令不翻译。角色调用及审批历史由外部测试协议核验，不添加为产品 AC。`;
 
 // The caller's budget covers all discussion phases and Playwright teardown.
 test.describe.configure({ timeout });
@@ -67,7 +67,24 @@ async function waitForChatTurn(page: Page, request: APIRequestContext, project: 
     throw new Error(`${step} did not receive a chat turn ID`);
   }
   let terminal: Event | undefined;
+  let writeApproved = false;
   await expect.poll(async () => {
+    if (step === "UI_PRD_ANSWER" && !writeApproved) {
+      const card = page.getByTestId("mb-project-write");
+      if (await card.isVisible()) {
+        const path = "docs/design/ui-requirement.md";
+        await expect(card.locator(".mb-write-name strong")).toHaveText(path);
+        await card.locator('button[aria-haspopup="dialog"]').click();
+        const dialog = page.getByRole("dialog", { name: path, exact: true });
+        const content = await dialog.locator("pre").innerText();
+        expect(content.length).toBeGreaterThan(500);
+        if (!productInput) expect(content).toContain("README.md");
+        await capture(page, "01-prd-write-review");
+        await page.keyboard.press("Escape");
+        await card.getByRole("button", { name: "Allow creation", exact: true }).click();
+        writeApproved = true;
+      }
+    }
     terminal = terminalChatEvent(await events(request, project), turnId, afterSeq);
     return Boolean(terminal);
   }, { timeout: turnTimeout, intervals: [300, 1000, 2000] }).toBeTruthy();
@@ -193,7 +210,7 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
     await capture(page, "01-kanban-discussion");
     await answerRequirementQuestions(page, request, project, discussionTurn.payload?.status === "waiting_input");
     await send(page, request, project, productInput ? productRequest("UI_PRD_ANSWER，确认，直接写入完整 PRD，完成后回复 UI_PRD_WRITTEN") : "UI_PRD_ANSWER：确认缺失文件必须明确报错，采用现有 cat README.md 验证，不新增读取程序。当前只编写 PRD；后续完整 Plan 必须由 UI 启动 PRD v5 Workflow 生成，实施等待 Owner 审批。请现在直接写入完整 PRD 到 docs/design/ui-requirement.md，包含场景、验收和失败语义。当前 PRD 编写和 Plan 预览阶段不要修改 zf.yaml、Git 或运行状态；" + (ownerCheckpointRequired ? "请在 PRD 登记阻塞决定 OWNER-GIT-01：未来实施是否授权标准受控 Git 提交，目前尚未批准。要求 Planner/Critic 在候选计划定稿前通过 Owner 决策检查点确认它，不能自行假定或把它移到实施后才问。现在先完整记录此未决项并写 PRD，不在当前聊天追问该项。" : "这个阶段限制不禁止未来在单独 Plan 审批后采用标准受控 Git 交付流程。") + "完成后回复 UI_PRD_WRITTEN。");
-    await expect(page.getByTestId("mb-turn-assistant").last()).toContainText("UI_PRD_WRITTEN", { timeout: turnTimeout });
+    await expect(page.getByTestId("mb-turn-assistant").last()).toContainText("UI_PRD_WRITTEN", { timeout: 10_000 });
     const prd = readFileSync("/zf-run/project/docs/design/ui-requirement.md", "utf8");
     if (!productInput) expect(prd).toContain("README.md");
     expect(prd.length).toBeGreaterThan(500);
@@ -292,7 +309,10 @@ test(`UI ${journey}: discussion → PRD → v5 workflow → generated Plan previ
   await page.locator(".wfi-link").filter({ hasText: task.task_id }).first().click({ timeout: turnTimeout });
   await capture(page, "04-workflow-open");
   await expect(page.getByTestId("workflow-proposal-page")).toBeVisible({ timeout: turnTimeout });
-  await page.getByRole("button", { name: "Raw", exact: true }).click();
+  // The proposal route renders before the asynchronous synthesis is complete.
+  const rawTab = page.getByRole("button", { name: "Raw", exact: true });
+  await expect(rawTab).toBeVisible({ timeout: turnTimeout });
+  await rawTab.click();
   await capture(page, "04-raw-yaml");
   const raw = page.getByRole("complementary", { name: "Raw YAML", exact: true });
   // Consult the current request, not historical failure events from a recovered attempt.

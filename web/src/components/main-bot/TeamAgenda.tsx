@@ -4,7 +4,8 @@ import type { ChatWorktree } from "../../api/mainBotClient";
 import { optionsFor, ProviderOptions, type Backend } from "./ProviderOptions";
 import { latest, useTeamText, type AgentTeam, type Member } from "./useAgentTeam";
 
-import { MemberIcon, MemberLabel, messagePreview, Status } from "./TeamIdentity";
+import { canMessage } from "./MemberComposer";
+import { MemberIcon, MemberLabel, quoteReply, replyText, Status } from "./TeamIdentity";
 
 const time = (at:number) => new Date(at*1000).toLocaleString();
 
@@ -112,9 +113,9 @@ export function TeamAgenda({team, trees, providers, checkout, pick, onInterview}
   </section>;
 }
 
-export function TeamFeed({team,pick,forward}:{team:AgentTeam;pick:(id:string,turn?:string)=>void;forward:(id:string,note:string)=>void}) {
+export function TeamFeed({team,pick,forward,quote}:{quote:(text:string)=>void;team:AgentTeam;pick:(id:string,turn?:string)=>void;forward:(id:string,note:string)=>void}) {
   const [recipient,choose]=useState("");
-  const targets=team.members.filter(m=>!latest(m).active && !/^(goal|helper):/.test(m.turns[0].area));
+  const targets=team.members.filter(m=>!latest(m).active && canMessage(team,m));
   const l=useTeamText();
   const events=team.members.flatMap(member=>member.turns.map(turn=>({member,turn})))
     .sort((a,b)=>(b.turn.updated_at||b.turn.created).localeCompare(a.turn.updated_at||a.turn.created));
@@ -132,10 +133,12 @@ export function TeamFeed({team,pick,forward}:{team:AgentTeam;pick:(id:string,tur
     </div>
     <small>{m.branch} · {new Date(t.updated_at||t.created).toLocaleString()}</small>
     <details><summary>{l("任务原文","Assignment")}</summary><p>{t.message}</p></details>
-    {t.answer && <p>{messagePreview(t.answer)}</p>}
+    {t.answer && <p>{replyText(t,l)}</p>}
+    {t.answer && t.state==="completed" && <button className="zt-quiet" onClick={()=>quote(quoteReply(m,t,l))}>
+      {l("引用到主对话","Quote in main chat")}</button>}
     {t.answer && t.state==="completed" && recipient!==m.id && targets.some(r=>r.id===recipient) &&
       <button data-testid="feed-forward" onClick={()=>forward(recipient,
-        l("仅供参考，请独立复核","Reference only. Verify independently")+" · "+m.name+" · "+m.branch+" · "+t.turn_id+"\n"+t.answer)}>
+        l("仅供参考，请独立复核","Reference only. Verify independently")+" · "+m.name+" · "+m.branch+" · "+t.turn_id+"\n"+replyText(t,l))}>
         {l("引用到消息","Quote in message")}</button>}
     </article>)}</div>;
 }

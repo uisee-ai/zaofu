@@ -167,3 +167,22 @@ def test_manual_answer_cannot_silently_accept_a_binding(tmp_path, monkeypatch):
     assert response.status_code == 200
     spec = hydrate_workflow_requirement(state, response.json()["result"])
     assert not spec["source_ref"] and not spec["target_root"]
+
+
+def test_business_question_defers_only_mechanical_target_to_source_confirmation(tmp_path, monkeypatch):
+    question = "Which browsers must be supported?"
+    client, state, detail = setup_request(tmp_path, monkeypatch, [question, PROMPT])
+    assert detail["result"]["open_questions"] == [question]
+    assert not detail.get("input_confirmation")
+    response = client.post(API + "workflow-clarify", headers=HEADERS, json={
+        "request_id": RID, "intake_ref": detail["links"]["intake_ref"],
+        "expected_revision": detail["result"]["revision"],
+        "expected_requirement_digest": detail["result"]["requirement_spec_digest"],
+        "clarification_answers": [{"question": question, "answer": "Chromium"}],
+        "confirm": True, "open_questions": [],
+    })
+    assert response.status_code == 200, response.text
+    updated = client.get(API + "workflow-requests/" + RID).json()
+    assert updated["input_confirmation"]["target"] == "."
+    assert updated["status"] == "clarifying"
+    assert not EventLog(state / "events.jsonl").query(event_type="workflow.invoke.requested")

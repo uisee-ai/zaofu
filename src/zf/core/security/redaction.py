@@ -108,13 +108,25 @@ def _redact_quoted_secret(match: re.Match[str]) -> str:
     return f"{key}{separator}{quote}[REDACTED_SECRET]{quote}"
 
 
-def redact_text(text: str) -> str:
+def _redact_observation(match: re.Match[str]) -> str:
+    """Only the product Reader publishes derived flags and zero counts as bare literals."""
+    key, separator, value = match.groups()
+    # A JSON report nested in a work record ends its last value with an escaped quote.
+    if value.endswith("\\") and match.string.startswith('"', match.end()):
+        value = value[:-1]
+    if (separator == "=" and value in {"false", "true", "0"} and not _sensitive_key(key)
+            and re.fullmatch(r"[a-z][a-z0-9_]*_(?:api_key|secrets?|tokens?|passwords?|private_key|access_key)_[a-z][a-z0-9_]*", key)):
+        return match[0]
+    return _redact_secret_assignment(match)
+
+
+def redact_text(text: str, *, product_observations: bool = False) -> str:
     redacted = _PRIVATE_KEY_RE.sub("[REDACTED_PRIVATE_KEY]", text)
     redacted = _JWT_RE.sub(_redact_jwt, redacted)
     redacted = _API_KEY_RE.sub("[REDACTED_API_KEY]", redacted)
     redacted = _BEARER_TOKEN_RE.sub(r"\1[REDACTED_SECRET]", redacted)
     redacted = _QUOTED_SECRET_RE.sub(_redact_quoted_secret, redacted)
-    redacted = _ENV_SECRET_RE.sub(_redact_secret_assignment, redacted)
+    redacted = _ENV_SECRET_RE.sub(_redact_observation if product_observations else _redact_secret_assignment, redacted)
     return redacted
 
 

@@ -1,9 +1,10 @@
-import { Maximize2, Minimize2, BookOpen, Brain, Camera, ChevronDown, Code2, FilePlus2, History, MessageSquareDashed, MoreHorizontal, Plus, Terminal, type LucideIcon } from "lucide-react";
+import { Maximize2, Minimize2, BookOpen, Brain, Camera, ChevronDown, Code2, FilePlus2, History, MessageSquareDashed, MoreHorizontal, Plus, Terminal, Users, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import type { MainBotSurfaceTab } from "./types";
 
 const tools = [
+  ["team", "Subagents", Users],
   ["prd", "View requirements", BookOpen],
   ["workflow", "Workflow history", History],
   ["checkpoints", "Snapshot history", Camera],
