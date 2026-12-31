@@ -162,8 +162,8 @@ def ensure_stage_workspace_idle(runtime, registry, role, task, run_id, map_id, p
     except environment_usage.EnvironmentInUse as exc:
         # Only expose actionable guidance, never the holder's paths or command line.
         raise TaskPipelineWaiting('waiting_for_worker_exit',
-                                  'workspace is still in use; check for lingering test processes. '
+                                  'A workspace process holder remains. Please check for lingering test processes. '
                                   'Dispatch retries automatically after all holders exit.') from exc
     except (OSError, ValueError) as exc:
         raise TaskPipelineWaiting('waiting_for_worker_exit',
-                                  'workspace exit cannot be confirmed; check workspace and process access') from exc
+                                  'Cannot confirm process holder exit. Check workspace and process access.') from exc
