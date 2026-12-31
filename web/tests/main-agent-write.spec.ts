@@ -9,7 +9,7 @@ function proposal(path: string, content: string, before?: string) {
   return { path, content, sha256: digest(content), before_sha256: before === undefined ? "new" : digest(before) };
 }
 
-async function setup(page: Page, input: Record<string, unknown>, directoryCommand?: string) {
+async function setup(page: Page, input: Record<string, unknown>, directoryCommand?: string, tool = "project_write") {
   const { errors } = await installUiFixture(page);
   const scope = { project_id: "ui-review", conversation_id: "kanban-agent:ui-review" };
   const answers: Record<string, unknown>[] = [];
@@ -26,7 +26,7 @@ async function setup(page: Page, input: Record<string, unknown>, directoryComman
     const interactions = !model.pending ? [] : [{
       interaction_id: "write", thread_id, turn_id: "turn", revision: model.revision, request_digest: "bound-input",
       currentness: { thread_id, turn_id: "turn" }, kind: "tool_approval", status: "pending",
-      request: { origin: "provider_tool", tool: directoryCommand ? "read_directory" : "project_write", directory_command: directoryCommand, backend: "codex-headless",
+      request: { origin: "provider_tool", tool: directoryCommand ? "read_directory" : tool, directory_command: directoryCommand, backend: "codex-headless",
         workspace: "duck-hop", session_allowed: Boolean(directoryCommand), input },
     }];
     return route.fulfill({ json: { ...scope, thread_id, interactions, turns: [], queue: [], threads: [], messages: [], artifacts: [] } });
@@ -202,4 +202,57 @@ test("directory permission identifies the read-only path and requires session co
   await expect.poll(() => answers.length).toBe(1);
   release();
   expect(JSON.stringify(answers[0])).toContain("allow_session");
+});
+
+test("local edits show exact changed lines and bind a one-time approval without reading the file", async ({ page }) => {
+  const before = "\treturn 1;  \r\n\n";
+  const after = "\treturn '<img src=/trap>';";
+  const input = { path: "app/server.mjs", start_line: 14, before, after,
+    before_sha256: digest("prefix" + before), sha256: digest("prefix" + after) };
+  const { card, allow, decline, reads, answers, release } = await setup(page, input, undefined, "project_edit");
+  await expect(card.getByTestId("mb-project-edit")).toContainText("仅限所示修改，单次有效");
+  await expect(card).toContainText(input.path);
+  await expect(card).toContainText("duck-hop");
+  await expect(card.locator('[data-side="before"] span')).toHaveText(["14", "15"]);
+  await expect(card.locator('[data-side="after"] span')).toHaveText(["14"]);
+  expect(await card.locator("code").allTextContents()).toEqual(["\treturn 1;  ", "", after]);
+  const whitespace = card.getByRole("checkbox", { name: "显示空白字符" });
+  await whitespace.check();
+  expect(await card.locator("code").first().textContent()).toBe("→\treturn·1;··");
+  await whitespace.uncheck();
+  await expect(card.locator("small")).toHaveText(["CRLF", "LF", "文件末尾无换行"]);
+  await expect(card.locator("img, script, iframe")).toHaveCount(0);
+  await expect(card.getByTestId("mb-session-options")).toHaveCount(0);
+  await card.locator("summary").click();
+  await expect(card).toContainText(input.before_sha256);
+  await expect(card).toContainText(input.sha256);
+  expect(reads).toEqual([]);
+  expect(answers).toEqual([]);
+  await allow.click();
+  await expect(allow).toBeDisabled();
+  await expect(decline).toBeDisabled();
+  release();
+  await expect(card).toHaveCount(0);
+  expect(answers).toEqual([expect.objectContaining({
+    request_digest: "bound-input", revision: 2, currentness: { thread_id: "cart", turn_id: "turn" },
+    response: { decision: "allow_once", approved: true, note: "", decline_words: "" },
+  })]);
+});
+
+test("unknown project_edit input can only be declined", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("zf.uiPreferences.v1", JSON.stringify({ language: "en" })));
+  const { card, allow, decline, words, answers, release } = await setup(page, {
+    path: "app/server.mjs", before_sha256: digest("a"), sha256: digest("b"),
+    before: "a", after: "b", start_line: 1, other: "hidden",
+  }, undefined, "project_edit");
+  await expect(card.getByRole("alert")).toContainText("Cannot verify this change");
+  await expect(allow).toBeDisabled();
+  await expect(card.getByTestId("mb-session-options")).toHaveCount(0);
+  await words.fill("Resubmit");
+  await decline.click();
+  release();
+  await expect(card).toHaveCount(0);
+  expect(answers).toEqual([expect.objectContaining({
+    response: { decision: "decline", approved: false, note: "Resubmit", decline_words: "Resubmit" },
+  })]);
 });

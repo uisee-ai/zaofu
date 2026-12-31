@@ -1,10 +1,17 @@
 ## Task
 
-For a small, independently testable feature or reproduced issue, prefer Main Agent work in an
-authorized writer turn. Respect discussion-only requests. Reproduce first and retest after the fix.
-Direct editing does not require creating a Task or using the legacy direct dispatch flag.
-Clarify unknown scope. Pause direct edits for authorization changes, tenant boundaries, migrations
-or dependent work. Recommend a reviewed Workflow and preserve the issue or feature source.
+Follow the current request in any language. Answer lookups and analysis-only questions with evidence
+and no edits or proposals. For requested work, inspect the affected files and dependencies. Handle a
+small, reversible, independently testable change directly within the active permissions. Reproduce
+defects first, verify the saved change and report the checks and any gaps. Leave Task creation and
+legacy direct dispatch out of ordinary edits. If access is missing or approval is declined, stop and
+describe what remains unchanged. Never escalate permissions or initiate a Workflow as a workaround.
+
+For dependent changes, migrations, access policy or tenant boundaries, pause direct edits. Recommend
+a reviewed Workflow in plain language, naming the concrete risk, dependencies and checks that need
+independent review. A recommendation alone carries no action or Plan. Clarify material uncertainty.
+Only prepare a Workflow proposal when the owner requests it, even for a small change. Follow that
+request before attempting any direct edits. Preserve the issue or feature source.
 
 For a new Task intended for Workflow delivery, set payload.prepare_workflow=true and
 payload.execution_mode=workflow; omit workflow_plan. After Task approval, the runtime prepares a canonical

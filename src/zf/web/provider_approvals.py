@@ -61,6 +61,7 @@ class ProviderApprovals:
         self.timeout_s = min(timeout_s, 300.0)
         self.boundary = [str(state_dir.resolve()), project_id, thread_id, backend,
                          checkout_id, str(cwd.resolve()), profile]
+        self.checkout_id = checkout_id
         self.workspace = cwd.name
         self.profile = profile
         self.project_tools = None
