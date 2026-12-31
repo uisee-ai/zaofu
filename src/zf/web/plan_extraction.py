@@ -446,6 +446,9 @@ def normalize_plan_request(
                     )
                 option["submit_payload"] = submit_payload
                 option["submit_details"] = submit_details
+                if subject_type == "channel_setup" and submit_details.get("template_name"):
+                    # A model's label cannot add participants to a frozen roster.
+                    option["label"] = submit_details["template_name"]
                 option["submit_action"] = option_submit_action
                 option["submit_mode"] = option_submit_mode
             else:

@@ -73,9 +73,20 @@ def lab(tmp_path, monkeypatch, request):
         config = load_config(cfg)
         from zf.web import main_bot_providers
         monkeypatch.setitem(main_bot_providers._BOARD, "codex-headless", "git")
-    client = TestClient(create_app(state, project_root=root, config=config))
+    account = None
+    if getattr(request, "param", "") == "local":
+        from zf.core.workspace.web_account import LocalAccount
+        monkeypatch.delenv("ZF_WEB_ACTION_TOKEN")
+        account = LocalAccount()
+        account.initialize()
+    client = TestClient(create_app(state, project_root=root, config=config, local_account=account))
     assert client.post(TEAM, content=b"invalid").status_code in {401, 403}
-    client.headers.update({"x-zf-web-token": "team-test"})
+    if account:
+        client.headers.update({"origin": "http://testserver"})
+        login = client.post("/auth/local/login", json={"username": "zaofu", "password": "zaofu"})
+        assert login.is_success, login.text
+    else:
+        client.headers.update({"x-zf-web-token": "team-test"})
     created = client.post(API + "/threads", json={"thread_id": "orders"})
     assert created.is_success, created.text
     body = dict(action="dispatch", role="develop", name="Lin", backend="codex-headless", message="first",
@@ -363,6 +374,9 @@ def test_accepted_handoff_and_explicit_learning(lab):
     assert client.post(TEAM, json=learn).status_code == 409
     result = client.post(TEAM, json={**target, "action": "accept", "request_id": "approve"})
     assert result.is_success
+    receipt = client.get(TEAM).json()["accepted"]
+    quote = client.get(TEAM, params={"accepted": receipt["version"]}).json()["accepted"]
+    assert quote["summary"] == turn["answer"] and "message" not in quote
     learn["acceptance"] = result.json()["action_id"]
     store = MainBotMemoryStore(root.parent / "state")
     assert not store.read()["content"]

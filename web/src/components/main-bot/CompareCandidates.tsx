@@ -43,7 +43,7 @@ function CandidateCard({candidate: c, group, onAction, busy}: {
     <code>{c.branch}</code>
     <small>{seconds !== null ? seconds.toFixed(1) + " s" : "—"} · {c.cost_usd == null ? l("费用未提供","Cost unavailable") : "$" + c.cost_usd}</small>
     {c.reason && <p role="alert">{c.reason}</p>}
-    {c.state === "unknown" && <p>{l("请核对 Team，暂不可重试。","Check Team before retrying. Automatic retry is blocked.")}</p>}
+    {c.state === "unknown" && <p>{l("请核对助手状态，暂不可重试。","Check subagents before retrying. Automatic retry is blocked.")}</p>}
     {c.history.length > 0 && <details><summary>{l("启动记录","Attempts")} · {c.history.length}</summary>
       {c.history.map(h => <p key={h.attempt}><code>{h.attempt.slice(0,8)}</code> · {status[h.state] || h.state} · {h.reason || h.branch}</p>)}
     </details>}

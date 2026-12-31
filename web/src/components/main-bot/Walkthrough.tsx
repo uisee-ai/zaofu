@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Check, FileCode2, Play, RotateCcw, X } from "lucide-react";
-import { messagePreview, Outcome } from "./TeamIdentity";
+import { replyText, Outcome } from "./TeamIdentity";
 import { mbFetch } from "../../api/mainBotClient";
 import type { ReviewView, TestChoice } from "./reviewModel";
 import { latest, teamRequestId, useTeamText, type AgentTeam, type Member } from "./useAgentTeam";
@@ -61,7 +61,7 @@ export function Walkthrough({ team, member, initial, close }: {
   const suggestion = [...team.members].reverse().find(m=>m.turns[0].purpose==="lesson" && m.turns[0].previous===id)?.turns[0];
   const number = versions.findIndex(t => t.turn_id === id) + 1;
   const view = loaded?.id === id ? loaded.view : undefined;
-  const canReview = turn && !turn.acceptance && last.turn_id === id && view?.can_review && !testing && !team.busy;
+  const canReview = !turn?.area?.startsWith("board:") && turn && !turn.acceptance && last.turn_id === id && view?.can_review && !testing && !team.busy;
   const key = id + area;
   const message = drafts[key] || "";
   const areas = {comparison:l("效果对比","Compare"), diff:l("代码改动","Code changes"), evidence:l("验证证据","Evidence")};
@@ -104,7 +104,7 @@ export function Walkthrough({ team, member, initial, close }: {
   return createPortal(<dialog className="zt-walk zt-delivery" ref={dialog} onCancel={close} aria-label="Walkthrough" data-testid="walkthrough">
     <div className="zt-row">
       <button onClick={close}><ArrowLeft size={14}/>{l("父聊天","Parent chat")}</button>
-      <strong>Walkthrough</strong>
+      <strong>{l("交付验收","Delivery review")} · v{number}</strong>
       <div className="zt-tabs">{versions.map((t, i) => <button aria-pressed={t.turn_id === id} key={t.turn_id}
         onClick={() => select(t.turn_id)}>v{i+1}</button>)}</div>
       <button onClick={close} aria-label={l("关闭","Close")}><X size={16}/></button>
@@ -112,14 +112,17 @@ export function Walkthrough({ team, member, initial, close }: {
     <div className="zt-row zt-heading">
       <h2>{member.name} · {l("交付预览","Delivery review")}</h2>
       <span className="zt-status" data-tone={turn?.acceptance ? "done" : "wait"}>
-        {turn?.acceptance ? l("已验收","Accepted") : last.turn_id !== id ? l("历史版本 · 只读","History · Read only") :
+        {last.turn_id !== id ? l("历史版本 · 只读","History · Read only") : turn?.acceptance ? l("已验收","Accepted") :
+          turn?.area?.startsWith("board:") ? l("协作记录 · 只读","Board evidence · Read only") :
           view?.stale ? l("工作树已变化","Worktree changed") : view?.can_accept ? l("等待验收","Awaiting review") : l("查看记录","View record")}
       </span>
     </div>
     {turn?.interactions.some(i=>i.kind==="tool_approval") && <div className="zt-decision">
       <strong>{l("执行回执","Execution receipt")}</strong><Outcome turn={turn}/>
     </div>}
-    <p className="zt-reply">{messagePreview(turn?.answer || turn?.message || "")}</p>
+    <p className="zt-reply">{turn?.answer ? replyText(turn,l) : turn?.message}</p>
+    {number>1 && <details key={id} className="zt-previous"><summary>{l("对比上一版","Compare previous")} · v{number-1}</summary>
+      <p>{replyText(versions[number-2],l)}</p></details>}
     {(error || team.error) && <div role="alert">{error || team.error}</div>}
     {view && <div className="zt-doc">
       <section>

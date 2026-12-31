@@ -75,9 +75,13 @@ def draft_project_controller(
     from zf.core.profile.flows import bind_project_runtime
 
     bind_project_runtime(spec, project_root)
-    profile = declared_profile(stack, surface) if stack else (
-        detect(project_root) if project_root.is_dir() else ProjectProfile()
-    )
+    profile = detect(project_root) if project_root.is_dir() else ProjectProfile()
+    # --stack supplies a fallback for an empty repository. Prefer discovered
+    # manifests and their actual scripts when the declared stack is present.
+    if stack:
+        fallback = declared_profile(stack, surface)
+        if not any(unit.language == stack for unit in profile.units):
+            profile = fallback
     # Keep the static gate, binding its commands to this project's stack rather
     # than the ZaoFu repository's src/tests + web toolchain.
     spec["quality_gates"]["static"]["required_checks"] = list(profile.all_gate_cmds)
