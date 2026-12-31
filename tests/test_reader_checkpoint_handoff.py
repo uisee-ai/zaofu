@@ -195,8 +195,13 @@ def test_product_retry_rebinds_only_derived_handoff_reads(tmp_path):
             'completed_actions': ['Checked the first product journey'], 'pending': ['Check the rest'],
             'next_step': 'Recheck current requirements', 'evidence_files': [], 'report_draft': 'Not final'})
     values = state, log, runtime, op, token, record, None
-    digests = set()
+    from zf.runtime.workflow_activity import project_workflow_activity
+
+    run = op['workflow_run_id']
+    runtime.event_writer.emit('run.started', payload={'workflow_run_id': run})
+    digests, previous = set(), set()
     for _ in range(3):
+        previous.add(op['operation_id'])
         values = fail_current(values, op)
         dispatch = values[-1]
         result = runtime._rerun_fanout_child(dispatch.payload['fanout_id'], dispatch.payload['child_id'])
@@ -212,6 +217,24 @@ def test_product_retry_rebinds_only_derived_handoff_reads(tmp_path):
         row, = [r for r in child['required_reads'] if r['source_id'] == 'reader-handoff']
         assert row['artifact_sha256'] == handoff['sha256'] and handoff['sha256'] not in digests
         digests.add(handoff['sha256'])
+        activity, live = project_workflow_activity(events, run)
+        assert op['operation_id'] in activity['active_operation_ids']
+        assert previous.isdisjoint(activity['blocked_operation_ids'])
+        assert previous.isdisjoint(item['operation_id'] for item in live)
+        assert all(reduce_workflow_operations(events)[key]['status'] == 'failed' for key in previous)
+    from dataclasses import replace
+
+    # Keep the preceding failure visible if the last dispatch is absent,
+    # unauthenticated or inconsistent with its admitted operation.
+    predecessor = op['parent_operation_id']
+    for altered in [None, replace(fresh, origin='agent'), replace(fresh, causation_id='unrelated'),
+                    replace(fresh, payload={**fresh.payload, 'retry_of_run_id': 'other'}),
+                    *(replace(fresh, payload={**fresh.payload, 'payload': {**child, key: 'other'}})
+                      for key in ('target_commit', 'retry_of_operation_id', 'task_map_generation', 'request_hash'))]:
+        replay = [altered if e is fresh else e for e in events if e is not fresh or altered]
+        assert predecessor in project_workflow_activity(replay, run)[0]['blocked_operation_ids']
+    without_start = [e for e in events if e.id != op['started_event_id']]
+    assert predecessor in project_workflow_activity(without_start, run)[0]['blocked_operation_ids']
     custom = {**row, 'min_returned_bytes': 256}
     retained = explicit_retry_reads(runtime, {**child, 'required_reads': [row, custom]}, op['operation_id'])
     assert retained == [custom]
