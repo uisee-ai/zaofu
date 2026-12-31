@@ -6,6 +6,7 @@ import pytest
 from tests.test_host_verification import policy
 from tests.test_reader_stage_recovery import recovery
 from tests.test_reader_settled_failure_rebuild import failed_reader
+from zf.core.config.host_verification import host_policy_snapshot
 from zf.runtime.control_actions import ControlledActionService
 from zf.runtime.host_verification_handoff import resume_reader_after_probes
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref, write_sidecar_json
@@ -88,7 +89,7 @@ def test_sibling_cannot_repeat_previously_transferred_container_effects(recovery
     request = {'fanout_id': 'f1', 'target_commit': 'head',
                'result_identity': {'contract_snapshot_digest': 'digest'}}
     handoff = {'target_commit': 'head', 'contract_snapshot_digest': 'digest',
-               'policy_digest': digest(asdict(p)), 'command_receipts': {'probe': receipt['sha256']}}
+               'policy_digest': digest(host_policy_snapshot(p)), 'command_receipts': {'probe': receipt['sha256']}}
     source = {'action': 'child-rebuild', 'workflow_run_id': 'run-1', 'fanout_id': 'f1',
               'source_event_id': 'failed', 'checkpoint_id': 'failed', 'host_verification': handoff}
     if difference in {'run', 'fanout'}:

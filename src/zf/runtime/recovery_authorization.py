@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
+from zf.core.config.host_verification import host_policy_snapshot
 from zf.core.config.schema import ZfConfig
 from zf.core.events import ZfEvent
 from zf.core.events.writer import EventWriter
@@ -20,7 +21,7 @@ def run_grant_fields(config: ZfConfig | None) -> dict:
     # source path/restart policy, role permissions, stage and Run attempt budgets.
     authority = {
         "grant": asdict(grant),
-        "host": asdict(config.runtime.host_verification),
+        "host": host_policy_snapshot(config.runtime.host_verification),
         **({"reader_browser": asdict(config.runtime.reader_browser)} if config.runtime.reader_browser.enabled else {}),
         **({"browser_recovery": asdict(config.runtime.browser_recovery)} if config.runtime.browser_recovery.enabled else {}),
         "repair": asdict(manager.source_repair),

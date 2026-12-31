@@ -114,22 +114,8 @@ def _probe_browser_container(*, timeout: float = 20.0) -> PreflightCheckResult:
             failure_stage="browser_probe",
             exception_type=inspect.exception_type,
         )
-    # Run an actual 2-frame distinct-render probe inside the read-only container.
-    probe_script = (
-        "const pw=require('playwright');"
-        "(async()=>{"
-        "const b=await pw.chromium.launch({channel:'chromium',chromiumSandbox:true});"
-        "const p=await b.newPage({viewport:{width:320,height:180}});"
-        "await p.setContent('<main id=a style=\"background:#fff;color:#000;padding:12px\">Frame-A</main>');"
-        "const f1=await p.screenshot();"
-        "await p.setContent('<main id=b style=\"background:#111;color:#fff;padding:12px\">Frame-B</main>');"
-        "const f2=await p.screenshot();"
-        "await b.close();"
-        "if(f1.equals(f2))throw new Error('identical_frames');"
-        "console.log(JSON.stringify({frame1_bytes:f1.length,frame2_bytes:f2.length,distinct:true}));"
-        "})().catch(e=>{console.error(e.name+':'+e.message);process.exit(1);});"
-    )
-    seccomp = Path(__file__).resolve().parent.parent / "web" / "browser_seccomp.json"
+    from zf.runtime.browser_container import BROWSER_SECCOMP, RENDER_PROBE, confirmed_render
+
     cmd = [
         docker_bin, "run", "--rm", "--pull=never", "--network", "none",
         "--user", "1000:1000", "--security-opt", "no-new-privileges",
@@ -137,10 +123,13 @@ def _probe_browser_container(*, timeout: float = 20.0) -> PreflightCheckResult:
         "--pids-limit", "256", "--memory", "640m", "--shm-size", "128m",
         "-e", "HOME=/tmp", "-w", "/app", "--entrypoint", "node",
     ]
-    if seccomp.is_file():
-        cmd.extend(["--security-opt", f"seccomp={seccomp}"])
-    cmd.extend([IMAGE, "-e", probe_script])
+    if BROWSER_SECCOMP.is_file():
+        cmd.extend(["--security-opt", f"seccomp={BROWSER_SECCOMP}"])
+    cmd.extend([IMAGE, "-e", RENDER_PROBE])
     res = _run_probe("browser_container", cmd, cwd=Path("/"), timeout=timeout)
+    if res.status == "passed" and not confirmed_render(res.detail):
+        return PreflightCheckResult(name="browser_container", status="failed", duration_ms=res.duration_ms,
+                                    detail="Missing sandboxed render confirmation", failure_stage="browser_probe")
     return PreflightCheckResult(
         name="browser_container",
         status=res.status,

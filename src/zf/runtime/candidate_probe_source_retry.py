@@ -1,8 +1,7 @@
 """Return newly collected host evidence to its source Reader before the barrier."""
-from dataclasses import asdict
 from typing import TYPE_CHECKING
 
-from zf.core.config.host_verification import HostVerificationConfig
+from zf.core.config.host_verification import HostVerificationConfig, host_policy_snapshot
 from zf.core.events.model import ZfEvent
 from zf.runtime.host_verification_retained import reader_probe_inputs_improved
 from zf.runtime.reader_rebuild_admission import reader_rebuild_error, reader_rebuild_key
@@ -73,7 +72,7 @@ def resume_probe_source(service: 'ControlledActionService', operation: dict, con
             return False
     except (ValueError, TypeError, KeyError, OSError):
         return False
-    handoff = {'target_commit': request['target_commit'], 'policy_digest': digest(asdict(policy)),
+    handoff = {'target_commit': request['target_commit'], 'policy_digest': digest(host_policy_snapshot(policy)),
                'contract_snapshot_digest': request['contract_snapshot_digest'],
                'command_receipts': {key: ref['sha256'] for key, ref in receipts.items()}}
     # Continue an interrupted request, including a restart before its durable repair effect.
@@ -100,7 +99,7 @@ def resume_probe_source(service: 'ControlledActionService', operation: dict, con
 def handed_off_probe_commands(events: list[ZfEvent], policy: HostVerificationConfig) -> dict[tuple, set[str]]:
     """Keep completed host executions with their cohort after the producer is redispatched."""
     groups = {}
-    policy_digest = digest(asdict(policy))
+    policy_digest = digest(host_policy_snapshot(policy))
     for event in events:
         p = event.payload
         handoff = p.get('host_verification')

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Any
 
 from zf.runtime.verification_commands import verification_command_required_for_stage
@@ -19,8 +20,8 @@ def _blocker(phase: str, detail: str) -> dict[str, Any]:
     }
 
 
-def environment_blockers(config, *, check_tools: bool = False) -> list[dict[str, Any]]:
-    """Preview checks host PATH and local image presence. Only submission starts a tool probe."""
+def environment_blockers(config, *, project_root: Path | None = None, check_tools: bool = False) -> list[dict[str, Any]]:
+    """Preview checks paths, protected scripts and local images. Only submission runs probes."""
     runtime = config.runtime
     policy = runtime.execution_preflight
     blockers = []
@@ -28,9 +29,27 @@ def environment_blockers(config, *, check_tools: bool = False) -> list[dict[str,
         missing = [name for name in getattr(policy, phase) if not shutil.which(name)]
         if missing:
             blockers.append(_blocker(phase, f"{phase} PATH is missing: " + ", ".join(missing)))
+    host = runtime.host_verification
+    if host.browser_commands:
+        from zf.runtime.browser_checker import validate_browser_checker
+
+        try:
+            if project_root is None:
+                raise ValueError("Browser checker preflight requires the selected project root")
+            for command in host.browser_commands:
+                validate_browser_checker(host, project_root, command)
+            if check_tools and not blockers:
+                from zf.runtime.browser_container import probe_browser_container
+                probe_browser_container(host)
+        except ValueError as exc:
+            blockers.append({
+                **_blocker("browser", str(exc)),
+                "fix_it": "Review the pinned checker and image. Keep the Chromium sandbox enabled.",
+            })
+            return blockers
     if not (policy.verification or policy.container_commands):
         return blockers
-    image = runtime.host_verification.image
+    image = host.image
     if check_tools and policy.verification:
         # Never mount the checkout or run its scripts. Pass validated names as positional arguments.
         argv = ["docker", "run", "--rm", "--pull=never", "--network=none", "--read-only",

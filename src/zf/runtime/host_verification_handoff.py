@@ -1,5 +1,5 @@
 """Hand container evidence back to the existing independent Reader recovery gate."""
-from dataclasses import asdict
+from zf.core.config.host_verification import host_policy_snapshot
 from zf.core.events.model import ZfEvent
 from zf.runtime.candidate_host_production import CandidateOutputRecovery
 from zf.runtime.task_host_manifest import digest
@@ -202,13 +202,13 @@ def resume_reader_after_probes(service, operation: dict, contract: dict, policy,
             # Hold the checkpoint; never invent permission for remaining commands.
             if not any(e.type == 'human.escalate' and e.origin == 'kernel'
                        and e.payload.get('host_coverage_failure_id') == failure.id
-                       and e.payload.get('policy_digest') == digest(asdict(policy)) for e in events):
+                       and e.payload.get('policy_digest') == digest(host_policy_snapshot(policy)) for e in events):
                 service.writer.append(ZfEvent(type='human.escalate', actor='run-manager', origin='kernel',
                     correlation_id=operation['workflow_run_id'], payload={
                         'reason': 'preauthorized_verification_coverage_incomplete',
                         'host_coverage_failure_id': failure.id,
                         'operation_id': operation['operation_id'],
-                        'policy_digest': digest(asdict(policy)),
+                        'policy_digest': digest(host_policy_snapshot(policy)),
                         'unverified_command_ids': sorted(unverified),
                         'owner_route': 'run_manager', 'blocking_scope': 'verification',
                         'resume_condition': 'bound execution receipts for the complete frozen command contract'}))

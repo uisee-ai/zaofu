@@ -93,6 +93,55 @@ with the recorded events to check source freshness and delivery readiness.
 Keep any recorded inconsistency in the live result even if a later projection
 successfully replays the same evidence.
 
+## Preflight a custom Chromium checker
+
+For a browser-specific host command, configure the project's `zf.yaml` before
+starting a new workflow. Review the entry script and the pinned image first.
+Merge this fragment into the existing `ZfConfig` document, replacing the approval and both
+digests. Keep the existing fields under `spec.runtime`.
+
+```yaml
+spec:
+  runtime:
+    host_verification:
+      enabled: true
+      network: none
+      approval_ref: "<owner approval>"
+      image: "sha256:<local image digest>"
+      commands: ["node qa/screen.cjs"]
+      browser_commands: ["node qa/screen.cjs"]
+      protected_files:
+        qa/screen.cjs: "<script SHA-256>"
+      max_executions_per_run: 1
+    execution_preflight:
+      container_commands: ["node qa/screen.cjs"]
+```
+
+Use `execution_preflight.container_commands` for a container-only check so
+the Reader can hand it off to Run Manager. It does not grant permission.
+The browser preflight also runs without that routing hint.
+
+`browser_commands` selects a subset of the exact authorized commands. Use a
+single UTF-8 Node entry script ending in `.js`, `.cjs` or `.mjs`. Set
+`chromiumSandbox: true` explicitly on the Playwright Chromium launch. Keep the
+browser sandbox enabled and check the live browser's PID namespace and
+Seccomp-BPF status in the checker. Static validation catches common option
+mistakes. An approved script and its dependencies still require independent
+review. Existing commands without this opt-in retain their original policy.
+
+Preview checks the protected file and its declared options. Submission runs
+a fixed probe in the locally pinned image as a non-root user, without the
+checkout. Provision Node, Playwright and its matching full Chromium channel
+in that image. The probe checks sandbox status and two distinct renders.
+On a failure, check the image and user namespace support before resubmitting.
+This probe consumes no candidate execution and produces no acceptance receipt.
+The frozen checker must still run under its own authorization, provide the
+required output and media, and be reviewed against the candidate criteria.
+
+Run `python -m pytest tests/test_browser_verification_container.py -m host -q --no-cov`
+for an isolated real render. Keep a non-browser delivery and a rejected
+checker as controls. Confirm a blocked submission never invokes a workflow.
+
 ## Cross-module acceptance and owner waits
 
 Run `bash scripts/dev-premerge-gate.sh` first. It includes the filtered-test,

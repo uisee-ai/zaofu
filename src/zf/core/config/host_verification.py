@@ -1,5 +1,5 @@
 """Opt-in, bounded container verification policy loaded only from zf.yaml."""
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import re
 
 
@@ -16,6 +16,24 @@ class HostVerificationConfig:
     timeout_seconds: int = 180
     max_artifact_bytes: int = 20 * 1024 * 1024
     max_total_evidence_bytes: int = 64 * 1024 * 1024
+    browser_commands: list[str] = field(default_factory=list)
+
+
+def host_policy_snapshot(policy: HostVerificationConfig) -> dict:
+    """Keep pre-browser digests stable unless the owner opts into browser execution."""
+    snapshot = asdict(policy)
+    if snapshot.get("browser_commands") == []:
+        del snapshot["browser_commands"]
+    return snapshot
+
+
+def browser_script_path(command: str) -> str:
+    """Accept a single relative Node script without options, arguments or shell expansion."""
+    if isinstance(command, str):
+        match = re.fullmatch(r"node ((?!-)(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:cjs|mjs|js))", command)
+        if match and not {".", ".."}.intersection(match[1].split("/")):
+            return match[1]
+    raise ValueError("host verification browser_commands must use node <relative-script.js|.mjs|.cjs>")
 
 
 def parse_host_verification(raw) -> HostVerificationConfig:
@@ -45,6 +63,15 @@ def parse_host_verification(raw) -> HostVerificationConfig:
             or any(not isinstance(c, str) or c not in policy.commands for c in policy.recollect_commands)
             or len(set(policy.recollect_commands)) != len(policy.recollect_commands)):
         raise ValueError('host verification recollect_commands must be unique preauthorized commands')
+    browsers = policy.browser_commands
+    if (not isinstance(browsers, list)
+            or any(not isinstance(c, str) or c not in policy.commands for c in browsers)
+            or len(set(browsers)) != len(browsers)):
+        raise ValueError("host verification browser_commands must be unique preauthorized commands")
+    if browsers and (not policy.enabled or policy.network != "none"):
+        raise ValueError("host verification browser_commands require enabled verification and network=none")
+    if any(browser_script_path(c) not in policy.protected_files for c in browsers):
+        raise ValueError("host verification browser_commands require scripts pinned in protected_files")
     if (type(policy.max_executions_per_run) is not int or policy.max_executions_per_run < 0
             or type(policy.timeout_seconds) is not int or not 1 <= policy.timeout_seconds <= 900):
         raise ValueError('host verification requires a nonnegative execution budget and timeout (1..900)')

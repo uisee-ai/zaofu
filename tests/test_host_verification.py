@@ -60,7 +60,9 @@ def test_container_verification_copies_no_git_or_state_and_preserves_target(case
     result, output = verify_in_container(service, root, manifest, policy())
     assert result['status'] == 'completed'
     assert result['execution_origin'] == 'preauthorized_container'
-    assert result['policy_snapshot'] == asdict(policy())
+    legacy = asdict(policy())
+    legacy.pop('browser_commands')
+    assert result['policy_snapshot'] == legacy
     assert result['policy_digest'] == digest(result['policy_snapshot'])
     assert result['source_stable'] and output == 'probe passed'
     assert len(calls) == 1
