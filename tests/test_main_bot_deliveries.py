@@ -770,3 +770,76 @@ def test_terminal_escalation_follows_only_the_bound_failure(tmp_path, case, expe
     row, = feed(app(state))["items"]
     assert row["status"] == "blocked" and not row["verified"]
     assert row["reason"] == expected
+
+
+def test_main_delivery_exposes_only_requested_plan_receipts_from_same_run(tmp_path):
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    log.append(ZfEvent(type="workflow.invoke.accepted", origin="kernel", payload={
+        "workflow_run_id": "run", "request_id": "req", "origin_binding": _binding("orders")}))
+
+    def plan(kind, key, *, run="run", origin="kernel", **payload):
+        event = ZfEvent(type="plan." + kind, correlation_id=run, origin=origin, actor="operator",
+                        payload={"workflow_run_id": run, "plan_id": key, **payload})
+        log.append(event)
+        return event
+
+    plan("approval.requested", "first")
+    denied = plan("rejected", "first", reason="revise")
+    plan("approval.requested", "new")
+    plan("approved", "new", run="another")
+    plan("approved", "new", origin="worker")
+    plan("approved", "new", semantic_control=True)
+    plan("approval.requested", "auto")
+    plan("approved", "auto", auto=True)
+    web = app(state)
+    row, = feed(web)["items"]
+    first, new = row["plan_reviews"]
+    assert first["plan_id"] == "first" and first["status"] == "rejected"
+    assert first["resolved_event_id"] == denied.id
+    assert new["plan_id"] == "new" and new["status"] == "pending"
+    approved = plan("approved", "new")
+    row, = feed(web)["items"]
+    assert row["plan_reviews"][-1]["resolved_event_id"] == approved.id
+    assert row["plan_reviews"][-1]["status"] == "approved"
+
+
+def test_retired_plans_and_old_receipts_are_not_reviewable_in_main_or_inbox(tmp_path):
+    from zf.runtime.operator_inbox import build_operator_inbox
+    from zf.runtime.operator_plan_preview import pending_plan_ids
+
+    state = tmp_path / "runtime"
+    state.mkdir()
+    (state / "kanban.json").write_text("[]")
+    log = EventLog(state / "events.jsonl")
+    log.append(ZfEvent(type="workflow.invoke.accepted", origin="kernel", payload={
+        "workflow_run_id": "run", "request_id": "req", "origin_binding": _binding("orders")}))
+
+    def record(kind, plan, **fields):
+        event = ZfEvent(type=kind, origin="kernel", actor="operator", correlation_id="run",
+                        causation_id=plan, payload={"workflow_run_id": "run", "plan_id": plan, **fields})
+        log.append(event)
+        return event
+
+    record("plan.approval.requested", "cancelled")
+    record("fanout.cancelled", "cancelled", failure_scope="plan_admission", reason="conflict",
+           trigger_event_id="cancelled")
+    scope = dict(stage_id="test", pdd_id="PDD-1", plan_fingerprint="plan-approval.v2:" + "1" * 64)
+    record("plan.approval.requested", "approved", **scope)
+    decision = record("plan.approved", "approved")
+    record("plan.approval.requested", "equivalent", **scope)
+    old = record("plan.approval.requested", "current")
+    current = record("plan.approval.requested", "current")
+    record("plan.rejected", "current", request_event_id=old.id)
+    row, = feed(app(state))["items"]
+    from zf.web.projections.read_model import inbox_snapshot_events
+
+    inbox = build_operator_inbox(state, log.read_all(), project_root=tmp_path)
+    indexed = build_operator_inbox(state, inbox_snapshot_events(log.read_all()), project_root=tmp_path)
+    for reviews in (row["plan_reviews"], inbox["items"], indexed["items"]):
+        assert len(reviews) == 2
+        assert {r["created_event_id"] for r in reviews if r["status"] == "pending"} == {current.id}
+        assert {r["resolved_event_id"] for r in reviews if r["status"] == "approved"} == {decision.id}
+    assert pending_plan_ids(log.read_all()) == ["current"]

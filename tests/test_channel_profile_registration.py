@@ -159,6 +159,44 @@ def test_yaml_insert_preserves_other_documents_and_empty_mapping():
         if len(docs) > 1: assert docs[1] == list(yaml.safe_load_all(text))[1]
 
 
+@pytest.mark.parametrize("template", ["zf-prd-v5.2.yaml", "zf-prd-light-v5.2.yaml", "zf-issue-v5.2.yaml"])
+def test_profile_registration_preserves_indented_sibling_in_delivery_templates(template):
+    text = (Path(__file__).resolve().parents[1] / template).read_text()
+    profile = {"channel_role": "tech_leader", "display_name": "Ops"}
+    candidate = add_profile_yaml(text, "ops-review", profile)
+    docs = list(yaml.safe_load_all(candidate))
+    assert docs[-1]["spec"]["channel"].pop("agent_profiles") == {"ops-review": profile}
+    assert docs == list(yaml.safe_load_all(text))
+    assert candidate.endswith(text[text.index("\n  orchestrator:"):])
+
+
+@pytest.mark.parametrize("source", [
+    "channel:\n  agent_profiles:\n    first: {provider: fake}  # original\n  semantic_source_max_chars: 120000\n",
+    "channel:\n  agent_profiles:\n    first: {provider: fake}  # original",
+    "channel: {agent_profiles: {}, semantic_source_max_chars: 120000}  # original\n",
+])
+def test_profile_insert_handles_nested_sibling_and_eof(source):
+    profile = {"display_name": "Ops"}
+    candidate = add_profile_yaml(source, "ops-review", profile)
+    restored = yaml.safe_load(candidate)
+    assert restored["channel"]["agent_profiles"].pop("ops-review") == profile
+    assert restored == yaml.safe_load(source)
+    assert "# original" in candidate
+
+
+def test_invalid_candidate_yaml_fails_before_registration_without_leaking_source(tmp_path, monkeypatch):
+    path, writer, service = setup(tmp_path, monkeypatch)
+    old = path.read_bytes()
+    monkeypatch.setattr("zf.runtime.channel_profile_registration.add_profile_yaml",
+                        lambda *_: "project: [private-data\n")
+    result, _ = approve(service, writer, payload(path))
+    assert result["status"] == "profile_registration_failed" and result["_status_code"] == 409
+    assert "YAML" in result["reason"] and "private-data" not in result["reason"]
+    assert path.read_bytes() == old
+    assert not (tmp_path / "channel_roles" / "ui-ux.md").exists()
+    assert not any(e.type.startswith("channel.profile.") for e in writer.event_log.read_all())
+
+
 def test_web_registration_requires_token_and_exact_proposal(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from zf.web.server import create_app

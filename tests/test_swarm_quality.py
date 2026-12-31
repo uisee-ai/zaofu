@@ -37,6 +37,26 @@ def test_incomplete_or_stale_reviews_cannot_grant_approval(bad):
     assert not run["verified"] and not run["summary"]
 
 
+@pytest.mark.parametrize("stage", ["verify", "team_verify"])
+@pytest.mark.parametrize("goal_size", [397, 600])
+def test_quality_prompt_keeps_long_goal_and_exact_evidence_within_team_budget(stage, goal_size):
+    run = board()
+    run.update(names={"a": "Validate", "b": "Notice", "v": "QA", "c": "PM"}, authors=["a", "b"],
+               goal="核对交班清单".ljust(goal_size, "甲"), mode="execute")
+    post = enqueue(run, stage, "a", "v", "Version: sha256:abc\n".ljust(2273, "乙"))
+    message = prompt(run, post)
+    assert len(message) <= 4000
+    assert "No tools" in message and "supplied evidence" in message
+    assert message.endswith("Goal: " + run["goal"] + "\n" + post["body"])
+    assert all(value in message for value in ('"version"', '"verdict"', '"evidence"', '"clarify"', '"probes"',
+        '"input"', '"expected"', '"observed"', '"status"', "match", "mismatch", "unspecified",
+        '"needs_coordinator"' if stage == "verify" else '"author"'))
+    assert "approval" in message and "private context" in message
+    post["body"] += "x" * 2000
+    with pytest.raises(ValueError, match="prompt budget"):
+        prompt(run, post)
+
+
 def test_contradiction_forces_rework_but_unknown_contract_is_not_a_failure():
     run = board()
     post = review(run)

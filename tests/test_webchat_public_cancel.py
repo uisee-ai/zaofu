@@ -1,10 +1,10 @@
 """The public Kanban run id cancels and fences its actual provider attempt."""
 
-import sys
 import time
 
 from fastapi.testclient import TestClient
 
+from tests.headless_provider_fixtures import install_fake_claude_cli
 from zf.core.events import EventLog
 from zf.web.agent_turn_store import AgentTurnStore
 from zf.web.server import create_app
@@ -22,7 +22,7 @@ def test_public_cancel_interrupts_durable_attempt_and_survives_restart(tmp_path,
         "time.sleep(30)\n"
         "print(json.dumps({'type':'result','result':'late answer'}),flush=True)\n"
     )
-    monkeypatch.setenv("ZF_KANBAN_AGENT_CLAUDE_HEADLESS_CMD", f"{sys.executable} {script}")
+    install_fake_claude_cli(monkeypatch, script)
     monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "test-public-cancel")
     headers = {"x-zf-web-token": "test-public-cancel"}
     with TestClient(create_app(state, project_root=tmp_path)) as client:

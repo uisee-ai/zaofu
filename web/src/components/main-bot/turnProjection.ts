@@ -371,6 +371,21 @@ export function applyLiveStreamEvent(
   return current;
 }
 
+function terminalReason(runtime: WebChatRuntime | null, turn?: WebChatRuntime["turns"][number]): string {
+  const reason = turn?.terminal_reason || "";
+  if (!turn || turn.state !== "failed" || reason !== "invalid_pending_interaction") return reason;
+  // The settlement appends a committed validation part to the failed attempt.
+  // Never interpolate a model draft or raw validation text into the timeline.
+  const parts = runtime?.turn_parts?.[turn.turn_id];
+  const part = Array.isArray(parts) ? parts.at(-1) : undefined;
+  if (part?.kind !== "invalid_interaction" || part.state !== "committed" || part.turn_id !== turn.turn_id
+    || !turn.current_attempt_id || part.attempt_id !== turn.current_attempt_id || typeof part.preview !== "string") return reason;
+  const mismatch = /^(?:option [1-9][0-9]*: )?member channel_role cannot override its profile$/;
+  return part.preview.split("; ").every(line => mismatch.test(line))
+    ? "Channel role mismatch. Choose a matching profile and preview again. (invalid_pending_interaction)"
+    : reason;
+}
+
 export function parseTurnPartsMap(
   runtime: WebChatRuntime | null,
 ): Record<string, MainBotTurnPart[]> {
@@ -381,6 +396,7 @@ export function parseTurnPartsMap(
     if (!Array.isArray(list)) continue;
     result[turnId] = list
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .filter(item => item.kind !== "invalid_interaction")
       .map((item, idx) => {
         const rawPayload = (item.payload && typeof item.payload === "object"
           ? item.payload
@@ -512,7 +528,7 @@ export function buildRenderedTurns(
       messageId: msg.message_id,
       checkpointId: linkedTurn ? checkpointByTurn.get(linkedTurn.turn_id) : undefined,
       errorMessage: String(
-        linkedTurn?.terminal_reason || linkedMeta.error || linkedRec?.error_message || "",
+        terminalReason(runtime, linkedTurn) || linkedMeta.error || linkedRec?.error_message || "",
       ),
     });
   }
@@ -574,7 +590,7 @@ export function buildRenderedTurns(
       parts: processParts,
       usage: meta.usage as Record<string, unknown> | undefined,
       checkpointId: checkpointByTurn.get(turn.turn_id),
-      errorMessage: String(turn.terminal_reason || meta.error || turnRec.error_message || ""),
+      errorMessage: String(terminalReason(runtime, turn) || meta.error || turnRec.error_message || ""),
     });
   }
 

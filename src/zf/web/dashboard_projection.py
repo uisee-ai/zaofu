@@ -90,9 +90,15 @@ def read_dashboard(state_dir: Path, root: Path, config: ZfConfig | None, group: 
     fingerprint = store.quick_fingerprint(state_dir, root, config, scope=scope)
     existing = store.read_group(state_dir, group)
     if existing and existing[1].get("scope") != scope:
-        existing = None
+        # Some v6 projections included the empty default in the scope digest.
+        # Match the entire prior scope on a miss, then refresh using the canonical digest.
+        if (config is None or config.runtime.host_verification.browser_commands
+                or existing[1].get("scope") != store.scope_identity(
+                    state_dir, root, config, include_empty_browser_commands=True)):
+            existing = None
     key = (str(state_dir.resolve()), group)
-    fresh = bool(existing and existing[1].get("trigger_fingerprint") == fingerprint and not existing[1]["source_changed"]
+    fresh = bool(existing and existing[1].get("scope") == scope
+                 and existing[1].get("trigger_fingerprint") == fingerprint and not existing[1]["source_changed"]
                  and time.time() - existing[1]["built_at"] < store.refresh_seconds(group))
     job_state = {}
     if worker is not None:

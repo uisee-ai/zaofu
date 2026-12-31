@@ -8,13 +8,14 @@ import pytest
 
 from tests.test_plan_artifact_package import _package
 from zf.core.events import ZfEvent
+from zf.runtime.artifact_read_ledger import materialize_attempt_source_ref
 from zf.runtime.call_result_envelope import write_immutable_json_sidecar
 from zf.runtime.completed_task_replacements import completed_task_replacements, validate_completed_task_replacements
 from zf.runtime.plan_artifact_package import write_plan_artifact_package
 from zf.runtime.task_contract_snapshot import write_task_contract_snapshot
 
 
-def replacement_case(state, fault="", *, composed=False, retained=None, anchor=None, parallel=False, full=False):
+def replacement_case(state, fault="", *, composed=False, retained=None, anchor=None, parallel=False, full=False, project=None):
     events = []
     previous = {}
 
@@ -49,7 +50,14 @@ def replacement_case(state, fault="", *, composed=False, retained=None, anchor=N
         body = {"tasks": rows}
         if not full or fault == "bad_amend":
             body["amend"] = {} if fault == "bad_amend" else amended
-        task_map = sidecar(body)
+        if project and index == 1:
+            transport = project / "artifacts/plan/task_map.json"
+            transport.parent.mkdir(parents=True)
+            transport.write_text(json.dumps(body, indent=2))
+            task_map = materialize_attempt_source_ref(state_dir=state, project_root=project,
+                ref=transport.relative_to(project).as_posix(), source_id="initial-map")
+        else:
+            task_map = sidecar(body)
         package = _package(state, generation=generation_id)
         next(port for port in package["produced"] if port["logical_name"] == "task_map").update(
             ref=task_map["ref"], sha256=task_map["sha256"])
@@ -69,6 +77,8 @@ def replacement_case(state, fault="", *, composed=False, retained=None, anchor=N
                 "source_commit": base})
             ready.actor = "zf-cli"
             trigger = {"trigger_event_id": ready.id}
+        if project and index == 1:
+            trigger["task_map_ref"] = transport.relative_to(project).as_posix()
         event("task.pipeline.generation.admitted", {**binding, **trigger, "task_ids": ids,
               "task_dispatch_base_commits": {tid: base for tid in ids},
               "schema_version": "task-pipeline-generation.v1"})
@@ -162,6 +172,50 @@ def test_retained_dependency_rewrite_preserves_ambiguous_edges_for_refresh(fault
     else:
         original["task_id"] = "FINAL"
     assert _rebind_dependencies(original, current, replacements) == original
+
+
+@pytest.mark.parametrize("fault", [
+    "", "edited", "deleted", "tampered", "shadow", "digest", "escape", "wrong_name", "foreign", "untrusted",
+])
+def test_historical_project_task_map_uses_only_its_pinned_archive(tmp_path, fault):
+    project, state = tmp_path / "project", tmp_path / "elsewhere/runtime"
+    latest, events = replacement_case(state, project=project)
+    source = next(e for e in events if e.type == "task.pipeline.generation.admitted")
+    original = project / source.payload["task_map_ref"]
+    archive, = (state / "artifacts/attempt-inputs").glob("*-task_map.json")
+    assert original.read_bytes() == archive.read_bytes()
+    assert not (state / source.payload["task_map_ref"]).exists()
+    if fault == "edited":
+        original.write_text("{}")
+    if fault == "deleted":
+        original.unlink()
+    if fault == "tampered":
+        archive.write_text("{}")
+    if fault == "shadow":
+        shadow = state / source.payload["task_map_ref"]
+        shadow.parent.mkdir(parents=True)
+        shadow.write_text("{}")
+    if fault == "untrusted":
+        source.origin = "agent"
+    if fault == "foreign":
+        latest["workflow_run_id"] = "other"
+        source.payload["workflow_run_id"] = "other"
+    source.payload.update({
+        "digest": {"task_map_digest": source.payload["task_map_digest"][:16] + "0" * 48},
+        "escape": {"task_map_ref": "artifacts/../other/task_map.json"},
+        "wrong_name": {"task_map_ref": "artifacts/plan/another.json"},
+    }.get(fault, {}))
+    done = {"OLD", "X", "Y", "FINAL"}
+    if fault not in ("", "edited", "deleted"):
+        with pytest.raises(ValueError):
+            completed_task_replacements(state, events, latest, done)
+        return
+    proofs = completed_task_replacements(state, events, latest, done)
+    assert proofs["OLD"][0]["edges"] == {"OLD": ["X", "Y"]}
+    assert completed_task_replacements(state, events, latest, done) == proofs
+    validate_completed_task_replacements(state, events, {
+        **latest, "completed_task_ids": ["FINAL"], "superseded_task_ids": sorted(proofs),
+        "completed_task_replacements": proofs})
 
 
 @pytest.mark.parametrize("generation", ["g1", "g2", "g3"])

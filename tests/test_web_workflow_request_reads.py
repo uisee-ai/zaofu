@@ -94,8 +94,14 @@ def test_start_failure_is_scoped_to_the_current_invocation_and_retry(tmp_path, m
     second = emit("workflow.invoke.requested", **identity)
     emit("runtime.start.failed", first)
     assert not lifecycle()["runtime_start_failed"]
-    emit("runtime.start.failed", second)
-    assert lifecycle()["runtime_start_failed"]
+    emit("runtime.start.failed", second, reason="project runtime exited before readiness (exit_code=23); inspect /private/start.log")
+    legacy = lifecycle()
+    assert legacy["runtime_start_failed"] and legacy["runtime_start_exit_code"] == 23
+    assert "/private" not in json.dumps(legacy)
+    emit("runtime.start.failed", second, exit_code=True, reason="untrusted (exit_code=1)", log_ref="/private")
+    invalid = lifecycle()
+    assert invalid["runtime_start_exit_code"] is None
+    assert "/private" not in json.dumps(invalid)
     emit("run.admission.admitted", **identity)
     assert not lifecycle()["runtime_start_failed"]
 

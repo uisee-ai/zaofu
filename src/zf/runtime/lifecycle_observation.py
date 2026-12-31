@@ -136,6 +136,7 @@ class LifecycleObservationMixin:
                 "type": e.type,
                 "task_id": e.task_id or "",
                 "actor": e.actor or "",
+                **({"origin": e.origin} if e.origin else {}),
             }
             for e in recent
         ]

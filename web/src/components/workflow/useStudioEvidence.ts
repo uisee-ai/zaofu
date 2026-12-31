@@ -42,10 +42,24 @@ const empty: { spans: AttemptRef[]; endings: EventRecord[]; loading: boolean; li
   limited: false,
 };
 
+// Some PRD requests have no task until the kernel accepts the invocation.
+// The verified timeline supplies display context only. Review attempts must
+// still match their live operation in this run.
+function invocationRoot(graph: StudioGraph) {
+  const roots = new Set<string>();
+  for (const e of graph.timeline) {
+    if (e.type !== "workflow.invoke.accepted" || e.origin !== "kernel" || !e.task_id || !e.id
+      || !Number.isSafeInteger(e.seq) || e.seq <= 0 || e.seq > graph.scope.source_seq
+      || (e.workflow_run_id && e.workflow_run_id !== graph.scope.run_id)) continue;
+    roots.add(e.task_id);
+  }
+  return roots.size === 1 ? [...roots][0] : "";
+}
+
 // Never infer attempt identity from timestamps or task order. Incomplete
 // snapshots and older servers still use the independent Loop/trace readers.
 function pairedAttempts(
-  events: StudioGraph["timeline"], graph: StudioGraph, parent: string, hasChildren: boolean,
+  events: StudioGraph["timeline"], graph: StudioGraph, parent: string, hasChildren: boolean, inferredRoot: boolean,
 ): typeof empty | undefined {
   const run = graph.scope.run_id;
   const latestByTask = new Map<string, string>();
@@ -110,7 +124,7 @@ function pairedAttempts(
     if (!e.task_id) return true;
     const status = statuses.get(e.task_id);
     if (status === undefined && (!hasChildren || e.task_id !== parent)) return true;
-    if (e.task_id === parent && (parallel || e.running_operation_start_id)) {
+    if (e.task_id === parent && (inferredRoot || parallel || e.running_operation_start_id)) {
       return !e.running_operation_start_id || (status !== undefined && status !== "todo" && !activeStatus(status))
         || !reviews.delete(e.running_operation_start_id);
     }
@@ -122,7 +136,8 @@ function pairedAttempts(
 
 // The parent is keyed by project, request, run and revision. Keep immutable
 // event reads across refreshes, never across a change of run.
-export function useStudioEvidence(project: string, root: string, graph: StudioGraph) {
+export function useStudioEvidence(project: string, boundRoot: string, graph: StudioGraph) {
+  const root = useMemo(() => boundRoot || invocationRoot(graph), [boundRoot, graph]);
   const [trace, setTrace] = useState(empty);
   const [history, setHistory] = useState<PlanHistory>();
   const [pending, setPending] = useState(true);
@@ -135,7 +150,7 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
     const attempts = timeline.filter(e => e.type === "task.attempt.started" || attemptEnd(e.type));
     const hasChildren = attempts.some(e => e.task_id !== root);
     return {
-      paired: pairedAttempts(attempts, graph, root, hasChildren),
+      paired: pairedAttempts(attempts, graph, root, hasChildren, !boundRoot),
       // Older Studio headers carried attempt IDs but no binding proof. A
       // timestamp-only Loop entry cannot independently verify their leases.
       requireTrace: attempts.some(e => e.attempt_id || e.attempt_conflict),
@@ -147,7 +162,7 @@ export function useStudioEvidence(project: string, root: string, graph: StudioGr
       childStarts: attempts.filter(e => (!hasChildren || e.task_id !== root) && e.type === "task.attempt.started"),
       terminalTypes: unique(attempts.filter(e => e.type !== "task.attempt.started").map(e => e.type)).sort().join(","),
     };
-  }, [graph, root, run, timeline]);
+  }, [graph, boundRoot, root, run, timeline]);
   const fallback = !paired;
   useEffect(() => {
     if (!fallback) return;

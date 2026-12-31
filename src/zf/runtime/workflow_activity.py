@@ -293,8 +293,7 @@ def project_workflow_activity(events: list[ZfEvent], run: str, *, admission=None
                   if c["status"] in {"action_planned", "applied", "diagnosing", "verifying"}
                   and not c.get("diagnosis_delivered_event_id")]
     waits = (owner_waits(events, run_id=run, admission=admission)
-             if status in {"running", "paused"} and any(
-                 e.type in {"human.escalate", "provider.failure.detected"} for e in scoped) else [])
+             if status in {"running", "paused"} else [])
     held = {m["operation_id"] for w in waits for m in w.get("provider", {}).get("members", [])}
     if held:
         active = [key for key in active if key not in held]

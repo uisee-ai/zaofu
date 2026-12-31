@@ -4,12 +4,12 @@ import { studioFixture } from "./workflowStudio.fixture";
 
 test.use({ viewport: { width: 1460, height: 890 }, locale: "en-US" });
 
-async function openStudio(page: Page, { mismatch, graphReady, waitReason, provider, tracePair, fixture = studioFixture() }: {
-  mismatch?: boolean; tracePair?: boolean; graphReady?: Promise<void>; waitReason?: string; provider?: boolean; fixture?: ReturnType<typeof studioFixture>;
+async function openStudio(page: Page, { mismatch, graphReady, waitReason, provider, tracePair, root = "ROOT", fixture = studioFixture() }: {
+  root?: string; mismatch?: boolean; tracePair?: boolean; graphReady?: Promise<void>; waitReason?: string; provider?: boolean; fixture?: ReturnType<typeof studioFixture>;
 } = {}) {
   const spy = await installWorkspacePages(page);
   const { project, request, run, loop, graph, records, extra, ending } = fixture;
-  const result = { request_id: request, kind: "prd", task_id: "ROOT", status: "completed", revision: 1,
+  const result = { request_id: request, kind: "prd", task_id: root, status: "completed", revision: 1,
     run_id: run, proposal_digest: "dg", objective: "Review workflow", updated_at: ending.ts };
   await page.route("**/workflow-requests?observations=true", route => route.fulfill({ json: { items: [result] } }));
   await page.route("**/workflow-requests/" + request, route => route.fulfill({ json: {
@@ -690,3 +690,40 @@ for (const terminal of ["superseded", "deadlettered"]) {
     await expect(page.getByTitle("Incomplete data, retry")).toHaveCount(0);
   });
 }
+
+test("a kernel invocation identifies a missing request root only for a bound live review", async ({ page }, info) => {
+  const fixture = projectedStudio();
+  const { graph, run } = fixture;
+  const attempt = graph.timeline.shift()!;
+  const invoke = { id: "invoke", type: "workflow.invoke.accepted", seq: 19, task_id: "ROOT",
+    origin: "kernel", ts: attempt.ts, payload: {} };
+  attempt.seq = graph.scope.head_seq = graph.scope.source_seq = 20;
+  attempt.running_operation_start_id = "op-review";
+  graph.timeline.push(invoke, attempt);
+  const op = { id: "operation:review", kind: "operation", status: "running", label: "Review", views: [],
+    data: { workflow_run_id: run, task_id: "ROOT", started_event_id: "op-review" } };
+  graph.nodes.push(op);
+  const { writes } = await openStudio(page, { fixture, root: "" });
+  const retry = page.getByTitle("Incomplete data, retry");
+  await expect(page.getByTestId("workflow-studio")).toBeVisible();
+  await expect(page.getByText("Loading evidence")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("live-review.png") });
+  await expect(retry).toHaveCount(0);
+
+  op.data.workflow_run_id = "other";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  op.data.workflow_run_id = run;
+  delete attempt.running_operation_start_id;
+  await page.reload();
+  await expect(retry).toBeVisible();
+  attempt.running_operation_start_id = "op-review";
+  invoke.origin = "external";
+  await page.reload();
+  await expect(retry).toBeVisible();
+  invoke.origin = "kernel";
+  graph.timeline.push({ ...invoke, id: "conflicting", task_id: "B" });
+  await page.reload();
+  await expect(retry).toBeVisible();
+  expect(writes).toEqual([]);
+});

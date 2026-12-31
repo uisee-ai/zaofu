@@ -87,11 +87,14 @@ def _references(value, context) -> set[str]:
     return paths
 
 
-def _cache_key(context, project_id, request_id, request, as_of, *,
+def _cache_key(context, project_id, request_id, request, as_of, *, default_project_id,
                structure_only=False, structure_node_id=None, execution_only=False, studio=False):
     identity_parts = [str(context.project_root.resolve()), project_id, request_id,
                       request.get("run_id"), request.get("revision"),
                       request.get("proposal_digest"), as_of]
+    # Only invalidate alias-bound snapshots, including ETags predating alias resolution.
+    if request.get("project_id") == "default" and project_id == default_project_id:
+        identity_parts.append("resolved-default-v1")
     if structure_node_id is not None:
         identity_parts.extend(["structure-node-v1", structure_node_id])
     elif execution_only:
@@ -109,11 +112,12 @@ def _side_fingerprint(context, dependencies, request_id, config_fingerprint):
     return hashlib.sha256((config_fingerprint + files).encode()).hexdigest()
 
 
-def load_structure_snapshot(context, project_id, request_id, as_of, generation):
+def load_structure_snapshot(context, project_id, request_id, as_of, generation, *, default_project_id: str):
     request = load_workflow_request(context.state_dir, request_id)
     if not request:
         return None
-    key = _cache_key(context, project_id, request_id, request, as_of, structure_only=True)
+    key = _cache_key(context, project_id, request_id, request, as_of, structure_only=True,
+                     default_project_id=default_project_id)
     source = read_model.get_cached_projection(context.state_dir, key + ":source")
     if not source or source.get("generation") != generation:
         return None
@@ -134,7 +138,7 @@ def structure_snapshot_is_current(context, request_id, snapshot):
 
 
 def read_workbench_projection(context, project_id: str, request_id: str, as_of: int,
-                              detail: Callable, *, if_none_match: str | None = None,
+                              detail: Callable, *, default_project_id: str, if_none_match: str | None = None,
                               structure_only: bool = False,
                               structure_node_id: str | None = None,
                               execution_only: bool = False, studio: bool = False,
@@ -142,7 +146,7 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
     request = load_workflow_request(context.state_dir, request_id)
     if not request:
         return JSONResponse({"ok": False, "status": "not_found"}, status_code=404)
-    key = _cache_key(context, project_id, request_id, request, as_of,
+    key = _cache_key(context, project_id, request_id, request, as_of, default_project_id=default_project_id,
                      structure_only=structure_only, structure_node_id=structure_node_id,
                      execution_only=execution_only, studio=studio)
     if event_snapshot is not None:
@@ -243,9 +247,10 @@ def read_workbench_projection(context, project_id: str, request_id: str, as_of: 
                     inputs = read_structure_sources(context, body, as_of=as_of, all_events=events)
                 else:
                     inputs = read_workbench_sources(context, body, as_of=as_of, all_events=events, studio=studio)
-                # Imported/legacy Requests can omit project_id. The resolved API
-                # route still binds the snapshot to the project being inspected.
-                if not inputs["scope"].get("project_id"):
+                # Leave the approved origin intact. Only the resolved server default
+                # can project the alias, including for historical request revisions.
+                source_project = inputs["scope"].get("project_id")
+                if not source_project or (source_project == "default" and project_id == default_project_id):
                     inputs["scope"]["project_id"] = project_id
                 from zf.web.projections.workflow_team_sources import read_stage_team_inputs
                 team_refs = []

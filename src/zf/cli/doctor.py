@@ -46,6 +46,13 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                           help="Probe a task prerequisite without changing sandbox permissions")
     provider.set_defaults(func=_run_provider)
 
+    execution = sub.add_parser("execution", help="Probe Main, Codex and project execution prerequisites")
+    execution.add_argument("--path", type=Path, default=Path("zf.yaml"), help="Trusted project configuration")
+    execution.add_argument("--require-browser", action="store_true",
+                           help="Require a protected, preauthorized browser container checker")
+    execution.add_argument("--json", action="store_true", dest="as_json")
+    execution.set_defaults(func=_run_execution)
+
     sidecar = sub.add_parser("sidecar", help="Check sidecar refs referenced by events")
     sidecar.add_argument("--json", action="store_true", dest="as_json")
     sidecar.add_argument("--no-orphans", action="store_true", help="Skip orphan sidecar scan")
@@ -213,6 +220,52 @@ def _run_panes(args: argparse.Namespace) -> int:
     for issue in issues:
         print(f"  - {issue}")
     return 1
+
+
+def _run_execution(args: argparse.Namespace) -> int:
+    """Report independent launch prerequisites, never an acceptance verdict."""
+    from zf.runtime.execution_preflight import environment_blockers
+    from zf.web.project_sandbox import probe_project_sandbox
+
+    shell_ok, detail = probe_project_sandbox()
+    provider = _codex_provider_preflight()
+    issues = list(provider["issues"])
+    if not shell_ok:
+        issues.append(f"Main project shell: {detail}")
+    browser = "unknown"
+    try:
+        path = args.path.resolve(strict=True)
+        config = load_config(path)
+        blockers = environment_blockers(config, project_root=path.parent, check_tools=True)
+        issues.extend(row["message"] for row in blockers)
+        if config.runtime.host_verification.browser_commands:
+            browser = "blocked" if blockers else "ready"
+        elif args.require_browser:
+            browser = "missing"
+            issues.append("Configure runtime.host_verification.browser_commands with a protected, "
+                          "approved checker and a pinned image before browser acceptance.")
+        else:
+            browser = "not_configured"
+    except (ConfigError, ValueError, OSError) as exc:
+        issues.append(f"Project execution configuration: {exc}")
+    report = {
+        "ok": shell_ok and provider["ok"] and not issues,
+        "project_shell": {"ok": shell_ok, "diagnostic": "" if shell_ok else detail},
+        "provider": provider,
+        "browser": {"status": browser, "required": args.require_browser},
+        "qualification": "execution_prerequisites_only",
+        "issues": issues,
+    }
+    if args.as_json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(f"Main project shell: {'ready' if shell_ok else 'blocked'}")
+        print(f"Codex: {'ready' if provider['ok'] else 'blocked'}")
+        print(f"Browser container: {browser}")
+        for issue in issues:
+            print(f"  - {issue}")
+        print("Checked execution prerequisites only. No project command or model was run.")
+    return 0 if report["ok"] else 1
 
 
 def _run_provider(args: argparse.Namespace) -> int:

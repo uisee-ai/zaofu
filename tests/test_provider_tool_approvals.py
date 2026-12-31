@@ -255,3 +255,19 @@ def test_patch_approval_only_prepares_missing_parents_after_allow(tmp_path, answ
     assert review.approve("t", "item/fileChange/requestApproval", params) is (answer == "allow")
     assert target.parent.is_dir() is (answer == "allow")
     assert not target.exists()
+
+
+def test_recreated_store_cannot_inherit_a_session_grant(tmp_path):
+    broker = ToolApprovalBroker()
+    prompts = []
+    for name, decision in (("original", "allow_session"), ("replacement", "decline")):
+        store, _, args = _start(tmp_path / name)
+
+        def answer(item):
+            prompts.append(item["interaction_id"])
+            store.answer_interaction(item["interaction_id"], revision=1, response={"decision": decision})
+            broker.resolve(item["interaction_id"], {})
+
+        result = broker.request_and_wait(**args, on_created=answer)
+        assert result["decision"] == ("allow" if name == "original" else "deny")
+    assert len(prompts) == 2

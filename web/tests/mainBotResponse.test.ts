@@ -181,4 +181,33 @@ for (const state of ["running", "waiting_input", "failed", "cancelled", "interru
   assert(showResponseActivity({state, parts: []}), "keep actionable status without tool details: " + state);
 }
 
+
+const contractCode = "invalid_pending_interaction";
+const roleFailure = "member channel_role cannot override its profile";
+const invalidPart = {
+  kind: "invalid_interaction", state: "committed", turn_id: "t1", attempt_id: "attempt1",
+  preview: `option 1: ${roleFailure}; option 2: ${roleFailure}`, payload: { content: "private payload" },
+};
+for (const messages of [[user], [user, firstReply]]) {
+  const renderFailure = (part: Record<string, unknown> | null, reason = contractCode) => {
+    const turns = project({ ...history, messages,
+      turns: [{ ...row, state: "failed", current_attempt_id: "attempt1", terminal_reason: reason }],
+      turn_parts: part ? { t1: [part] } : {},
+    });
+    const reply = turns.find(turn => turn.turnId === row.turn_id && turn.role === "assistant");
+    assert(reply?.state === "failed", "a rejected proposal stays failed");
+    assert(!JSON.stringify(reply).includes("private") && !JSON.stringify(reply).includes(roleFailure),
+      "invalid interaction drafts and raw validation errors never become visible process parts");
+    return reply.errorMessage;
+  };
+  const hint = renderFailure(invalidPart);
+  assert(hint?.includes(contractCode) && hint.includes("matching profile"), "the role mismatch explains recovery and retains its code");
+  for (const part of [null, { ...invalidPart, attempt_id: "stale" }, { ...invalidPart, turn_id: "other" },
+    { ...invalidPart, state: "streaming" }, { ...invalidPart, preview: invalidPart.preview + "; private error" },
+    { ...invalidPart, preview: "unrelated reason" }]) {
+    assert(renderFailure(part) === contractCode, "unverified errors cannot claim a role mismatch");
+  }
+  assert(renderFailure(invalidPart, "cancelled") === "cancelled", "another terminal code remains authoritative");
+}
+
 console.log("mainBotResponse.test.ts OK");

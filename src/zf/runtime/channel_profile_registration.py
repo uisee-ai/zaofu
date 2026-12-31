@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 
-from zf.core.config.loader import load_config
+from zf.core.config.loader import ConfigError, load_config
 from zf.core.config.schema import ChannelAgentProfileConfig
 from zf.core.security.redaction import redact_text
 from zf.core.skills.provenance import resolve_builtin_skill_source, resolve_skill_source
@@ -145,15 +145,17 @@ def add_profile_yaml(text: str, profile_id: str, profile: dict[str, Any]) -> str
         addition = {"agent_profiles": addition}
     if not channel:
         addition = {"channel": addition}
-    if node.flow_style or not node.value:
-        current = yaml.safe_load(text[node.start_mark.index:node.end_mark.index]) or {}
-        current.update(addition)
-        indent = node.start_mark.column
-        body = yaml.safe_dump(current, allow_unicode=True, sort_keys=False).rstrip()
-        rendered = "\n" + "\n".join(" " * indent + line for line in body.splitlines()) + "\n"
-        return text[:node.start_mark.index] + rendered + text[node.end_mark.index:]
+    if node.flow_style:
+        # Keep inline parents, comments and existing entries byte-for-byte.
+        pos = node.value[0][0].start_mark.index if node.value else node.end_mark.index - 1
+        entry = json.dumps(addition, ensure_ascii=False)[1:-1]
+        return text[:pos] + entry + (", " if node.value else "") + text[pos:]
     indent = node.value[0][0].start_mark.column
+    # A block ends at the next token, after its indentation. At EOF the
+    # column can instead belong to the last value, which may lack a newline.
     pos = node.end_mark.index
+    if pos < len(text):
+        pos -= node.end_mark.column
     body = yaml.safe_dump(addition, allow_unicode=True, sort_keys=False)
     rendered = "".join(" " * indent + line + "\n" for line in body.rstrip().splitlines())
     return text[:pos] + ("\n" if pos and text[pos-1] != "\n" else "") + rendered + text[pos:]
@@ -183,9 +185,11 @@ def register_profile(service: Any, *, requested: Any, action: str,
                            extra={"profile_id": payload["profile_id"], **result})
         return {"ok": True, "status": "registered_and_admitted" if payload.get("channel_id") else "registered",
                 "profile_id": payload["profile_id"], "event_id": event.id, **result}
-    except (ValueError, OSError, KeyError, TypeError) as exc:
+    except (ValueError, OSError, KeyError, TypeError, ConfigError, yaml.YAMLError) as exc:
+        reason = ("Profile YAML validation failed. Check zf.yaml and the proposed profile."
+                  if isinstance(exc, (ConfigError, yaml.YAMLError)) else str(exc))
         return service._failed(requested=requested, action=action, requested_action=requested_action,
-                               task_id=requested.task_id, reason=str(exc), status_code=409,
+                               task_id=requested.task_id, reason=reason, status_code=409,
                                status="profile_registration_failed")
 
 

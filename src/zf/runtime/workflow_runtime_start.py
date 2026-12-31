@@ -228,7 +228,7 @@ def _monitor_start(child: subprocess.Popen, start: ZfEvent, state_dir: Path, con
             reason = f"project runtime exited before readiness (exit_code={code}); inspect {start.payload['log_ref']}"
             EventWriter(log).emit("runtime.start.failed", actor="kernel", causation_id=start.causation_id,
                                   payload={**start.payload, "start_event_id": start.id,
-                                           "status": "failed", "reason": reason})
+                                           "status": "failed", "exit_code": code, "reason": reason})
 
 
 def ensure_project_runtime(
@@ -324,6 +324,8 @@ def ensure_project_runtime(
                         "launched": launched, "log_ref": str(log_path)}
             code = child.poll() if child is not None else None
             if code is not None or not _process_identity(pid):
+                if code is not None:
+                    details["exit_code"] = code
                 reason = f"project runtime exited before readiness (exit_code={code}); inspect {log_path}"
                 status = "failed"
                 break

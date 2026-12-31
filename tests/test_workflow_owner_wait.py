@@ -170,3 +170,39 @@ def test_owner_notices_use_only_their_admitted_context(tmp_path):
     assert [row["reason"] for row in owner_waits([start(), failed, gate, admitted, decision])] == [
         "Repair infrastructure", "Decision needed",
     ]
+
+
+def test_final_judge_hold_has_one_read_only_route_in_all_projections(tmp_path):
+    from zf.web.projections import read_model
+
+    binding = dict(target_commit="abc", task_map_generation="g1", pdd_id="parent")
+    hold = event("goal.closure.blocked", "hold", recommended_action="human",
+                 summary="Check browser receipts", **binding)
+    alert = event("runtime.attention.needed", "alert", cause="hold", human_action_required=True,
+                  failure_class="goal_closure_blocked", owner_route="run_manager", **binding)
+    rows = [start(), hold, alert, alert]
+    inbox = build_operator_inbox(tmp_path, rows)
+    assert inbox["summary"]["workflow_waits"] == 1
+    assert not inbox["pending"]
+    wait, = inbox["workflow_waits"]
+    assert wait["request_id"] == "req" and wait["event_id"] == "alert"
+    assert wait["reason"] == "Check browser receipts" and wait["next_step"] == "inspect_evidence"
+    assert "decision_token" not in wait and "actions" not in wait
+    activity, _ = project_workflow_activity(rows, "R")
+    assert activity["phase"] == "waiting_human" and activity["owner_waits"] == [wait]
+    log = EventLog(tmp_path / "events.jsonl")
+    for row in rows[:-1]:
+        log.append(row)
+    assert read_model.operator_inbox(tmp_path)["workflow_waits"] == [wait]
+    for kind in ("run.cancelled", "flow.goal.closed", "goal.closure.superseded",
+                 "goal.closure.synthesized", "task_map.ready"):
+        assert not owner_waits([*rows, event(kind, "new")])
+    assert not owner_waits([start(), alert])
+    assert not owner_waits([hold, alert])
+    alert.payload["target_commit"] = "other"
+    assert not owner_waits(rows)
+    alert.payload.update(target_commit="abc", human_action_required=False)
+    assert not owner_waits(rows)
+    alert.payload["human_action_required"] = True
+    alert.origin = "worker"
+    assert not owner_waits(rows)

@@ -619,10 +619,17 @@ def bind_product_acceptance_report(
         validate_product_acceptance_report(report, spec=spec, expected=expected)
         verification_verdict = str(result.get("verdict") or "")
         product_verdict = str(report.get("verdict") or "")
+        if "measurement_source" in report and not (
+            independent and verification_verdict == "passed"
+            and _mapping(spec.get("independent_checks")).get("browser_url")
+        ):
+            raise ProductAcceptanceError("measurement_source is reserved for an admitted browser Reader")
         if independent and verification_verdict == "passed":
-            from zf.runtime.product_acceptance_agent import validate_independent_checks
+            from zf.runtime.product_acceptance_agent import bind_measurement_refs, validate_independent_checks
             validate_independent_checks(report, spec, operation, expected, state_dir=Path(state_dir),
                                         events=events() if callable(events) else events)
+            if "measurement_source" in report:
+                bind_measurement_refs(result, report)
         elif not independent and "independent_checks" in report:
             raise ProductAcceptanceError("Only the independent product Reader may submit independent_checks")
         if verification_verdict == "passed" and product_verdict != "passed":

@@ -126,6 +126,17 @@ def test_inbox_and_alternate_ship_paths_respect_the_pending_candidate(tmp_path):
     response = client.post(URL, json={**view, "acknowledged": True, "evidence": "AC-05"}, headers=HEADERS)
     assert response.status_code == 200
     assert not pending_delivery_reviews(runtime.event_log.read_all())
+    from zf.runtime.operator_inbox import build_operator_inbox
+
+    events = runtime.event_log.read_all()
+    inbox = build_operator_inbox(runtime.state_dir, events)
+    resolved, = [v for v in inbox["items"] if v["id"] == item["id"]]
+    assert resolved["status"] == "approved" and not resolved["actions"]
+    assert resolved["resolved_event_id"] == response.json()["approval_event_id"]
+    assert resolved not in inbox["pending"]
+    approval = next(e for e in events if e.id == resolved["resolved_event_id"])
+    approval.payload["target_commit"] = "wrong"
+    assert not any(v["id"] == item["id"] for v in build_operator_inbox(runtime.state_dir, events)["items"])
     runtime.config.runtime.git.ship_target_branch = "other"
     reconcile_run_goal_completion(runtime)
     assert _git(tmp_path, "rev-parse", "main") == base

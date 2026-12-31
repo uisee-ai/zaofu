@@ -71,3 +71,30 @@ test("Workflow keeps provider, status, readable mobile nodes and an explicit ful
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(writes).toEqual([]); expect(errors).toEqual([]);
 });
+
+test("Inbox separates a blocked final review from historical approvals", async ({ page }, info) => {
+  const { writes, errors } = await installWorkspacePages(page);
+  const item = {id:"plan:second", plan_id:"second", kind:"plan_approval", status:"approved",
+    title:"Plan Ready", summary:"Review browser scope", created_ts:"2026-12-31T12:01:22Z",
+    resolved_ts:"2026-12-31T12:03:24Z", resolved_event_id:"decision2", actions:[]};
+  await page.route("**/operator/inbox*", route => route.fulfill({json:{
+    schema_version:"operator-inbox.v3", summary:{total:1, pending:0, workflow_waits:1, unread:0},
+    items:[item], pending:[], workflow_waits:[{
+      event_id:"wait", run_id:"r1", request_id:"w1", task_id:"T1", owner:"run_manager",
+      reason:"Check both browser measurements", next_step:"inspect_evidence",
+    }],
+  }}));
+  await page.goto("/?project=ui-review&page=inbox");
+  const hold = page.getByTestId("workflow-waits");
+  await expect(hold).toContainText("Check both browser measurements");
+  await expect(hold.getByRole("link")).toHaveAttribute("href", /request=w1&expected_run=r1/);
+  await page.screenshot({path:info.outputPath("inbox-wait.png")});
+  await page.getByRole("button", { name: "Resolved", exact: true }).click();
+  const detail = page.getByTestId("approval-card");
+  await expect(detail).toContainText("decision2");
+  await expect(detail).not.toContainText("Plan Ready");
+  await expect(detail.getByRole("button", { name:"Approve", exact:true })).toHaveCount(0);
+  await page.screenshot({path:info.outputPath("inbox-receipt.png")});
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

@@ -109,6 +109,8 @@ def run_isolated(root: Path, fd: int, command: str, *, writable: bool, state: Pa
     try:
         argv = sandbox_argv(root, fd, writable=writable, state=state)
     except OSError:
+        if sys.platform == "linux" and not Path("/usr/bin/bwrap").is_file():
+            return False, f"Project isolation unavailable. Missing /usr/bin/bwrap. No command ran. {HOST_CHECK}"
         return False, f"Project isolation unavailable. No command ran. {HOST_CHECK}"
     argv += ["--", "/bin/bash", "--noprofile", "--norc", "-c", command]
     env = sandbox_env()
@@ -128,17 +130,21 @@ def run_isolated(root: Path, fd: int, command: str, *, writable: bool, state: Pa
     return result.returncode == 0, f"Exit {result.returncode}\n{body}"
 
 
-def check_project_sandbox() -> bool:
+def probe_project_sandbox() -> tuple[bool, str]:
     """Probe the same read-only shell as Main Agent without opening a user's project."""
     if sys.platform != "linux":
-        return False
+        return False, "Project isolation requires Linux bubblewrap."
     try:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             with pinned(root) as fd:
-                ok, detail = run_isolated(root, fd, "true", writable=False, state=root.parent, timeout=5)
+                return run_isolated(root, fd, "true", writable=False, state=root.parent, timeout=5)
     except (OSError, ValueError) as exc:
-        ok, detail = False, str(exc)
+        return False, str(exc)
+
+
+def check_project_sandbox() -> bool:
+    ok, detail = probe_project_sandbox()
     if not ok:
         print(detail.removesuffix(HOST_CHECK).rstrip(), file=sys.stderr)
     return ok
