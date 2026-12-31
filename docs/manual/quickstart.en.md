@@ -35,8 +35,8 @@ Agents use model quota and can run commands and edit files with the permissions 
 Check the branch and assistant, then select **Open** or **Initialize & Open**. Initialization can add configuration, role instructions and Git hooks.
 Skip to step 3 and ask a question about your own project. The commands below are for a new example repository only.
 
-**To follow the video**, start in the ZaoFu installation directory and keep using the same Bash terminal.
-These commands create a separate temporary Git repository. The video uses ZaoFu as the display name. This guide uses Notes to distinguish the example from the installation.
+**To try the Notes example**, start in the ZaoFu installation directory and keep using the same Bash terminal.
+These commands save the installation path and create a separate temporary Git repository for Notes.
 
 ```bash
 export ZAOFU_ROOT="$PWD"
