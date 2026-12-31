@@ -47,14 +47,33 @@ export function replayPoints(view: LoopViewProjection): ReplayPoint[] {
 // A frame number can change on refresh. Restore only a proven record in the same run.
 export function replayIdentity(point?: ReplayPoint) {
   if (!point) return "";
+  // A stage summarizes its latest observation. Time and status change as the run advances.
+  if (point.kind === "stage") return JSON.stringify([point.kind, point.stage]);
   if (point.kind === "attempt") return JSON.stringify([point.kind, point.task, point.stage, point.attemptId]);
   return JSON.stringify([point.kind, point.stage, point.seq, point.time, point.status]);
 }
 
+// Earlier stage links stored [kind, stage, null, last_ts_ms, last_status].
+// Normalize only that exact shape. Attempt and condition links still pin their own records.
+export function replayBookmark(saved: string) {
+  if (!saved.startsWith('["stage",')) return saved;
+  try {
+    const parts: unknown = JSON.parse(saved);
+    if (Array.isArray(parts) && parts.length === 5 && typeof parts[1] === "string" && parts[1]
+        && parts[2] === null && Number.isSafeInteger(parts[3]) && typeof parts[4] === "string") {
+      return JSON.stringify(["stage", parts[1]]);
+    }
+  } catch {
+    // Leave malformed input unmatched.
+  }
+  return saved;
+}
+
 export function savedFrameIndex(points: ReplayPoint[], saved: string) {
+  const bookmark = replayBookmark(saved);
   let match: number | null = null;
   for (let i = 0; i < points.length; i++) {
-    if (replayIdentity(points[i]) !== saved) continue;
+    if (replayIdentity(points[i]) !== bookmark) continue;
     if (match !== null) return null;
     match = i;
   }

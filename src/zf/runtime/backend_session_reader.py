@@ -149,6 +149,12 @@ class UsageReport:
     registered_first_turn: tuple[str, float] | None = None
     """First and only native turn and its start time, for exclusive session accounting."""
 
+    registered_prompt: tuple[str, float, str] | None = None
+    """Turn, native start and exact input digest for registered accounting only."""
+
+    registered_input_unverified: bool = False
+    """A present but unusable input cannot fall back to session-only matching."""
+
 
 # Claude 4.x large-context models report a 1M context window. The 200k
 # default fallback otherwise mis-flags a healthy worker (e.g. 247k tokens on
@@ -685,8 +691,7 @@ def read_role_usage(reader: BackendSessionReader, path: Path, *, state: Path, ro
         if scoped_rollout(state, role.instance_id, session, path):
             return reader.read_latest_usage(path, fallback_window=role.context_window_tokens,
                                             registered_rollout=(state, role.instance_id, session))
-        if (role.role_kind == "reader" and role.lifecycle.reader_context_scope == "dispatch"
-                and path.is_absolute() and ".." not in path.parts and native_uuid(session)
+        if (role.role_kind == "reader" and path.is_absolute() and ".." not in path.parts and native_uuid(session)
                 and re.fullmatch(rf"rollout-\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}-\d{{2}}-\d{{2}}-{session}\.jsonl", path.name)):
             registered = reader.read_latest_usage(path, fallback_window=role.context_window_tokens,
                                                   registered_session=session)

@@ -16,6 +16,7 @@ from typing import Any
 from zf.core.events.factory import build_event_signer
 from zf.core.events.model import ZfEvent
 from zf.core.events.segments import iter_event_records, list_event_segments
+from zf.runtime.sdlc_graph_timeline import STUDIO_ATTEMPT_EVENTS
 
 LOOP_VIEW_SOURCE_FIELD = "_loop_view_source_fingerprint"
 _SOURCE_SCHEMA = "loop-view-source.v1"
@@ -155,9 +156,11 @@ def _read_metric_events(state_dir: Path, config=None) -> list[tuple[int, ZfEvent
         full = dict(events(state_dir, full=True, config=config, types=(
             "task.superseded", "flow.discovery.child.failed", "dev.blocked",
             "run.goal.started", "run.goal.completed",
-            "task.attempt.started", "task.attempt.succeeded", "task.attempt.failed",
-            "task.attempt.deadlettered", "task.attempt.superseded", "task_map.admitted",
+            *sorted(STUDIO_ATTEMPT_EVENTS), "task_map.admitted",
         )))
+        # A receipt alone cannot prove that the kernel admitted the result.
+        if any(e.payload.get("reconciled_shadow_expiry") is True for e in full.values()):
+            full.update(events(state_dir, full=True, config=config, types=("workflow.operation.settled",)))
         return [(seq, full.get(seq, event)) for seq, event in rows]
     except sqlite3.DatabaseError:
         # A disposable cache must not erase canonical Loop data when corrupt.

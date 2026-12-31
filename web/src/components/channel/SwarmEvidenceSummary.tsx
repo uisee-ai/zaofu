@@ -1,3 +1,4 @@
+import { ReplyFiles } from "../main-bot/TurnDiffSummary";
 import { MarkdownText } from "../agent-session/MarkdownText";
 import { useTeamText } from "../main-bot/useAgentTeam";
 import type { Board } from "./SwarmBoard";
@@ -35,6 +36,10 @@ function boardEvidence(board: Board) {
   return {records, history};
 }
 
+export function SwarmMarkdown({content}: {content: string}) {
+  return <ReplyFiles><MarkdownText className="swarm-markdown" content={content} /></ReplyFiles>;
+}
+
 export function SwarmEvidenceSummary({board}: {board: Board}) {
   const l = useTeamText();
   const {records, history} = boardEvidence(board);
@@ -56,7 +61,7 @@ export function SwarmEvidenceSummary({board}: {board: Board}) {
     },
   );
   return <>
-    <MarkdownText content={text} />
+    <SwarmMarkdown content={text} />
     {Array.from(records, ([ref, row]) => {
       const label = labels.get(ref) ?? (row.stage === "team_verify"
         ? l("组合测试", "Combined test") : l("独立测试", "Independent test"));

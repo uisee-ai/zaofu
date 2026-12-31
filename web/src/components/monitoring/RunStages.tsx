@@ -2,7 +2,7 @@ import { PagedRows } from "./PagedRows";
 import { useEffect, useRef } from "react";
 import { ChevronDown, ChevronRight, GitBranch, RotateCcw, Flag } from "lucide-react";
 import type { LoopViewProjection, LoopEvidence } from "../../api/types";
-import { replayEdges, replayIdentity, replayPoints, type ReplayPoint } from "../delivery-trace/loopReplayModel";
+import { replayBookmark, replayEdges, replayIdentity, replayPoints, type ReplayPoint } from "../delivery-trace/loopReplayModel";
 import { ms, time, useLabels, type Interval } from "./model";
 import { EvidenceLink, AttemptLine } from "./LoopReview";
 
@@ -33,8 +33,9 @@ export function playback(view: LoopViewProjection, items: Interval[]): Frame[] {
 
 // The old attempt key used the task-level stage, even if the attempt had a more specific stage.
 export function restoreFrame(frames: Frame[], raw: string, task: string | null) {
+  const bookmark = replayBookmark(raw);
   const hits = frames.filter((f) => {
-    if (f.point) return raw === f.id;
+    if (f.point) return bookmark === f.id;
     if (task && f.task !== task) return false;
     if (f.seq && raw === "attempt-seq:" + f.seq) return true;
     return raw === attemptBookmark(f);

@@ -220,7 +220,7 @@ def project_channel_conversation(
             {key: item.get(key) for key in (
                 "request_id", "thread_id", "question_id", "target_member_id", "status", "outcome", "reason", "updated_at",
             )}
-            for item in detail.get("cross_reviews") or [] if isinstance(item, dict)
+            for item in detail.get("cross_reviews") or [] if isinstance(item, dict) and not item.get("retired_by_restart")
         ],
         "question_frontiers": detail.get("question_frontiers") or {},
         "owner_questionnaires": detail.get("owner_questionnaires") or {},

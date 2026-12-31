@@ -430,11 +430,20 @@ class LifecycleObservationMixin:
             in {instance_id, role_name}
         ]
         if session:
+            from zf.runtime.codex_usage_delivery import matches_resident_delivery
             from zf.runtime.task_attempt_liveness import iso_epoch
 
+            if getattr(usage, "registered_input_unverified", False):
+                return {}, False
             sample = iso_epoch(str(usage.timestamp))
-            active = [op for op in active if op.get("provider_session_id") == session
-                      and 0 < iso_epoch(op.get("started_at", "")) <= sample]
+            active = [op for op in active if 0 < iso_epoch(op.get("started_at", "")) <= sample]
+            registered = (len(active) == 1 and getattr(usage, "registered_prompt", None)
+                          and not any(op.get("status") == "running" and op.get("provider_session_id") == session
+                                      for op in operations.values()))
+            active = [
+                op for op in active if op.get("provider_session_id") == session
+                or (registered and matches_resident_delivery(self.state_dir, facts, usage, instance_id, op))
+            ]
         if len(active) != 1:
             return {}, not active and not session
         operation = active[0]

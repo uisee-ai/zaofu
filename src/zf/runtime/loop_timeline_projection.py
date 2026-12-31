@@ -6,9 +6,11 @@ TaskAttempts merely because their event type ends in ``.failed``.
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from zf.core.events import ZfEvent
+from zf.runtime.sdlc_graph_timeline import STUDIO_ATTEMPT_EVENTS, bind_studio_attempts, studio_header
 
 _TERMINALS = {
     "task.attempt.succeeded", "task.attempt.failed",
@@ -17,8 +19,28 @@ _TERMINALS = {
 _SIGNAL_PREFIXES = ("task.attempt.", "runtime.action.", "web.action.", "worker.")
 
 
-def build_loop_timeline(events: list[tuple[int, ZfEvent]]) -> dict[str, Any]:
+def _reconciled_expiries(events: list[tuple[int, ZfEvent]], run_id: str) -> dict[str, int]:
+    """Use Studio's full attempt proof, including later conflicts, before replacing a terminal."""
+    if not any(e.type in _TERMINALS and e.payload.get("reconciled_shadow_expiry") is True for _, e in events):
+        return {}
+    occurrences = Counter(e.id for _, e in events)
+    records = [(seq, e) for seq, e in events
+               if e.type in STUDIO_ATTEMPT_EVENTS or e.type == "workflow.operation.settled"]
+    headers = [{"id": e.id, "seq": seq, "task_id": e.task_id, **studio_header(e, run_id)}
+               for seq, e in records]
+    bind_studio_attempts(headers, records, {})
+    unique = {row["id"]: row for row in headers if occurrences[row["id"]] == 1}
+    replacements = {}
+    for expiry in unique.values():
+        receipt = unique.get(expiry.get("attempt_reconciled_by"))
+        if receipt and receipt.get("attempt_start_id") in unique and receipt.get("causation_id") in unique:
+            replacements[expiry["id"]] = receipt["seq"]
+    return replacements
+
+
+def build_loop_timeline(events: list[tuple[int, ZfEvent]], *, run_id: str = "") -> dict[str, Any]:
     """Match only explicit TaskAttempt ids; retain other events as signals."""
+    reconciled = _reconciled_expiries(events, run_id)
     attempts: dict[tuple[str, str], dict[str, Any]] = {}
     signals: list[dict[str, Any]] = []
     for seq, event in events:
@@ -40,7 +62,10 @@ def build_loop_timeline(events: list[tuple[int, ZfEvent]]) -> dict[str, Any]:
             })
         elif kind in _TERMINALS and attempt_id and key in attempts and trusted:
             attempt = attempts[key]
-            if attempt["terminal"] is None:
+            if event.id in reconciled:
+                signals.append({"task_id": task_id, "type": kind, "ts": event.ts, "seq": seq,
+                                "reason": f"shadow lease expiry reconciled by #{reconciled[event.id]}"})
+            elif attempt["terminal"] is None:
                 attempt["terminal"] = {"type": kind, "ts": event.ts, "seq": seq,
                                        "reason": str(payload.get("reason") or "")}
                 attempt["open"] = False

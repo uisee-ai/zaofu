@@ -10,7 +10,7 @@ from zf.runtime.channel_projection import project_channel
 from zf.runtime.channel_synthesis_reactor import react_channel_synthesis_requested
 
 
-def _draft(tmp_path, monkeypatch):
+def _draft(tmp_path, monkeypatch, *, web_synthesize=False, rejected=False):
     state, log, writer, service = _runtime(tmp_path)
     monkeypatch.setattr("zf.runtime.channel_message_ingress.dispatch_channel_replies_background", lambda **kw: None)
     common = {"channel_id": "ch-revise", "thread_id": "main"}
@@ -25,8 +25,28 @@ def _draft(tmp_path, monkeypatch):
     emit("discussion.started", roster=["synth", "qa"], synthesizer="synth", requirement_message_id="m1")
     for member in ["synth", "qa"]:
         emit("questions.frozen", member_id=member)
-    emit("discussion.phase.changed", phase="phase3_synthesis")
-    emit("synthesis.requested", request_id="s1", target_member_id="synth")
+    if web_synthesize:
+        monkeypatch.setattr("zf.runtime.control_actions_channel_msg.dispatch_channel_replies_background", lambda **kw: None)
+        emit("discussion.phase.changed", phase="phase2_relay")
+        emit("question.opened", question_id="q1", question="Check pagination?", kind="fact", asked_by="synth", target_member_id="qa")
+        emit("question.dedup.requested", request_id="d1")
+        emit("question.dedup.applied", request_id="d1")
+        emit("cross_review.requested", request_id="x1", question_id="q1", target_member_id="qa")
+        if rejected:
+            emit("cross_review.rejected", request_id="x1", reason="semantic_source_coverage_missing:a,b")
+        else:
+            emit("cross_review.completed", request_id="x1", outcome="resolved")
+        assert _execute(service, writer, "channel-question-resolve", {
+            **common, "question_id": "q1", "resolution": "out_of_scope", "answer": "Local list only",
+        })["ok"]
+        args = {**common, "request_id": "s1", "target_member_id": "synth"}
+        if rejected:
+            return state, log, writer, service, common, emit, args
+        assert _execute(service, writer, "channel-synthesis-request", args)["ok"]
+        assert _execute(service, writer, "channel-synthesis-request", args)["status"] == "already_requested"
+    else:
+        emit("discussion.phase.changed", phase="phase3_synthesis")
+        emit("synthesis.requested", request_id="s1", target_member_id="synth")
     draft = emit("synthesis.proposed", request_id="s1", prd_revision=1, artifact_digest="d1",
                  artifact_ref="prd/r1.json", owner_gate="blocked")
     return state, log, writer, service, common, emit, draft
@@ -118,10 +138,11 @@ def test_correct_only_unambiguous_prd_representations():
 
 
 @pytest.mark.parametrize("last", ["owner", "reviewer", "retry"])
-def test_web_settles_only_the_complete_current_review(tmp_path, monkeypatch, last):
+@pytest.mark.parametrize("web_synthesize", [True, False])
+def test_web_settles_only_the_complete_current_review(tmp_path, monkeypatch, last, web_synthesize):
     from zf.runtime.channel_discussion import advance_discussion
 
-    state, log, writer, service, common, emit, draft = _draft(tmp_path, monkeypatch)
+    state, log, writer, service, common, emit, draft = _draft(tmp_path, monkeypatch, web_synthesize=web_synthesize)
     binding = dict(artifact_ref="prd/r1.json", artifact_digest="d1", prd_revision=1)
     emit("consensus.proposed", draft.id, proposed_by="synth", required_signers=["synth", "qa"],
          product_mode="multi_lens", readiness_verdict="ready", owner_actor_ref="web", **binding)
@@ -129,6 +150,10 @@ def test_web_settles_only_the_complete_current_review(tmp_path, monkeypatch, las
     if last == "owner":
         emit("consensus.signed", member_id="qa", **binding)
     args = {**common, **binding}
+    for invalid in [{"artifact_digest": "wrong"}, {"prd_revision": 0}]:
+        rejected = _execute(service, writer, "channel-consensus-confirm", {**args, **invalid})
+        assert rejected["status"] == "consensus_stale"
+    assert not project_channel(state, common["channel_id"])["consensus"]["main"].get("human_confirmed")
     result = _execute(service, writer, "channel-consensus-confirm", args)
     assert result["ok"], result
     if last != "owner":
@@ -146,6 +171,69 @@ def test_web_settles_only_the_complete_current_review(tmp_path, monkeypatch, las
     assert [e.type for e in log.read_all() if e.type in {
         "channel.consensus.reached", "channel.discussion.closed", "workflow.invoke.requested", "task.created",
     }] == ["channel.consensus.reached", "channel.discussion.closed"]
+    assert sum(e.type == "channel.discussion.phase.changed" and e.payload["phase"] == "phase3_synthesis"
+               for e in log.read_all()) == 1
+    assert project_channel(state, common["channel_id"])["discussions"]["main"]["state"] == "idle"
     assert not advance_discussion(state, writer, **common)
     assert _execute(service, writer, "channel-consensus-confirm", args)["duplicate"]
     assert sum(e.type == "channel.consensus.signed" for e in log.read_all()) == 3
+
+
+def test_web_rejected_cross_review_requires_fresh_discussion_even_after_owner_exclusion(tmp_path, monkeypatch):
+    state, log, writer, service, common, emit, args = _draft(
+        tmp_path, monkeypatch, web_synthesize=True, rejected=True,
+    )
+
+    def blocked():
+        attention = project_channel(state, common["channel_id"])["discussion_attention"]["main"]
+        assert attention["reason"] == "cross_review_rejected"
+        assert not attention["can_synthesize"] and attention["can_restart"]
+        denied = _execute(service, writer, "channel-synthesis-request", args)
+        assert denied["status"] == "cross_review_rejected" and denied["_status_code"] == 409
+
+    blocked()
+    assert not any(e.type == "channel.synthesis.requested" for e in log.read_all())
+    # Older Web clients allowed a proposal and signatures while the ledger was still blocked.
+    emit("synthesis.requested", request_id="old", target_member_id="synth")
+    binding = dict(artifact_ref="prd/r1.json", artifact_digest="d1", prd_revision=1)
+    draft = emit("synthesis.proposed", request_id="old", **binding)
+    emit("consensus.proposed", draft.id, proposed_by="synth", required_signers=["synth", "qa"],
+         product_mode="multi_lens", owner_actor_ref="web", **binding)
+    refused = _execute(service, writer, "channel-consensus-confirm", {**common, **binding})
+    assert refused["status"] == "cross_review_rejected"
+    for member in ["synth", "qa", "web"]:
+        emit("consensus.signed", member_id=member, human_confirmed=member == "web", **binding)
+    blocked()
+    assert _execute(service, writer, "channel-discussion-mode", {
+        **common, "mode": "multi_lens", "participants": ["synth", "qa"],
+        "synthesizer": "synth", "default_responder_id": "synth",
+    })["ok"]
+    restarted = _execute(service, writer, "channel-discussion-start", {
+        **common, "mode": "multi_lens", "message": "Recheck sources before synthesis",
+        "restart": True, "dispatch_policy": "trigger_only",
+    })
+    assert restarted["ok"], restarted
+    assert set(restarted["route"]["targets"]) == {"synth", "qa"}
+    assert not _execute(service, writer, "channel-consensus-confirm", {**common, **binding})["ok"]
+    from zf.runtime.channel_discussion import advance_discussion
+    for reply in project_channel(state, common["channel_id"])["reply_requests"]:
+        member = reply["target_member_id"]
+        data = dict(request_id=reply["request_id"], target_member_id=member, message_id=restarted["message_id"])
+        event = emit("agent.reply.completed", **data)
+        emit("finding.recorded", **data, member_id=member, contract_status="structured", artifact_ref="source",
+             artifact_digest="digest", source_reply_event_id=event.id, questions_frozen=True)
+        emit("questions.frozen", member_id=member)
+    advance_discussion(state, writer, **common)
+    assert _execute(service, writer, "channel-synthesis-request", args)["ok"]
+    channel = project_channel(state, common["channel_id"])
+    assert channel["cross_reviews"][0]["status"] == "rejected"
+    assert channel["discussions"]["main"]["state"] == "phase3_synthesis"
+    assert not any(e.type == "channel.consensus.reached" for e in log.read_all())
+
+
+def test_cancelled_restart_cannot_retire_rejected_cross_review(tmp_path, monkeypatch):
+    state, _, writer, service, _, emit, args = _draft(tmp_path, monkeypatch, web_synthesize=True, rejected=True)
+    emit("discussion.closed", outcome="cancelled", reason="explicit_restart")
+    assert _execute(service, writer, "channel-synthesis-request", args)["status"] == "cross_review_rejected"
+    emit("discussion.started", thread_id="different", roster=["qa"])
+    assert not project_channel(state, "ch-revise")["cross_reviews"][0].get("retired_by_restart")

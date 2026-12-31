@@ -225,3 +225,29 @@ fixtures and real-model delivery separately. Keep the original blocked runs.
 - Replan with a reviewed, retained module. Check that the current frozen
   candidate still carries its original Verify report, and that the same
   report is excluded without the exact retained completion proof.
+
+## 5.2 approval, accounting and collaboration regression checks
+
+- Start Issue Light from Main with a local target and approval before delivery.
+  Confirm Main and Inbox each show one decision for the same run and candidate.
+  Disconnect and reconnect before approving. Check the count clears on both
+  after approval and that an unrelated thread cannot sign for the run.
+- Force a retryable start failure and a final refusal separately. Check the
+  owner, reason and recovery destination on the proposal and work item. Only
+  the retryable case should offer another start.
+- Inspect usage while Writer, Verify and Judge are active. Compare the native
+  turn with the registered session, kernel dispatch and physical send. Include
+  a reader rotation, a conflicting hook and simultaneous attempts. Ambiguous
+  usage must remain unattributed. Replay the blackout watchdog without writing
+  to the source log, including a control with a real usage gap.
+- Open a saved Loop stage after another observation changes its status. Check
+  the stage follows the same run and a fixed Trace link keeps its original
+  sequence. Compare proven recovery, missing admission and a real failure
+  on both cold and cached reads.
+- In Multi Lens, exercise a complete round with no open questions. Reject a
+  stale signature and a cross-review with missing sources. Verify that an
+  explicit restart retires only that thread's rejected review and that a
+  current, complete consensus does not start implementation.
+- In Swarm, open relative, absolute and inline line references in Files. Check
+  the project, line and checkout. Exercise a denied path and stale running
+  history. Fenced examples should stay inert.

@@ -564,3 +564,41 @@ def test_concurrent_loop_misses_share_one_generation(state_dir, monkeypatch) -> 
     assert first["timeline"]["evidence"]["goal"]["start"]["id"] == "start"
     assert first["timeline"] == second["timeline"]
     assert first["generated_at"] == second["generated_at"]
+
+
+@pytest.mark.parametrize("variant", ["admitted", "no-receipt", "source-conflict"])
+def test_loop_view_rebuilds_pre_reconciliation_cache_with_traceable_receipt(state_dir: Path, variant: str) -> None:
+    from tests.test_sdlc_graph import shadow_expiry_rows
+    from zf.web.projections import read_model
+    from zf.web.projections.loop_view_source import loop_view_source_fingerprint
+
+    log = event_log_from_project(state_dir, config=None, warn=False)
+    rows = shadow_expiry_rows()
+    if variant == "no-receipt":
+        rows.pop()
+    elif variant == "source-conflict":
+        rows[2][1].payload["admitted_call_result_ref"]["source_event_id"] = "other"
+    for _, event in rows:
+        log.append(event)
+    read_model.rebuild(state_dir)
+    fingerprint = loop_view_source_fingerprint(state_dir, project_root=state_dir.parent)
+    assert fingerprint
+    read_model.set_cached_projection(
+        state_dir, "loop-view:6:default", kind="loop-view",
+        source_seq=read_model.current_projected_seq(state_dir, config=None),
+        payload={LOOP_VIEW_SOURCE_FIELD: fingerprint, "timeline": {"failed_attempt_count": 1}},
+    )
+
+    client = _loop_only_client(state_dir)
+    for _ in range(2):
+        response = client.get("/api/projects/default/loop-view")
+        assert response.status_code == 200
+        timeline = response.json()["timeline"]
+        admitted = variant == "admitted"
+        assert timeline["failed_attempt_count"] == (0 if admitted else 1)
+        task, = timeline["tasks"]
+        terminal = task["attempts"][0]["terminal"]
+        expected = "receipt" if admitted else "expiry"
+        assert timeline["evidence"]["refs"][str(terminal["seq"])]["id"] == expected
+        if admitted:
+            assert task["signals"][0]["id"] == "expiry"

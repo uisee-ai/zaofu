@@ -101,6 +101,7 @@ class CodexUsageSnapshot:
         cumulative = isinstance(total, dict)
         series = (f"codex:{self.session_id}" if self.session_id else
                   "codex-path:" + hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:24])
+        prompt = self.turn.prompt_sample() if self.turn else None
         return UsageReport(
             effective_input_tokens=effective,
             output_tokens=output,
@@ -114,6 +115,8 @@ class CodexUsageSnapshot:
             provider_session_id=self.session_id,
             provider_usage_turn_id=self.turn.sample if self.tracker else "",
             registered_first_turn=self.turn.first_sample() if self.turn else None,
+            registered_prompt=prompt,
+            registered_input_unverified=bool(self.turn and (self.turn.sample_had_input or self.turn.prompt is not None) and not prompt),
             native_turn_sample=self.tracker.receipt(self.stamp, model) if self.tracker else {},
             usage_series_id=series,
             provider=self.provider,

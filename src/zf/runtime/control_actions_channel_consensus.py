@@ -9,6 +9,7 @@ from zf.core.events import ZfEvent
 from zf.runtime.channel_contracts import normalize_product_discussion_mode
 from zf.runtime.channel_consensus_identity import consensus_reached_payload
 from zf.runtime.channel_discussion import settle_signed_discussion
+from zf.runtime.channel_discussion_contribution import cross_review_blocker
 from zf.runtime.channel_synthesis_currentness import current_synthesis_consensus
 from zf.runtime.channel_owner_authority import (
     channel_owner_authority_error,
@@ -281,6 +282,12 @@ class ChannelConsensusActionsMixin:
                 status="forbidden",
             )
         member_id = self.actor
+        if decision == "confirm" and (blocker := cross_review_blocker(channel, thread_id)):
+            return self._failed(
+                requested=requested, action=action, requested_action=requested_action,
+                task_id=_task_id_from_payload(payload), status_code=409, status=blocker,
+                reason="The current cross-review must complete before Owner confirmation",
+            )
         if decision == "confirm" and any(
             row.get("blocker_kind") == "revision_request"
             for row in consensus.get("blocked") or []

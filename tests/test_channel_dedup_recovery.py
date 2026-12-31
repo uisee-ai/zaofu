@@ -154,7 +154,8 @@ def test_web_applied_consolidation_dispatches_only_its_cross_reviews(tmp_path, m
     assert projected["open_questions"][0]["status"] == "open"
 
 
-def test_last_frozen_web_turn_starts_consolidation_without_a_nudge(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_question", [True, False])
+def test_last_frozen_web_turn_starts_consolidation_without_a_nudge(tmp_path, monkeypatch, with_question):
     from zf.runtime.channel_web_reviews import continue_question_reviews
 
     monkeypatch.setattr("zf.runtime.channel_message_ingress.dispatch_channel_replies_background", lambda **kw: None)
@@ -173,6 +174,8 @@ def test_last_frozen_web_turn_starts_consolidation_without_a_nudge(tmp_path, mon
         ("channel.question.opened", {"question_id": "q-1", "question": "Which scope?", "category": "scope",
                                     "asked_by": "synth"}),
     ]:
+        if kind == "channel.question.opened" and not with_question:
+            continue
         writer.emit(kind, actor="web", payload={**common, **payload})
     finished = writer.emit("channel.agent.reply.completed", actor="web", payload=turn)
 
@@ -190,8 +193,8 @@ def test_last_frozen_web_turn_starts_consolidation_without_a_nudge(tmp_path, mon
     resume()
     channel = project_channel(state, "ch-question")
     assert channel["discussions"]["main"]["state"] == "phase2_relay"
-    assert len(channel["question_dedup_requests"]) == 1
-    assert len(channel["reply_requests"]) == 2
+    assert len(channel["question_dedup_requests"]) == int(with_question)
+    assert len(channel["reply_requests"]) == 1 + int(with_question)
 
 
 @pytest.mark.parametrize("stale", [True, False])

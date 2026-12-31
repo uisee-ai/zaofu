@@ -19,7 +19,11 @@ export interface Worker {
 
 export interface Recovery {
   project_id: string; thread_id: string; pending: Decision[]; workers: Worker[];
-  runs: Array<{ activity?: { owner_waits?: WorkflowWait[] }; run_id: string; status: string; request_id: string; request_revision: number }>;
+  runs: Array<{
+    activity?: { owner_waits?: WorkflowWait[] };
+    delivery_review?: { event_id: string; summary: string; action: "approve_delivery" | "confirm_delivery" };
+    run_id: string; status: string; request_id: string; request_revision: number;
+  }>;
   requirements: Array<{ task_id: string; title: string; status: string; blocked: string;
     commit?: string; files: string[]; event_id?: string; run_id?: string; contract_ref?: string; contract_revision?: string }>;
   reviews: Array<{ checkout_id: string; branch: string; head: string; workspace_tree: string;
@@ -95,6 +99,8 @@ export function deliverySummary(view: Recovery, t: (message: string) => string) 
   const unresolved = [
     ...view.workers.flatMap(row => (row.gaps || []).map(gap => lines(row.task_id, gap, row.event_id))),
     ...pending.map(row => lines(row.question, "v" + row.revision, row.id)),
+    ...view.runs.flatMap(run => run.delivery_review
+      ? [lines(t("Delivery review"), run.request_id, run.delivery_review.summary, run.delivery_review.event_id)] : []),
     ...view.requirements.filter(row => row.blocked).map(row => lines(row.task_id, row.blocked)),
     ...view.workers.filter(row => row.failed && !row.retry?.event_id)
       .map(row => lines(row.task_id, row.stage, row.reason || row.verdict || row.status, row.event_id)),

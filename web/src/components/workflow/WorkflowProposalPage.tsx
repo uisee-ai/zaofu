@@ -491,8 +491,11 @@ function WorkflowProposalWorkbench({
         <strong>{t("运行环境启动失败", "Runtime failed to start")}</strong>
         <span>{t("审批已保留", "Approval saved")} · {selectedId}</span>
         {resources.length > 0 ? <span>{t("资源被占用", "Resource in use")} · {resources.join(", ")}
-          {holders.length > 0 && " · PID " + holders.join(", ")} · {t("请等占用结束后重试。", "Retry after the resource is released.")}</span>
-          : <span>{t("请先检查项目的启动日志，修复环境后再恢复运行。", "Check the project startup log and resolve the failure before resuming.")}</span>}
+          {holders.length > 0 && " · PID " + holders.join(", ")} · {t("请项目负责人确认资源已释放。", "Project owner should confirm the resource is free.")}</span>
+          : <span>{t("请项目负责人检查启动日志并修复运行环境。", "Project owner should check the startup log and repair the environment.")}</span>}
+        <span>{recovery
+          ? t("恢复后重试原请求，无需重新审批配置。", "Once ready, retry the original request with the saved approval.")
+          : t("暂时无法重试，请刷新并核对原请求。", "Retry unavailable. Refresh and review the original request.")}</span>
         {recovery && <button type="button" className="icon-button" disabled={!actionReady || !!busyAction || !!error}
           onClick={() => void execute("workflow-submit", recovery)}>{t("重试原请求", "Retry original request")}</button>}
       </div>}

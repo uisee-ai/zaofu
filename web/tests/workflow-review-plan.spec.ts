@@ -236,6 +236,7 @@ test("recover the exact accepted request after refresh without reapplying its co
   await expect(failure).toContainText("REQ-UI");
   await expect(failure).toContainText("/work/checkout/web/node_modules");
   await expect(failure).toContainText("541, 542");
+  await expect(failure).toContainText("项目负责人");
   await expect(page.getByTestId("workflow-start")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("recover.png"), animations: "disabled" });
   await failure.getByRole("button", { name: "重试原请求" }).click();
@@ -367,3 +368,22 @@ for (const changed of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("startup failure names the owner and keeps missing recovery evidence non-actionable", async ({ page }, info) => {
+  const { detail, errors } = await setupReview(page);
+  detail.result.status = "requested";
+  detail.links = { intake_ref: "artifacts/intake/REQ-UI.json", run_id: "REQ-UI" };
+  detail.lifecycle = { submitted: true, runtime_start_failed: true, runtime_start_failure_event_id: "fault-2" };
+  await page.reload();
+  const failure = page.getByTestId("workflow-runtime-start-failure");
+  await expect(failure).toContainText("项目负责人");
+  await expect(failure).toContainText("启动日志");
+  await expect(failure.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("runtime-owner.png"), animations: "disabled" });
+  detail.lifecycle = { submitted: true, runtime_start_failed: true };
+  await page.reload();
+  await expect(failure).toContainText("项目负责人");
+  await expect(failure).toContainText("刷新");
+  await expect(failure.getByRole("button")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from zf.runtime.channel_contracts import discussion_engine_mode
+from zf.runtime.channel_discussion_contribution import cross_review_blocker
 from zf.runtime.channel_review_rework import answered_draft, review_attention
 from zf.runtime.channel_synthesis_currentness import current_synthesis_consensus
 from zf.runtime.channel_question_gate import question_dedup_gate_state
@@ -236,9 +237,10 @@ def project_discussion_attention(
         execution_state = _execution_state(**facts)
         if (phase in {"phase2_relay", "phase3_synthesis"} and not open_questions
                 and not question_consolidation_pending and not failed_count
-                and not consensus_reached and not owner_confirmed):
+                and not consensus_reached):
             review = review_attention(consensus, active=bool(work_replies)) if consensus_is_current else None
-            if review:
+            if review and (not owner_confirmed or (
+                    not consensus.get("revision_pending") and review[0] in {"running", "ready"})):
                 state, reason = review
                 owner_confirmation_required = False
                 execution_state = state
@@ -320,6 +322,10 @@ def project_discussion_attention(
         if contribution_missing:
             state, reason, next_action = "blocked", "contribution_missing", "restart_discussion"
             execution_state = "blocked"
+        if (phase in {"phase2_relay", "phase3_synthesis"} and not open_questions and not work_replies
+                and not invitation_count and not context_rejections and (blocker := cross_review_blocker(channel, thread_id))):
+            state, reason, next_action = "blocked", blocker, "restart_discussion"
+            execution_state = "blocked"
         activity_times = [
             str(session.get(key) or "")
             for key in ("started_at", "phase_changed_at", "closed_at")
@@ -357,7 +363,7 @@ def project_discussion_attention(
             and not invitation_count
             and not context_rejections
             and not contribution_missing
-            and not unknown_delivery
+            and not unknown_delivery and reason not in {"cross_review_rejected", "cross_review_pending"}
         )
         if revise and can_synthesize:
             next_action = "synthesize"
@@ -441,7 +447,7 @@ def project_discussion_attention(
                 ],
                 "full_body_source": "channel.message.body_ref when present; conversation projection hydrates it",
             },
-            "can_restart": state == "blocked" and not retry_synthesis,
+            "can_restart": state == "blocked" and not retry_synthesis and reason != "cross_review_pending",
             "can_review_questions": bool(visible_owner_questions),
             "can_review_result": reason == "owner_confirmation_required",
             "can_view_activity": bool(

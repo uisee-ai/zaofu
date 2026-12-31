@@ -111,6 +111,9 @@ export function WorkDetail({
           <span>
             {t("审批已保留", "Approval saved")} · {item.link.request_id}
           </span>
+          <span>{retryStart
+            ? t("请项目负责人处理启动故障后重试原请求。", "Project owner should resolve the startup failure and retry the original request.")
+            : t("暂时无法重试，请项目负责人刷新并核对原请求。", "Retry unavailable. Project owner should refresh and review the original request.")}</span>
           {retryStart && (
             <button
               type="button"
