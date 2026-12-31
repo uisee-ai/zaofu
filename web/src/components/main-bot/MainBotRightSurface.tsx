@@ -1,5 +1,5 @@
 import { FileWorkspacePane } from "./FileWorkspacePane";
-import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
+import type { HtmlArtifacts } from "./htmlArtifacts";
 import { ChatToolsMenu } from "./ChatToolsMenu";
 import type { PrdQuote } from "../prd/prdReadingModel";
 import type { ReviewBinding } from "./types";
@@ -7,14 +7,13 @@ import type { WorkflowHistory } from "./ThreadWorkflows";
 import { MainBotReviewPane } from "./MainBotReviewPane";
 import { OperationsPanel, type OperationsContext } from "./OperationsPanel";
 import type { useReviewDiff } from "./useReviewDiff";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useUiPreferences } from "../../app/UiPreferences";
 import {
   ArrowUpRight,
   Brain,
   Users,
   ListChecks,
-  Code2,
   Eye,
   FileText,
   FolderSearch,
@@ -33,7 +32,6 @@ import {
 import {
   createMainBotCheckpoint,
   listMainBotFiles,
-  previewMainBotHtml,
   putMainBotMemory,
   undoMainBotMemory,
   type MainBotCheckpoint,
@@ -83,8 +81,8 @@ interface MainBotRightSurfaceProps {
   sideBusy: boolean;
   onSendSideChat: (prompt: string) => Promise<void>;
   onAddSideReplyToMain: (content: string) => void;
-  previewSourceHtml: string;
-  onChangePreviewSourceHtml: (html: string) => void;
+  artifacts: HtmlArtifacts;
+  onQuoteHtml?: (quote: {label: string; value: string}) => void;
   workflowPreviewTarget: MainBotWorkflowPreviewTarget | null;
   onChangeWorkflowPreviewTarget: (next: MainBotWorkflowPreviewTarget | null) => void;
   onPrdApproved: (res: MainBotPrdApproveResult) => Promise<void>;
@@ -100,6 +98,8 @@ interface MainBotRightSurfaceProps {
   onOpenPage?: (page: string) => void;
 }
 
+const HtmlArtifactPane = lazy(() => import("./HtmlArtifactPane"));
+
 const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string; icon: typeof GitBranch }> = [
   { id: "diff", label: "Diff", title: "Workspace Git Diff & Review Notes", icon: GitBranch },
   { id: "team", label: "Subagents", title: "Subagents", icon: Users },
@@ -110,7 +110,7 @@ const SURFACE_TABS: Array<{ id: MainBotSurfaceTab; label: string; title: string;
   { id: "checkpoints", label: "Snapshot history", title: "Snapshot history", icon: History },
   { id: "memory", label: "Memory", title: "operator/MEMORY.md & Audit", icon: Brain },
   { id: "side_chat", label: "/btw", title: "Isolated Side Chat (/btw)", icon: MessageSquareDashed },
-  { id: "preview", label: "HTML", title: "Safe Prologue-CSP HTML Preview", icon: Eye },
+  { id: "preview", label: "HTML", title: "HTML preview", icon: Eye },
 ];
 
 export function MainBotRightSurface({
@@ -141,8 +141,7 @@ export function MainBotRightSurface({
   sideBusy,
   onSendSideChat,
   onAddSideReplyToMain,
-  previewSourceHtml,
-  onChangePreviewSourceHtml,
+  artifacts, onQuoteHtml,
   workflowPreviewTarget,
   onChangeWorkflowPreviewTarget,
   onPrdApproved,
@@ -179,12 +178,6 @@ export function MainBotRightSurface({
 
   useEffect(() => setSideInput(""), [threadId]);
 
-  // HTML Preview state
-  const [sanitizedHtml, setSanitizedHtml] = useState("");
-  const [previewCsp, setPreviewCsp] = useState("");
-  const [previewError, setPreviewError] = useState("");
-  const [previewBusy, setPreviewBusy] = useState(false);
-
   useEffect(() => {
     if (!memoryDirty && memory) {
       setMemoryDraft(memory.content);
@@ -203,39 +196,6 @@ export function MainBotRightSurface({
     }, 150);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [projectId, fileQuery, checkoutId, activeTab]);
-
-  // The panel sizes the iframe independently of its contents, so viewport units
-  // resolve against the frame without feeding its scroll height back into layout.
-  useEffect(() => {
-    setPreviewCsp("");
-    setPreviewError("");
-    if (!projectId || !previewSourceHtml.trim()) {
-      setSanitizedHtml("");
-      setPreviewBusy(false);
-      return;
-    }
-    let cancelled = false;
-    setPreviewBusy(true);
-    void previewMainBotHtml(projectId, previewSourceHtml, "fixed")
-      .then((res) => {
-        if (!cancelled) {
-          setSanitizedHtml(res.html);
-          setPreviewCsp(res.csp);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setSanitizedHtml("");
-          setPreviewError(err instanceof Error ? err.message : "Preview blocked");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setPreviewBusy(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, previewSourceHtml]);
 
   const handleSaveMemory = async () => {
     setMemorySaving(true);
@@ -339,7 +299,7 @@ export function MainBotRightSurface({
                 onClick={() => { if (!isSelected) onSelectTab(tab.id); }}
               >
                 <Icon size={13} strokeWidth={1.9} />
-                {(!swarm || isSelected) && <span>{label}</span>}
+                {((!swarm && activeTab !== "preview") || isSelected) && <span>{label}</span>}
                 {badge !== null && <span className="mb-tab-badge">{badge}</span>}
               </button>
             );
@@ -591,48 +551,9 @@ export function MainBotRightSurface({
           </div>
         </section>
 
-        {/* 6. SAFE HTML PREVIEW TAB */}
-        <section
-          className="mb-surface-pane mb-preview-pane"
-          hidden={activeTab !== "preview"}
-          data-testid="mb-pane-preview"
-        >
-          <div className="mb-pane-toolbar">
-            <span className="mb-pane-title">{t("Prologue-CSP HTML Preview")}</span>
-            {previewCsp && <span className="mb-guard-pill">sandbox=allow-scripts</span>}
-          </div>
-          {previewError && (
-            <div className="mb-notice-strip tone-err" role="alert">
-              {previewError}
-            </div>
-          )}
-          <details className="mb-preview-source-details">
-            <summary>
-              <Code2 size={12} /> {t("Edit HTML source")}
-            </summary>
-            <textarea
-              className="mb-memory-editor mono"
-              data-testid="mb-html-preview-source"
-              rows={5}
-              placeholder="<div style='padding:16px;font-family:sans-serif'>Hello Preview</div>"
-              value={previewSourceHtml}
-              onChange={(e) => onChangePreviewSourceHtml(e.target.value)}
-            />
-          </details>
-          {previewBusy ? (
-            <p className="mb-empty-note">{t("Applying Prologue CSP…")}</p>
-          ) : sanitizedHtml ? (
-            <HtmlPreviewFrame html={sanitizedHtml} title={t("Sanitized HTML Preview")} />
-          ) : (
-            <div className="mb-surface-empty">
-              <Eye size={20} strokeWidth={1.6} />
-              <p>{t("No HTML preview active")}</p>
-              <span className="mb-muted">
-                {t("Click “Preview HTML” on any HTML code block in the chat, or paste HTML above to inspect safely under strict Prologue CSP.")}
-              </span>
-            </div>
-          )}
-        </section>
+        {activeTab === "preview" && <Suspense fallback={null}>
+          <HtmlArtifactPane key={artifacts.key} projectId={projectId} artifacts={artifacts} onQuote={onQuoteHtml}/>
+        </Suspense>}
 
         <section
           className={`mb-surface-pane ${activeTab === "prd" ? "is-active" : ""}`}

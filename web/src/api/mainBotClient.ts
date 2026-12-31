@@ -570,7 +570,7 @@ export function previewMainBotHtml(
   projectId: string,
   html: string,
   viewport: "fixed",
-): Promise<{ ok: boolean; html: string; csp: string; warnings: string[] }> {
+): Promise<{ ok: boolean; html: string; csp: string; sandbox: string; warnings?: string[] }> {
   return mbFetch(projectId, "/html-preview", { method: "POST", body: { html, viewport } });
 }
 

@@ -152,6 +152,8 @@ You can also find the prepared plan under **Work items → Workflows**. Developm
 
 ## 5. Verify the delivery
 
+If Main Agent returns HTML, select **Preview** on the card to interact with it. Use **Source** to copy or download the original. Choose **Edit copy → Preview changes** to compare versions. Copies last only until you reload or switch conversations or worktrees. **Feedback** adds a reference to your draft for review before sending. Downloaded files open outside the preview sandbox.
+
 In **Work items → Workflows**, open the matching run. Follow **Activity** and select **View loop timeline** to open **Loop**.
 Check the implementation and verification of the child task, then inspect candidate verification and final review for the parent `PRD-UNDO`.
 If the route requires separate merge approval, inspect the candidate commit, tests and target branch before deciding.

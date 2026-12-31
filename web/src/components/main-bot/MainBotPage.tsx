@@ -1,3 +1,4 @@
+import { useHtmlArtifacts } from "./htmlArtifacts";
 import { useChatSnapshots } from "./useChatSnapshots";
 import { TurnDiffContext } from "./TurnDiffSummary";
 import { useThreadUnread } from "./useThreadUnread";
@@ -99,7 +100,6 @@ export function MainBotPage({
   const [reviewNotes, setReviewNotes] = useState<ReviewNote[]>([]);
   const [sideMessages, setSideMessages] = useState<SideChatMessage[]>([]);
   const [sideBusy, setSideBusy] = useState(false);
-  const [previewSourceHtml, setPreviewSourceHtml] = useState("");
   const [statusBanner, setStatusBanner] = useState<string>("");
 
   const effectiveThreadId = activeThreadId || overview?.default_thread_id || `kanban:${projectId}`;
@@ -120,6 +120,7 @@ export function MainBotPage({
   const checkout = useChatCheckout(projectId, effectiveThreadId);
   const checkoutId = checkout.selected?.id;
   const fileScope = JSON.stringify([workflowScope, checkoutId]);
+  const artifacts = useHtmlArtifacts(fileScope, () => openRightTabByUser("preview"));
   const delivery = useThreadDelivery(projectId, effectiveThreadId, events, checkout.selected);
   const unread = useThreadUnread(projectId, activeThreadId, overview, delivery.feed, delivery.error);
   const { checkpoints, loadCheckpoints, editFromHere, rewindTarget, setRewindTarget } =
@@ -198,7 +199,6 @@ export function MainBotPage({
   useEffect(() => {
     setLocalDividers([]);
     setOptimisticTurns([]);
-    setPreviewSourceHtml("");
     setSideMessages([]);
     setMatched(null);
     setSubmitted("");
@@ -771,10 +771,7 @@ export function MainBotPage({
           onForkTurn={(turn) => void handleForkTurn(turn)}
           onCompare={turn => team.compare({message_id: turn.messageId || "", checkout_id: checkoutId || "", excerpt: turn.content})}
           onEditRewindTurn={editFromHere}
-          onPreviewHtml={(html) => {
-            setPreviewSourceHtml(html);
-            openRightTabByUser("preview");
-          }}
+          onPreviewHtml={artifacts.open}
           onAddPromptToDraft={(prompt) => {
             setDraft(current => current.includes(prompt) ? current : [prompt, current].filter(Boolean).join("\n\n"));
             flashStatus(t("Added to your draft. Review before sending."));
@@ -915,8 +912,8 @@ export function MainBotPage({
             setChips((prev) => [...prev, { id: `btw:${Date.now()}`, kind: "quote", attachmentScope: workflowScope, label: "From /btw Side Chat", detail: content.slice(0, 100), value: `Context from /btw side chat:\n${content}` }]);
             flashStatus("Added /btw answer to the composer");
           }}
-          previewSourceHtml={previewSourceHtml}
-          onChangePreviewSourceHtml={setPreviewSourceHtml}
+          artifacts={artifacts}
+          onQuoteHtml={handoffTask || team.recipient ? undefined : files.quote}
           workflowPreviewTarget={workflowPreviewTarget}
           onChangeWorkflowPreviewTarget={(target) => {
             setWorkflowPreviewTarget(target);
