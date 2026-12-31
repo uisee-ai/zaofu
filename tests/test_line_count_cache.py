@@ -1,4 +1,4 @@
-"""P0-A — `_line_count` streaming + (mtime,size) cache.
+"""Stream nonblank rows and invalidate the count on file changes.
 
 Same non-blank-line semantics as the old read_text().splitlines() version, but
 without loading the whole 15MB+ events.jsonl into a string + list per call, and
@@ -8,6 +8,7 @@ most one pass.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from zf.web.projections.common import _line_count
@@ -46,3 +47,15 @@ def test_line_count_cache_invalidates_on_append(tmp_path: Path) -> None:
     with p.open("a", encoding="utf-8") as fh:
         fh.write('{"b":2}\n')
     assert _line_count(p) == 2
+
+
+def test_line_count_replaced_at_same_size_and_mtime(tmp_path: Path) -> None:
+    path = tmp_path / "events.jsonl"
+    path.write_text('{}\n{}\n', encoding="utf-8")
+    assert _line_count(path) == 2
+    other = tmp_path / "other.jsonl"
+    other.write_text('{}\n  \n', encoding="utf-8")
+    mtime = path.stat().st_mtime_ns
+    os.utime(other, ns=(mtime, mtime))
+    other.replace(path)
+    assert _line_count(path) == 1

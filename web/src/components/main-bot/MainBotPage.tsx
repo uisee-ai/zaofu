@@ -125,7 +125,7 @@ function MainBotConversation({
   const { rightTab, prdRevision, prdReply, userActionRevision, openRightTabByUser, selectTool, openWorkflow,
     workflowPreviewTarget, setWorkflowPreviewTarget } = useContextTabs(workflowScope, rightOpen, setRightOpen);
   const [matched, setMatched] = useState<MainBotWorkflowPreviewTarget | null>(null);
-  const checkout = useChatCheckout(projectId, effectiveThreadId);
+  const checkout = useChatCheckout(projectId, effectiveThreadId, threads.readCheckouts);
   const checkoutId = checkout.selected?.id;
   const permission = useChatPermission(activeThread?.project_id || projectId, effectiveThreadId,
     checkout.ready ? checkoutId || "" : undefined, overview?.thread_permissions === true);

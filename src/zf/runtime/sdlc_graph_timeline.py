@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from zf.core.events import ZfEvent
+from zf.runtime.task_attempt_terminal import admitted_result_status
 
 
 def _time(value):
@@ -85,10 +86,58 @@ def attempt_bindings_match(start: dict, end: dict) -> bool:
     return True
 
 
+def _reconciled_expiry(
+    group: list[tuple[dict, ZfEvent]], admissions: dict[str, tuple[int, ZfEvent]],
+) -> bool:
+    """A shadow lease may expire before the kernel admits the actual operation result."""
+    (first, start), (middle, expiry), (last, receipt) = group
+    failed, result = expiry.payload, receipt.payload
+    if (expiry.type != "task.attempt.failed" or failed.get("mode") != "shadow"
+            or failed.get("shadow_only") is not True or failed.get("failure_class") != "lease_expired"
+            or result.get("reconciled_shadow_expiry") is not True):
+        return False
+    terminal = admitted_result_status(str(result.get("source_event_type") or ""))
+    if (not terminal or receipt.type != f"task.attempt.{terminal}" or result.get("status") != terminal
+            or result.get("failure_class") != ("semantic_result_failed" if terminal == "failed" else "")):
+        return False
+    admission = admissions.get(receipt.causation_id or "")
+    if not admission or result.get("admission_event_id") != receipt.causation_id:
+        return False
+    seq, event = admission
+    if not first["seq"] < middle["seq"] < seq < last["seq"]:
+        return False
+    chain = (start, expiry, event, receipt)
+    if len({e.id for e in chain if e.id}) != 4:
+        return False
+    if any(e.origin != "kernel" or e.task_id != start.task_id for e in chain):
+        return False
+    run = first["workflow_run_id"]
+    if any(e.payload.get("run_id", run) != run for e in (start, expiry, receipt)):
+        return False
+    # Ordinary legacy pairs may omit a binding. Replacing a terminal needs all of them.
+    for field in ("attempt_id", "workflow_run_id", "operation_id", "lease_id", "dispatch_id"):
+        value = start.payload.get(field)
+        if not isinstance(value, str) or not value.strip() or failed.get(field) != value or result.get(field) != value:
+            return False
+    ref = event.payload.get("admitted_call_result_ref")
+    return (
+        first.get("attempt_id") == middle.get("attempt_id") == last.get("attempt_id")
+        and event.payload.get("workflow_run_id") == run
+        and event.payload.get("operation_id") == start.payload["operation_id"]
+        and event.payload.get("task_id", start.task_id) == start.task_id
+        and isinstance(ref, dict) and isinstance(result.get("source_event_id"), str)
+        and bool(result["source_event_id"].strip()) and ref.get("source_event_id") == result["source_event_id"]
+    )
+
+
 def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]]) -> None:
     """Publish event references only. Group first so late duplicates invalidate earlier pairs."""
     groups: dict[str, list[tuple[dict, ZfEvent]]] = {}
-    for row, (_, event) in zip(timeline, events, strict=True):
+    admissions: dict[str, tuple[int, ZfEvent]] = {}
+    for row, (seq, event) in zip(timeline, events, strict=True):
+        if event.type == "workflow.operation.settled":
+            admissions[event.id] = (seq, event)
+            continue
         # Trace also closes attempts on supersession or dead-lettering. A
         # later success must not take the place of either terminal event.
         if event.type not in _ATTEMPT_EVENTS and event.type not in {"task.attempt.superseded", "task.attempt.deadlettered"}:
@@ -105,7 +154,12 @@ def bind_studio_attempts(timeline: list[dict], events: list[tuple[int, ZfEvent]]
         if first.get("attempt_id") and start.type == "task.attempt.started":
             if len(group) == 1:
                 continue
-            if (len(group) == 2 and terminal.type != start.type and first["seq"] < last["seq"]
+            if len(group) == 3 and _reconciled_expiry(group, admissions):
+                group[1][0]["attempt_reconciled_by"] = last["id"]
+                last["attempt_start_id"] = first["id"]
+                continue
+            if (len(group) == 2 and not terminal.payload.get("reconciled_shadow_expiry")
+                    and terminal.type != start.type and first["seq"] < last["seq"]
                     and first["id"] != last["id"] and first["task_id"] == last["task_id"]
                     and first["attempt_id"] == last.get("attempt_id")
                     and attempt_bindings_match(start.payload, terminal.payload)):

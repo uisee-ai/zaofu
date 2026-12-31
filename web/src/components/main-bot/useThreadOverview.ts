@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getMainBotOverview, type MainBotOverview } from "../../api/mainBotClient";
+import { getChatCheckouts, getMainBotOverview, type ChatCheckoutCatalog, type MainBotOverview } from "../../api/mainBotClient";
 
 export const EMPTY_COUNTS: MainBotOverview["counts"] = {
   needs_you: 0,
@@ -51,6 +51,28 @@ export function useThreadOverview(projectId: string) {
 
   useEffect(() => { setActiveThreadId(""); }, [projectId]);
   useEffect(() => { void loadOverview(); }, [loadOverview]);
+  // The catalog is project-wide. Start it alongside the overview, but let the
+  // selected conversation bind its saved worktree before reading history.
+  const initialCatalog = useRef<{ projectId: string; read: Promise<ChatCheckoutCatalog> }>();
+  useEffect(() => {
+    if (overview) return;
+    if (!projectId || failed) {
+      initialCatalog.current = undefined;
+      return;
+    }
+    if (initialCatalog.current?.projectId === projectId) return;
+    const read = getChatCheckouts(projectId);
+    // The selection hook handles rejection once mounted. The overview may fail first.
+    void read.catch(() => {});
+    initialCatalog.current = { projectId, read };
+  }, [projectId, overview, failed]);
+  const readCheckouts = useCallback(() => {
+    const pending = initialCatalog.current;
+    if (pending?.projectId !== projectId) return getChatCheckouts(projectId);
+    initialCatalog.current = undefined;
+    return pending.read;
+  }, [projectId]);
+
   // The active turn already polls the overview. Use one project refresh while
   // only background chats are working, even with the thread list closed.
   const backgroundWork = overview?.threads.some(row => row.thread_id !== activeThreadId && row.bucket === "working")
@@ -78,5 +100,5 @@ export function useThreadOverview(projectId: string) {
     } : current);
   }
 
-  return { failed, overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview, recordHandoff };
+  return { failed, overview, activeThreadId, setActiveThreadId, includeArchived, setIncludeArchived, loadOverview, recordHandoff, readCheckouts };
 }
