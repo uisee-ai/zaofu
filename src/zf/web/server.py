@@ -298,6 +298,7 @@ from zf.web.projections.request_util import (  # noqa: F401
 from zf.web.projections.summaries import (  # noqa: F401
     _safe_snapshot_projection,
     _provider_health_projection,
+    snapshot_history,
     _safe_task_progress_projection,
     _safe_task_capsule_projection,
     _safe_task_operations_projection,
@@ -4095,6 +4096,7 @@ def _snapshot(
     events_path = state_dir / "events.jsonl"
     seq = _line_count(events_path) if events_path.exists() else 0
     project_root = _resolve_project_root_for_state(state_dir, project_root)
+    history = snapshot_history(state_dir, config)
     roles = _safe_snapshot_projection(
         "roles",
         [],
@@ -4184,7 +4186,7 @@ def _snapshot(
             "fleet_stats", {}, lambda: _fleet_stats_projection(state_dir, config=config)
         ),
         "provider_health": _safe_snapshot_projection(
-            "provider_health", {}, lambda: _provider_health_projection(state_dir)
+            "provider_health", {}, lambda: _provider_health_projection(state_dir, events=history())
         ),
         "traces": _safe_snapshot_projection(
             "traces", [], lambda: _traces(state_dir, config=config)
@@ -4193,7 +4195,7 @@ def _snapshot(
             "fanouts", [], lambda: _fanouts(state_dir, config=config)
         ),
         "channels": _safe_snapshot_projection(
-            "channels", [], lambda: project_channels(state_dir).get("channels", [])
+            "channels", [], lambda: project_channels(state_dir, events=history()).get("channels", [])
         ),
         "automations": _safe_snapshot_projection(
             "automations",
@@ -4211,7 +4213,7 @@ def _snapshot(
         "execution_patterns": _safe_snapshot_projection(
             "execution_patterns",
             {},
-            lambda: project_execution_patterns(config, state_dir=state_dir),
+            lambda: project_execution_patterns(config, state_dir=state_dir, events=history()),
         ),
         "candidates": _safe_snapshot_projection(
             "candidates", [], lambda: _candidates(state_dir, config=config)
@@ -4230,16 +4232,16 @@ def _snapshot(
             "agent_live", {}, lambda: project_agent_live(state_dir, events=_events_read_days(state_dir, 7, config=config))
         ),
         "assignment_routes": _safe_snapshot_projection(
-            "assignment_routes", {}, lambda: project_assignment_routes(state_dir)
+            "assignment_routes", {}, lambda: project_assignment_routes(state_dir, events=history())
         ),
         "agent_cockpit": _safe_snapshot_projection(
             "agent_cockpit", {}, lambda: project_agent_cockpit(state_dir, events=_events_read_days(state_dir, 7, config=config), agents=agents)
         ),
         "recovery": _safe_snapshot_projection(
-            "recovery", {}, lambda: project_recovery_catalog(state_dir)
+            "recovery", {}, lambda: project_recovery_catalog(state_dir, events=history())
         ),
         "pause_lifecycle": _safe_snapshot_projection(
-            "pause_lifecycle", {}, lambda: project_pause_lifecycle(state_dir)
+            "pause_lifecycle", {}, lambda: project_pause_lifecycle(state_dir, events=history())
         ),
         "gate_projection": _safe_snapshot_projection(
             "gate_projection",
@@ -4261,9 +4263,7 @@ def _snapshot(
             "hook_registry",
             {},
             lambda: project_hook_registry(
-                state_dir,
-                config=config,
-                project_root=project_root,
+                state_dir, config=config, project_root=project_root, events=history(),
             ),
         ),
         "provider_capabilities": _safe_snapshot_projection(
@@ -4286,14 +4286,15 @@ def _snapshot(
             {},
             lambda: project_spine_review_insight(
                 state_dir,
+                events=history(),
                 project_id=_default_project_id(config=config, project_root=project_root),
             ),
         ),
         "mutation_audit": _safe_snapshot_projection(
-            "mutation_audit", {}, lambda: project_mutation_audit(state_dir)
+            "mutation_audit", {}, lambda: project_mutation_audit(state_dir, events=history())
         ),
         "worktree_drift": _safe_snapshot_projection(
-            "worktree_drift", {}, lambda: project_worktree_drift_audit(state_dir)
+            "worktree_drift", {}, lambda: project_worktree_drift_audit(state_dir, events=history())
         ),
         "roles": roles,
         "workdirs": workdirs,

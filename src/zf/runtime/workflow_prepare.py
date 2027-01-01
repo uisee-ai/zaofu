@@ -39,20 +39,21 @@ def prepare_control_inputs(service: Any, payload: dict) -> dict:
             or not (payload.get("prepare_workflow") or payload.get("kind", "auto") == "auto")):
         return payload
     goal = payload.get("objective") if payload.get("author_program") is True else None
-    prepared = task_preparation_payload(service.state_dir, payload)
+    prepared = task_preparation_payload(service.state_dir, payload, project_root=service.project_root)
     if goal and goal != prepared["objective"]:
         prepared["objective"] += "\n\n" + str(goal)
     return prepared
 
 
 def task_preparation_payload(
-    state_dir: Path, payload: dict[str, Any]
+    state_dir: Path, payload: dict[str, Any], *, project_root: Path | None = None
 ) -> dict[str, Any]:
     """Inherit canonical Task inputs; preparation never grants start authority."""
     task_id = str(payload.get("task_id") or "")
     if not task_id:
         return dict(payload)
-    task = TaskStore(state_dir / "kanban.json").get(task_id)
+    store = TaskStore(state_dir / "kanban.json")
+    task = store.get(task_id)
     if task is None:
         raise ValueError(f"workflow task {task_id!r} does not exist")
     authority = channel_authority_context_from_task(task)
@@ -73,6 +74,13 @@ def task_preparation_payload(
         task,
         task_contract_digest=digest,
     )
+    parent = task.contract.parent_task_id
+    if (project_root and task.contract.work_item_kind == "issue" and parent
+            and parent != task.id and store.get(parent) is not None):
+        from zf.runtime.workflow_registered_controller import project_delivery_policies
+
+        if "IssueFlow" not in project_delivery_policies(project_root / "zf.yaml"):
+            binding["issue_delivery_parent"] = parent
     request_binding = workflow_task_request_binding(task)
     request_id = str(
         request_binding.get("request_id")

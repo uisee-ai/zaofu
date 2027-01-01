@@ -372,7 +372,7 @@ def project_owner_visible_inbox(
             events = []
         else:
             try:
-                events = EventLog(Path(state_dir) / "events.jsonl").read_all()
+                events = list(EventLog(Path(state_dir) / "events.jsonl").read_all_readonly())
             except Exception:
                 events = []
     messages: dict[str, dict[str, Any]] = {}

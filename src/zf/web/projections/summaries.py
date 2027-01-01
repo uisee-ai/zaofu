@@ -1,13 +1,17 @@
 """Projections layer: summaries (moved verbatim from web/server.py)."""
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import closing
 from dataclasses import asdict
 from fastapi import HTTPException
 from pathlib import Path
 from typing import Any
 from zf.core.config.schema import ZfConfig
 from zf.core.cost.tracker import CostTracker
+from zf.core.events.factory import event_log_from_project
 from zf.core.events.log import EventLog
+from zf.core.events.model import ZfEvent
 from zf.core.feature.store import FeatureStore
 from zf.core.safety import PathGuard
 from zf.core.security.redaction import redact_obj
@@ -35,11 +39,25 @@ def _safe_snapshot_projection(name: str, default: Any, factory: Any) -> Any:
         return default
 
 
-def _provider_health_projection(state_dir: Path) -> dict:
+def snapshot_history(state_dir: Path, config: ZfConfig | None) -> Callable[[], list[ZfEvent]]:
+    """Share one private history across read-only folds of a single dashboard response."""
+    history: list[ZfEvent] | None = None
+
+    def read() -> list[ZfEvent]:
+        nonlocal history
+        if history is None:
+            with closing(event_log_from_project(state_dir, config=config, warn=False)) as log:
+                history = log.read_all()
+        return history.copy()
+
+    return read
+
+
+def _provider_health_projection(state_dir: Path, *, events: list[ZfEvent] | None = None) -> dict:
     try:
         from zf.runtime.provider_health import project_provider_health
 
-        return project_provider_health(state_dir)
+        return project_provider_health(state_dir, events=events)
     except Exception as exc:
         return {
             "schema_version": "provider-health.v1",

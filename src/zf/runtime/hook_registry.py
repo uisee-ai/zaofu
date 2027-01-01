@@ -198,7 +198,7 @@ def _summary(hooks: list[dict[str, Any]], failures: list[dict[str, Any]]) -> dic
 
 def _read_events(state_dir: Path) -> list[Any]:
     try:
-        return EventLog(state_dir / "events.jsonl").read_all()
+        return list(EventLog(state_dir / "events.jsonl").read_all_readonly())
     except Exception:
         return []
 

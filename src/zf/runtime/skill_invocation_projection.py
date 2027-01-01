@@ -47,7 +47,7 @@ def project_skill_invocations(
         for item in (
             events
             if events is not None
-            else EventLog(state_dir / "events.jsonl").read_all()
+            else EventLog(state_dir / "events.jsonl").read_all_readonly()
         )
     ]
     lock_entries = _lock_entries(state_dir)

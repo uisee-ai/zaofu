@@ -92,6 +92,11 @@ def record_plan_validation_load(state_dir: Path, log: EventLog, operation: dict,
     from zf.runtime.artifact_input_index import load_attempt_source_manifest
     from zf.runtime.call_result_envelope import canonical_json_sha256
 
+    # A typed execution failure may retain draft ports. It validates the failure
+    # envelope only and must not supersede the last Plan preflight on this attempt.
+    if (outcome and outcome.get("schema_version") == "semantic-result-preflight.v1"
+            and outcome.get("execution_status") == "failed"):
+        return
     attempt = str(operation.get("active_attempt_id") or "")
     op = str(operation.get("operation_id") or "")
     role = str(operation.get("role_instance") or "")

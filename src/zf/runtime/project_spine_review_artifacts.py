@@ -240,9 +240,12 @@ def project_spine_review_insight(
     state_dir: Path,
     *,
     project_id: str = "",
+    events: list[ZfEvent] | None = None,
 ) -> dict[str, Any]:
     """Return latest persisted spine review as a compact Web insight."""
-    latest = _latest_artifact_event(Path(state_dir), project_id=project_id)
+    if events is None:
+        events = read_events(Path(state_dir), config=None)
+    latest = _latest_artifact_event(events, project_id=project_id)
     if latest is None:
         return {
             "schema_version": INSIGHT_SCHEMA_VERSION,
@@ -312,8 +315,7 @@ def _status_block(value: object) -> list[str]:
     return lines
 
 
-def _latest_artifact_event(state_dir: Path, *, project_id: str) -> ZfEvent | None:
-    events = read_events(state_dir, config=None)
+def _latest_artifact_event(events: list[ZfEvent], *, project_id: str) -> ZfEvent | None:
     matches = []
     for event in events:
         if event.type != ARTIFACT_EVENT:

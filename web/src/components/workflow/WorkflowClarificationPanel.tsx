@@ -3,12 +3,14 @@ import { useEffect, useState } from "react";
 
 import type { WorkflowRequestDetail } from "../../api/types";
 import { usePlanText } from "./WorkflowExecutionPlan";
-import { asRecordArray, asStringArray, textValue } from "../../app/shared";
+import { asRecord, asRecordArray, asStringArray, textValue } from "../../app/shared";
 import {
   AskUserQuestion,
   type AskUserQuestionAnswer,
 } from "../common/AskUserQuestion";
 import { StatusBadge } from "./WorkflowProposalParts";
+
+const deliveryQuestion = "How should this follow-up Issue be delivered? Choose report_only or ship_candidate.";
 
 export function WorkflowClarificationPanel({
   actionReady,
@@ -54,6 +56,7 @@ export function WorkflowClarificationPanel({
     setCustomTarget(null);
   }, [requestId, requirement.revision]);
   const openQuestions = asStringArray(request.open_questions ?? requirement.open_questions);
+  const deliveryChoice = !!asRecord(requirement.task_input_binding).issue_delivery_parent && openQuestions.includes(deliveryQuestion);
   const offer = focused && openQuestions.length === 1 ? detail.input_confirmation : null;
   const showOffer = offer && !customAnswer;
   const questionBatch = openQuestions.slice(0, 3);
@@ -105,9 +108,9 @@ export function WorkflowClarificationPanel({
     source_root: sourceRoot || (requirement.source_root ? "" : undefined),
     target_root: targetRoot || (requirement.target_root ? "" : undefined),
     // An unedited criterion may itself span multiple lines. Keep its original boundaries.
-    acceptance: requestStatus === "rejected" && acceptance === asStringArray(requirement.acceptance).join("\n")
+    acceptance: (requestStatus === "rejected" || deliveryChoice) && acceptance === asStringArray(requirement.acceptance).join("\n")
       ? undefined : multilineValues(acceptance),
-    constraints: requestStatus === "rejected" && constraints === asStringArray(requirement.constraints).join("\n")
+    constraints: (requestStatus === "rejected" || deliveryChoice) && constraints === asStringArray(requirement.constraints).join("\n")
       ? undefined : multilineValues(constraints),
     requested_by: "web",
   };
@@ -243,18 +246,25 @@ export function WorkflowClarificationPanel({
             open_questions: remainingOpenQuestions,
             clarification_answers: answers
               .filter((answer) => !answer.skipped)
-              .map((answer) => ({
-                question: questionBatch.find((_, index) => (
-                  `workflow-question-${index + 1}` === answer.questionId
-                )) || "",
-                answer: answer.answer,
-              })),
+              .map((answer) => {
+                const question = questionBatch.find((_, index) => `workflow-question-${index + 1}` === answer.questionId) || "";
+                return { question, answer: deliveryChoice && question === deliveryQuestion ? answer.optionId : answer.answer };
+              }),
             confirm: remainingOpenQuestions.length === 0,
           })}
           questions={questionBatch.map((question, index) => ({
             id: `workflow-question-${index + 1}`,
             header: t("确认需求", "Clarification"),
-            question: question === "Please provide target_root for prd."
+            ...(deliveryChoice && question === deliveryQuestion ? {
+              question: t("此关联 Issue 验证后应如何交付？", "How should this follow-up Issue be delivered?"),
+              allowOther: false,
+              options: [
+                { id: "report_only", label: t("仅生成验证报告", "Report only"),
+                  description: t("不合并候选版本。", "Do not merge the candidate.") },
+                { id: "ship_candidate", label: t("验证后人工批准本地合并", "Review before local merge"),
+                  description: t("仅设置交付方式。启动和合并仍需分别批准。", "Starting and merging each require separate approval.") },
+              ],
+            } : { question: question === "Please provide target_root for prd."
               ? t("在哪个项目目录开发？", "Which project folder should be used?")
               : question === "Confirm the requirements source for prd."
                 ? t("请确认需求来源。", "Confirm the requirements source.")
@@ -262,7 +272,7 @@ export function WorkflowClarificationPanel({
                   ? question.replace("（p95_budget_ms）", "")
                   : question.startsWith("What p95 latency limit do you approve for the mandatory independent product journey ")
                     ? question.replace(" (p95_budget_ms)", "")
-                    : question,
+                    : question }),
             inputPlaceholder: t("输入你的回答…", "Type a concrete answer."),
             required: true,
           }))}

@@ -106,7 +106,7 @@ def build_runtime_resource_projection(
 
 def _read_events(state_dir: Path, config: Any | None) -> list[Any]:
     try:
-        return list(event_log_from_project(state_dir, config=config).read_all())
+        return list(event_log_from_project(state_dir, config=config).read_all_readonly())
     except Exception:
         return []
 

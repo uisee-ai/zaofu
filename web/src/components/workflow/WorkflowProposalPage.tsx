@@ -284,6 +284,8 @@ function WorkflowProposalWorkbench({
     completed: t("已完成","Completed"), failed: t("失败","Failed"), cancelled: t("已取消","Cancelled"),
     blocked: t("已阻塞","Blocked"), preparing: t("正在准备执行方案","Preparing execution plan"),
   };
+  const phaseTitle = (["running", "recovering", "waiting_human", "paused"].includes(phase) ? phases[phase] : reviewStatus)
+    || phases[phase] || statusInfo(textValue(current?.status), t).label;
   function changeView(next: Section) {
     if (reviewBusy.current) return;
     setPanel(null); setAgentOpen(false); setView(next);
@@ -386,7 +388,7 @@ function WorkflowProposalWorkbench({
               disabled={!actionReady || !!error} onStart={() => void start()}
               onAdjust={actionReady && !detail.prd_blocker && (!busyAction || busyAction === "preview-review") ? () => setAgentOpen(!agentOpen) : undefined}/>
               : <div className="wf-plan-outcome">
-                <strong>{phases[phase]} · {selectedId}</strong>
+                <strong>{phaseTitle} · {selectedId}</strong>
                 {actionReady && submitted && yaml && <button type="button" data-workflow-agent-trigger onClick={() => setAgentOpen(!agentOpen)}>{t("询问 Agent","Ask Agent")}</button>}
               </div>}
             <div ref={setAgentAnchor} className="wf-inline-agent" />
@@ -401,7 +403,7 @@ function WorkflowProposalWorkbench({
           <select value={selectedId} aria-label={uiText("Select workflow")} onChange={e=>selectRequest(e.target.value)} disabled={!!busyAction}>
             {requests.map(r=><option key={textValue(r.request_id)} value={textValue(r.request_id)}>{textValue(r.objective)||textValue(r.request_id)} · R{textValue(r.revision)}</option>)}
           </select></label>
-          <small data-phase={phase}>{preview ? t("任务快照", "Task snapshot") : reviewStatus || phases[phase]}</small></div>
+          <small data-phase={phase}>{preview ? t("任务快照", "Task snapshot") : phaseTitle}</small></div>
         <div className="ws-metrics">
           <span>{[textValue(current?.kind).toUpperCase(), current?.revision != null && "R" + current.revision].filter(Boolean).join(" · ")}</span>
           <span title={t("历时","Elapsed")}><Clock3/>{duration(observed.elapsed)}</span>
@@ -454,8 +456,7 @@ function WorkflowProposalWorkbench({
       <div className="wfr-summary">
         <div className="wfr-heading">
           <h2>{displayedObjective || t("目标尚未确认", "Goal not confirmed")}</h2>
-          <span data-phase={phase}>{(["running", "recovering", "waiting_human", "paused"].includes(phase) ? phases[phase] : reviewStatus)
-            || phases[phase] || statusInfo(textValue(current?.status), t).label}</span>
+          <span data-phase={phase}>{phaseTitle}</span>
           {longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded}
             onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? uiText("Collapse goal") : uiText("Expand goal")}</button>}
         </div>
@@ -487,7 +488,7 @@ function WorkflowProposalWorkbench({
         plan={detail.candidate_recovery} disabled={!actionReady || Boolean(error || busyAction)}
         onAction={onAction} onRefresh={async () => { await loadDetail(); await loadRequests(); }} />
     </Suspense>}
-    {detail && runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} onStatus={setReviewStatus} />}
+    {detail && runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} checkpointKey={phase} onStatus={setReviewStatus} />}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}
     {phase === "blocked" && detail?.lifecycle.runtime_start_failed === true &&
       <div className="workflow-proposal-notice tone-error wf-start-failure" role="alert" data-testid="workflow-runtime-start-failure">

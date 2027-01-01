@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import time
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -580,7 +581,8 @@ class RunProjector:
         return self.state_dir / "runs"
 
     def rebuild(self, *, write: bool = True) -> RunProjectionResult:
-        return self._project(self.event_log.read_all(), write=write)
+        history = self.event_log.read_all_readonly()
+        return self._project((deepcopy(e) for e in history if e.type in RUN_EVENT_TYPES), write=write)
 
     def _project(self, events: Iterable[ZfEvent], *, write: bool) -> RunProjectionResult:
         runs: dict[str, dict[str, Any]] = {}

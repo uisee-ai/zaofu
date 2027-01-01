@@ -17,6 +17,8 @@ DECISION = (
 PROBE = (
     ' Add "probes":[{"input":"specific edge","expected":"contract or unspecified",'
     '"observed":"reasoned outcome or cited result","status":"match|mismatch|unspecified"}]. '
+    'All four fields must be nonempty strings of at most 500 characters each. '
+    'Describe an empty value, e.g. "input":"empty string (length 0)". '
     'Give 1-3 independent probes beyond supplied examples. Try negative indices, empty input, '
     'exact thresholds or off-by-one where relevant. Use one literal status. Revise a mismatch. '
     'Mark undefined behavior unspecified, never impose a rule. Distinguish inference from execution.'

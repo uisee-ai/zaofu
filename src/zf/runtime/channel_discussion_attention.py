@@ -203,12 +203,8 @@ def project_discussion_attention(
             or not consensus_time
             or consensus_time >= session_started_at
         )
-        consensus_reached = (
-            consensus_is_current and bool(consensus.get("reached_event_id"))
-        )
-        owner_confirmed = (
-            consensus_is_current and bool(consensus.get("human_confirmed"))
-        )
+        consensus_reached = consensus_is_current and bool(consensus.get("reached_event_id"))
+        owner_confirmed = consensus_is_current and bool(consensus.get("human_confirmed"))
         owner_confirmation_required = bool(
             consensus_is_current
             and consensus.get("artifact_ref")
@@ -235,7 +231,8 @@ def project_discussion_attention(
         )
         state, reason = _attention_state(**facts)
         execution_state = _execution_state(**facts)
-        if (phase in {"phase2_relay", "phase3_synthesis"} and not open_questions
+        manual_draft = phase == "active" and reason == "discussion_idle" and not consensus_is_current
+        if ((phase in {"phase2_relay", "phase3_synthesis"} or manual_draft) and not open_questions
                 and not question_consolidation_pending and not failed_count
                 and not consensus_reached):
             review = review_attention(consensus, active=bool(work_replies)) if consensus_is_current else None
@@ -244,7 +241,8 @@ def project_discussion_attention(
                 state, reason = review
                 owner_confirmation_required = False
                 execution_state = state
-            elif not work_replies and not consensus_is_current and answered_draft(channel, thread_id):
+            elif (not work_replies and not consensus_is_current
+                  and answered_draft(channel, thread_id, allow_manual=manual_draft)):
                 state, reason, execution_state = "ready", "synthesis_answers_ready", "ready"
         attention_kind = (
             "consolidating"

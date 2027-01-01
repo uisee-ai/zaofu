@@ -60,7 +60,9 @@ def validate_boundary_results(policy: dict, checks: dict, actions: list) -> None
                and _text(row["case_id"]) and row["case_id"] in expected, "each planned case exactly once")
         key = row["case_id"]
         _check(row["actual"] == expected.pop(key), f"the planned result for {key}")
-        prefix = f"[{key}] "
-        observations = [line.split(prefix, 1)[1] for action in actions if isinstance(action, str)
-                        for line in action.splitlines() if prefix in line]
-        _check(observations == [row["actual"]], f"one completed_actions line ending in [{key}] <actual>")
+        # Labels are standalone tokens. A selector such as a[download] is part of the action.
+        label = re.compile(rf"(?<!\S)\[{re.escape(key)}\](?!\S)")
+        observations = [line[match.end():] for action in actions if isinstance(action, str)
+                        for line in action.splitlines() for match in label.finditer(line)]
+        _check(observations == [" " + row["actual"]],
+               f"one completed_actions line ending in a standalone [{key}] <actual>")

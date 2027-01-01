@@ -76,6 +76,12 @@ class DeliveryReview:
         if current.type in {"run.goal.completion.blocked", "run.delivery.failed", "run.delivery.blocked"}:
             failed = next((e for e in reversed(scoped) if e.type in {"run.delivery.failed", "run.delivery.blocked"}
                            and e.payload.get("claim_id") == p.get("claim_id")), current)
+            if failed.payload.get("effect_state") == "unknown":
+                from zf.runtime.delivery_reconciliation import preview
+                try:
+                    return {**result, "phase": failed.type, **preview(self.context, scoped, failed)}
+                except (ValueError, KeyError, OSError):
+                    return {**result, "phase": failed.type, "reason": "delivery_reconciliation_unproven"}
             ship = failed.payload.get("ship_result") or {}
             reason = (ship.get("blockers") or ship.get("reason") or failed.payload.get("error")
                       or failed.payload.get("reason"))
@@ -136,6 +142,14 @@ class DeliveryReview:
             if view["action"] == "request_review":
                 return GoalEvidenceRecovery(ctx, self.log, writer).review(
                     view["event_id"], apply=True, operator_evidence=note.strip())
+            if view["action"] == "reconcile_delivery":
+                from zf.runtime.delivery_reconciliation import reconcile
+                from zf.runtime.ship import MainLock, MainLockBusy
+                try:
+                    with MainLock(ctx.state_dir / "locks" / "main.lock"):
+                        return reconcile(ctx, writer, view, body, note.strip())
+                except MainLockBusy as exc:
+                    raise ValueError("delivery_busy") from exc
             if view["action"] == "approve_delivery":
                 if body.get("acknowledged") is not True or body.get("branch") != view["branch"]:
                     raise ValueError("explicit_delivery_approval_required")

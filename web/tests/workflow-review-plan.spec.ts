@@ -458,3 +458,21 @@ test("an unbound or already submitted rejected preview never allows revision", a
   await expect(page.locator(".workflow-goal-context")).toBeVisible();
   await expect(revise).toHaveCount(0);
 });
+
+test("delivery approval checkpoint replaces generic blocking in both plan labels", async ({ page }) => {
+  const { detail, errors, writes } = await setupReview(page);
+  detail.result.status = "blocked";
+  detail.links = { run_id: "REQ-UI" };
+  detail.lifecycle = { submitted: true, run_started: true };
+  const checkpoint = { run_id: "REQ-UI", event_id: "hold-5", phase: "run.goal.completion.blocked", branch: "sample",
+    reason: "pre_delivery_human_approval", target_commit: "a".repeat(40), action: "approve_delivery" };
+  await page.route("**/workflow-delivery-review*", route => route.fulfill({ json: checkpoint }));
+  await page.goto("/?project=ui-review&page=workflows&request=REQ-UI&section=plan");
+  const title = "验收通过，待批准合并";
+  await expect(page.getByLabel(title)).toBeVisible();
+  await expect(page.locator(".ws-heading [data-phase], .wfr-heading [data-phase]")).toHaveText(title);
+  await expect(page.locator(".wf-plan-outcome > strong")).toHaveText(title + " · REQ-UI");
+  await expect(page.getByTestId("workflow-start")).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

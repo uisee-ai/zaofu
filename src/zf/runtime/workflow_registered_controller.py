@@ -17,6 +17,7 @@ from typing import Any, Mapping
 import yaml
 
 from zf.runtime.workflow_request_identity import is_chat_source
+from zf.runtime.workflow_requirement_specs import issue_delivery_choice
 from zf.core.config.loader import (
     _config_env_map,
     _expand_env_vars,
@@ -96,12 +97,20 @@ def project_delivery_policies(base_path: Path) -> dict[str, str]:
     return result
 
 
+def _delivery_policies(path: Path | None, requirement: Mapping[str, Any] | None) -> dict[str, str]:
+    policies = project_delivery_policies(path) if path else {}
+    if requirement and requirement.get("confirmed") and (choice := issue_delivery_choice(requirement)):
+        if policies.setdefault("IssueFlow", choice) != choice:
+            raise ValueError("Project Issue delivery policy changed. Review the request again.")
+    return policies
+
+
 def controller_catalog(
     *, project_path: Path | None = None, requirement: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Expose only explicitly opted-in, loadable controller packages."""
     result = {}
-    policies = project_delivery_policies(project_path) if project_path else {}
+    policies = _delivery_policies(project_path, requirement)
     for entry in _catalog_entries():
         path = entry.path
         # Avoid reparsing/expanding non-assembly examples on the HTTP enqueue path.
@@ -413,7 +422,7 @@ def assemble_controller(
     package = controller_skill_source(root=root, base=base_config, template=template)
     base = renderable_config_to_primitive(base_config)
     flow = next(d for d in documents if d.get("kind") == entry["flow_family"])
-    if policy := project_delivery_policies(base_path).get(flow["kind"]):
+    if policy := _delivery_policies(base_path, requirement).get(flow["kind"]):
         flow["spec"].pop("delivery_policy", None)
         flow["spec"]["deliveryPolicy"] = policy
     if flow["kind"] == "PrdFlow":
@@ -515,6 +524,10 @@ def assemble_controller(
             "change. Scope git diff to product files or use project tests."
         )
     git = spec.setdefault("runtime", {}).setdefault("git", {})
+    if issue_delivery_choice(requirement) == "ship_candidate":
+        if flow["kind"] != "IssueFlow" or entry["topology"] != "light":
+            raise ValueError("Manual follow-up Issue delivery requires a Light IssueFlow.")
+        git.update(auto_ship_on_judge_passed=False, auto_ship_on_candidate_complete=False)
     git.update(candidate_base_ref=branch, ship_target_branch=branch)
     base_workdirs = base.get("runtime", {}).get("workdirs", {}) or {}
     target_workdirs = spec["runtime"].setdefault("workdirs", {})

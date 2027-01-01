@@ -379,6 +379,8 @@ class ShipService:
                 **payload_base,
                 "target_branch": target_branch,
                 "original_head": original_head,
+                "final_command_required": bool(self.config.runtime.git.ship_final_command.strip()),
+                "isolated_landing": self.config.runtime.git.landing_use_isolated_worktree,
                 "source_commit": source_commit,
             },
             causation_id=causation_id,

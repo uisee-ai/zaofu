@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 import shlex
 
@@ -28,9 +29,68 @@ _OCI_DIGEST_REF_RE = re.compile(
 )
 
 
+def _difflib_method(node: ast.expr) -> str:
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "difflib":
+        return node.attr
+    return ""
+
+
+def _without_diff_labels(command: str) -> str:
+    """Mask literal difflib headers only in a complete, non-expanding Python heredoc."""
+    if "difflib." not in command:
+        return command
+    header, _, source = command.partition("\n")
+    match = re.fullmatch(r"""python3?[ \t]+-[ \t]+<<[ \t]*(['"])(\w+)\1[ \t]*""", header)
+    if not match:
+        return command
+    body, _, end = source.rstrip("\n").rpartition("\n")
+    if end != match[2] or end in body.splitlines() or "\r" in body:
+        return command
+    try:
+        tree = ast.parse(body)
+    except (SyntaxError, ValueError, RecursionError):
+        return command
+    imported = next((name for stmt in tree.body if isinstance(stmt, ast.Import)
+                     for name in stmt.names if name.name == "difflib" and not name.asname), None)
+    if not imported:
+        return command
+
+    # AST offsets are UTF-8 bytes. Leave other appearances of the very same
+    # literal visible to the scope check, even on the same line.
+    lines = [bytearray(line, "utf-8") for line in body.split("\n")]
+    functions = {"unified_diff", "context_diff"}
+    for node in ast.walk(tree):
+        if node is imported:
+            continue
+        # A rebound module or function may take real filesystem operands.
+        if (getattr(node, "name", None) in {"difflib", "*"}
+                or (isinstance(node, ast.alias) and node.asname == "difflib")
+                or (isinstance(node, ast.arg) and node.arg == "difflib")
+                or (isinstance(node, ast.Name) and node.id == "difflib" and not isinstance(node.ctx, ast.Load))
+                or (isinstance(node, ast.Attribute) and _difflib_method(node) and not isinstance(node.ctx, ast.Load))):
+            return command
+        if not isinstance(node, ast.Call) or node.lineno <= imported.lineno:
+            continue
+        method = _difflib_method(node.func)
+        if method == "diff_bytes":
+            if not node.args or _difflib_method(node.args[0]) not in functions:
+                continue
+        elif method not in functions:
+            continue
+        label_type = bytes if method == "diff_bytes" else str
+        for keyword in node.keywords:
+            value = keyword.value
+            if (keyword.arg in {"fromfile", "tofile"} and isinstance(value, ast.Constant)
+                    and isinstance(value.value, label_type) and value.lineno == value.end_lineno):
+                line = lines[value.lineno - 1]
+                start, stop = value.col_offset, value.end_col_offset
+                line[start:stop] = b"x" * (stop - start)
+    return "\n".join([header, *(line.decode() for line in lines), end])
+
+
 def command_path_refs(command: str) -> list[str]:
     try:
-        tokens = shlex.split(command)
+        tokens = shlex.split(_without_diff_labels(command))
     except ValueError:
         return []
     refs: list[str] = []

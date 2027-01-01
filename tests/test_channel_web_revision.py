@@ -10,7 +10,7 @@ from zf.runtime.channel_projection import project_channel
 from zf.runtime.channel_synthesis_reactor import react_channel_synthesis_requested
 
 
-def _draft(tmp_path, monkeypatch, *, web_synthesize=False, rejected=False):
+def _draft(tmp_path, monkeypatch, *, web_synthesize=False, rejected=False, manual=False):
     state, log, writer, service = _runtime(tmp_path)
     monkeypatch.setattr("zf.runtime.channel_message_ingress.dispatch_channel_replies_background", lambda **kw: None)
     common = {"channel_id": "ch-revise", "thread_id": "main"}
@@ -22,7 +22,8 @@ def _draft(tmp_path, monkeypatch, *, web_synthesize=False, rejected=False):
     for member in ["synth", "qa"]:
         emit("member.added", member_id=member, member_type="provider_agent", provider="fake",
              backend="fake", permissions=["read", "message", "summarize"])
-    emit("discussion.started", roster=["synth", "qa"], synthesizer="synth", requirement_message_id="m1")
+    mode = {"state": "active", "product_mode": "clarification"} if manual else {}
+    emit("discussion.started", roster=["synth", "qa"], synthesizer="synth", requirement_message_id="m1", **mode)
     for member in ["synth", "qa"]:
         emit("questions.frozen", member_id=member)
     if web_synthesize:
@@ -45,11 +46,49 @@ def _draft(tmp_path, monkeypatch, *, web_synthesize=False, rejected=False):
         assert _execute(service, writer, "channel-synthesis-request", args)["ok"]
         assert _execute(service, writer, "channel-synthesis-request", args)["status"] == "already_requested"
     else:
-        emit("discussion.phase.changed", phase="phase3_synthesis")
+        if manual:
+            emit("agent.reply.requested", request_id="reply", target_member_id="synth")
+            emit("agent.reply.completed", request_id="reply", target_member_id="synth")
+        else:
+            emit("discussion.phase.changed", phase="phase3_synthesis")
         emit("synthesis.requested", request_id="s1", target_member_id="synth")
     draft = emit("synthesis.proposed", request_id="s1", prd_revision=1, artifact_digest="d1",
                  artifact_ref="prd/r1.json", owner_gate="blocked")
     return state, log, writer, service, common, emit, draft
+
+
+@pytest.mark.parametrize("last", ["answered", "superseded", "excluded", "unrelated"])
+def test_active_clarification_offers_manual_revision_only_after_the_last_bound_answer(tmp_path, monkeypatch, last):
+    state, log, writer, service, common, emit, draft = _draft(tmp_path, monkeypatch, manual=True)
+    monkeypatch.setattr("zf.runtime.control_actions_channel_msg.dispatch_channel_replies_background", lambda **kw: None)
+
+    def attention():
+        return project_channel(state, common["channel_id"])["discussion_attention"]["main"]
+
+    for qid in ["title", "format"]:
+        emit("question.opened", "other" if last == "unrelated" else draft.id, question_id=qid,
+             question=f"Which {qid}?", kind="owner_decision", asked_by="synth", target_member_id="owner")
+    cursor = len(log.read_all())
+    for qid in ["title", "format"]:
+        assert not attention()["can_synthesize"]
+        if qid == "format" and last == "superseded":
+            emit("synthesis.requested", request_id="s2", target_member_id="synth")
+        resolution = "out_of_scope" if qid == "format" and last == "excluded" else "answered"
+        assert _execute(service, writer, "channel-question-resolve", {
+            **common, "question_id": qid, "answer": "Keep current", "resolution": resolution,
+        })["ok"]
+    current = attention()
+    assert current["can_synthesize"] is (last == "answered")
+    if last == "answered":
+        assert (current["reason"], current["next_action"]) == ("synthesis_answers_ready", "synthesize")
+        assert not any(e.type == "channel.synthesis.requested" for e in log.read_all()[cursor:])
+        args = {**common, "target_member_id": "synth", "request_id": "manual"}
+        assert _execute(service, writer, "channel-synthesis-request", args)["status"] == "requested"
+        assert not attention()["can_synthesize"]
+        assert _execute(service, writer, "channel-synthesis-request", args)["status"] == "already_requested"
+    events = log.read_all()[cursor:]
+    assert sum(e.type == "channel.agent.reply.requested" for e in events) == (last == "answered")
+    assert not any(e.type.startswith(("channel.consensus.", "task.", "workflow.")) for e in events)
 
 
 @pytest.mark.parametrize("old", [False, True])

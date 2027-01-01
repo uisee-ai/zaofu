@@ -63,6 +63,27 @@ def test_authenticated_preflight_records_only_coverage_identifiers(tmp_path, mon
     assert row.payload[KEY] == [{"reader": "verify-lane-0", "missing_checks": ["TASK-1/test-command"]}]
     assert browser not in str(row.payload) and "pytest" not in str(row.payload)
 
+    # The Planner submits a typed execution failure with its unfinished ports still attached.
+    draft.update(status="failed", execution_status="failed", recommendation="abstain",
+                 summary="The assigned checks lack authorization.")
+    assert cli._run_validate(args) == 0
+    failure = json.loads(capsys.readouterr().out)
+    assert failure["schema_version"] == "semantic-result-preflight.v1"
+    assert failure["execution_status"] == "failed"
+    latest = next(e for e in reversed(rt.event_log.read_all()) if e.payload.get("validation_digest"))
+    assert latest.payload.get(KEY) == row.payload[KEY]
+
+    # A subsequent real Plan draft, even an invalid one, supersedes the old diagnostic.
+    draft.pop("execution_status")
+    draft.update(status="passed", recommendation="approve")
+    task["validation"]["commands"] = []
+    assert cli._run_validate(args) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["schema_version"] == "plan-candidate-preflight.v1"
+    assert CODE not in {error["code"] for error in result["errors"]}
+    latest = next(e for e in reversed(rt.event_log.read_all()) if e.payload.get("validation_digest"))
+    assert latest.id != row.id and KEY not in latest.payload
+
 
 def _failed_reader(mutation):
     binding = dict(fanout_id="plan", stage_id="prd-plan", role_instance="planner", child_id="planner",
@@ -127,6 +148,7 @@ def test_coverage_reaches_inbox_and_studio_without_an_approval(tmp_path):
     wait, = inbox["workflow_waits"]
     assert [wait] == project_workflow_activity(events, "R")[0]["owner_waits"]
     assert all(item in wait["reason"] for item in ("verify-lane-0", "6", *GAPS))
+    assert "runtime.host_verification.commands" in wait["reason"]
     assert "unsafe agent text" not in str(wait) and "actions" not in wait
     failure.payload.pop(KEY)
     assert owner_waits(events)[0]["reason"] == "Repair infrastructure"

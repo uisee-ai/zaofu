@@ -69,4 +69,8 @@ def coverage_reason(payload: dict) -> str:
         return ""
     gaps = " · ".join(f"{row['reader']} ({len(row['missing_checks'])}) " + ", ".join(row["missing_checks"])
                       for row in rows)
-    return f"Plan preflight · missing host verification authorization for {gaps}"
+    return (
+        f"Plan preflight · missing host verification authorization for {gaps}. "
+        "Keep every check. Assign local checks to a separate eligible Reader or ask the owner to authorize "
+        "the exact missing commands in runtime.host_verification.commands before resubmitting."
+    )

@@ -41,6 +41,7 @@ from zf.runtime.workflow_requirement_specs import (
     merge_clarification_answers,
     normalize_clarification_answers,
     normalize_requirement_spec,
+    validate_delivery_answer,
 )
 
 _REQUEST_STATUSES = {
@@ -410,8 +411,7 @@ def revise_workflow_request(
         expected_revision=expected_revision,
         expected_requirement_digest=expected_requirement_digest,
     )
-    current = _read_json(Path(str(prior.get("requirement_spec_ref") or "")))
-    if not current:
+    if not (current := _read_json(Path(str(prior.get("requirement_spec_ref") or "")))):
         raise WorkflowRequestError("current requirement spec is missing")
     revision = int(prior.get("revision") or 0) + 1
     updates = {
@@ -435,11 +435,10 @@ def revise_workflow_request(
         spec.update(source_ref=source, target_root=target)
         clarification_answers = [{"question": review_questions(prior)[0],
                                   "answer": f"source_ref={source}, target_root={target}"}]
+    validate_delivery_answer(current, clarification_answers, open_questions,
+                             revision_bound=bool(expected_revision and str(expected_requirement_digest or "").strip()))
     if clarification_answers is not None:
-        spec["clarification_answers"] = merge_clarification_answers(
-            spec.get("clarification_answers"),
-            clarification_answers,
-        )
+        spec["clarification_answers"] = merge_clarification_answers(spec.get("clarification_answers"), clarification_answers)
         # Only canonical missing-field prompts can fill an unset path. A typed field wins.
         for row in normalize_clarification_answers(clarification_answers):
             question = row["question"]

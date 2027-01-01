@@ -176,7 +176,15 @@ def synthesis_prompt(
             "the Task contract before snapshotting the complete confirmed requirement. "
             "Do not require a file or Git ref for this chat provenance."
         )
-    if (requirement.get("kind") == "issue" and requirement.get("task_input_binding")
+    from zf.runtime.workflow_requirement_specs import issue_delivery_choice
+    choice = issue_delivery_choice(requirement)
+    if choice:
+        contract["follow_up_delivery"] = (
+            f"Owner selected {choice} for IssueFlow. Copy that delivery_policy into completion_profile. "
+            "For ship_candidate select a registered Light IssueFlow with manual delivery approval. "
+            "This choice authorizes neither launch nor merge."
+        )
+    if (not choice and requirement.get("kind") == "issue" and requirement.get("task_input_binding")
             and catalog.get("issue_topology") == "light"
             and "issue" in catalog.get("configured_completion_by_family", {}) and not catalog.get("run_program")):
         return (
