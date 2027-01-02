@@ -1154,9 +1154,13 @@ for (const mode of ["explicit", "missing", "ready"] as const) {
       expect(state.writes).toEqual([]);
     } else {
       await expect(panel).toContainText("Risk 24");
+      await expect(panel.getByRole("checkbox")).toHaveAccessibleName(/分别批准 Task 和 Workflow 后执行/);
+      await expect(panel).toContainText("如不接受，请要求修改");
       const confirm = panel.getByRole("button", { name: "接受风险并确认", exact: true });
       await expect(confirm).toBeDisabled();
       await panel.getByRole("checkbox").check();
+      await expect(panel).toContainText("接受风险后仍须分别批准 Task 和 Workflow");
+      await expect(panel).not.toContainText("仅确认");
       await confirm.click();
       await expect.poll(() => state.payloads.length).toBe(1);
       expect(state.payloads[0].accept_readiness_risk).toBe(true);
@@ -1190,7 +1194,12 @@ for (const choice of ["planning", "execution", "missing", "mismatched"] as const
       await expect(panel).toContainText("a cancelled label alone does not prove process exit");
       await expect(panel.getByRole("checkbox")).not.toBeChecked();
       await expect(panel.getByRole("button", { name: /^批准 PRD v\d+$/, exact: true })).toBeEnabled();
-      if (choice === "execution") await panel.getByRole("checkbox").check();
+      await expect(panel).toContainText("仅确认");
+      if (choice === "execution") {
+        await panel.getByRole("checkbox").check();
+        await expect(panel).toContainText("接受风险后仍须分别批准 Task 和 Workflow");
+        await expect(panel).not.toContainText("仅确认");
+      }
     }
     await panel.getByRole("button", { name: choice === "execution" ? "接受风险并确认" : /^批准 PRD v\d+$/, exact: true }).click();
     await expect.poll(() => state.payloads.length).toBe(1);

@@ -14,6 +14,20 @@ export type Swarm = SwarmLink & {members: Person[]; boards?: Board[]; workflow_o
 type Open = (target:SwarmTarget)=>void;
 const last = (p:Person) => p.history[p.history.length-1];
 
+// The coordinator holds new results while waiting for a decision. The durable turn
+// can already be complete, but its answer has not been incorporated into the board.
+function displayTurns(swarm: Swarm): Swarm {
+  const [board, ...history] = swarm.boards ?? [];
+  if (board?.phase !== "pending" || !(board.pause || board.clarification)) return swarm;
+  const posts = board.posts.map(post => {
+    if (post.state !== "running" || !post.turn_id || post.superseded) return post;
+    const turn = swarm.members.find(member => member.id === post.target)?.history.at(-1);
+    return turn?.turn_id === post.turn_id && turn.state === "completed" && turn.active === false
+      ? {...post, state: "awaiting_resume"} : post;
+  });
+  return {...swarm, boards: [{...board, posts}, ...history]};
+}
+
 export function useSwarmTopic(project:string,channel:string,topic:string,enabled:boolean) {
   const scope=JSON.stringify([project,channel,topic]);
   const drafts = useRef(new Map<string,string>());
@@ -29,7 +43,7 @@ export function useSwarmTopic(project:string,channel:string,topic:string,enabled
     if (!enabled) return;
     try {
       const result=await mbFetch<{swarms:Swarm[]}>(project,"/channel-teams?"+new URLSearchParams({channel,topic}),{signal});
-      if (!signal.aborted) setFeed({scope,rows:result.swarms});
+      if (!signal.aborted) setFeed({scope,rows:result.swarms.map(displayTurns)});
     } catch(e) {
       if (!signal.aborted) setFeed({scope,error:String(e)});
     }

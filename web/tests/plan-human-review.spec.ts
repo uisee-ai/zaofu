@@ -343,3 +343,25 @@ test(`empty structured register preserves ${heading}`, async ({ page, request })
   expect(writes).toEqual([]);
 });
 }
+
+test("approval overview shows the bound candidate command order without inferring legacy order", async ({ page, request }, info) => {
+  const expected = [{ id: "test-command", command: "python3 -m unittest discover -s tests -v" },
+    { id: "screen", command: "node qa/screen.cjs" }];
+  await page.route("**/plans/evt-preview-review/preview**", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...await response.json(), command_order: expected } });
+  });
+  const dialog = await openReview(page, request);
+  const sequence = dialog.getByRole("region", { name: "候选版本验证顺序" });
+  await expect(sequence.getByRole("listitem")).toHaveCount(2, { timeout: 4500 });
+  await expect(sequence.locator("code")).toHaveText(expected.map(row => row.command));
+  await expect(sequence.getByRole("listitem").first()).toContainText("test-command");
+  await expect(sequence.getByRole("listitem").last()).toContainText("screen");
+  await sequence.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("ordered-plan.png") });
+  await page.unroute("**/plans/evt-preview-review/preview**");
+  await page.reload();
+  await dialog.getByRole("button", { name: "审批概览", exact: true }).click();
+  await expect(sequence).toContainText("如需固定顺序");
+  await expect(sequence.getByRole("listitem")).toHaveCount(0);
+});

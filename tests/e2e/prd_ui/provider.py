@@ -34,7 +34,7 @@ def reply(prompt: str, cwd: Path) -> str | dict:
         entry = contract["registered_controllers"][controller_id]
         result = {
             "schema_version": "workflow-synthesis-result.v1",
-            **{key: contract[key] for key in ("request_id", "request_revision", "requirement_ref", "requirement_digest")},
+            **{key: contract[key] for key in ("request_id", "request_revision", "requirement_digest")},
             "selected_flow_family": "PrdFlow",
             "short_flow_spec": {"flow_family": "PrdFlow", "purpose": "Implement the confirmed PRD using PRD v5", "parameters": {
                 "controller_id": controller_id, "controller_digest": entry["digest"],

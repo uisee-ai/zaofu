@@ -64,7 +64,15 @@ def fanout_failure_context(
         outcomes = candidate_reader_outcomes(events, terminals, manifest["fanout_id"], manifest.get("workflow_run_id") or "")
     else:
         outcomes = {}
+    coverage = []
+    if manifest.get("stage_id") == "prd-plan" and any(c.get("failure_class") == "reader_execution_failure" for c in children):
+        from zf.runtime.plan_coverage_notice import failed_reader_coverage
+
+        events = owner.event_log.read_all()
+        coverage = failed_reader_coverage(events, manifest, children)
     recovery = fanout_failure_recovery(owner, manifest, events=events)
+    if coverage:
+        recovery["candidate_container_coverage"] = coverage
     failed_children = [
         child for child in children
         if child.get("status") in {"blocked", "cancelled", "failed", "timed_out"}

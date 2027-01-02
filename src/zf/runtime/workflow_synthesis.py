@@ -786,6 +786,11 @@ def _admit_result(
         raise WorkflowSynthesisError(
             "workflow synthesis completion_profile must be an object"
         )
+    from zf.runtime.workflow_requirement_specs import issue_delivery_choice
+    choice = issue_delivery_choice(requirement)
+    if choice and (flow_family != "IssueFlow" or completion.get("delivery_policy") != choice
+                   or (choice == "ship_candidate" and (not selected or selected["topology"] != "light"))):
+        raise WorkflowSynthesisError("Use the follow-up Issue delivery choice and a Light controller for manual merge.")
     unknown_completion = sorted(set(completion) - _COMPLETION_KEYS)
     if unknown_completion:
         raise WorkflowSynthesisError(

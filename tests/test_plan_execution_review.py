@@ -40,6 +40,32 @@ def test_planner_scopes_the_reader_checklist_to_registered_candidate_seats():
     assert "candidate_reader_assignments" not in "\n".join(planning_execution_context(config, flow_kind="issue"))
 
 
+def test_planner_separates_candidate_browser_proof_from_later_qa_startup():
+    from zf.core.config.loader import load_config
+    from zf.core.config.host_verification import parse_host_verification
+    from zf.runtime.plan_execution_review import planning_execution_context
+
+    config = load_config(Path(__file__).parents[1] / "zf-prd-v5.2.yaml")
+    command = "node qa/screen.cjs"
+    config.runtime.host_verification = parse_host_verification({
+        "enabled": True, "image": "sha256:" + "a" * 64, "approval_ref": "operator",
+        "max_executions_per_run": 1, "commands": [command], "browser_commands": [command],
+        "protected_files": {"qa/screen.cjs": "b" * 64},
+    })
+    config.runtime.execution_preflight.container_commands = [command]
+    briefing = "\n".join(planning_execution_context(config, flow_kind="prd"))
+    assert "Split mixed browser ACs by stage" in briefing
+    assert "assertions[].stage=candidate_verify" in briefing
+    assert "verification_owner=candidate_verify" in briefing and "observation_kind" in briefing
+    assert "assertions[].stage=product-acceptance" in briefing
+    assert "independent_checks.journey_id" in briefing and "entrypoint_id" in briefing
+    assert "candidate_verify" in briefing and "mandatory journey" in briefing
+    assert "product-acceptance" in briefing and "external_qa" in briefing
+    assert "independent_checks" in briefing and "real interaction" in briefing
+    config.runtime.host_verification.browser_commands.clear()
+    assert "Split mixed browser ACs" not in "\n".join(planning_execution_context(config, flow_kind="prd"))
+
+
 def test_reports_execution_mismatch_without_semantic_verdict():
     task_map = {
         "shared_conventions": {"setup_commands": ["make setup"]},

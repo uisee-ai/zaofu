@@ -206,7 +206,12 @@ def turn_action_guidance(task_id: str, context: dict[str, Any], *, isolated: boo
             hint += f" For Issue Light, the current writer permits at most {limit} acceptance criteria per task."
     if main and "Task" not in sections:
         hint += (
-            " For an Issue Light proposal, split mixed requirements. Put product checks and before/after "
+            " For an explicit local follow-up Issue preview, propose create-task with prepare_workflow=true, "
+            "execution_mode=workflow, contract.work_item_kind=issue and verified contract.parent_task_id. "
+            "Preview can propose an absent Issue route. Omit route_id and workflow_plan. Reserve "
+            "workflow-config-propose for separate config requests. Honor owner stop conditions. Record an explicit "
+            "change_surface in contract.evidence_contract.change_surface as metadata only. "
+            "For an Issue Light proposal, split mixed requirements. Put product checks and before/after "
             "test evidence in contract.acceptance_criteria with verification_owner=task_verify. Keep "
             "contract.acceptance local. Preserve requested candidate identity, independent Verify result, "
             "Judge verdict, final report and shipping limits in contract.constraints only. The writer "

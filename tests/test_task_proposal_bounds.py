@@ -113,3 +113,41 @@ def test_bound_task_light_check_is_pinned_before_proposal(tmp_path):
     )
     short = hydrate_sidecar_ref(state, outcome.result["short_flow_spec_ref"]).payload
     assert short["parameters"]["verification_commands"] == [CHECK]
+
+
+def test_follow_up_issue_preserves_explicit_files_and_surface_in_bound_inputs(tmp_path):
+    from zf.runtime.workflow_request_acceptance import bind_task_workflow_inputs
+
+    proposal = _proposal(f"只允许修改 desk/sla.py 和新增 tests/test_sla.py。contract.verification 只写 {CHECK}，change_surface=library。",
+                         work_item_kind="issue", change_surface="library", parent_task_id="PRD",
+                         evidence_contract={"source": "SLA-15"})
+    assert proposal["valid"], proposal["validation_error"]
+    assert "unmapped" not in proposal["payload"].get("notes", "")
+    contract = TaskContract(**proposal["payload"]["contract"])
+    assert contract.scope == ["desk/sla.py", "tests/test_sla.py"]
+    assert contract.parent_task_id == "PRD" and contract.verification == CHECK
+    store = TaskStore(tmp_path / "kanban.json")
+    store.add(Task(id="FOLLOWUP", title="SLA", contract=contract))
+    issue = store.get("FOLLOWUP")
+    effective, binding, frozen, _ = bind_task_workflow_inputs({}, issue, task_contract_digest=task_workflow_binding_digest(issue))
+    assert frozen["evidence_contract"] == {"source": "SLA-15", "change_surface": "library"}
+    assert binding["task_evidence_contract_digest"]
+    assert "change_surface" not in effective
+
+
+def test_issue_surface_is_literal_metadata_and_never_grants_a_path():
+    issue = _proposal("Only edit desk/sla.py and add tests/test_sla.py. change_surface=library.", work_item_kind="issue")
+    assert issue["valid"], issue["validation_error"]
+    assert issue["payload"]["contract"]["evidence_contract"]["change_surface"] == "library"
+    assert not _proposal("只允许修改 desk/sla.py 和新增 ../bad.py。", work_item_kind="issue")["valid"]
+    assert not _proposal("change_surface=library.", work_item_kind="issue", evidence_contract={"change_surface": "ui"})["valid"]
+    for text in ("Do not set change_surface=library.", "例如 change_surface=library。", "Just review the issue."):
+        untouched = _proposal(text, work_item_kind="issue")["payload"]["contract"]
+        assert not untouched.get("evidence_contract") and not untouched.get("scope")
+
+
+def test_issue_surface_preserved_when_provider_uses_the_short_key():
+    proposed = _proposal("change_surface=library.", work_item_kind="issue", change_surface="library")
+    assert proposed["valid"]
+    assert "unmapped" not in proposed["payload"].get("notes", "")
+    assert proposed["payload"]["contract"]["evidence_contract"]["change_surface"] == "library"

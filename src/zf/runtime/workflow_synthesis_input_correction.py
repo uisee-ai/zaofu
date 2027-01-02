@@ -96,7 +96,9 @@ def admit_with_source_correction(
     def check_current():
         _require_synthesis_operation_open(writer, operation_id=operation_id)
         current = load_workflow_request(state_dir, request["request_id"])
-        if (current.get("revision") != prepared["revision"]
+        if (current.get("request_id") != request["request_id"]
+                or current.get("revision") != prepared["revision"]
+                or current.get("requirement_spec_ref") != prepared["requirement_ref"]
                 or current.get("requirement_spec_digest") != prepared["requirement_digest"]
                 or current.get("synthesis_operation_id") not in (None, "", operation_id)):
             raise WorkflowSynthesisError("source correction targets an obsolete workflow request")

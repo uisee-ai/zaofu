@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from zf.runtime.channel_discussion_contribution import ledger_converged as _ledger_converged
+from zf.runtime.channel_discussion_contribution import cross_review_blocker, ledger_converged as _ledger_converged
 from zf.core.events import EventWriter
 from zf.core.state.locks import locked_path
 from zf.runtime.channel_projection import project_channel, project_channels
@@ -624,6 +624,7 @@ def settle_signed_discussion(
                 or consensus["proposed_event_id"] != expected.get("proposed_event_id")
                 or channel.get("status") == "archived" or consensus.get("revision_pending")
                 or consensus.get("blocked") or _thread_has_open_questions(channel, thread_id)
+                or cross_review_blocker(channel, thread_id)
                 or not _consensus_reached(channel, session, thread_id, consensus)):
             return [], ""
         reached_id = str(consensus.get("reached_event_id") or "")

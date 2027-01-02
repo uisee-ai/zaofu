@@ -30,6 +30,23 @@ const WorkflowIndex = lazy(() => import("./WorkflowIndex"));
 type Section = "plan" | "graph" | "activity" | "artifacts";
 const WorkflowGraphWorkbench = lazy(() => import("./WorkflowGraphWorkbench"));
 
+const deliveryEvents = new Set(["run.goal.completion.blocked", "run.delivery.blocked", "run.delivery.failed",
+  "run.delivery.approved", "run.delivery.reviewed", "run.delivery.settled"]);
+
+function useDeliveryCheckpointKey(events: RecentEvent[], project: string, request: string, run: string, phase: string) {
+  // A gate can change while the run stays in "waiting". Only invalidate the scoped GET.
+  const signal = run && events.find(({ id, type, payload }) =>
+    id && deliveryEvents.has(type) && payload && (payload.run_id || payload.workflow_run_id)
+    && (!payload.run_id || payload.run_id === run)
+    && (!payload.workflow_run_id || payload.workflow_run_id === run)
+    && (!payload.project_id || payload.project_id === project)
+    && (!payload.request_id || payload.request_id === request))?.id;
+  // Eviction from the recent event window is not a new checkpoint.
+  const [lastSignal, setLastSignal] = useState(signal);
+  useEffect(() => { if (signal) setLastSignal(signal); }, [signal]);
+  return JSON.stringify([phase, signal || lastSignal]);
+}
+
 interface WorkflowProposalPageProps {
   snapshot: Snapshot | null;
   onOpenPage: (page: "issues" | "features" | "workflows" | "chat") => void;
@@ -231,6 +248,7 @@ function WorkflowProposalWorkbench({
         url.searchParams.delete("section");
         history.replaceState(null, "", url);
       }
+      if (revisionAllowed && action === "workflow-clarify" && result.ok) changeView("plan");
       setFeedback(workflowRequestFeedback(action, result, t));
       await loadRequests();
       await loadDetail();
@@ -261,6 +279,9 @@ function WorkflowProposalWorkbench({
   const holders = asStringArray(detail?.lifecycle.runtime_start_holder_pids);
   const submitted = Boolean(detail?.lifecycle.submitted || detail?.links.run_id || current?.run_id
     || ["submitted", "running", "recovering", "waiting_human", "waiting", "paused", "completed", "failed", "cancelled"].includes(phase));
+  const revisionAllowed = current?.status === "rejected" && !submitted && !detail?.prd_blocker
+    && !!detail?.links.intake_ref && !!current.requirement_spec_digest && Number(current.revision) > 0
+    && current.revision === detail.requirement.revision;
   const repairScope = preparationFailed && !!detail && reviewablePreview(detail);
   const ready = repairScope || current?.status === "proposed" || (current?.status === "ready" && !!detail?.proposal.approval_status);
   const completedGraph = detail?.links.run_id && asRecordArray(asRecord(detail.proposal.stage_graph).nodes).length;
@@ -281,6 +302,8 @@ function WorkflowProposalWorkbench({
     completed: t("已完成","Completed"), failed: t("失败","Failed"), cancelled: t("已取消","Cancelled"),
     blocked: t("已阻塞","Blocked"), preparing: t("正在准备执行方案","Preparing execution plan"),
   };
+  const phaseTitle = (["running", "recovering", "waiting_human", "paused"].includes(phase) ? phases[phase] : reviewStatus)
+    || phases[phase] || statusInfo(textValue(current?.status), t).label;
   function changeView(next: Section) {
     if (reviewBusy.current) return;
     setPanel(null); setAgentOpen(false); setView(next);
@@ -308,6 +331,7 @@ function WorkflowProposalWorkbench({
   const boundTask = textValue(current?.task_id) || (preview ? snapshotGraph.root : "");
   const sourceTask = new URLSearchParams(location.search).get("task") || "";
   const runId = textValue(detail?.links.run_id || current?.run_id) || (preview ? snapshotGraph.graph.scope.run_id : "");
+  const checkpointKey = useDeliveryCheckpointKey(recentEvents, projectId, selectedId, runId, phase);
   const revision = Number(current?.revision ?? snapshotGraph?.graph.scope.revision);
   const digest = textValue(current?.proposal_digest ?? snapshotGraph?.graph.scope.proposal_digest);
   const loopUrl = new URLSearchParams({ project: projectId, page: "behavior-loop", request: selectedId, workflow_section: section,
@@ -365,7 +389,7 @@ function WorkflowProposalWorkbench({
   const showIntake = intake && section !== "activity" && section !== "artifacts";
   const clarification = detail && <WorkflowClarificationPanel
     key={JSON.stringify([selectedId, detail.requirement.revision, current?.requirement_spec_digest])}
-    detail={detail} focused={intake} actionReady={actionReady} actionState={actionState} busyAction={busyAction}
+    detail={detail} focused={intake} actionReady={actionReady && !(revisionAllowed && error)} actionState={actionState} busyAction={busyAction}
     onClarify={payload => void executeRequestTransition("workflow-clarify", payload)}
     onPrepare={payload => void executeRequestTransition("workflow-prepare", payload)} />;
   const sections = [
@@ -383,7 +407,7 @@ function WorkflowProposalWorkbench({
               disabled={!actionReady || !!error} onStart={() => void start()}
               onAdjust={actionReady && !detail.prd_blocker && (!busyAction || busyAction === "preview-review") ? () => setAgentOpen(!agentOpen) : undefined}/>
               : <div className="wf-plan-outcome">
-                <strong>{phases[phase]} · {selectedId}</strong>
+                <strong>{phaseTitle} · {selectedId}</strong>
                 {actionReady && submitted && yaml && <button type="button" data-workflow-agent-trigger onClick={() => setAgentOpen(!agentOpen)}>{t("询问 Agent","Ask Agent")}</button>}
               </div>}
             <div ref={setAgentAnchor} className="wf-inline-agent" />
@@ -398,7 +422,7 @@ function WorkflowProposalWorkbench({
           <select value={selectedId} aria-label={uiText("Select workflow")} onChange={e=>selectRequest(e.target.value)} disabled={!!busyAction}>
             {requests.map(r=><option key={textValue(r.request_id)} value={textValue(r.request_id)}>{textValue(r.objective)||textValue(r.request_id)} · R{textValue(r.revision)}</option>)}
           </select></label>
-          <small data-phase={phase}>{preview ? t("任务快照", "Task snapshot") : reviewStatus || phases[phase]}</small></div>
+          <small data-phase={phase}>{preview ? t("任务快照", "Task snapshot") : phaseTitle}</small></div>
         <div className="ws-metrics">
           <span>{[textValue(current?.kind).toUpperCase(), current?.revision != null && "R" + current.revision].filter(Boolean).join(" · ")}</span>
           <span title={t("历时","Elapsed")}><Clock3/>{duration(observed.elapsed)}</span>
@@ -451,8 +475,7 @@ function WorkflowProposalWorkbench({
       <div className="wfr-summary">
         <div className="wfr-heading">
           <h2>{displayedObjective || t("目标尚未确认", "Goal not confirmed")}</h2>
-          <span data-phase={phase}>{(["running", "recovering", "waiting_human", "paused"].includes(phase) ? phases[phase] : reviewStatus)
-            || phases[phase] || statusInfo(textValue(current?.status), t).label}</span>
+          <span data-phase={phase}>{phaseTitle}</span>
           {longObjective && <button className="workflow-goal-toggle" type="button" aria-expanded={goalExpanded}
             onClick={() => setGoalExpanded(value => !value)}>{goalExpanded ? uiText("Collapse goal") : uiText("Expand goal")}</button>}
         </div>
@@ -484,7 +507,7 @@ function WorkflowProposalWorkbench({
         plan={detail.candidate_recovery} disabled={!actionReady || Boolean(error || busyAction)}
         onAction={onAction} onRefresh={async () => { await loadDetail(); await loadRequests(); }} />
     </Suspense>}
-    {detail && runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} onStatus={setReviewStatus} />}
+    {detail && runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} checkpointKey={checkpointKey} onStatus={setReviewStatus} />}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}
     {phase === "blocked" && detail?.lifecycle.runtime_start_failed === true &&
       <div className="workflow-proposal-notice tone-error wf-start-failure" role="alert" data-testid="workflow-runtime-start-failure">
@@ -492,14 +515,22 @@ function WorkflowProposalWorkbench({
         <strong>{t("运行环境启动失败", "Runtime failed to start")}</strong>
         <span>{t("审批已保留", "Approval saved")} · {selectedId}</span>
         {resources.length > 0 ? <span>{t("资源被占用", "Resource in use")} · {resources.join(", ")}
-          {holders.length > 0 && " · PID " + holders.join(", ")} · {t("请等占用结束后重试。", "Retry after the resource is released.")}</span>
+          {holders.length > 0 && " · PID " + holders.join(", ")} · {t("请项目负责人确认资源已释放。", "Project owner should confirm the resource is free.")}</span>
           : <span>{typeof exitCode === "number" && Number.isInteger(exitCode) &&
               <strong>{t("退出码", "Exit code")} {exitCode} · </strong>}
-            {t("请检查项目状态目录下的", "In the project state directory, check")} <code>logs/workflow-runtime-start.log</code>
-            {t("，修复后重试。", " and resolve the failure before retrying.")}</span>}
+            {t("请项目负责人检查项目状态目录下的启动日志", "The project owner should check the startup log in the project state directory at")} <code>logs/workflow-runtime-start.log</code>
+            {t("，并修复运行环境。", " and repair the runtime environment.")}</span>}
+        <span>{recovery
+          ? t("恢复后重试原请求，无需重新审批配置。", "Once ready, retry the original request with the saved approval.")
+          : t("暂时无法重试，请刷新并核对原请求。", "Retry unavailable. Refresh and review the original request.")}</span>
         {recovery && <button type="button" className="icon-button" disabled={!actionReady || !!busyAction || !!error}
           onClick={() => void execute("workflow-submit", recovery)}>{t("重试原请求", "Retry original request")}</button>}
       </div>}
+    {revisionAllowed && <div className="workflow-proposal-notice">
+      <button type="button" className="icon-button" disabled={!actionReady || !!error || !!busyAction}
+        onClick={() => setPanel("review")}>{t("修订原请求", "Revise request")}</button>
+      <span>{t("新方案仍需单独审批，保存不会启动工作流。", "Saving prepares a new preview for approval. It does not start a run.")}</span>
+    </div>}
     {preparationFailed && <div className="workflow-proposal-notice tone-error" role="alert" data-testid="workflow-preparation-failure">
       <strong>{current?.status === "preparation_blocked" ? uiText("Workflow preparation blocked") : uiText("Workflow preparation failed")}</strong>
       <span>{repairScope
@@ -550,6 +581,7 @@ function WorkflowProposalWorkbench({
               project={projectId} request={selectedId} run={runId} revision={revision} digest={digest}
               taskCanvas={snapshotGraph?.graph} previewExpired={snapshotGraph?.expired} awaitingDetail={preview}
               count={setTaskCount} root={boundTask} observed={observed} recent={recentEvents} live={liveState} plan={section==="plan"}
+              phase={phase} reloadDetail={loadDetail}
               switchPlan={enabled=>changeView(enabled?"plan":"graph")} legacy={()=>switchGraph(true)}>
               {executionPlan}
             </WorkflowStudio>
@@ -581,7 +613,7 @@ function WorkflowProposalWorkbench({
               <button type="button" data-workflow-agent-trigger aria-expanded={agentOpen} onClick={() => setAgentOpen(!agentOpen)}>{uiText("Agent")}</button>
               {(needsAnswers || submitted || !yaml) && <button type="button" disabled={Boolean(busyAction)} onClick={() => intake ? changeView("graph") : setPanel("review")}>{needsAnswers ? uiText("Answer Questions") : submitted ? uiText("Run Controls") : t("准备工作流", "Prepare Workflow")}</button>}
             </section> : <WorkflowProposalDetail actionReady={actionReady} actionState={actionState} busyAction={busyAction} detail={detail}
-              clarification={intake ? null : clarification} onCancel={payload => void execute("workflow-cancel", payload)}
+              clarification={intake || (current?.status === "rejected" && !revisionAllowed) ? null : clarification} onCancel={payload => void execute("workflow-cancel", payload)}
               onOpenRuns={runId => onOpenProjection("run", runId)}
               onReject={payload => void execute("workflow-reject", payload)} onRunCancel={payload => void execute("run-cancel", payload)}
               onRunPause={payload => void execute("run-pause", payload)} onRunResume={payload => void execute("run-resume", payload)} />}

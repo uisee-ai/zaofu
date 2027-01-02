@@ -4494,8 +4494,9 @@ class EventReactorMixin(
                 self.state_dir, current_tasks, events, event,
             ),
         )
+        goal = event if event.type == "run.goal.completed" and event.origin == "kernel" else None
         for task in tasks:
-            if self._move_task(task.id, "done", trigger_event=event.type):
+            if self._move_task(task.id, "done", trigger_event=event.type, goal=goal):
                 moved.append(task.id)
                 self._emit_spec_promote_decision(event, task)
                 self._settle_task_chain_workers_idle(
@@ -6775,6 +6776,7 @@ class EventReactorMixin(
         to_status: str,
         *,
         trigger_event: str = "",
+        goal: ZfEvent | None = None,
     ) -> bool:
         """Move task to new status via state machine."""
         task = self.task_store.get(task_id)
@@ -6805,11 +6807,7 @@ class EventReactorMixin(
         )
         try:
             if not (
-                (
-                    task.status == "in_progress"
-                    and to_status == "done"
-                    and trigger_event == "judge.passed"
-                )
+                (task.status == "in_progress" and to_status == "done" and trigger_event == "judge.passed")
                 or configured_terminal_success
                 or late_terminal_success
                 or plan_only_terminal_success
@@ -6820,10 +6818,7 @@ class EventReactorMixin(
             if to_status == "done" and task.blocked_reason:
                 updates["blocked_reason"] = ""
             updated_task = self.task_store.update(task_id, **updates)
-            self._refresh_task_doc_projection(
-                updated_task,
-                source_event=trigger_event or "reactor_move",
-            )
+            self._refresh_task_doc_projection(updated_task, source_event=trigger_event or "reactor_move")
             if to_status == "done":
                 if late_terminal_success:
                     try:
@@ -6845,7 +6840,11 @@ class EventReactorMixin(
                         type="task.status_changed",
                         actor="zf-cli",
                         task_id=task_id,
+                        causation_id=goal.id if goal else None,
+                        correlation_id=(goal.payload.get("workflow_run_id") or goal.payload.get("run_id")
+                                        or goal.correlation_id) if goal else None,
                         payload={
+                            **({"trigger_event_id": goal.id} if goal else {}),
                             "from": task.status,
                             "to": "done",
                             "source": "reactor_move",

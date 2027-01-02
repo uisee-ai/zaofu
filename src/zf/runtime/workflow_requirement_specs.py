@@ -2,9 +2,48 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping
 
+from zf.runtime.workflow_request_concurrency import WorkflowRequestError
 from zf.runtime.workflow_request_io import now_iso, strings
+
+
+ISSUE_DELIVERY_QUESTION = "How should this follow-up Issue be delivered? Choose report_only or ship_candidate."
+
+
+def _follow_up(spec: Mapping[str, Any]) -> bool:
+    binding = spec.get("task_input_binding") or {}
+    parent = binding.get("issue_delivery_parent")
+    return bool(parent and binding.get("task_id") and parent != binding["task_id"])
+
+
+def issue_delivery_choice(spec: Mapping[str, Any]) -> str:
+    """Only a version-bound answer to the kernel's question can affect the controller."""
+    if not _follow_up(spec):
+        return ""
+    for item in spec.get("clarification_answers") or []:
+        if item["question"] == ISSUE_DELIVERY_QUESTION:
+            if item["answer"] not in ("report_only", "ship_candidate"):
+                raise WorkflowRequestError("Invalid follow-up Issue delivery policy.")
+            return item["answer"]
+    return ""
+
+
+def validate_delivery_answer(
+    current: dict[str, Any], answers: list[dict[str, str]] | None, questions: list[str] | None,
+    *, revision_bound: bool,
+) -> None:
+    if not _follow_up(current):
+        return
+    question = ISSUE_DELIVERY_QUESTION
+    pending = question in current["open_questions"]
+    choices = [a.get("answer") for a in answers or [] if str(a.get("question")).strip() == question]
+    if choices:
+        if (not revision_bound or not pending or len(choices) != 1
+                or choices[0] not in ("report_only", "ship_candidate")):
+            raise WorkflowRequestError("Choose one delivery policy for the current follow-up Issue revision.")
+    elif pending and questions is not None and question not in questions:
+        raise WorkflowRequestError("The follow-up Issue delivery policy is required.")
 
 
 def build_requirement_spec(
@@ -72,6 +111,8 @@ def normalize_requirement_spec(spec: dict[str, Any]) -> dict[str, Any]:
     out["clarification_answers"] = normalize_clarification_answers(
         out.get("clarification_answers")
     )
+    if _follow_up(out) and not issue_delivery_choice(out) and ISSUE_DELIVERY_QUESTION not in out["open_questions"]:
+        out["open_questions"].insert(0, ISSUE_DELIVERY_QUESTION)
     return out
 
 

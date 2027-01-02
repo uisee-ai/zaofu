@@ -79,10 +79,15 @@ class LiveDeltaBus:
                 with path.open("rb") as handle:
                     handle.seek(offset)
                     chunk = handle.read(size - offset)
-                cursors[name] = size
+                # A concurrent append can expose only part of a UTF-8 record.
+                # Retry the tail from its first byte on the next poll.
+                complete = chunk.rfind(b"\n") + 1
+                if not complete:
+                    continue
+                cursors[name] = offset + complete
             except OSError:
                 continue
-            for raw in chunk.splitlines():
+            for raw in chunk[:complete].splitlines():
                 line = raw.decode("utf-8", errors="replace").strip()
                 if not line:
                     continue

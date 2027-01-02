@@ -80,7 +80,10 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
     dependency_failure_events: t("失败分支","Failure branch"), config_diff: t("配置差异","Configuration diff"),
   };
   const unknown = t("未提供","Not provided");
-  const diff = textValue(proposal.config_diff || asRecord(artifacts.config_diff).unified_diff);
+  const comparison = asRecord(artifacts.config_diff);
+  const diff = textValue(proposal.config_diff || comparison.unified_diff);
+  const emptyDiff = comparison.unified_diff === "" && typeof comparison.changed === "boolean"
+    && comparison.status !== "unreadable";
   const policy = textValue(profile.delivery_policy);
   const applied = Boolean(lifecycle.config_applied);
   const modified = proposal.change_mode === "config_change";
@@ -194,7 +197,10 @@ export function WorkflowExecutionPlan({ detail, onQuote, onRaw, onGraph }: {
           {c.before && <del>{c.before}</del>}{c.after && <ins>{c.after}</ins>}</div>)}
       <button type="button" className="wf-link" onClick={onRaw}>{t("查看本版原文","View this version")} ↗</button>
       {modified && <><h3>{t("本地配置差异","Local configuration diff")}</h3>
-        {diff ? <pre>{diff}</pre> : <p>{t("配置差异不可用，请刷新后核对。","Diff unavailable. Refresh before approving.")}</p>}</>}
+        {diff ? <pre>{diff}</pre> : emptyDiff ? <p>{comparison.changed
+          ? t("文件摘要已变化。脱敏后的生效配置没有可显示的差异。", "The file digest changed. The redacted effective configuration shows no differences.")
+          : t("脱敏后的生效配置没有可显示的差异。", "The redacted effective configuration shows no differences.")}</p>
+          : <p>{t("配置差异不可用，请刷新后核对。","Diff unavailable. Refresh before approving.")}</p>}</>}
     </details>
   </div>;
 }

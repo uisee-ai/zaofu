@@ -231,10 +231,14 @@ test("stage and condition bookmarks, signals, fault navigation and observed admi
   const { errors, writes } = await install(page);
   const open = (parts: unknown[]) =>
     page.goto(path + "&expected_run=run&replay=" + encodeURIComponent(JSON.stringify(parts)));
-  await open(["stage", "verify", null, Date.parse(event(5, "check").ts), "blocked"]);
+  // A saved stage summary can precede a new observation for that same stage.
+  await open(["stage", "verify", null, Date.parse(event(1, "check").ts), "running"]);
   const root = page.getByTestId("loop-studio");
   const panel = root.locator(".mo-inspector");
   await expect(panel).toContainText("No explicit assignment");
+  await expect(root.getByTestId("loop-stage").last()).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(root.getByTestId("loop-stage").last()).toHaveAttribute("aria-pressed", "true");
   await root.getByTestId("loop-backflow").click();
   await expect(panel).toContainText("Confirmed attempts · 2");
   await expect(panel.locator(".mo-jump a")).toHaveAttribute("href", /focus_event=evt-3/);
@@ -338,4 +342,23 @@ test("redacted start, end and verified source evidence stay bound to their inter
   await expect(panel.getByRole("alert")).toContainText("Could not verify");
   await expect(panel).not.toContainText("another");
   expect({ errors, writes }).toEqual({ errors: [], writes: [] });
+});
+
+test("an unscoped stage bookmark stays unbound until an explicit selection", async ({ page }) => {
+  const { errors, writes } = await install(page);
+  const root = page.getByTestId("loop-studio");
+  const legacy = ["stage", "verify", null, Date.parse(event(1, "check").ts), "running"];
+  for (const bookmark of [legacy, ["stage", "verify"]]) {
+    await page.goto(path + "&replay=" + encodeURIComponent(JSON.stringify(bookmark)));
+    await expect(root).toContainText("Replay record not found or ambiguous");
+    await page.reload();
+    await expect(root).toContainText("Replay record not found or ambiguous");
+    await expect(root.getByTestId("loop-stage").last()).toHaveAttribute("aria-pressed", "false");
+  }
+  await root.getByTestId("loop-stage").last().click();
+  await expect(page).toHaveURL(/expected_run=run/);
+  await page.reload();
+  await expect(root.getByTestId("loop-stage").last()).toHaveAttribute("aria-pressed", "true");
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([]);
 });

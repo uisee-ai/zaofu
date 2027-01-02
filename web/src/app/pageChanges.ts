@@ -61,5 +61,13 @@ export function onPageChange(project: string, area: Area, refresh: () => Promise
   };
   listeners.add(receive);
   const unsubscribe = onStreamResume(project, schedule);
-  return () => { closed = true; clearTimeout(timer); listeners.delete(receive); unsubscribe(); };
+  // A failed badge read may have no subsequent event to trigger recovery.
+  if (area === "inbox") globalThis.addEventListener?.("online", schedule);
+  return () => {
+    closed = true;
+    clearTimeout(timer);
+    listeners.delete(receive);
+    unsubscribe();
+    if (area === "inbox") globalThis.removeEventListener?.("online", schedule);
+  };
 }

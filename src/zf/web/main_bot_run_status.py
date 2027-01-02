@@ -9,6 +9,7 @@ from typing import Any
 from zf.core.cost.tracker import CostTracker
 from zf.core.security.redaction import redact_text
 from zf.core.task.store import TaskStore
+from zf.runtime.operator_workflow_approvals import pending_delivery_reviews
 from zf.runtime.run_admission import build_run_admission_projection
 from zf.runtime.sidecar_refs import hydrate_sidecar_ref
 from zf.runtime.task_contract_snapshot import (
@@ -22,6 +23,7 @@ from zf.runtime.task_pipeline_contexts import task_pipeline_generation_contexts
 from zf.runtime.workflow_activity import operation_failed, project_workflow_activity
 from zf.runtime.thread_pipeline_retry import thread_retry, thread_runs
 from zf.runtime.workflow_operation import operation_request_hash, reduce_workflow_operations
+from zf.runtime.workflow_owner_wait import run_of
 from zf.web.chat_checkout import resolve_checkout
 from zf.web.main_bot_checkpoints import list_thread_checkpoints
 from zf.web.main_bot_review import review_view
@@ -214,6 +216,20 @@ def run_status(ctx: Any, log, events, project_id: str, thread_id: str, checkout_
     from zf.web.main_bot_ci import ci_summary
 
     runs = thread_runs(events, project_id, thread_id)
+    # Share Inbox eligibility, but expose only a link to the original thread's review.
+    deliveries = pending_delivery_reviews(events)
+    for event in events:
+        item = deliveries.get(event.id)
+        if not item:
+            continue
+        binding = runs.get(run_of(event))
+        if binding and binding["request_id"] == item["request_id"]:
+            binding["delivery_review"] = {
+                "event_id": event.id,
+                "summary": redact_text(item["summary"]),
+                "action": ("approve_delivery" if event.payload["blockers"] == ["pre_delivery_human_approval"]
+                           else "confirm_delivery"),
+            }
     admission = build_run_admission_projection(events)
     for run, binding in runs.items():
         entry = admission.runs.get(run)

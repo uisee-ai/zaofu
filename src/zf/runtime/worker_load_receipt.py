@@ -43,7 +43,8 @@ class _ObservationWriter(EventWriter):
 
 
 def record_worker_cli_load(state_dir: Path, log: EventLog, manifest: dict,
-                           identity: dict, consumer: Callable[..., Any], *, validation_digest: str = "") -> None:
+                           identity: dict, consumer: Callable[..., Any], *, validation_digest: str = "",
+                           validation_outcome: dict | None = None) -> None:
     """Called only after capability authorization at an actual CLI entrypoint.
 
     This proves CLI code execution, not provider adoption or model compliance.
@@ -61,7 +62,11 @@ def record_worker_cli_load(state_dir: Path, log: EventLog, manifest: dict,
     binding.update(operation_id=identity["operation_id"], actor=identity["actor"],
                    manifest_digest=canonical_source_manifest_digest(manifest))
     if validation_digest:
+        from zf.runtime.plan_coverage_notice import COVERAGE, preflight_coverage
+
         binding["validation_digest"] = validation_digest
+        if gaps := preflight_coverage(validation_outcome or {}):
+            binding[COVERAGE] = gaps
     activity = record_plan_validation_load if validation_digest else authorize_artifact_read_from_environment
     functions = (consumer, activity, record_worker_cli_load)
     code = consumer_receipts(functions)
@@ -81,12 +86,17 @@ def record_worker_cli_load(state_dir: Path, log: EventLog, manifest: dict,
 
 
 def record_plan_validation_load(state_dir: Path, log: EventLog, operation: dict, draft: dict,
-                                consumer: Callable[..., Any]) -> None:
+                                consumer: Callable[..., Any], *, outcome: dict | None = None) -> None:
     """Count a distinct authenticated planning draft only after its own CLI input read."""
     from zf.core.state.locks import locked_path
     from zf.runtime.artifact_input_index import load_attempt_source_manifest
     from zf.runtime.call_result_envelope import canonical_json_sha256
 
+    # A typed execution failure may retain draft ports. It validates the failure
+    # envelope only and must not supersede the last Plan preflight on this attempt.
+    if (outcome and outcome.get("schema_version") == "semantic-result-preflight.v1"
+            and outcome.get("execution_status") == "failed"):
+        return
     attempt = str(operation.get("active_attempt_id") or "")
     op = str(operation.get("operation_id") or "")
     role = str(operation.get("role_instance") or "")
@@ -114,7 +124,7 @@ def record_plan_validation_load(state_dir: Path, log: EventLog, operation: dict,
                 witnessed = True
         if witnessed:
             record_worker_cli_load(state_dir, log, manifest, {"actor": role, "operation_id": op},
-                                   consumer, validation_digest=digest)
+                                   consumer, validation_digest=digest, validation_outcome=outcome)
 
 
 def worker_adoption_snapshot(state_dir: Path, events: list[ZfEvent], source: str) -> dict:

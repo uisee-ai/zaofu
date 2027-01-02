@@ -453,7 +453,8 @@ for (const targeted of [false, true]) test(targeted ? "a coordinator handoff can
     names:{PM:"PM",Dev:"Dev",QA:"QA"},coordinator:"PM",verifier:"QA",goal:"48 hours",summary:"",
     ...(targeted ? {rework_author:"Dev",verified:{Scope:"v2"},names:{PM:"PM",Dev:"Dev",QA:"QA",Scope:"Scope"}} : {}),
     clarification:{number:1,version:"v3",question:"Which starting event?"},
-    posts:[{number:1,sender:"Dev",target:"QA",stage:"verify",state:"answered",verdict:"clarify",
+    posts:[{number:2,sender:"PM",target:"Dev",stage:"work",state:"running",turn_id:targeted ? "other" : "seed-Dev"},
+      {number:1,sender:"Dev",target:"QA",stage:"verify",state:"answered",verdict:"clarify",
       probes:[{input:"t=0",expected:"unspecified",observed:"unconfirmed",status:"unspecified"}]}]};
   const requests:Record<string,unknown>[]=[];
   await page.route("**/channels*",r=>r.fulfill({json:{channels:[channel]}}));
@@ -469,6 +470,9 @@ for (const targeted of [false, true]) test(targeted ? "a coordinator handoff can
   await id("swarm-board-open").click();
   await expect(id("swarm-clarification")).toContainText("Which starting event?");
   await expect(id("swarm-probe")).toContainText("t=0");
+  await expect(id("board-posts").locator('[data-number="2"]')).toContainText(
+    targeted ? "Running" : "Completed · Awaiting decision",
+  );
   await expect(id("board-summary")).toHaveCount(0);
   await expect(id("swarm-recover")).toHaveCount(0);
   await expect(id("swarm-resolve")).toBeDisabled();
@@ -939,4 +943,55 @@ test("a later chat prompt folds finished boards but never hides an active decisi
   await expect(summary).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(writes).toEqual([]);
+});
+
+test("Swarm delivery citations open the exact checkout line without navigating", async ({page})=>{
+  const {errors,writes}=await installUiFixture(page);
+  const id=(name:string)=>page.getByTestId(name);
+  const link={id:"bound",parent:"parent",channel:"ch-orders",topic:"main",archived:"",phase:"reviewed",
+    label:"Orders",roster:["PM","Dev","QA"]};
+  const members=link.roster.map(name=>({id:name,name,role:"review",checkout_id:"primary",backend:"codex-headless",branch:"main",
+    turns:[{turn_id:"seed-"+name,state:"completed",active:false,area:"board:run",created:"2026-12-15T01:00:00Z",answer:"Ok",message:"Scope",interactions:[]}]}));
+  const summary="docs/export.md:3 · `desk/queue.py:4–5` · [Source](/workspace/studio/docs/export.md:5) "
+    +"[Outside](/workspace/studio-other/data.py:7) [Hidden](.private/data.py:3) [Up](../data.py:7) "
+    +"[Site](https://example.com/docs/source.py:4)\n\n```\ndocs/literal.md:5\n```";
+  const board={id:"run",phase:"reviewed",mode:"ask",goal:"Review orders",coordinator:"PM",verifier:"QA",
+    names:{PM:"PM",Dev:"Dev",QA:"QA"},summary,reason:"",version:"v1",posts:[],timeline:[]};
+  await page.route("**/main-bot/overview*",r=>r.fulfill({json:{
+    default_thread_id:"parent",project_id:"ui-review",conversation_id:"kanban-agent:ui-review",
+    threads:[{thread_id:"parent",title:"Orders",has_team:true,bucket:"active"}],counts:{},child_activities:[],
+  }}));
+  await page.route("**/main-bot/threads/parent/team**",r=>r.fulfill({json:{members,swarms:[link]}}));
+  await page.route("**/main-bot/channel-teams?**",r=>r.fulfill({json:{swarms:[{
+    ...link,members:members.map(({turns,...m})=>({...m,history:turns})),boards:[board],
+  }]}}));
+  await page.route("**/main-bot/threads/*/review?*", r=>r.fulfill({json:{
+    checkout_id:"primary",checkpoint_id:"",head:"1234567",workspace_tree:"tree",
+    base_tree:"base",target_tree:"tree",tests:[],checks:[],turns:[],rows:[],files:[],file_count:0,
+  }}));
+  const reads:string[]=[];
+  await page.route("**/main-bot/file?*", r=>{
+    const path=new URL(r.request().url()).searchParams.get("path")!;
+    reads.push(path);
+    return r.fulfill({json:{path,content:"one\ntwo\nthree\nfour\nfive",truncated:false}});
+  });
+  await page.goto("/?project=ui-review&page=chat");
+  const digest=id("swarm-digest");
+  await id("team-review").click();
+  await expect(digest.getByRole("button",{name:"docs/literal.md:5"})).toHaveCount(0);
+  await expect(digest.getByRole("link",{name:"Site"})).toHaveAttribute("href",/https:\/\/example.com/);
+  for(const label of ["Outside","Hidden","Up"]){
+    await digest.getByRole("button",{name:label,exact:true}).click();
+    await expect(digest.getByRole("alert")).toContainText("File unavailable");
+  }
+  expect(reads).toEqual([]);
+  for(const [index,label] of ["docs/export.md:3","desk/queue.py:4–5","Source"].entries()){
+    await digest.getByRole("button",{name:label,exact:true}).click();
+    await expect(id("mb-file-reader").getByRole("button",{name:"Line "+(index+3),exact:true}))
+      .toHaveAttribute("aria-pressed","true");
+    expect(reads.at(-1)).toBe(index===1 ? "desk/queue.py" : "docs/export.md");
+  }
+  expect(page.context().pages()).toHaveLength(1);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
 });

@@ -456,6 +456,11 @@ class ChannelMessageActionsMixin:
                 return self._failed(requested=requested, action=action, requested_action=requested_action,
                                     task_id=requested.task_id, reason="member invitation approval is pending",
                                     status_code=409, status="member_invitation_pending")
+            from zf.runtime.channel_discussion_contribution import cross_review_blocker
+            if blocker := cross_review_blocker(channel, thread_id):
+                return self._failed(requested=requested, action=action, requested_action=requested_action,
+                                    task_id=requested.task_id, status_code=409, status=blocker,
+                                    reason="Complete the pending cross-review or restart a rejected discussion before synthesis")
             active_request = synthesis_request_in_flight(channel, thread_id)
             if active_request is not None:
                 if "source_file" in payload:

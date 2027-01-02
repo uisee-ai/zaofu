@@ -126,7 +126,6 @@ def _workflow_synthesis(prompt: str) -> dict[str, Any]:
         "schema_version": "workflow-synthesis-result.v1",
         "request_id": contract["request_id"],
         "request_revision": contract["request_revision"],
-        "requirement_ref": contract["requirement_ref"],
         "requirement_digest": contract["requirement_digest"],
         "selected_flow_family": "Workflow",
         "short_flow_spec": {

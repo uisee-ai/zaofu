@@ -2,6 +2,7 @@ import type { Root, RootContent } from "hast";
 import { Check, Copy } from "lucide-react";
 import { lazy, Suspense, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Streamdown, defaultRehypePlugins, type StreamdownProps } from "streamdown";
+import { swarmCitations } from "./swarmCitations";
 import { documentAnchors, documentCatalogs } from "./documentReading";
 import type { MarkdownTextProps } from "./MarkdownText";
 
@@ -47,6 +48,7 @@ function fileReferences() {
     visit(tree);
   };
 }
+const swarmPlugins = [...safePlugins.slice(0, -1), swarmCitations, fileReferences, defaultRehypePlugins.harden];
 const filePlugins = [...safePlugins.slice(0, -1), fileReferences, defaultRehypePlugins.harden];
 
 /** Trailing-edge throttle: emits `value` at most once per `ms`. */
@@ -135,7 +137,8 @@ const RichMarkdownText = memo(function RichMarkdownText({
     <div className={`agent-markdown ${isStreaming ? "streaming" : ""} ${className}`.trim()}>
       <Streamdown
         cdnUrl={null}
-        rehypePlugins={className.split(/\s+/).includes("document-markdown") ? readingPlugins : openReference ? filePlugins : safePlugins}
+        rehypePlugins={className.split(/\s+/).includes("document-markdown") ? readingPlugins
+          : openReference && className === "swarm-markdown" ? swarmPlugins : openReference ? filePlugins : safePlugins}
         components={components}
         controls={false}
         mode={isStreaming ? "streaming" : "static"}

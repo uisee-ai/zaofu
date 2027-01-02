@@ -112,19 +112,37 @@ def ledger_converged(channel: dict[str, Any], session: dict[str, Any], thread_id
             continue
         if str(question.get("status") or "") == "open":
             return False
+    return not cross_review_blocker(channel, thread_id)
+
+
+def cross_review_blocker(channel: dict[str, Any], thread_id: str) -> str:
+    """Use the same unresolved review gate in the driver, Web projection and control."""
     cross_reviews = channel.get("cross_reviews") or []
     candidates = (
         list(cross_reviews.values())
         if isinstance(cross_reviews, dict)
         else list(cross_reviews)
     )
-    if any(
-        isinstance(item, dict)
-        and str(item.get("thread_id") or "main") == thread_id
-        and str(item.get("status") or "") != "completed"
-        for item in candidates
-    ):
-        return False
-    # Zero questions with everyone frozen is legitimate convergence: nothing
-    # was unclear. The freeze set is the gate, not the question count.
-    return True
+    pending = False
+    for item in candidates:
+        if not isinstance(item, dict) or str(item.get("thread_id") or "main") != thread_id:
+            continue
+        if item.get("status") == "rejected":
+            if not item.get("retired_by_restart"):
+                return "cross_review_rejected"
+        elif item.get("status") != "completed":
+            pending = True
+    return "cross_review_pending" if pending else ""
+
+
+def retire_rejected_reviews(channel: dict[str, Any], thread_id: str, event_id: str) -> None:
+    """An explicit restart keeps rejection evidence and invalidates the abandoned proposal."""
+    restart = channel.get("_provider_restarts", {}).get(thread_id)
+    if not restart or channel["discussions"].get(thread_id, {}).get("closed_event_id") != restart:
+        return
+    for review in channel["cross_reviews"].values():
+        if (review.get("thread_id") == thread_id and review.get("status") == "rejected"
+                and not review.get("retired_by_restart")):
+            review["retired_by_restart"] = event_id
+            if proposal := channel["consensus"].get(thread_id):
+                proposal["revision_pending"] = True

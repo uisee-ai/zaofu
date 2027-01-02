@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from zf.core.workflow.flow_metadata import flow_metadata_for
+from pathlib import Path
 from typing import Any
 
 from zf.core.events.model import ZfEvent
+from zf.core.workflow.flow_metadata import flow_metadata_for
 from zf.runtime.cli_command import zf_cli_cmd
 from zf.runtime.orchestrator_agent_briefing import (
     build_orchestrator_agent_operation_briefing,
@@ -27,6 +28,22 @@ from zf.runtime.orchestrator_agent_role import (
 )
 from zf.runtime.transport import transport_error_diagnostics
 from zf.runtime.workflow_operation import reduce_workflow_operations
+
+
+def checkpoint_prompt(briefing_path: Path, *, resume: bool = False) -> str:
+    """Render the same exact locator for dispatch and accounting verification."""
+    prompt = (
+        "Execute the typed Orchestrator Agent semantic checkpoint in "
+        f"{briefing_path}. Read every required source and submit exactly "
+        "one typed result; do not mutate canonical runtime state."
+    )
+    if resume:
+        prompt += (
+            " Resume the same checkpoint after the prior turn ended without a typed result. "
+            "Reuse its saved read receipts/cursor, consume remaining required inputs, and submit "
+            "the typed result or a supported failure; a chat summary does not close this obligation."
+        )
+    return prompt
 
 
 def dispatch_orchestrator_agent_operation(
@@ -86,11 +103,6 @@ def _dispatch_checkpoint(runtime: Any, orch_role: Any, trigger: ZfEvent) -> None
     briefings_dir.mkdir(parents=True, exist_ok=True)
     briefing_path = briefings_dir / f"orchestrator-{prepared.operation_id}.md"
     briefing_path.write_text(briefing, encoding="utf-8")
-    prompt = (
-        "Execute the typed Orchestrator Agent semantic checkpoint in "
-        f"{briefing_path}. Read every required source and submit exactly "
-        "one typed result; do not mutate canonical runtime state."
-    )
     trigger_payload = trigger.payload if isinstance(trigger.payload, dict) else {}
     retry_attempt = int(
         trigger_payload.get("checkpoint_dispatch_retry_attempt") or 0
@@ -98,14 +110,9 @@ def _dispatch_checkpoint(runtime: Any, orch_role: Any, trigger: ZfEvent) -> None
     max_retry_attempts = int(
         trigger_payload.get("checkpoint_dispatch_retry_max_attempts") or 1
     )
+    missing_result = bool(retry_attempt and trigger_payload.get("missing_result_turn_event_id"))
+    prompt = checkpoint_prompt(briefing_path, resume=missing_result)
     if retry_attempt:
-        missing_result = bool(trigger_payload.get("missing_result_turn_event_id"))
-        if missing_result:
-            prompt += (
-                " Resume the same checkpoint after the prior turn ended without a typed result. "
-                "Reuse its saved read receipts/cursor, consume remaining required inputs, and submit "
-                "the typed result or a supported failure; a chat summary does not close this obligation."
-            )
         if trigger_payload.get("unsent_failure_event_id"):
             from zf.runtime.orchestrator_unsent_recovery import claim_unsent_retry
 

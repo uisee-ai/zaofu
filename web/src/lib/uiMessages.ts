@@ -215,6 +215,8 @@ export const CHINESE_MESSAGES: Record<string, string> = {
   "What was repaired?": "已修复什么问题？",
   "Confirm retry": "确认重试",
   "Delivery review": "交付前核对",
+  "Approve local merge": "审批本地合并",
+  "Verify delivery": "核验交付",
   "Copy delivery summary": "复制交付摘要",
   "Needs your decision": "待我处理",
   "Workflow blocker": "运行阻塞",

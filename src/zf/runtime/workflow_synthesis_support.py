@@ -162,13 +162,14 @@ def synthesis_prompt(
         "schema_version": WORKFLOW_SYNTHESIS_RESULT_SCHEMA,
         "request_id": str(request.get("request_id") or ""),
         "request_revision": int(request.get("revision") or 0),
-        "requirement_ref": str(request.get("requirement_spec_ref") or ""),
         "requirement_digest": str(
             request.get("requirement_spec_digest") or ""
         ),
         **admission_contract(catalog),
         "requirement": dict(requirement),
     }
+    if "run_program" in catalog:
+        contract["requirement_ref"] = str(request.get("requirement_spec_ref") or "")
     if requirement.get("task_input_binding") and str(requirement.get("source_ref") or "").startswith("evt-"):
         contract["source_resolution"] = (
             "A Task-bound source_ref of the form evt-<12 lowercase hex digits> can identify "
@@ -176,7 +177,15 @@ def synthesis_prompt(
             "the Task contract before snapshotting the complete confirmed requirement. "
             "Do not require a file or Git ref for this chat provenance."
         )
-    if (requirement.get("kind") == "issue" and requirement.get("task_input_binding")
+    from zf.runtime.workflow_requirement_specs import issue_delivery_choice
+    choice = issue_delivery_choice(requirement)
+    if choice:
+        contract["follow_up_delivery"] = (
+            f"Owner selected {choice} for IssueFlow. Copy that delivery_policy into completion_profile. "
+            "For ship_candidate select a registered Light IssueFlow with manual delivery approval. "
+            "This choice authorizes neither launch nor merge."
+        )
+    if (not choice and requirement.get("kind") == "issue" and requirement.get("task_input_binding")
             and catalog.get("issue_topology") == "light"
             and "issue" in catalog.get("configured_completion_by_family", {}) and not catalog.get("run_program")):
         return (
@@ -185,10 +194,11 @@ def synthesis_prompt(
             "Use the existing light IssueFlow, with short_flow_spec.parameters limited to lanes=1. "
             "Copy the issue completion_profile from configured_completion_by_family.issue. "
             "Return one raw JSON object with schema_version, request_id, request_revision, "
-            "requirement_ref, requirement_digest from the contract, selected_flow_family, "
+            "requirement_digest from the contract, selected_flow_family, "
             "short_flow_spec {flow_family, purpose, parameters}, decision_rationale (string), "
             "assumptions, open_questions, requested_roles, requested_skills, requested_profiles, "
             "completion_profile, risk_hints. Use string arrays for plural fields. "
+            "Omit requirement_ref. The kernel binds the verified path. "
             "Do not emit expanded config, approval or execution. Contract:\n"
             + json.dumps(contract, ensure_ascii=False, sort_keys=True)
         )
@@ -200,7 +210,9 @@ def synthesis_prompt(
         return program_prompt(contract)
     return (
         "Use the zf-workflow-synthesis method. Return exactly one JSON object "
-        "with no prose or code fence. Do not emit expanded config, handlers, "
+        "with no prose or code fence. Copy request_id, request_revision and requirement_digest "
+        "from the contract. Omit requirement_ref even when shown in examples. "
+        "The kernel binds the verified path. Do not emit expanded config, handlers, "
         "approval, submit, or task objects. For a requested registered controller (including V5), "
         "select its exact controller_id and controller_digest in short_flow_spec.parameters, "
         "and supply verification_commands appropriate to this project's acceptance. Use commands that "

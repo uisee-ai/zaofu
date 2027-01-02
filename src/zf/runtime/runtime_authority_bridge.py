@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +118,8 @@ class RuntimeAuthorityMixin:
             from zf.runtime.dispatch_baseline import briefing_delivery_evidence
 
             delivery_evidence = briefing_delivery_evidence(self, prepared, role_name, briefing_path)
+            # A retry may append guidance after rendering the briefing locator.
+            delivery_evidence["delivery_prompt_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
         try:
             try:
                 receipt = self.transport.send_task(

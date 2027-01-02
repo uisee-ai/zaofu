@@ -57,6 +57,19 @@ def test_quality_prompt_keeps_long_goal_and_exact_evidence_within_team_budget(st
         prompt(run, post)
 
 
+def test_qa_describes_empty_input_without_an_empty_probe_field():
+    run = board()
+    post = review(run)
+    probe = dict(input="", expected="invalid", observed="rejected", status="match")
+    with pytest.raises(ValueError, match="Each probe"):
+        answer_post(run, post, reply(probes=[probe]))
+    assert not run["verified"]
+    probe["input"] = "empty string (length 0)"
+    assert '"input":"empty string (length 0)"' in prompt(run, post)
+    answer_post(run, post, reply(probes=[probe]))
+    assert post["probes"] == [probe]
+
+
 def test_contradiction_forces_rework_but_unknown_contract_is_not_a_failure():
     run = board()
     post = review(run)

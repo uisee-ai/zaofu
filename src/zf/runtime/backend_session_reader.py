@@ -149,6 +149,15 @@ class UsageReport:
     registered_first_turn: tuple[str, float] | None = None
     """First and only native turn and its start time, for exclusive session accounting."""
 
+    registered_prompt: tuple[str, float, str] | None = None
+    """Turn, native start and exact input digest for registered accounting only."""
+
+    registered_input_unverified: bool = False
+    """A present but unusable input cannot fall back to session-only matching."""
+
+    accounting_turn_sha256: str = ""
+    """Cost-only join key. Never a live turn, heartbeat or dispatch binding."""
+
 
 # Claude 4.x large-context models report a 1M context window. The 200k
 # default fallback otherwise mis-flags a healthy worker (e.g. 247k tokens on
@@ -554,8 +563,9 @@ class CodexSessionReader(BackendSessionReader):
         fallback_window: int | None = None,
         registered_rollout: tuple[Path, str, str] | None = None,
         registered_session: str = "",
+        accounting_session: str = "",
     ) -> UsageReport | None:
-        from zf.runtime.codex_turn_sample import open_rollout, scoped_rollout
+        from zf.runtime.codex_turn_sample import open_rollout, registered_rollout_path, scoped_rollout
         from zf.runtime.codex_usage_snapshot import CodexUsageSnapshot, valid_record
 
         if not session_path.exists():
@@ -567,11 +577,16 @@ class CodexSessionReader(BackendSessionReader):
                 state, _, session = registered_rollout
                 source = open_rollout(state, session_path)
                 snapshot = CodexUsageSnapshot(session, scoped=True)
-            elif registered_session:
+            elif registered_session or accounting_session:
+                if accounting_session and (
+                    registered_session not in ("", accounting_session)
+                    or not registered_rollout_path(CODEX_SESSIONS_ROOT, accounting_session, session_path)
+                ):
+                    return None
                 # A restored cached path may sit outside the current lane. Only
                 # read a pinned regular file for exclusive-session accounting.
                 source = open_rollout(Path(session_path.anchor), session_path)
-                snapshot = CodexUsageSnapshot(registered_session)
+                snapshot = CodexUsageSnapshot(registered_session, accounting_session=accounting_session)
             else:
                 source = session_path.open("r", encoding="utf-8", errors="replace")
                 snapshot = CodexUsageSnapshot()
@@ -678,15 +693,21 @@ def read_historical_codex_usage(
 
 def read_role_usage(reader: BackendSessionReader, path: Path, *, state: Path, role: RoleConfig,
                     session: str, cached: Path | None) -> UsageReport | None:
-    """Keep ordinary accounting; only a registered local session can supply turn evidence."""
-    from zf.runtime.codex_turn_sample import native_uuid, scoped_rollout
+    """Shared registrations can supply cost evidence, never lane-local execution evidence."""
+    from zf.runtime.codex_turn_sample import native_uuid, registered_rollout_path, scoped_rollout
 
     if isinstance(reader, CodexSessionReader) and cached == path:
         if scoped_rollout(state, role.instance_id, session, path):
             return reader.read_latest_usage(path, fallback_window=role.context_window_tokens,
                                             registered_rollout=(state, role.instance_id, session))
-        if (role.role_kind == "reader" and role.lifecycle.reader_context_scope == "dispatch"
-                and path.is_absolute() and ".." not in path.parts and native_uuid(session)
+        if path.is_absolute() and registered_rollout_path(CODEX_SESSIONS_ROOT, session, path):
+            # A shared rollout can support a cost-only join. Never expose a writer's
+            # prompt or grant lane-local liveness authority to a shared session.
+            return reader.read_latest_usage(
+                path, fallback_window=role.context_window_tokens, accounting_session=session,
+                registered_session=session if role.role_kind == "reader" else "",
+            )
+        if (role.role_kind == "reader" and path.is_absolute() and ".." not in path.parts and native_uuid(session)
                 and re.fullmatch(rf"rollout-\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}-\d{{2}}-\d{{2}}-{session}\.jsonl", path.name)):
             registered = reader.read_latest_usage(path, fallback_window=role.context_window_tokens,
                                                   registered_session=session)

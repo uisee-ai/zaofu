@@ -112,3 +112,29 @@ test("source confirmation displays the existing project subdirectory before bind
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0].body).toMatchObject({ target_root: "app", confirm_intake_digest: "intake-v2" });
 });
+
+for (const [policy, label] of [["report_only", "仅生成验证报告"], ["ship_candidate", "验证后人工批准本地合并"]]) {
+  test(`follow-up Issue owner selects ${policy} before preview without launching it`, async ({ page }) => {
+    const { detail, writes, errors } = await setup(page);
+    const question = "How should this follow-up Issue be delivered? Choose report_only or ship_candidate.";
+    Object.assign(detail.result, { selected_flow_family: "IssueFlow", open_questions: [question] });
+    Object.assign(detail.requirement, { acceptance: ["One\ncriterion"], task_input_binding: {
+      task_id: "TASK-ISSUE", issue_delivery_parent: "TASK-PARENT",
+    } });
+    await page.reload();
+    const panel = page.getByTestId("workflow-clarification");
+    const submit = panel.getByTestId("ask-user-submit");
+    await expect(submit).toBeDisabled();
+    await expect(panel.getByRole("heading", { name: "此关联 Issue 验证后应如何交付？" })).toBeVisible();
+    await expect(panel.getByPlaceholder("输入你的回答…")).toHaveCount(0);
+    await panel.getByText(label, { exact: true }).click();
+    expect(writes).toEqual([]);
+    await submit.click();
+    await expect.poll(() => writes.length).toBe(1);
+    expect(writes[0]).toMatchObject({ path: "/api/projects/ui-review/workflow-clarify",
+      body: { request_id: "intake-1", expected_revision: 2, expected_requirement_digest: "version-2",
+        kind: "issue", confirm: true, open_questions: [], clarification_answers: [{ question, answer: policy }] } });
+    expect(writes[0].body).not.toHaveProperty("acceptance");
+    expect(errors).toEqual([]);
+  });
+}

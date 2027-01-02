@@ -14,9 +14,9 @@ DECISION = (
     'Only the goal confirms rules. Revise invented policy.'
 )
 PROBE = (
-    ' Add "probes":[{"input":"edge","expected":"contract","observed":"inference or cited result",'
-    '"status":"match|mismatch|unspecified"}]. Use one literal for verdict and status. Give 1-3 new probes '
-    '(negative indices, empty input, thresholds). Revise mismatches. Mark undefined cases unspecified.'
+    ' Add "probes":[{"input":"empty string (length 0)","expected":"contract","observed":"inference or result",'
+    '"status":"match|mismatch|unspecified"}]. Use 1-500 chars per field and one literal per verdict or status. '
+    'Give 1-3 new probes (negative indices, thresholds). Revise mismatches. Mark undefined cases unspecified.'
 )
 DRAFT = (
     "Give the full deliverable in the requested format from the current evidence. Preserve examples "

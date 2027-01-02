@@ -99,6 +99,42 @@ def test_boundary_observations_are_bound_to_current_candidate(tmp_path, fault):
         assert not bind_product_acceptance_report(result, **args).issues
 
 
+@pytest.mark.parametrize("action,accepted", [
+    ("Clicked a[download] twice.\nprobe [download] handover.csv", True),
+    ("probe a[download] clicked [download] handover.csv", True),
+    ("[download] handover.csv", True),
+    ("点击 a[download] 并检查结果\n探测 [download] handover.csv", True),
+    ("probe a[download] handover.csv", False),
+    ("probe [download] handover.csv\nrepeat [download] handover.csv", False),
+    ("probe [download] unexpected.csv\nrepeat [download] handover.csv", False),
+    ("probe [download] unexpected.csv [download] handover.csv", False),
+    ("probe [download] handover.csv\nrepeat [download]", False),
+    ("[download] handover.csv extra", False),
+    ("Clicked a[download] twice.", False),
+])
+def test_only_standalone_action_labels_count_as_boundary_evidence(tmp_path, action, accepted):
+    policy = planned()
+    check = policy["independent_checks"]["boundary_cases"][0]
+    check.update(case_id="download", expected="handover.csv")
+
+    def observe(checks):
+        for row in checks["boundary_results"]:
+            row["actual"] = "handover.csv" if row["case_id"] == "download" else "Lemon,Olive"
+
+    submitted, operation, events = _case(tmp_path, "", plan=policy, observe=observe,
+                                         actions=[action, "probe [html-order] Lemon,Olive"])
+    for persist in (False, True):
+        result = bind_product_acceptance_report(
+            submitted, state_dir=tmp_path, operation=operation, source_event_id="report",
+            events=events, persist=persist,
+        )
+        if accepted:
+            assert not result.issues, result.issues
+        else:
+            assert result.issues and "[download]" in str(result.issues)
+            assert "product_acceptance_report_ref" not in result.payload
+
+
 def test_production_package_admission_enforces_task_boundaries(tmp_path):
     from tests.test_product_acceptance_plan_replay import _admit
     from zf.runtime.plan_artifact_package import PlanArtifactPackageError, admit_plan_artifact_package_for_payload

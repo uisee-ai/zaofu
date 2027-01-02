@@ -116,12 +116,16 @@ __all__ = [
 ]
 
 
-def answered_draft(channel: dict, thread_id: str, *, answer_id: str = "") -> bool:
+def answered_draft(channel: dict, thread_id: str, *, answer_id: str = "", allow_manual: bool = False) -> bool:
     """Bind re-synthesis to the latest draft and its own complete set of answers."""
     from zf.runtime.channel_synthesis_currentness import current_synthesis_consensus
 
     session = (channel.get("discussions") or {}).get(thread_id) or {}
-    if session.get("state") not in {"phase2_relay", "phase3_synthesis"} or current_synthesis_consensus(channel, thread_id):
+    # Active discussions may offer a manual revision, never an automatic dispatch.
+    phase = session.get("state")
+    if phase not in {"phase2_relay", "phase3_synthesis"} and not (allow_manual and phase == "active"):
+        return False
+    if current_synthesis_consensus(channel, thread_id):
         return False
     latest = next((row for row in reversed(channel.get("synthesis_requests") or [])
                    if row.get("thread_id") == thread_id), {})

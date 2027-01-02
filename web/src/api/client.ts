@@ -1406,7 +1406,11 @@ export interface DeliveryCheckpoint {
   branch?: string;
   event_id?: string;
   delivery_event_id?: string;
-  action?: "request_review" | "confirm_delivery" | "approve_delivery";
+  action?: "request_review" | "confirm_delivery" | "approve_delivery" | "reconcile_delivery";
+  original_head?: string;
+  final_tag?: string;
+  tag_exists?: boolean;
+  delivery_operation_id?: string;
   reason?: string;
   unavailable?: string;
   checks?: Record<string, { acceptance_id: string; statement: string }>;

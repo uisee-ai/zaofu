@@ -35,17 +35,19 @@ def bound_container_commands(policy: Mapping, trigger: Mapping, state_dir: Path)
 
 def review_candidate_container_coverage(
     tasks: list[dict], *, spec: Mapping, policy: Mapping, trigger: Mapping, state_dir: Path,
-    warnings: list[dict[str, str]],
-) -> list[dict[str, str]]:
+    warnings: list[dict[str, str]], matrix: Mapping,
+) -> list[dict[str, Any]]:
     """Check the exact command set of each Reader requiring a container handoff."""
-    if not policy.get("frozen_candidate_reader"):
-        return []
+    from zf.runtime.candidate_probe_order import ordered_probes
+
+    ordered = "command_order" in matrix
+    frozen = policy.get("frozen_candidate_reader")
     host = policy.get("host_verification_commands") or []
     checks = spec.get("independent_checks")
     # A URL describes an acceptance journey, not permission to run a browser.
     # Local verification can still be valid, so request confirmation rather than
     # inventing a container requirement or dispatching an unapproved command.
-    if (isinstance(checks, Mapping) and checks.get("browser_url")
+    if (frozen and isinstance(checks, Mapping) and checks.get("browser_url")
             and not (policy.get("execution") or {}).get("reader_browser_enabled")
             and not any(row.get("command") in host for task in tasks for row in _command_rows(task)
                         if row.get("tier") == "e2e" and row.get("owner") == "candidate_verify")):
@@ -53,7 +55,10 @@ def review_candidate_container_coverage(
                "Confirm a sandboxed browser and preview owner before approval. No Reader browser or "
                "host-authorized Candidate e2e command was identified. For a protected container check, "
                "run zf doctor execution --require-browser and bind the exact approved command.")
-    if not host:
+    if not host or not frozen:
+        if ordered:
+            return [{"code": "candidate_command_order_invalid", "field": "test_matrix.command_order",
+                     "message": "Ordered checks require an authorized frozen Candidate Reader"}]
         return []
     from zf.runtime.candidate_reader_assignments import candidate_acceptance_id
     from zf.runtime.candidate_verification_authority import candidate_verification_rows
@@ -61,10 +66,10 @@ def review_candidate_container_coverage(
     from zf.runtime.task_contract_snapshot import bind_default_verification_commands, normalize_acceptance_criteria
     from zf.runtime.verification_commands import task_map_verification_commands
 
-    errors: list[dict[str, str]] = []
+    errors: list[dict[str, Any]] = []
     try:
         container = bound_container_commands(policy, trigger, state_dir)
-        if not container:
+        if not container and not ordered:
             return []
         snapshots = []
         sources: dict[tuple[str, str], list[str]] = {}
@@ -86,8 +91,8 @@ def review_candidate_container_coverage(
         _error(errors, "candidate_container_scope_invalid", "task_map.tasks", str(exc))
         return errors
 
-    def describe(rows: list[dict]) -> str:
-        return ", ".join(name for cmd in rows for name in sources[cmd["command_digest"], cmd["tier"]])
+    def check_ids(rows: list[dict]) -> list[str]:
+        return [name for cmd in rows for name in sources[cmd["command_digest"], cmd["tier"]]]
 
     needs_container = False
     for reader in spec.get("candidate_reader_assignments") or [None]:
@@ -98,14 +103,29 @@ def review_candidate_container_coverage(
             ids = {candidate_acceptance_id(ac["task_id"], ac["acceptance_id"]) for ac in reader["acceptance"]}
             required = [cmd for cmd in aggregate if ids.intersection(cmd["acceptance_ids"])]
         routed, missing = reader_container_coverage(required, container_commands=container, host_commands=host)
+        if ordered:
+            try:
+                if not routed:
+                    raise ValueError("Ordered probes require a configured container-only check")
+                if len(spec.get("candidate_reader_assignments") or []) > 1 or required != aggregate:
+                    raise ValueError("Ordered probes require a single Candidate Reader")
+                ordered_probes(matrix, aggregate, host)
+            except (ValueError, KeyError, TypeError) as exc:
+                _error(errors, "candidate_command_order_invalid", "test_matrix.command_order", str(exc))
+                return errors
         needs_container |= bool(routed)
         if routed and missing:
-            _error(errors, "candidate_container_coverage_incomplete", "task_map.tasks",
-                   f"Reader {role} needs container-only checks [{describe(routed)}]. Its frozen Candidate "
-                   f"also requires [{describe(missing)}] outside runtime.host_verification.commands. "
-                   "Host handoff requires the full Reader command set, including bound task checks. "
-                   "Keep every criterion and check. Assign local criteria to a separate eligible Reader "
-                   "if permitted, or request explicit owner authorization for the exact missing commands.")
+            from zf.runtime.plan_coverage_notice import CODE
+
+            gaps = check_ids(missing)
+            errors.append({
+                "code": CODE, "field": "task_map.tasks", "reader": role, "missing_checks": gaps,
+                "message": f"Reader {role} needs container-only checks [{', '.join(check_ids(routed))}]. Its frozen "
+                           f"Candidate also requires [{', '.join(gaps)}] outside runtime.host_verification.commands. "
+                           "Host handoff requires the full Reader command set, including bound task checks. "
+                           "Keep every criterion and check. Assign local criteria to a separate eligible Reader "
+                           "if permitted, or request explicit owner authorization for the exact missing commands.",
+            })
     if needs_container and not errors:
         from zf.runtime.product_preview import preview_owner_warning, preview_scope_conflict
 
