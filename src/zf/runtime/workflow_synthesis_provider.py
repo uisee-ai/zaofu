@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-from zf.runtime.workflow_synthesis_support import synthesis_prompt
+from zf.runtime.workflow_synthesis_support import WORKFLOW_SYNTHESIS_RESULT_SCHEMA, synthesis_prompt
 
 
 class WorkflowSynthesisError(ValueError):
@@ -96,4 +96,15 @@ def invoke_synthesis_agent(
         raise WorkflowSynthesisError(
             "workflow synthesis provider result must be an object"
         )
+    if (
+        not correction_prompt
+        and "run_program" not in catalog
+        and parsed.get("schema_version") == WORKFLOW_SYNTHESIS_RESULT_SCHEMA
+        and "requirement_ref" not in parsed
+    ):
+        # Only live v1 turns can omit the path. Admission still checks explicit
+        # references, request identity and the digest of the immutable input.
+        if type(parsed.get("request_revision")) is not int:
+            raise WorkflowSynthesisError("workflow synthesis request revision is stale")
+        parsed["requirement_ref"] = request["requirement_spec_ref"]
     return parsed

@@ -22,9 +22,13 @@ def valid_record(row: object) -> bool:
 
 
 class CodexUsageSnapshot:
-    def __init__(self, session: str = "", *, scoped: bool = False):
-        self.tracker = CodexTurnSample(session) if scoped else None
-        self.turn = CodexUsageTurn(session) if session else None
+    def __init__(self, session: str = "", *, scoped: bool = False, accounting_session: str = ""):
+        self.scoped = scoped
+        self.registered = bool(session)
+        self.workspace = ""
+        provider_session = session or accounting_session
+        self.tracker = CodexTurnSample(provider_session) if scoped or accounting_session else None
+        self.turn = CodexUsageTurn(provider_session) if provider_session else None
         self.session_id = ""
         self.started_at = ""
         self.provider = "openai"
@@ -52,6 +56,7 @@ class CodexUsageSnapshot:
         payload = row.get("payload") or {}
         if kind == "session_meta":
             self.session_id = str(payload.get("id") or self.session_id)
+            self.workspace = str(payload.get("cwd") or "")
             self.started_at = str(payload.get("timestamp") or row.get("timestamp") or "")
             self.provider = str(payload.get("model_provider") or self.provider)
         elif kind == "turn_context":
@@ -101,12 +106,15 @@ class CodexUsageSnapshot:
         cumulative = isinstance(total, dict)
         series = (f"codex:{self.session_id}" if self.session_id else
                   "codex-path:" + hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:24])
-        prompt = self.turn.prompt_sample() if self.turn else None
+        registered = self.turn if self.registered else None
+        prompt = registered.prompt_sample() if registered else None
         native = self.tracker.receipt(self.stamp, model) if self.tracker else {}
         accounting_turn = ""
         # task_complete closes active prompt evidence. A single sampled input can
         # still identify the same cumulative counter stream for read-only costs.
         if (cumulative and native and self.turn and self.turn.sample == native["turn_id"]
+                and (self.scoped or (not self.tracker.boundary.aborted
+                     and native["workspace_sha256"] == hashlib.sha256(self.workspace.encode()).hexdigest()))
                 and self.turn.sample_prompt and self.turn.sample_prompt == self.turn.prompt
                 and self.valid_historical_counters()):
             material = (native["session_id"], native["turn_id"], native["native_started_at"],
@@ -123,11 +131,13 @@ class CodexUsageSnapshot:
             usage_semantics="cumulative" if cumulative else "incremental",
             series_started_at=self.started_at,
             provider_session_id=self.session_id,
-            provider_usage_turn_id=self.turn.sample if self.tracker else "",
-            registered_first_turn=self.turn.first_sample() if self.turn else None,
+            provider_usage_turn_id=self.turn.sample if self.scoped else "",
+            registered_first_turn=registered.first_sample() if registered else None,
             registered_prompt=prompt,
-            registered_input_unverified=bool(self.turn and (self.turn.sample_had_input or self.turn.prompt is not None) and not prompt),
-            native_turn_sample=native,
+            registered_input_unverified=bool(
+                registered and (registered.sample_had_input or registered.prompt is not None) and not prompt
+            ),
+            native_turn_sample=native if self.scoped else {},
             accounting_turn_sha256=accounting_turn,
             usage_series_id=series,
             provider=self.provider,

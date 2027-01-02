@@ -25,7 +25,7 @@ from zf.runtime.workflow_paths import PathGuardError, project_path
 from zf.core.security.redaction import redact_obj
 from zf.core.task.schema import Task, TaskContract
 from zf.core.task.store import TaskStore
-from zf.runtime.channel_prd_document import prd_view_index
+from zf.runtime.channel_prd_document import prd_markdown_lines, prd_view_index
 from zf.runtime.kanban_plan_requests import (
     PLAN_REQUEST_SCHEMA_VERSION,
     PLAN_REQUESTED_EVENT,
@@ -87,20 +87,30 @@ def _extract_acceptance_criteria(markdown: str) -> list[str]:
     section = ""
     block: list[str] = []
     numbered = False
+    ac_depth = 0
 
     def flush() -> None:
         if block:
             (goals if section == "goals" else items).append("\n".join(block).strip())
             block.clear()
 
-    for line in markdown.splitlines():
+    for line, fenced in prd_markdown_lines(markdown):
+        if fenced:
+            if block:
+                block.append(line.rstrip())
+            continue
         text = line.strip()
-        heading = re.match(r"^#{1,6}\s+(.+)", text)
-        content = heading[1] if heading else re.sub(
+        heading = re.match(r"^(#{1,6})\s+(.+)", text)
+        depth = len(heading[1]) if heading else 0
+        content = heading[2] if heading else re.sub(
             r"^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?", "", text)
         is_ac = bool(re.match(r"^(?:\*\*|__|\x60)?AC[-_ ]?\d+(?!\d)", content, re.I))
         if heading and not is_ac:
+            if ac_depth and depth > ac_depth:
+                block.append(line.rstrip())
+                continue
             flush()
+            ac_depth = 0
             section = ""
             if re.search(r"验收|acceptance|success criteria|criteria", content, re.I):
                 section = "acceptance"
@@ -110,6 +120,7 @@ def _extract_acceptance_criteria(markdown: str) -> list[str]:
             continue
         if is_ac:
             flush()
+            ac_depth = depth
             section = "acceptance"
             numbered = True
             block.append(content)

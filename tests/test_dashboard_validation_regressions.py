@@ -118,3 +118,38 @@ def test_digest_renders_literal_paths_and_marks_shortened_commands():
     }])
     assert "`api/__init__.py`" in digest and r"`app/a\|b.py`" in digest
     assert "` … |" in digest
+
+
+def test_main_prd_approval_keeps_nested_criteria_in_the_task_contract(tmp_path, monkeypatch):
+    from tests.test_main_bot_spec009 import _make_git_project
+    from zf.core.task.store import TaskStore
+
+    monkeypatch.setenv("ZF_WEB_ACTION_TOKEN", "approve-prd")
+    root, state, cfg = _make_git_project(tmp_path)
+    criteria = [
+        "AC-05 冻结候选\nrun checks",
+        "AC-06\n#### 冻结候选的内核验收\n- network=none\n"
+        "#### 候选通过后的独立产品验收\n##### Browser\n"
+        "Owner external_qa\nhttp://127.0.0.1:37120/handover.html\n"
+        "agent-browser --session reader --cdp 37130",
+        "AC-07\nCheck the downloaded CSV.",
+    ]
+    md = "# Release PRD\n## 验收标准\n### " + "\n### ".join(criteria) + "\n## 工程附录\n- excluded"
+    route = "/api/projects/default/main-bot/threads/kanban:default/prd"
+    with TestClient(create_app(state, project_root=root, config=cfg)) as client:
+        client.headers["X-ZF-Web-Token"] = "approve-prd"
+        published = client.post(route + "/publish", json={"markdown": md})
+        assert published.status_code == 201, published.text
+        ref = {k: published.json()[k] for k in ("revision", "artifact_ref", "artifact_digest")}
+        approved = client.post(route + "/approve", json={**ref, "auto_match_workflow": True})
+        assert approved.status_code == 200, approved.text
+        task = TaskStore(state / "kanban.json").get(approved.json()["task_id"])
+        assert task.contract.acceptance_criteria == criteria
+
+
+@pytest.mark.parametrize("marker", ["```", "~~~~"])
+def test_main_prd_nested_sections_respect_fences_and_sibling_boundaries(marker):
+    item = (f"AC-01 Browser\n#### Example\n{marker}sh\n# output\n### AC-99\n"
+            f"{marker}\n- download file\n#### Details\n- verify contents")
+    md = f"## Acceptance\n### {item}\n### Appendix\n- unrelated\n## Goals\n- ignored"
+    assert _extract_acceptance_criteria(md) == [item]

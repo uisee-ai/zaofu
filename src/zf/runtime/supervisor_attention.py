@@ -562,6 +562,10 @@ def _attention_from_repeated_runtime_failures(
             # This route needs causal cooldown + generation proof, not a
             # task-name count that mixes stages, runs or obsolete generations.
             continue
+        # An expected owner hold must not count as a failed delivery attempt.
+        if (event.type == "run.goal.completion.blocked" and event.origin == "kernel"
+                and event.payload.get("blockers") == ["pre_delivery_human_approval"]):
+            continue
         grouped.setdefault((event.type, _runtime_scope_key(event, prefer_task=True)), []).append(event)
 
     rows: list[dict[str, Any]] = []
@@ -716,13 +720,7 @@ def _runtime_scope_key(event: ZfEvent, *, prefer_task: bool = False) -> str:
         task_id = str(event.task_id or payload.get("task_id") or "").strip()
         if task_id:
             return task_id
-    for key in (
-        "pdd_id",
-        "target_ref",
-        "task_id",
-        "fanout_id",
-        "trigger_event_id",
-    ):
+    for key in ("pdd_id", "target_ref", "task_id", "fanout_id", "trigger_event_id"):
         value = str(payload.get(key) or "").strip()
         if value:
             return value

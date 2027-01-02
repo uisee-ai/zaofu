@@ -29,6 +29,7 @@ def workflow_observations(state_dir: Path, events: list[ZfEvent], runs: set[str]
         # A later dispatch on the same role can invalidate an otherwise valid
         # tail, even when the new run is outside the requested page.
         if (run in runs or event.type == "task.attempt.sent"
+                or event.type in _WORK and not event.payload.get("task_id")
                 or event.type == "agent.usage" and event.payload.get("accounting_turn_sha256")):
             index[event.id] = event
         if run not in runs:

@@ -739,3 +739,21 @@ def test_only_accepted_replacement_resolves_the_light_scope_stop():
     assert status(stop, failed, change(proposal, revision=2), change(accepted, request_revision=2)) == "open"
     assert status(change(stop, blockers=[{"kind": "unrelated"}]), failed, proposal, accepted) == "open"
     assert status(change(stop, request_hash="different"), failed, proposal, accepted) == "open"
+
+
+def test_owner_approval_hold_and_delivery_failure_are_not_the_same_failure():
+    def blocked(event_id, blocker):
+        return ZfEvent(
+            type="run.goal.completion.blocked", id=event_id, actor="zf-cli", origin="kernel",
+            correlation_id="run-1",
+            payload={"workflow_run_id": "run-1", "pdd_id": "run-1", "claim_id": "claim-1", "blockers": [blocker]},
+        )
+
+    def repeated(events):
+        return [item["source_event_ids"] for item in build_attention_items(
+            events=events, automation={}, failure_signals=[], plan_integrity={},
+        ) if item["fingerprint"].startswith("repeated:run.goal.completion.blocked:")]
+
+    events = [blocked("approve", "pre_delivery_human_approval"), blocked("failed", "delivery_failed")]
+    assert repeated(events) == []
+    assert repeated([*events, blocked("retry", "delivery_failed")]) == [["failed", "retry"]]

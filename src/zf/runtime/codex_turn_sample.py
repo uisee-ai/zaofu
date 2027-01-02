@@ -21,10 +21,17 @@ def native_uuid(text: object) -> bool:
 
 
 def scoped_rollout(state: Path, role: str, session: str, path: Path) -> bool:
-    if not native_uuid(session) or not role or Path(role).name != role or role in {".", ".."}:
+    if not role or Path(role).name != role or role in {".", ".."}:
+        return False
+    return registered_rollout_path(state / "workdirs" / role / "codex-home" / "sessions", session, path)
+
+
+def registered_rollout_path(root: Path, session: str, path: Path) -> bool:
+    """Match a registered UUID and the provider layout under an exact sessions root."""
+    if not native_uuid(session):
         return False
     try:
-        relative = path.relative_to(state / "workdirs" / role / "codex-home" / "sessions")
+        relative = path.relative_to(root)
     except ValueError:
         return False
     return re.fullmatch(

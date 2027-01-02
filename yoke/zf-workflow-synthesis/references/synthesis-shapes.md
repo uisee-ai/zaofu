@@ -2,13 +2,19 @@
 
 ## Output JSON (`workflow-synthesis-result.v1`)
 
-Return a single raw JSON object (no prose/fences):
+For a live v1 request, copy the supplied request ID, revision and requirement
+digest exactly. Omit `requirement_ref` when the contract omits it. The provider
+adapter binds this path before admission. Existing stored or explicitly
+supplied results still require the full reference. Follow the supplied schema
+for other protocols.
+
+Return a single raw JSON object without prose or code fences.
+
 ```json
 {
   "schema_version": "workflow-synthesis-result.v1",
   "request_id": "current request id",
   "request_revision": 1,
-  "requirement_ref": "exact supplied ref",
   "requirement_digest": "exact supplied digest",
   "selected_flow_family": "IssueFlow",
   "short_flow_spec": {

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from html import escape
 from typing import Any
 
@@ -283,17 +284,23 @@ def _validate_id_items(field: str, values: list[Any]) -> str:
     return ""
 
 
-def _markdown_headings(markdown: str) -> list[tuple[int, str]]:
-    headings: list[tuple[int, str]] = []
+def prd_markdown_lines(markdown: str) -> Iterator[tuple[str, bool]]:
+    """Yield each original line and whether it belongs to a fenced code block."""
     fence: str | None = None
     for line in markdown.splitlines():
         marker = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", line)
+        yield line, bool(fence or marker)
         if fence:
             if marker and marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence) and not marker.group(2).strip():
                 fence = None
-            continue
-        if marker:
+        elif marker:
             fence = marker.group(1)
+
+
+def _markdown_headings(markdown: str) -> list[tuple[int, str]]:
+    headings: list[tuple[int, str]] = []
+    for line, fenced in prd_markdown_lines(markdown):
+        if fenced:
             continue
         match = re.match(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$", line)
         if match:

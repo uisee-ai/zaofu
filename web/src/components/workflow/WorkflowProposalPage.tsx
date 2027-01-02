@@ -30,6 +30,23 @@ const WorkflowIndex = lazy(() => import("./WorkflowIndex"));
 type Section = "plan" | "graph" | "activity" | "artifacts";
 const WorkflowGraphWorkbench = lazy(() => import("./WorkflowGraphWorkbench"));
 
+const deliveryEvents = new Set(["run.goal.completion.blocked", "run.delivery.blocked", "run.delivery.failed",
+  "run.delivery.approved", "run.delivery.reviewed", "run.delivery.settled"]);
+
+function useDeliveryCheckpointKey(events: RecentEvent[], project: string, request: string, run: string, phase: string) {
+  // A gate can change while the run stays in "waiting". Only invalidate the scoped GET.
+  const signal = run && events.find(({ id, type, payload }) =>
+    id && deliveryEvents.has(type) && payload && (payload.run_id || payload.workflow_run_id)
+    && (!payload.run_id || payload.run_id === run)
+    && (!payload.workflow_run_id || payload.workflow_run_id === run)
+    && (!payload.project_id || payload.project_id === project)
+    && (!payload.request_id || payload.request_id === request))?.id;
+  // Eviction from the recent event window is not a new checkpoint.
+  const [lastSignal, setLastSignal] = useState(signal);
+  useEffect(() => { if (signal) setLastSignal(signal); }, [signal]);
+  return JSON.stringify([phase, signal || lastSignal]);
+}
+
 interface WorkflowProposalPageProps {
   snapshot: Snapshot | null;
   onOpenPage: (page: "issues" | "features" | "workflows" | "chat") => void;
@@ -313,6 +330,7 @@ function WorkflowProposalWorkbench({
   const boundTask = textValue(current?.task_id) || (preview ? snapshotGraph.root : "");
   const sourceTask = new URLSearchParams(location.search).get("task") || "";
   const runId = textValue(detail?.links.run_id || current?.run_id) || (preview ? snapshotGraph.graph.scope.run_id : "");
+  const checkpointKey = useDeliveryCheckpointKey(recentEvents, projectId, selectedId, runId, phase);
   const revision = Number(current?.revision ?? snapshotGraph?.graph.scope.revision);
   const digest = textValue(current?.proposal_digest ?? snapshotGraph?.graph.scope.proposal_digest);
   const loopUrl = new URLSearchParams({ project: projectId, page: "behavior-loop", request: selectedId, workflow_section: section,
@@ -488,7 +506,7 @@ function WorkflowProposalWorkbench({
         plan={detail.candidate_recovery} disabled={!actionReady || Boolean(error || busyAction)}
         onAction={onAction} onRefresh={async () => { await loadDetail(); await loadRequests(); }} />
     </Suspense>}
-    {detail && runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} checkpointKey={phase} onStatus={setReviewStatus} />}
+    {detail && runId && <WorkflowDeliveryReview key={projectId + runId} projectId={projectId} runId={runId} actionReady={actionReady} checkpointKey={checkpointKey} onStatus={setReviewStatus} />}
     {error && <div className="workflow-proposal-notice tone-error" role="alert">{error}</div>}
     {phase === "blocked" && detail?.lifecycle.runtime_start_failed === true &&
       <div className="workflow-proposal-notice tone-error wf-start-failure" role="alert" data-testid="workflow-runtime-start-failure">

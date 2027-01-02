@@ -177,3 +177,40 @@ def test_release_observer_accepts_parent_receipt_written_by_runtime(state_dir, l
     report = audit(runtime.event_log.read_all(), project, state_dir, "dev", 1)
     assert not report["issues"], report
     assert report["runs"][0]["goal"] == goal.id
+
+
+def test_restart_binds_delivery_task_to_progress_and_terminal_even_after_unscoped_update(workflow):
+    from zf.autoresearch.failure_signals import detect_completion_without_gate
+    from zf.runtime.shutdown import requeue_stale_inflight_tasks
+
+    runtime, accepted, goal = workflow
+    child = "PULSE-ATTENTION"
+    runtime.task_store.update(child, status="in_progress", active_dispatch_id="d1")
+    runtime.event_writer.append(accepted)
+    progress = runtime.event_writer.emit(
+        "dev.build.done", task_id=child, actor="dev", correlation_id=goal.correlation_id,
+        payload={"dispatch_id": "d1"},
+    )
+    assert not requeue_stale_inflight_tasks(
+        runtime.state_dir, runtime.event_log, source="startup", reason="restart",
+    )
+    skipped, = [e for e in runtime.event_log.read_all() if e.type == "task.requeue.skipped"]
+    # Even a later projection without a trace must not determine the terminal run.
+    runtime.event_log.append(ZfEvent(type="task.doc.updated", task_id=child, actor="zf-cli"))
+    runtime.event_writer.append(goal)
+    runtime._settle_candidate_tasks_done(goal)
+    runtime._settle_candidate_tasks_done(goal)
+    events = runtime.event_log.read_all()
+    move, = [e for e in events if e.type == "task.status_changed" and e.task_id == child]
+
+    def alerts(changes):
+        return {i for signal in detect_completion_without_gate(changes, state_dir=runtime.state_dir)
+                for i in signal.event_ids}
+
+    assert move.id not in alerts(events)
+    assert move.correlation_id == skipped.correlation_id == goal.correlation_id
+    assert skipped.causation_id == progress.id
+    assert move.causation_id == move.payload["trigger_event_id"] == goal.id
+    assert move.id in alerts([e for e in events if e.id != progress.id])
+    for invalid in (replace(progress, correlation_id="other"), replace(progress, task_id="OTHER")):
+        assert move.id in alerts([invalid if e.id == progress.id else e for e in events])

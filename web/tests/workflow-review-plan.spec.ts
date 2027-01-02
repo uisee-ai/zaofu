@@ -476,3 +476,104 @@ test("delivery approval checkpoint replaces generic blocking in both plan labels
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("a delivery hold arriving during the same wait refreshes only the bound run", async ({ page }, info) => {
+  await page.clock.install();
+  const { detail, errors, writes } = await setupReview(page);
+  detail.result.status = "running";
+  detail.links = { run_id: "run-7" };
+  detail.lifecycle = { submitted: true, run_started: true, admission: { status: "running" }, execution_phase: "waiting" };
+  const checkpoint = { run_id: "run-7", event_id: "hold-7", phase: "run.goal.completion.blocked", branch: "dev",
+    reason: "pre_delivery_human_approval", target_commit: "a".repeat(40), action: "approve_delivery" };
+  const reads: string[] = [];
+  let available = false;
+  await page.route("**/workflow-delivery-review*", route => {
+    const url = new URL(route.request().url());
+    reads.push(route.request().method() + " " + url.pathname + url.search);
+    return route.fulfill({ json: available ? checkpoint : {} });
+  });
+  await page.goto("/?project=ui-review&page=workflows&request=REQ-UI&section=plan");
+  const heading = page.locator(".ws-heading [data-phase], .wfr-heading [data-phase]");
+  const title = "验收通过，待批准合并";
+  const panel = page.getByLabel(title);
+  await expect(heading).toHaveAttribute("data-phase", "waiting");
+  await expect(heading).toHaveText("等待执行");
+  await expect.poll(() => reads.length).toBeGreaterThan(0);
+  const baseline = reads.length;
+  await page.screenshot({ path: info.outputPath("waiting.png") });
+  const emit = (id: string, payload: Record<string, unknown>, type = "run.goal.completion.blocked") =>
+    page.evaluate(detail => window.dispatchEvent(new CustomEvent("fixture:sse", { detail })), { id, type, payload });
+  available = true;
+  await emit("another-run", { run_id: "run-8" });
+  await emit("another-project", { project_id: "other", run_id: "run-7" });
+  await emit("another-request", { request_id: "REQ-OLD", run_id: "run-7" });
+  await emit("conflicting-run", { run_id: "run-7", workflow_run_id: "run-8" });
+  await emit("unbound", { request_id: "REQ-UI" });
+  await emit("noise", { run_id: "run-7" }, "worker.heartbeat");
+  await page.clock.runFor(800);
+  expect(reads).toHaveLength(baseline);
+  await expect(panel).toHaveCount(0);
+
+  const payload = { run_id: "run-7", workflow_run_id: "run-7", blockers: ["pre_delivery_human_approval"] };
+  await emit("hold-7", payload);
+  await expect(panel).toBeVisible({ timeout: 3_000 });
+  await expect(heading).toHaveAttribute("data-phase", "waiting");
+  await expect(heading).toHaveText(title);
+  await expect(page.locator(".wf-plan-outcome > strong")).toHaveText(title + " · REQ-UI");
+  await expect(panel.getByRole("button", { name: "批准本地合并" })).toBeDisabled();
+  await panel.getByRole("textbox").fill("仅核对本地候选");
+  await emit("hold-7", payload);
+  await page.clock.runFor(800);
+  await expect(panel.getByRole("textbox")).toHaveValue("仅核对本地候选");
+  await page.screenshot({ path: info.outputPath("pending.png") });
+  expect(reads).toHaveLength(baseline + 1);
+  expect(new Set(reads)).toEqual(new Set(["GET /api/projects/ui-review/workflow-delivery-review?run_id=run-7"]));
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a held delivery read cannot replace a newer gate and legacy polling still recovers", async ({ page }) => {
+  await page.clock.install();
+  const { detail, errors, writes } = await setupReview(page);
+  detail.result.status = "running";
+  detail.links = { run_id: "run-8" };
+  detail.lifecycle = { submitted: true, run_started: true, admission: { status: "running" }, execution_phase: "waiting" };
+  const checkpoint = { run_id: "run-8", event_id: "gate", phase: "run.goal.completion.blocked", branch: "dev",
+    reason: "pre_delivery_human_approval", target_commit: "d".repeat(40), action: "approve_delivery" };
+  let reads = 0;
+  let release!: () => void;
+  const stale = new Promise<void>(resolve => { release = resolve; });
+  let hold = true;
+  let active = true;
+  await page.route("**/workflow-delivery-review*", async route => {
+    ++reads;
+    if (hold) {
+      await stale;
+      return route.fulfill({ json: { ...checkpoint, event_id: "old", target_commit: "a".repeat(40) } });
+    }
+    return route.fulfill({ json: active ? checkpoint : {} });
+  });
+  await page.goto("/?project=ui-review&page=workflows&request=REQ-UI&section=plan");
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  hold = false;
+  const signal = (id: string, type: string) => page.evaluate(detail =>
+    window.dispatchEvent(new CustomEvent("fixture:sse", { detail })), { id, type, payload: { workflow_run_id: "run-8" } });
+  const panel = page.getByLabel("验收通过，待批准合并");
+  try {
+    await signal("gate", "run.goal.completion.blocked");
+    await expect(panel).toContainText("dddddddddddd", { timeout: 3_000 });
+  } finally {
+    release();
+  }
+  await page.clock.runFor(800);
+  await expect(panel).toContainText("dddddddddddd");
+  active = false;
+  await signal("approved-elsewhere", "run.delivery.approved");
+  await expect(panel).toHaveCount(0, { timeout: 3_000 });
+  // A disconnected or older stream may have no gate event. Keep the bounded fallback.
+  active = true;
+  await page.clock.fastForward(20_100);
+  await expect(panel).toContainText("dddddddddddd");
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});

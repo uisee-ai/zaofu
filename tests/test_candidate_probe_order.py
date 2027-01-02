@@ -61,10 +61,14 @@ def test_host_reconciliation_preserves_order_and_never_skips_a_predecessor(tmp_p
         runtime=SimpleNamespace(host_verification=policy)))
     monkeypatch.setattr(host, "reduce_workflow_operations", lambda _: {"read": operation})
     monkeypatch.setattr(host, "binding", lambda *_: (None, {"workflow_run_id": run}, contract, tmp_path))
+    # Lazy imports during reconciliation must still see the real sidecar reader.
+    matrix_ref = sidecar_refs.write_sidecar_json(
+        tmp_path, "artifacts/matrix.json", source, kind="test_matrix",
+        schema_version="test-matrix.v1", created_by="test",
+    )
     monkeypatch.setattr(package, "hydrate_plan_artifact_package", lambda *a, **kw: {
         "workflow_run_id": run, "task_map_generation": "map", "inherited": [],
-        "produced": [{"logical_name": "test_matrix", "ref": "matrix"}]})
-    monkeypatch.setattr(sidecar_refs, "hydrate_sidecar_ref", lambda *_: SimpleNamespace(payload=source, ok=True))
+        "produced": [{**matrix_ref, "logical_name": "test_matrix"}]})
     monkeypatch.setattr(host, "hydrate_sidecar_ref", lambda *_: SimpleNamespace(payload={
         "failure_class": "reader_execution_failure" if mode == "media" else "verifier_execution_failure"}))
     monkeypatch.setattr(production, "missing_host_output_commands",

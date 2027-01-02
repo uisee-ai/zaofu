@@ -59,6 +59,33 @@ def test_bus_publish_read_sweep_roundtrip(tmp_path: Path):
     assert not list((tmp_path / "live" / "deltas").glob("*.jsonl"))
 
 
+def test_bus_cursor_waits_for_complete_jsonl_records(tmp_path: Path):
+    bus = LiveDeltaBus(tmp_path)
+    bus.publish("agent.session.part.delta", {"delta": "first"}, key="run")
+    path, = bus.root.glob("*.jsonl")
+    first = path.read_bytes()
+    second = json.dumps({"id": "second", "type": "agent.session.part.delta",
+                         "payload": {"delta": "中"}}, ensure_ascii=False).encode()
+    cut = second.index("中".encode()) + 1
+    path.write_bytes(first + second[:cut])
+
+    rows, cursor = bus.read_since()
+    assert [row.payload["delta"] for row in rows] == ["first"]
+    assert cursor == {path.name: len(first)}
+    assert bus.read_since(cursor) == ([], cursor)
+    with path.open("ab") as stream:
+        stream.write(second[cut:])
+    assert bus.read_since(cursor) == ([], cursor), "JSONL publication requires a newline"
+    with path.open("ab") as stream:
+        stream.write(b"\n")
+    bus.publish("agent.session.part.delta", {"delta": "last"}, key="run")
+
+    rows, end = bus.read_since(cursor)
+    assert [row.payload["delta"] for row in rows] == ["中", "last"]
+    assert end == {path.name: path.stat().st_size}
+    assert bus.read_since(end) == ([], end)
+
+
 def test_bus_redacts_payloads(tmp_path: Path):
     bus = LiveDeltaBus(tmp_path)
     bus.publish("agent.session.part.delta", {"delta": "sk-abcdefghijklmnop1234"}, key="r")

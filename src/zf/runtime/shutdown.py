@@ -72,6 +72,8 @@ def requeue_stale_inflight_tasks(
                 event_log.append(ZfEvent(
                     type="task.requeue.skipped",
                     actor="zf-cli",
+                    causation_id=progress_event.id,
+                    correlation_id=progress_event.correlation_id,
                     task_id=task.id,
                     payload={
                         "task_id": task.id,
