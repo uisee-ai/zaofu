@@ -19,6 +19,9 @@ from zf.web.projections.workflow_index import workflow_observations
 
 
 @pytest.mark.parametrize("case", [
+    "shared_window", "shared_window_stale", "shared_window_duplicate", "shared_window_cancelled",
+    "shared_window_replaced", "shared_window_bad_header", "shared_window_unfinished", "shared_window_rollback",
+    "shared_window_wrong_workspace", "shared_window_other_model", "shared_window_redispatched",
     "poll", "shutdown", "shared_poll", "shared_reader", "shared_boundary", "shared_other_root",
     "shared_wrong_workspace", "shared_turn_aborted", "shared_link", "shared_hardlink",
     "shared_wrong_uuid", "shared_uncached", "shared_different_turn", "shared_bad_input", "shared_aborted",
@@ -116,6 +119,36 @@ def test_accounting_only_uses_an_unambiguous_native_turn(tmp_path, monkeypatch, 
     sample(7, 80)
     completion = "task_aborted" if case in ("aborted", "shared_aborted") else "task_complete"
     record("event_msg", 8, type="turn_aborted" if case == "shared_turn_aborted" else completion, turn_id=turn)
+    if case.startswith("shared_window"):
+        closed = read()
+        assert closed.accounting_turn_sha256
+        next_turn = turn if case == "shared_window_duplicate" else str(uuid4())
+        start_sec = 6 if case == "shared_window_rollback" else 9
+        record("event_msg", start_sec, type="task_started", turn_id=next_turn)
+        record("turn_context", 9, turn_id=next_turn,
+               cwd=str(tmp_path if case == "shared_window_wrong_workspace" else state),
+               model="other" if case == "shared_window_other_model" else "test")
+        if case == "shared_window_cancelled":
+            record("event_msg", 10, type="turn_aborted", turn_id=next_turn)
+        elif case == "shared_window_replaced":
+            turn = next_turn
+            sample(10, 100)
+        elif case == "shared_window_stale":
+            record("event_msg", 10, type="task_complete", turn_id=next_turn)
+            record("event_msg", 11, type="task_started", turn_id=str(uuid4()))
+        elif case == "shared_window_bad_header":
+            record("session_meta", 10, id=str(uuid4()), cwd=str(state))
+        elif case == "shared_window_unfinished":
+            with path.open("a") as stream:
+                stream.write('{"type":')
+        elif case == "shared_window_redispatched":
+            emit("task.attempt.sent", **{**name, "attempt_id": "new"}, role_instance=who)
+        observed = read()
+        assert not observed.registered_prompt and not observed.native_turn_sample and not observed.provider_usage_turn_id
+        if case in ("shared_window", "shared_window_redispatched"):
+            assert observed.accounting_turn_sha256 == closed.accounting_turn_sha256
+        else:
+            assert not observed.accounting_turn_sha256
     if case in ("shutdown", "shared_boundary"):
         for _ in range(2):
             reconcile_provider_usage_tail(state_dir=state, project_root=tmp_path, config=cfg,
@@ -142,7 +175,7 @@ def test_accounting_only_uses_an_unambiguous_native_turn(tmp_path, monkeypatch, 
     assert last.type == "agent.usage" and not last.task_id and not last.correlation_id
     assert not last.payload.get("operation_id")
     assert "private worker instruction" not in str(events)
-    verified = case in ("poll", "shutdown", "shared_poll", "shared_boundary", "shared_reader")
+    verified = case in ("shared_window", "poll", "shutdown", "shared_poll", "shared_boundary", "shared_reader")
     facts = execution_usage_facts(state, workflow_run_id="RUN")
     assert facts["unattributed_project_samples"] == (0 if verified else 1)
     group, = facts["groups"]
